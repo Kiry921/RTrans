@@ -1,6 +1,7 @@
 # Rule: prepare -- normalizes counts and creates Startup.Data.rds
 
 rule prepare:
+    retries: 1
     input:
         parameters = os.path.join(ROOT, config["parameters_file"]),
         samples = os.path.join(ROOT, config["samples"]),

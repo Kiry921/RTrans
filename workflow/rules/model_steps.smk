@@ -30,6 +30,7 @@ rule heatmaps:
 
 
 rule indetails:
+    retries: 1
     input:
         de = os.path.join(RESULTS, "models", "{model}", "de", "de.manifest.json"),
         startup = os.path.join(RESULTS, "Startup.Data.rds"),
@@ -55,6 +56,7 @@ rule indetails:
 
 
 rule enrichment:
+    retries: 2
     input:
         unpack(enrichment_inputs),
     output:
@@ -81,6 +83,7 @@ rule enrichment:
 
 
 rule topgo_enrichment:
+    retries: 1
     input:
         de = os.path.join(RESULTS, "models", "{model}", "de", "de.manifest.json"),
         startup = os.path.join(RESULTS, "Startup.Data.rds"),
@@ -105,6 +108,7 @@ rule topgo_enrichment:
 
 
 rule kegg_viz:
+    retries: 2
     input:
         de = os.path.join(RESULTS, "models", "{model}", "de", "de.manifest.json"),
         startup = os.path.join(RESULTS, "Startup.Data.rds"),
@@ -130,6 +134,7 @@ rule kegg_viz:
 
 
 rule profile:
+    retries: 2
     input:
         de = os.path.join(RESULTS, "models", "{model}", "de", "de.manifest.json"),
         startup = os.path.join(RESULTS, "Startup.Data.rds"),

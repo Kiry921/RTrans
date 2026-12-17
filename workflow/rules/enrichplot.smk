@@ -12,6 +12,7 @@ def enrichplot_inputs(wildcards):
 
 
 rule enrichplot_viz:
+    retries: 1
     input:
         unpack(enrichplot_inputs),
     output:
