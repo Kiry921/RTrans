@@ -36,10 +36,10 @@ rule report:
         export QUARTO_SHARE_PATH="$(cd "$(dirname "$(command -v quarto)")/../share/quarto" && pwd)"
         cp {params.qmd:q} {params.workdir:q}/model_report.qmd
         cd {params.workdir:q}
-        TMPDIR={params.tmpdir:q} quarto render model_report.qmd -P root:{params.root} -P results_dir:{params.results_dir} -P slug:{wildcards.model} -P "model:{params.model_name}" --output model_report.html > {log:q} 2>&1
-        mv -f model_report.html {output.html:q}
+        TMPDIR={params.tmpdir:q} quarto render model_report.qmd -P root:{params.root} -P results_dir:{params.results_dir} -P slug:{wildcards.model} -P "model:{params.model_name}" --output model_report.html > {params.root}/{log} 2>&1
+        mv -f model_report.html {params.outdir:q}/model_report.html
         cd {params.root:q} && rm -rf {params.workdir:q}
-        test -s {output.html:q}
+        test -s {params.outdir:q}/model_report.html
         """
 
 
@@ -70,8 +70,8 @@ rule summary_report:
         export QUARTO_SHARE_PATH="$(cd "$(dirname "$(command -v quarto)")/../share/quarto" && pwd)"
         cp {params.qmd:q} {params.workdir:q}/summary_report.qmd
         cd {params.workdir:q}
-        TMPDIR={params.tmpdir:q} quarto render summary_report.qmd -P root:{params.root} -P results_dir:{params.results_dir} --output summary_report.html > {log:q} 2>&1
-        mv -f summary_report.html {output.html:q}
+        TMPDIR={params.tmpdir:q} quarto render summary_report.qmd -P root:{params.root} -P results_dir:{params.results_dir} --output summary_report.html > {params.root}/{log} 2>&1
+        mv -f summary_report.html {params.outdir:q}/summary_report.html
         cd {params.root:q} && rm -rf {params.workdir:q}
-        test -s {output.html:q}
+        test -s {params.outdir:q}/summary_report.html
         """
