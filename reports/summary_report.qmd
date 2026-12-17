@@ -103,6 +103,13 @@ for (m in models) {
       `FDR<0.05, |log2FC|>=1` = sum(lg[[fdr_col]] < 0.05 & abs(lg[[lfc_col]]) >= 1, na.rm = TRUE),
       check.names = FALSE)
   }
+  lf <- read_tsv_safe(file.path(mdir, "modern", "de_log2fc_only.tsv"))
+  if (is.null(d) && is.null(v) && is.null(lg) && !is.null(lf) && nrow(lf)) {
+    rows[[length(rows) + 1]] <- data.frame(
+      Модель = m$name, Метод = "log2FC only (2 образца)", Генов = nrow(lf),
+      `FDR<0.05` = "—", `FDR<0.05, |log2FC|>=1` = "—",
+      check.names = FALSE)
+  }
 }
 if (length(rows)) {
   show_table(do.call(rbind, rows), caption = "Сводка дифференциальной экспрессии")
@@ -115,6 +122,12 @@ if (length(rows)) {
 
 ```{r upset, fig.width=11, fig.height=6.5}
 sig_sets <- sig_sets[lengths(sig_sets) > 0]
+if (length(sig_sets) > 10) {
+  pref <- names(sig_sets)[grepl("__", names(sig_sets))]
+  if (length(pref) >= 2) sig_sets <- sig_sets[pref]
+  sig_sets <- sig_sets[order(-lengths(sig_sets))]
+  sig_sets <- sig_sets[seq_len(min(10, length(sig_sets)))]
+}
 if (length(sig_sets) >= 2) {
   names(sig_sets) <- vapply(names(sig_sets), function(s) paste(strwrap(s, width = 16), collapse = "\n"),
                             character(1))

@@ -174,6 +174,7 @@ show_table(avail, caption = "Доступные результаты")
 de_deseq <- read_tsv_safe(file.path(modern_dir, "de_deseq2_apeglm.tsv"))
 de_voom  <- read_tsv_safe(file.path(modern_dir, "de_limma_voom.tsv"))
 de_trend <- read_tsv_safe(file.path(modern_dir, "de_limma_trend.tsv"))
+de_lfc   <- read_tsv_safe(file.path(modern_dir, "de_log2fc_only.tsv"))
 
 summary_rows <- list()
 if (!is.null(de_deseq)) {
@@ -202,12 +203,22 @@ if (!is.null(de_trend)) {
 }
 if (length(summary_rows)) {
   show_table(do.call(rbind, summary_rows), caption = "Сводка modern_de")
+} else if (!is.null(de_lfc)) {
+  show_table(data.frame(
+    Метод = "log2FC only (2 образца, 1 vs 1)",
+    Генов = nrow(de_lfc),
+    Примечание = "p-value/FDR не вычислялись: в модели нет репликат",
+    check.names = FALSE), caption = "Сводка modern_de")
 } else {
   cat("Результаты modern_de для этой модели ещё не рассчитаны.\n")
 }
 if (!is.null(de_deseq)) {
   cat("\n### Топ-15 генов (DESeq2 + apeglm)\n\n")
   show_table(de_deseq, c("gene_id", "symbol", "baseMean", "log2FoldChange", "lfcSE", "pvalue", "padj"), n = 15)
+}
+if (!is.null(de_lfc)) {
+  cat("\n### Топ-15 генов по |log2FC| (2 образца, 1 vs 1; без p-value)\n\n")
+  show_table(de_lfc, c("gene_id", "symbol", "baseMean", "log2FoldChange"), n = 15)
 }
 ```
 
@@ -218,6 +229,10 @@ if (file.exists(file.path(plots_dir, "volcano_deseq2.png"))) {
   if (file.exists(file.path(plots_dir, "ma_deseq2.png"))) {
     cat(img_b64_tag(file.path(plots_dir, "ma_deseq2.png")), "\n")
   }
+}
+if (file.exists(file.path(plots_dir, "log2fc_only.png"))) {
+  cat("\n### log2FC (2 образца, без p-value)\n\n")
+  cat(img_b64_tag(file.path(plots_dir, "log2fc_only.png")), "\n")
 }
 ```
 

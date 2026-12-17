@@ -103,8 +103,16 @@ if (legacy_cpm_available) {
 }
 
 meta <- samples[sample_candidates, predictors, drop = FALSE]
+for (cn in names(meta)) {
+  v <- meta[[cn]]
+  if (is.character(v)) {
+    v <- trimws(v)
+    v[v == ""] <- NA_character_
+    meta[[cn]] <- v
+  }
+}
 keep <- complete.cases(meta)
-if (sum(keep) < 3) stop("Not enough samples with complete predictor values")
+if (sum(keep) < 2) stop("Not enough samples with complete predictor values")
 meta <- meta[keep, , drop = FALSE]
 log_msg("modern_de", sprintf("Samples used: %d (dropped %d with NA predictors)", nrow(meta), sum(!keep)))
 
@@ -128,6 +136,13 @@ for (i in seq_along(predictors)) {
 design_formula <- as.formula(paste("~", paste(safe_predictors, collapse = " + ")))
 design <- model.matrix(design_formula, data = meta2)
 coef_name <- tail(colnames(design), 1)
+two_sample_mode <- nrow(meta2) < 3L
+if (two_sample_mode) {
+  if (nrow(meta2) != 2L || length(unique(meta2[[1]])) != 2L) {
+    stop("Not enough samples with complete predictor values (need >=3, or exactly 2 groups with 1 sample each for log2FC-only mode)")
+  }
+  log_msg("modern_de", "Only 2 samples (1 per group): descriptive log2FC-only mode (no p-values; DESeq2/limma skipped)")
+}
 log_msg("modern_de", sprintf("Design: ~ %s | coefficient of interest: %s",
                              paste(safe_predictors, collapse = " + "), coef_name))
 
@@ -199,7 +214,9 @@ if (legacy_cpm_available) {
 } else {
   # Organism-independent path: filter genes and compute CPMs from raw counts.
   keep_genes <- rep(TRUE, nrow(counts_full))
-  if (requireNamespace("edgeR", quietly = TRUE)) {
+  if (two_sample_mode) {
+    keep_genes <- rowSums(counts_full) >= 10
+  } else if (requireNamespace("edgeR", quietly = TRUE)) {
     keep_genes <- tryCatch(edgeR::filterByExpr(counts_full, design = design),
                            error = function(e) NULL)
     if (is.null(keep_genes) || !is.logical(keep_genes) || length(keep_genes) != nrow(counts_full)) {
@@ -301,8 +318,59 @@ record_collection_status <- function(analysis, collection, status, n_sets = 0L,
 # ---- analysis outputs registry ----------------------------------------------
 de_results_store <- list()
 
+# ---- two-sample descriptive log2FC (no replicates: no p-values) ---------------
+two_sample_de <- NULL
+if (two_sample_mode) {
+  v <- meta2[[1]]
+  if (is.factor(v)) {
+    lv <- levels(v)
+    i1 <- which(v == lv[1]); i2 <- which(v == lv[2])
+    grp1 <- lv[1]; grp2 <- lv[2]
+  } else {
+    u <- sort(unique(v))
+    i1 <- which(v == u[1]); i2 <- which(v == u[2])
+    grp1 <- as.character(u[1]); grp2 <- as.character(u[2])
+  }
+  s1 <- rownames(meta2)[i1][1]; s2 <- rownames(meta2)[i2][1]
+  if (requireNamespace("edgeR", quietly = TRUE)) {
+    cpm_two <- edgeR::cpm(counts_nz, log = FALSE)
+  } else {
+    lib <- pmax(colSums(counts_nz), 1)
+    cpm_two <- sweep(counts_nz, 2, lib, "/") * 1e6
+  }
+  lfc <- log2((cpm_two[, s2] + 1) / (cpm_two[, s1] + 1))
+  de_two <- data.frame(
+    gene_id = rownames(counts_nz),
+    baseMean = rowMeans(counts_nz),
+    log2FoldChange = unname(lfc),
+    lfcSE = NA_real_, stat = NA_real_, pvalue = NA_real_, padj = NA_real_,
+    log2FoldChange_MLE = unname(lfc),
+    stringsAsFactors = FALSE
+  )
+  de_two <- add_annotation(de_two)
+  de_two <- de_two[order(-abs(de_two$log2FoldChange)), , drop = FALSE]
+  fwrite(de_two, out_file("de_log2fc_only.tsv"), sep = "\t")
+  p_ts <- ggplot2::ggplot(de_two[is.finite(de_two$baseMean) & is.finite(de_two$log2FoldChange), , drop = FALSE],
+                          ggplot2::aes(x = log10(baseMean + 1), y = log2FoldChange)) +
+    ggplot2::geom_point(size = 0.6, alpha = 0.6, colour = "grey35") +
+    ggplot2::geom_hline(yintercept = c(-1, 1), linetype = "dashed", colour = "grey50", linewidth = 0.3) +
+    ggplot2::labs(x = "log10(baseMean + 1)", y = "log2 fold change",
+                  title = sprintf("%s: log2FC only (2 samples, 1 vs 1)", model),
+                  subtitle = sprintf("%s vs %s; p-values not computed (no replicates)", grp2, grp1)) +
+    ggplot2::theme_bw(base_size = 11)
+  for (ext in c("png", "pdf")) {
+    ggplot2::ggsave(out_file(file.path("plots", paste0("log2fc_only.", ext))), p_ts,
+                    width = 7.5, height = 5.5, dpi = if (ext == "png") 150 else 300)
+  }
+  log_msg("modern_de", sprintf("Two-sample log2FC table saved: %d genes (%s vs %s; no p-values)",
+                               nrow(de_two), grp2, grp1))
+  two_sample_de <- de_two
+  if (has_feature("fgsea")) record_collection_status("fgsea", "all", "skipped (two-sample log2FC-only mode)")
+  if (any(c("gsva", "ssgsea") %in% features)) record_collection_status("gsva", "all", "skipped (two-sample log2FC-only mode)")
+}
+
 # ---- DESeq2 ------------------------------------------------------------------
-if (has_feature("deseq2")) {
+if (has_feature("deseq2") && !two_sample_mode) {
   log_msg("modern_de", "Running DESeq2 + apeglm ...")
   t0 <- Sys.time()
   suppressPackageStartupMessages({ library(DESeq2); library(apeglm) })
@@ -339,7 +407,7 @@ if (has_feature("deseq2")) {
 }
 
 # ---- limma-voom / limma-trend ------------------------------------------------
-if (has_feature("limma_voom") || has_feature("limma_trend")) {
+if ((has_feature("limma_voom") || has_feature("limma_trend")) && !two_sample_mode) {
   suppressPackageStartupMessages({ library(limma); library(edgeR) })
   dge <- DGEList(counts = counts_nz)
   dge <- calcNormFactors(dge, method = "TMM")
@@ -382,7 +450,7 @@ if (has_feature("limma_voom") || has_feature("limma_trend")) {
 }
 
 # ---- volcano / MA plots ------------------------------------------------------
-if (has_feature("plots") && length(de_results_store)) {
+if (has_feature("plots") && !two_sample_mode && length(de_results_store)) {
   suppressPackageStartupMessages(library(ggrepel))
   plot_one <- function(df, lfc_col, p_col, x_lab, method) {
     d <- data.frame(lfc = df[[lfc_col]], padj = df[[p_col]], gene = df$gene_id,
@@ -460,7 +528,7 @@ rank_stats_ensg <- function() {
 }
 
 # ---- fgsea -------------------------------------------------------------------
-if (has_feature("fgsea")) {
+if (has_feature("fgsea") && !two_sample_mode) {
   suppressPackageStartupMessages(library(fgsea))
   stats <- rank_stats_ensg()
   if (is.null(stats) || length(stats) < 100) {
@@ -513,7 +581,7 @@ if (has_feature("fgsea")) {
 }
 
 # ---- GSVA / ssGSEA -----------------------------------------------------------
-if (any(c("gsva", "ssgsea") %in% features)) {
+if (any(c("gsva", "ssgsea") %in% features) && !two_sample_mode) {
   suppressPackageStartupMessages(library(GSVA))
   expr <- log2(cpm_mat[, rownames(meta2), drop = FALSE] + 1)
   for (gs in gene_set_collections) {
@@ -566,6 +634,8 @@ write_manifest(
     slug = slug,
     organism = org$code,
     organism_name = if (is.null(org$name)) "" else as.character(org$name),
+    method = if (two_sample_mode) "two_sample_log2fc_only" else "deseq2/limma",
+    n_samples_used = nrow(meta2),
     features = as.list(features),
     gene_sets = as.list(gene_set_collections),
     predictors = as.list(orig_predictors),

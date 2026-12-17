@@ -61,7 +61,31 @@ if (!file.exists(de_file)) {
   lfc_col <- "logFC"
   method_used <- "limma-voom"
 }
-if (!file.exists(de_file)) stop("No modern DE table found in ", modern_dir, "; run modern_de_all first")
+if (!file.exists(de_file)) {
+  lfc_only <- file.path(modern_dir, "de_log2fc_only.tsv")
+  if (file.exists(lfc_only)) {
+    log_msg("enrichplot_viz", "Only two-sample log2FC table found (no p-values): enrichment skipped for this model")
+    empty_summary <- data.frame(database = character(), n_sig_input = integer(),
+                                n_universe = integer(), n_terms = integer(),
+                                status = character(), stringsAsFactors = FALSE)
+    data.table::fwrite(empty_summary, out_file("ora_summary.tsv"), sep = "\t")
+    write_manifest(
+      file.path(out_dir, "enrichplot.manifest.json"),
+      step = "enrichplot_viz",
+      model = model,
+      files = as.list(produced),
+      extra = list(
+        slug = slug,
+        organism = org$code,
+        status = "skipped (two-sample log2FC only; no inferential DE table)",
+        de_source = lfc_only
+      )
+    )
+    log_msg("enrichplot_viz", "Done: skipped (two-sample log2FC-only model)")
+    quit(save = "no", status = 0)
+  }
+  stop("No modern DE table found in ", modern_dir, "; run modern_de_all first")
+}
 de <- data.table::fread(de_file, data.table = FALSE, check.names = FALSE, showProgress = FALSE)
 de <- de[!is.na(de$gene_id), , drop = FALSE]
 if (is.null(de$symbol)) de$symbol <- NA_character_

@@ -1347,6 +1347,28 @@ build_annotation_resources <- function(root, org, gmt_path = NULL, force = FALSE
                          list(go = NULL, mapman_status = NULL, kegg_status = NULL)
                        })
 
+  # ---- InterPro-domain description sets (custom genomes with local annotation) ----
+  if ("interpro" %in% gs) {
+    desc <- if (!is.null(ann$description)) as.character(ann$description) else character()
+    okg <- !is.na(desc) & nzchar(trimws(desc))
+    if (any(okg)) {
+      sp <- strsplit(desc[okg], ";", fixed = TRUE)
+      genes_exp <- rep(ann$gene_id[okg], lengths(sp))
+      terms <- trimws(unlist(sp, use.names = FALSE))
+      keep <- !is.na(terms) & nzchar(terms) & terms != "NA"
+      df <- data.frame(term_id = terms[keep], term_name = terms[keep],
+                       namespace = "interpro", gene_id = genes_exp[keep],
+                       stringsAsFactors = FALSE)
+      st <- write_sets_tsv(df, file.path(sets_dir, "interpro.tsv.gz"))
+      collection_status$interpro <- list(
+        status = if (st$n_terms > 0) "ok (InterPro descriptions)" else "skipped (no InterPro descriptions)",
+        n_terms = st$n_terms, n_genes = st$n_genes)
+      annotation_log(sprintf("InterPro description sets: %d terms, %d genes", st$n_terms, st$n_genes))
+    } else {
+      collection_status$interpro <- list(status = "skipped (no descriptions)", n_terms = 0L, n_genes = 0L)
+    }
+  }
+
   # ---- GO sources ------------------------------------------------------------
   go_sources <- list()
   go_labels <- character()
