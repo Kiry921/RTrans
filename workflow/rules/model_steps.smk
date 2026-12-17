@@ -11,10 +11,12 @@ rule heatmaps:
     output:
         manifest = os.path.join(RESULTS, "models", "{model}", "heatmaps", "heatmaps.manifest.json"),
     params:
+        cmd = rscript("step_legacy.R"),
         results_dir = RESULTS,
         species = config["species"],
         model_name = lambda wildcards: SLUG_TO_MODEL[wildcards.model],
         step = "heatmaps",
+        logs = os.path.join(LOGS, "models", "{model}"),
     threads: 1
     resources:
         mem_mb = config.get("resources", {}).get("step_mem_mb", 12000),
@@ -22,8 +24,8 @@ rule heatmaps:
         os.path.join(LOGS, "models", "{model}", "heatmaps.log"),
     shell:
         """
-        mkdir -p "{LOGS}/models/{wildcards.model}"
-        {rscript("step_legacy.R", '--results-dir "{params.results_dir}" --species "{params.species}" --model "{params.model_name}" --slug "{wildcards.model}" --step {params.step}')} > "{log}" 2>&1
+        mkdir -p {params.logs:q}
+        {params.cmd} --results-dir {params.results_dir:q} --species {params.species:q} --model {params.model_name:q} --slug {wildcards.model:q} --step {params.step} > {log:q} 2>&1
         """
 
 
@@ -34,10 +36,12 @@ rule indetails:
     output:
         manifest = os.path.join(RESULTS, "models", "{model}", "indetails", "indetails.manifest.json"),
     params:
+        cmd = rscript("step_legacy.R"),
         results_dir = RESULTS,
         species = config["species"],
         model_name = lambda wildcards: SLUG_TO_MODEL[wildcards.model],
         step = "indetails",
+        logs = os.path.join(LOGS, "models", "{model}"),
     threads: 1
     resources:
         mem_mb = config.get("resources", {}).get("step_mem_mb", 12000),
@@ -45,8 +49,8 @@ rule indetails:
         os.path.join(LOGS, "models", "{model}", "indetails.log"),
     shell:
         """
-        mkdir -p "{LOGS}/models/{wildcards.model}"
-        {rscript("step_legacy.R", '--results-dir "{params.results_dir}" --species "{params.species}" --model "{params.model_name}" --slug "{wildcards.model}" --step {params.step}')} > "{log}" 2>&1
+        mkdir -p {params.logs:q}
+        {params.cmd} --results-dir {params.results_dir:q} --species {params.species:q} --model {params.model_name:q} --slug {wildcards.model:q} --step {params.step} > {log:q} 2>&1
         """
 
 
@@ -57,11 +61,13 @@ rule enrichment:
     output:
         manifest = os.path.join(RESULTS, "models", "{model}", "enrichment_{db}_{kind}", "enrichment_{db}_{kind}.manifest.json"),
     params:
+        cmd = rscript("step_legacy.R"),
         results_dir = RESULTS,
         species = config["species"],
         model_name = lambda wildcards: SLUG_TO_MODEL[wildcards.model],
         db = lambda wildcards: wildcards.db,
         kind = lambda wildcards: wildcards.kind,
+        logs = os.path.join(LOGS, "models", "{model}"),
     threads: 1
     resources:
         mem_mb = config.get("resources", {}).get("step_mem_mb", 12000),
@@ -69,8 +75,8 @@ rule enrichment:
         os.path.join(LOGS, "models", "{model}", "enrichment_{db}_{kind}.log"),
     shell:
         """
-        mkdir -p "{LOGS}/models/{wildcards.model}"
-        {rscript("step_legacy.R", '--results-dir "{params.results_dir}" --species "{params.species}" --model "{params.model_name}" --slug "{wildcards.model}" --step enrichment --db {params.db} --kind {params.kind}')} > "{log}" 2>&1
+        mkdir -p {params.logs:q}
+        {params.cmd} --results-dir {params.results_dir:q} --species {params.species:q} --model {params.model_name:q} --slug {wildcards.model:q} --step enrichment --db {params.db} --kind {params.kind} > {log:q} 2>&1
         """
 
 
@@ -81,10 +87,12 @@ rule kegg_viz:
     output:
         manifest = os.path.join(RESULTS, "models", "{model}", "kegg_viz", "kegg_viz.manifest.json"),
     params:
+        cmd = rscript("step_legacy.R"),
         results_dir = RESULTS,
         species = config["species"],
         model_name = lambda wildcards: SLUG_TO_MODEL[wildcards.model],
         step = "kegg_viz",
+        logs = os.path.join(LOGS, "models", "{model}"),
     threads: 1
     resources:
         mem_mb = config.get("resources", {}).get("step_mem_mb", 12000),
@@ -92,8 +100,8 @@ rule kegg_viz:
         os.path.join(LOGS, "models", "{model}", "kegg_viz.log"),
     shell:
         """
-        mkdir -p "{LOGS}/models/{wildcards.model}"
-        {rscript("step_legacy.R", '--results-dir "{params.results_dir}" --species "{params.species}" --model "{params.model_name}" --slug "{wildcards.model}" --step {params.step}')} > "{log}" 2>&1
+        mkdir -p {params.logs:q}
+        {params.cmd} --results-dir {params.results_dir:q} --species {params.species:q} --model {params.model_name:q} --slug {wildcards.model:q} --step {params.step} > {log:q} 2>&1
         """
 
 
@@ -104,10 +112,12 @@ rule profile:
     output:
         manifest = os.path.join(RESULTS, "models", "{model}", "profile_{db}", "profile_{db}.manifest.json"),
     params:
+        cmd = rscript("step_legacy.R"),
         results_dir = RESULTS,
         species = config["species"],
         model_name = lambda wildcards: SLUG_TO_MODEL[wildcards.model],
         db = lambda wildcards: wildcards.db,
+        logs = os.path.join(LOGS, "models", "{model}"),
     threads: 1
     resources:
         mem_mb = config.get("resources", {}).get("step_mem_mb", 12000),
@@ -115,8 +125,8 @@ rule profile:
         os.path.join(LOGS, "models", "{model}", "profile_{db}.log"),
     shell:
         """
-        mkdir -p "{LOGS}/models/{wildcards.model}"
-        {rscript("step_legacy.R", '--results-dir "{params.results_dir}" --species "{params.species}" --model "{params.model_name}" --slug "{wildcards.model}" --step profile --db {params.db}')} > "{log}" 2>&1
+        mkdir -p {params.logs:q}
+        {params.cmd} --results-dir {params.results_dir:q} --species {params.species:q} --model {params.model_name:q} --slug {wildcards.model:q} --step profile --db {params.db} > {log:q} 2>&1
         """
 
 
@@ -128,8 +138,10 @@ rule summaries:
     output:
         manifest = os.path.join(RESULTS, "summaries.manifest.json"),
     params:
+        cmd = rscript("step_summaries.R"),
         results_dir = RESULTS,
         species = config["species"],
+        logs = LOGS,
     threads: 1
     resources:
         mem_mb = config.get("resources", {}).get("step_mem_mb", 12000),
@@ -137,6 +149,6 @@ rule summaries:
         os.path.join(LOGS, "summaries.log"),
     shell:
         """
-        mkdir -p "{LOGS}"
-        {rscript("step_summaries.R", '--results-dir "{params.results_dir}" --species "{params.species}"')} > "{log}" 2>&1
+        mkdir -p {params.logs:q}
+        {params.cmd} --results-dir {params.results_dir:q} --species {params.species:q} > {log:q} 2>&1
         """

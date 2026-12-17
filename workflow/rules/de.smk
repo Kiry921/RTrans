@@ -10,11 +10,12 @@ rule de:
         rds = os.path.join(RESULTS, "models", "{model}", "de", "de_results.rds"),
         manifest = os.path.join(RESULTS, "models", "{model}", "de", "de.manifest.json"),
     params:
-        root = ROOT,
+        cmd = rscript("step_de.R"),
         results_dir = RESULTS,
         species = config["species"],
         model_name = lambda wildcards: SLUG_TO_MODEL[wildcards.model],
         excel = "true" if config.get("excel_reports", True) else "false",
+        logs = os.path.join(LOGS, "models", "{model}"),
     threads: config.get("resources", {}).get("de_threads", 1)
     resources:
         mem_mb = config.get("resources", {}).get("de_mem_mb", 12000),
@@ -22,6 +23,6 @@ rule de:
         os.path.join(LOGS, "models", "{model}", "de.log"),
     shell:
         """
-        mkdir -p "{LOGS}/models/{wildcards.model}"
-        {rscript("step_de.R", '--results-dir "{params.results_dir}" --species "{params.species}" --model "{params.model_name}" --slug "{wildcards.model}" --excel {params.excel}')} > "{log}" 2>&1
+        mkdir -p {params.logs:q}
+        {params.cmd} --results-dir {params.results_dir:q} --species {params.species:q} --model {params.model_name:q} --slug {wildcards.model:q} --excel {params.excel} > {log:q} 2>&1
         """

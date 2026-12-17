@@ -82,6 +82,18 @@ attach_legacy_packages <- function(org_db = NULL, quiet = FALSE) {
   invisible(missing)
 }
 
+# Expose internal/renamed functions that legacy code calls unqualified.
+install_legacy_compat <- function() {
+  if (!exists("prepare_KEGG", mode = "function", inherits = TRUE) &&
+      requireNamespace("clusterProfiler", quietly = TRUE)) {
+    ns <- getNamespace("clusterProfiler")
+    if ("prepare_KEGG" %in% ls(ns, all.names = TRUE)) {
+      assign("prepare_KEGG", get("prepare_KEGG", envir = ns), envir = globalenv())
+    }
+  }
+  invisible(TRUE)
+}
+
 # Source legacy RTrans methods and attach expected packages.
 # Returns a list with legacy paths.
 load_legacy <- function(root, species, quiet = FALSE) {
@@ -97,6 +109,7 @@ load_legacy <- function(root, species, quiet = FALSE) {
   if (!length(methods_file)) stop("RTrans.methods*.R not found in ", script_dir)
   methods_file <- sort(methods_file, decreasing = TRUE)[1]
   source(methods_file, local = FALSE)
+  install_legacy_compat()
   list(root = root, script_dir = script_dir, base_dir = script_dir,
        methods_file = methods_file, org_db = org_db)
 }

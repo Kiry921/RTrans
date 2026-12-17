@@ -10,9 +10,11 @@ rule prepare:
         cpm = os.path.join(RESULTS, "CPMs.tsv"),
         manifest = os.path.join(RESULTS, "prepare.manifest.json"),
     params:
+        cmd = rscript("step_prepare.R"),
         results_dir = RESULTS,
         species = config["species"],
         excel = "true" if config.get("excel_reports", True) else "false",
+        logs = LOGS,
         extra = "",
     threads: 1
     resources:
@@ -21,6 +23,6 @@ rule prepare:
         os.path.join(LOGS, "prepare.log"),
     shell:
         """
-        mkdir -p "{LOGS}"
-        {rscript("step_prepare.R", '--parameters "{input.parameters}" --results-dir "{params.results_dir}" --species "{params.species}" --excel {params.excel} {params.extra}')} > "{log}" 2>&1
+        mkdir -p {params.logs:q}
+        {params.cmd} --parameters {input.parameters:q} --results-dir {params.results_dir:q} --species {params.species:q} --excel {params.excel} {params.extra} > {log:q} 2>&1
         """
