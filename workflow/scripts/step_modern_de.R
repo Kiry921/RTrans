@@ -325,7 +325,7 @@ if (has_feature("plots") && length(de_results_store)) {
     for (ext in c("png", "pdf")) {
       fn <- sprintf("volcano_%s.%s", method, ext)
       ggsave(out_file(file.path("plots", fn)), p,
-             width = 7.5, height = 6, dpi = if (ext == "png") 150 else NA)
+             width = 7.5, height = 6, dpi = if (ext == "png") 150 else 300)
     }
     if ("baseMean" %in% names(df) || "AveExpr" %in% names(df)) {
       xval <- if ("baseMean" %in% names(df)) log10(df$baseMean + 1) else df$AveExpr
@@ -340,7 +340,7 @@ if (has_feature("plots") && length(de_results_store)) {
       for (ext in c("png", "pdf")) {
         fn <- sprintf("ma_%s.%s", method, ext)
         ggsave(out_file(file.path("plots", fn)), p2,
-               width = 7.5, height = 5, dpi = if (ext == "png") 150 else NA)
+               width = 7.5, height = 5, dpi = if (ext == "png") 150 else 300)
       }
     }
   }
