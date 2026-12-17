@@ -82,7 +82,8 @@ attach_legacy_packages <- function(org_db = NULL, quiet = FALSE) {
   invisible(missing)
 }
 
-# Expose internal/renamed functions that legacy code calls unqualified.
+# Expose internal/renamed functions that legacy code calls unqualified and
+# replace runtime package installation with plain loading from the environment.
 install_legacy_compat <- function() {
   if (!exists("prepare_KEGG", mode = "function", inherits = TRUE) &&
       requireNamespace("clusterProfiler", quietly = TRUE)) {
@@ -90,6 +91,42 @@ install_legacy_compat <- function() {
     if ("prepare_KEGG" %in% ls(ns, all.names = TRUE)) {
       assign("prepare_KEGG", get("prepare_KEGG", envir = ns), envir = globalenv())
     }
+  }
+
+  # Modern replacement of the legacy loader: packages come from the pinned
+  # conda environment, nothing is installed at runtime.
+  Load.RTrans.packages__internal <<- function(Pars, org.DB.name, force.re.install = FALSE, emit.message = TRUE) {
+    pkgs <- unique(c(
+      org.DB.name, "GO.db", "ReactomePA",
+      "gplots", "chemometrics", "ggdendro", "digest", "lme4", "readxl",
+      "dendextend", "ggplot2", "dplyr", "stringr", "forcats", "pheatmap",
+      "magrittr", "RColorBrewer", "foreach", "doParallel", "parallel",
+      "fs", "eulerr", "venn",
+      "Rgraphviz", "edgeR", "DESeq2", "biomaRt", "topGO", "clusterProfiler",
+      "GSEABase", "DOSE", "reactome.db", "AnnotationDbi", "GOSemSim",
+      "WGCNA", "goseq", "pathview"
+    ))
+    pkgs <- pkgs[!is.na(pkgs) & nzchar(pkgs)]
+    missing <- character()
+    suppressPackageStartupMessages({
+      for (p in pkgs) {
+        if (requireNamespace(p, quietly = TRUE)) {
+          library(p, character.only = TRUE)
+        } else {
+          missing <- c(missing, p)
+        }
+      }
+    })
+    if (length(missing) && emit.message) {
+      warning(sprintf("Packages not available in environment: %s", paste(missing, collapse = ", ")))
+    }
+    # The bundled pathviewmod fork (CPM-aware KEGG coloring) is not compatible
+    # with the modern Bioconductor stack; use stock pathview for now.
+    pathviewmod_ok <- "pathviewmod" %in% rownames(installed.packages())
+    if (!pathviewmod_ok) {
+      suppressPackageStartupMessages(library("pathview"))
+    }
+    pathviewmod_ok
   }
   invisible(TRUE)
 }

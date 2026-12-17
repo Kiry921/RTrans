@@ -49,6 +49,9 @@ Read.Parameters <- function(...) {
   p <- .orig_Read.Parameters(...)
   p$results.dir <- results_abs
   if (!is.null(disable_biomart)) p$disable.biomaRt <- disable_biomart
+  # pathviewmod (legacy bundled fork) is unavailable in the modern environment;
+  # fall back to stock Bioconductor pathview.
+  if (isTRUE(p$Pathway.Visualization___CPM.aware)) p$Pathway.Visualization___CPM.aware <- FALSE
   p
 }
 
