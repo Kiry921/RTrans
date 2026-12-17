@@ -206,7 +206,7 @@ modern_de:
       `read.gmt` (`term`→`ont`) для WikiPathways, опечатка с именем столбца
       в `inDetails`, отключён устаревший `kegg.clusterProfiler.R`.
       `inDetails`: исправлена опечатка (`CPMs.spacer.insertion.colname`),
-      полный прогон очень долгий (много heatmap-проходов) — проверяется.
+      прогон для `M1c vs M1b` завершён успешно (314 файлов, ~5.5 мин).
       Не проверены: trends по KEGG/Reactome/DO/DisGeNET/NCG, WGCNA через
       правило Snakemake, `profile_go`/`profile_topgo_enriched`.
 - [x] Этап 4 (частично). Реализованы `modern_de` (DESeq2+apeglm, limma-voom/trend,

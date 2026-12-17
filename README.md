@@ -144,15 +144,14 @@ docs/architecture.md           аудит, архитектура, журнал 
 - [x] `enrichment` — classic: GO (BP/CC/MF), KEGG, Reactome, WikiPathways,
       Disease Ontology, DisGeNET, NCG, topGO; trends: GO — проверено для
       `M1c vs M1b`.
-- [x] `kegg_viz` (332 файла, штатный pathview), `summaries` (88 файлов),
-      `profile_kegg`, `profile_reactome`, `profile_topgo`.
+- [x] `indetails` (314 файлов), `kegg_viz` (332 файла, штатный pathview),
+      `summaries` (88 файлов), `profile_kegg`, `profile_reactome`, `profile_topgo`.
 - [x] `modern_de_all` — DESeq2 + apeglm, limma-voom, limma-trend, fgsea (MSigDB
       Hallmark 2026.1), GSVA, ssGSEA, volcano/MA — все 4 модели.
 - [x] `reports_all` — Quarto-отчёты по моделям и сводный отчёт с UpSet и
       теплокартой NES fgsea.
 - [x] WGCNA-модуль — тестовый прогон на 2000 генах и 3 признаках (13 модулей).
 - [ ] Не проверены: trends-обогащения KEGG/Reactome/DO/DisGeNET/NCG,
-      завершение `indetails` (исправлена ошибка, полный прогон долгий),
       WGCNA через правило Snakemake, `profile_go`/`profile_topgo_enriched`.
 - [ ] Сверка с эталонным прогоном старой версии (R 3.6 / Bioc ~3.10): solve
       старого окружения в фоне пока не завершился успешно.
