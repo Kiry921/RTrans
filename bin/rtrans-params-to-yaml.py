@@ -292,6 +292,7 @@ def main():
         },
         "summaries": flag("Create summary reports", True),
         "wgcna": not wgcna_df.empty,
+        "modern_de": True,
     }
 
     def rel(p):
@@ -313,6 +314,10 @@ def main():
         "analyses_groups": "config/analyses_groups.tsv" if analyses_groups else None,
         "models": [{"name": n, "slug": s} for n, s in zip(models, slugs)],
         "steps": steps,
+        "modern_de": {
+            "features": ["deseq2", "limma_voom", "limma_trend", "fgsea", "ssgsea", "gsva", "plots"],
+            "gene_sets": ["H"],
+        },
         "resources": {
             "de_threads": 1,
             "enrichment_threads": 1,

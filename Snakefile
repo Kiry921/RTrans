@@ -19,6 +19,7 @@ include: os.path.join(ROOT, "workflow", "rules", "common.smk")
 include: os.path.join(ROOT, "workflow", "rules", "prepare.smk")
 include: os.path.join(ROOT, "workflow", "rules", "de.smk")
 include: os.path.join(ROOT, "workflow", "rules", "model_steps.smk")
+include: os.path.join(ROOT, "workflow", "rules", "modern_de.smk")
 
 
 rule de_all:
@@ -52,6 +53,11 @@ rule profiles_all:
         profile_targets()
 
 
+rule modern_de_all:
+    input:
+        modern_de_targets()
+
+
 rule all:
     default_target: True
     input:
@@ -64,3 +70,4 @@ rule all:
         per_model_targets("kegg_viz", "kegg_viz"),
         profile_targets(),
         [os.path.join(RESULTS, "summaries.manifest.json")] if step_enabled("summaries", True) else [],
+        modern_de_targets(),

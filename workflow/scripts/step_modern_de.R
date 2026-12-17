@@ -1,0 +1,459 @@
+#!/usr/bin/env Rscript
+# Rule: modern_de -- modern differential expression, gene set analyses and
+# diagnostic plots for one model (independent of the legacy pipeline).
+#
+# Analyses (controlled by --features, comma separated):
+#   deseq2       DESeq2 + apeglm LFC shrinkage
+#   limma_voom   limma-voom
+#   limma_trend  limma-trend on log2-CPM
+#   fgsea        fast GSEA (MSigDB collections, default: H)
+#   gsva         GSVA scores (MSigDB collections)
+#   ssgsea       ssGSEA scores (MSigDB collections)
+#   plots        volcano / MA plots for DE results
+#
+# Inputs: results/CPMs.tsv (normalized CPMs and filtered gene set), config
+# samples table, raw counts files, cached species annotation.
+# Outputs: results/models/<slug>/modern/*.tsv, plots/*.png|pdf, manifest.
+
+.argv <- commandArgs(trailingOnly = TRUE)
+.root_idx <- which(.argv == "--root")
+if (!length(.root_idx) || .root_idx == length(.argv)) stop("--root argument is required")
+root <- normalizePath(.argv[.root_idx + 1L], winslash = "/", mustWork = TRUE)
+source(file.path(root, "workflow", "scripts", "common.R"))
+args <- parse_cli(.argv)
+
+results_dir <- args[["results-dir"]]
+results_abs <- if (grepl("^(/|[A-Za-z]:)", results_dir)) norm_path(results_dir) else norm_path(root, results_dir)
+species <- args[["species"]]
+model <- args[["model"]]
+slug <- args[["slug"]]
+samples_file <- args[["samples"]]
+if (is.null(samples_file)) samples_file <- "config/samples.tsv"
+samples_abs <- if (grepl("^(/|[A-Za-z]:)", samples_file)) samples_file else file.path(root, samples_file)
+features <- tolower(trimws(strsplit(if (is.null(args[["features"]])) "" else args[["features"]], ",")[[1]]))
+features <- features[nzchar(features)]
+gene_set_collections <- trimws(strsplit(if (is.null(args[["gene-sets"]])) "H" else args[["gene-sets"]], ",")[[1]])
+gene_set_collections <- gene_set_collections[nzchar(gene_set_collections)]
+if (any(vapply(list(model, slug), is.null, logical(1)))) stop("--model and --slug are required")
+has_feature <- function(f) f %in% features
+
+out_dir <- file.path(results_abs, "models", slug, "modern")
+dir.create(file.path(out_dir, "plots"), recursive = TRUE, showWarnings = FALSE)
+log_msg("modern_de", sprintf("Model '%s' (slug=%s), features: %s", model, slug, paste(features, collapse = ", ")))
+
+# ---- packages ---------------------------------------------------------------
+need_pkgs <- c("data.table", "ggplot2", "ggrepel")
+if (has_feature("deseq2")) need_pkgs <- c(need_pkgs, "DESeq2", "apeglm")
+if (has_feature("limma_voom") || has_feature("limma_trend")) need_pkgs <- c(need_pkgs, "limma", "edgeR")
+if (has_feature("fgsea") || any(c("gsva", "ssgsea") %in% features)) need_pkgs <- c(need_pkgs, "msigdbr")
+if (has_feature("fgsea")) need_pkgs <- c(need_pkgs, "fgsea")
+if (any(c("gsva", "ssgsea") %in% features)) need_pkgs <- c(need_pkgs, "GSVA")
+for (p in unique(need_pkgs)) {
+  if (!requireNamespace(p, quietly = TRUE)) stop(sprintf("Package %s is required for modern_de", p))
+}
+suppressPackageStartupMessages({
+  library(data.table)
+  library(ggplot2)
+})
+
+# ---- inputs: CPMs, samples, raw counts --------------------------------------
+cpm_file <- file.path(results_abs, "CPMs.tsv")
+if (!file.exists(cpm_file)) stop("results/CPMs.tsv not found; run target `prepare` first")
+header_line <- readLines(cpm_file, n = 1)
+cpm_cols <- gsub('^"|"$', "", strsplit(header_line, "\t", fixed = TRUE)[[1]])
+dt <- data.table::fread(cpm_file, sep = "\t", header = FALSE, skip = 1, data.table = FALSE,
+                        check.names = FALSE, showProgress = FALSE)
+if (ncol(dt) == length(cpm_cols) + 1L) {
+  genes_all <- as.character(dt[[1]])
+  cpm_mat <- as.matrix(dt[, -1, drop = FALSE])
+} else if (ncol(dt) == length(cpm_cols)) {
+  genes_all <- as.character(dt[[1]])
+  cpm_mat <- as.matrix(dt[, -1, drop = FALSE])
+  cpm_cols <- cpm_cols[-1]
+} else {
+  stop(sprintf("Unexpected CPMs.tsv layout: %d columns vs %d header fields", ncol(dt), length(cpm_cols)))
+}
+rownames(cpm_mat) <- genes_all
+colnames(cpm_mat) <- cpm_cols
+storage.mode(cpm_mat) <- "double"
+
+samples <- read.delim(samples_abs, check.names = FALSE, stringsAsFactors = FALSE)
+rownames(samples) <- as.character(samples[["Sample names"]])
+missing_samples <- setdiff(colnames(cpm_mat), rownames(samples))
+if (length(missing_samples)) {
+  stop("Samples from CPMs.tsv not found in sample table: ", paste(head(missing_samples), collapse = ", "))
+}
+
+# Model definition: either a single predictor column or "~ A + B" / "A + B".
+model_clean <- gsub("~", "", model, fixed = TRUE)
+if (grepl("+", model_clean, fixed = TRUE)) {
+  predictors <- trimws(strsplit(model_clean, "+", fixed = TRUE)[[1]])
+} else {
+  predictors <- trimws(model_clean)
+}
+missing_preds <- setdiff(predictors, colnames(samples))
+if (length(missing_preds)) {
+  stop("Predictor(s) not found in sample table: ", paste(missing_preds, collapse = ", "))
+}
+
+meta <- samples[colnames(cpm_mat), predictors, drop = FALSE]
+keep <- complete.cases(meta)
+if (sum(keep) < 3) stop("Not enough samples with complete predictor values")
+meta <- meta[keep, , drop = FALSE]
+log_msg("modern_de", sprintf("Samples used: %d (dropped %d with NA predictors)", nrow(meta), sum(!keep)))
+
+# Coerce predictor types. Numeric (incl. 0/1) are scaled by range (like legacy
+# Normalize.predictors) so that coefficients correspond to the full observed
+# range of the predictor; other columns become factors.
+orig_predictors <- predictors
+safe_predictors <- make.names(predictors, unique = TRUE)
+meta2 <- as.data.frame(meta, check.names = FALSE)
+colnames(meta2) <- safe_predictors
+for (i in seq_along(predictors)) {
+  v <- meta2[[i]]
+  if (is.character(v) || is.factor(v)) {
+    meta2[[i]] <- factor(v)
+  } else {
+    v <- as.numeric(v)
+    rng <- diff(range(v, na.rm = TRUE))
+    meta2[[i]] <- if (is.finite(rng) && rng > 0) v / rng else v
+  }
+}
+design_formula <- as.formula(paste("~", paste(safe_predictors, collapse = " + ")))
+design <- model.matrix(design_formula, data = meta2)
+coef_name <- tail(colnames(design), 1)
+log_msg("modern_de", sprintf("Design: ~ %s | coefficient of interest: %s",
+                             paste(safe_predictors, collapse = " + "), coef_name))
+
+# Raw counts for the genes in CPMs.tsv and samples in meta.
+counts_cfg <- args[["counts-dir"]]
+counts_suffix <- args[["counts-suffix"]]
+counts_table <- args[["counts-table"]]
+use_samples <- rownames(meta2)
+gene_set <- rownames(cpm_mat)
+if (!is.null(counts_table) && nzchar(counts_table) && counts_table != "null") {
+  tab_path <- if (grepl("^(/|[A-Za-z]:)", counts_table)) counts_table else file.path(root, counts_table)
+  raw <- data.table::fread(tab_path, data.table = FALSE, check.names = TRUE)
+  gene_col <- as.character(raw[[1]])
+  raw_mat <- as.matrix(raw[, -1, drop = FALSE])
+  rownames(raw_mat) <- gene_col
+  counts_mat <- raw_mat[match(gene_set, rownames(raw_mat)), use_samples, drop = FALSE]
+  storage.mode(counts_mat) <- "numeric"
+  counts_mat[is.na(counts_mat)] <- 0
+} else {
+  counts_dir <- if (is.null(counts_cfg)) "counts_data" else counts_cfg
+  if (is.null(counts_suffix)) counts_suffix <- ".txt"
+  counts_abs <- if (grepl("^(/|[A-Za-z]:)", counts_dir)) counts_dir else file.path(root, counts_dir)
+  read_one <- function(sample) {
+    f <- file.path(counts_abs, paste0(sample, counts_suffix))
+    if (!file.exists(f)) stop("Counts file not found: ", f)
+    d <- data.table::fread(f, header = FALSE, data.table = FALSE, showProgress = FALSE)
+    v <- as.numeric(d[[2]])
+    names(v) <- as.character(d[[1]])
+    v
+  }
+  cols <- lapply(use_samples, function(s) {
+    v <- read_one(s)
+    v[gene_set]
+  })
+  names(cols) <- use_samples
+  counts_mat <- do.call(cbind, cols)
+  rownames(counts_mat) <- gene_set
+  counts_mat[is.na(counts_mat)] <- 0
+}
+counts_mat <- round(counts_mat)
+# Drop genes with zero counts across used samples for count-based methods
+nz <- rowSums(counts_mat) > 0
+log_msg("modern_de", sprintf("Raw counts matrix: %d genes x %d samples (%d zero genes dropped)",
+                             nrow(counts_mat), ncol(counts_mat), sum(!nz)))
+counts_nz <- counts_mat[nz, , drop = FALSE]
+
+# Annotation for output tables
+ann <- tryCatch(build_species_annotation(species, root), error = function(e) NULL)
+add_annotation <- function(df, gene_col = "gene_id") {
+  if (is.null(ann) || !nrow(df)) return(df)
+  idx <- match(as.character(df[[gene_col]]), ann$ensembl_gene_id)
+  df$symbol <- ann$external_gene_name[idx]
+  df$biotype <- ann$gene_biotype[idx]
+  df
+}
+
+# ---- MSigDB gene sets helper ------------------------------------------------
+msig_species_name <- function(sp) {
+  key <- tolower(sp)
+  if (key %in% c("human", "hsa")) return("human")
+  if (key %in% c("mouse", "mmu")) return("mouse")
+  if (key %in% c("rat", "rno")) return("rat")
+  if (key %in% c("fly", "dme")) return("fly")
+  "human"
+}
+get_msigdb_sets <- function(collection, species_name) {
+  cache_rds <- file.path(out_dir, sprintf("msigdb_%s_%s.rds", msig_species_name(species), collection))
+  if (file.exists(cache_rds)) return(readRDS(cache_rds))
+  tab <- tryCatch(
+    suppressMessages(suppressWarnings(
+      msigdbr::msigdbr(species = msig_species_name(species), collection = collection)
+    )),
+    error = function(e) {
+      stop(sprintf("msigdbr() failed for collection %s: %s", collection, conditionMessage(e)))
+    }
+  )
+  tab <- as.data.frame(tab)
+  if (!nrow(tab)) return(list())
+  list(genes = split(tab$ensembl_gene, tab$gs_name),
+       symbols = split(tab$gene_symbol, tab$gs_name),
+       source = tab)
+}
+
+# ---- analysis outputs registry ----------------------------------------------
+produced <- character()
+out_file <- function(name) {
+  p <- file.path(out_dir, name)
+  produced <<- c(produced, name)
+  p
+}
+de_results_store <- list()
+
+# ---- DESeq2 ------------------------------------------------------------------
+if (has_feature("deseq2")) {
+  log_msg("modern_de", "Running DESeq2 + apeglm ...")
+  t0 <- Sys.time()
+  suppressPackageStartupMessages({ library(DESeq2); library(apeglm) })
+  dds <- DESeqDataSetFromMatrix(countData = counts_nz, colData = meta2, design = design_formula)
+  dds <- DESeq(dds, quiet = TRUE)
+  rn <- resultsNames(dds)
+  coef_dds <- tail(rn, 1)
+  res_mle <- results(dds, name = coef_dds, alpha = 0.05)
+  res_shr <- tryCatch(
+    suppressMessages(lfcShrink(dds, coef = coef_dds, type = "apeglm", quiet = TRUE)),
+    error = function(e) {
+      warning("apeglm lfcShrink failed (", conditionMessage(e), "); using MLE log2FC")
+      res_mle
+    }
+  )
+  de_deseq2 <- data.frame(
+    gene_id = rownames(res_mle),
+    baseMean = res_mle$baseMean,
+    log2FoldChange = res_shr$log2FoldChange,
+    lfcSE = res_shr$lfcSE,
+    stat = res_mle$stat,
+    pvalue = res_mle$pvalue,
+    padj = res_mle$padj,
+    log2FoldChange_MLE = res_mle$log2FoldChange,
+    stringsAsFactors = FALSE
+  )
+  de_deseq2 <- add_annotation(de_deseq2)
+  de_deseq2 <- de_deseq2[order(is.na(de_deseq2$padj), de_deseq2$padj), , drop = FALSE]
+  fwrite(de_deseq2, out_file("de_deseq2_apeglm.tsv"), sep = "\t")
+  de_results_store[["deseq2"]] <- de_deseq2
+  log_msg("modern_de", sprintf("DESeq2 done in %.1f sec (%d genes, %d padj<0.05)",
+                               as.numeric(difftime(Sys.time(), t0, units = "secs")),
+                               nrow(de_deseq2), sum(de_deseq2$padj < 0.05, na.rm = TRUE)))
+}
+
+# ---- limma-voom / limma-trend ------------------------------------------------
+if (has_feature("limma_voom") || has_feature("limma_trend")) {
+  suppressPackageStartupMessages({ library(limma); library(edgeR) })
+  dge <- DGEList(counts = counts_nz)
+  dge <- calcNormFactors(dge, method = "TMM")
+  if (has_feature("limma_voom")) {
+    log_msg("modern_de", "Running limma-voom ...")
+    t0 <- Sys.time()
+    v <- voom(dge, design, plot = FALSE)
+    fit <- lmFit(v, design)
+    fit <- eBayes(fit, robust = TRUE)
+    tt <- topTable(fit, coef = coef_name, number = Inf, sort.by = "none")
+    de_voom <- data.frame(gene_id = rownames(tt), AveExpr = tt$AveExpr,
+                          logFC = tt$logFC, t = tt$t, pvalue = tt$P.Value,
+                          padj = tt$adj.P.Val, B = tt$B, stringsAsFactors = FALSE)
+    de_voom <- add_annotation(de_voom)
+    de_voom <- de_voom[order(is.na(de_voom$padj), de_voom$padj), , drop = FALSE]
+    fwrite(de_voom, out_file("de_limma_voom.tsv"), sep = "\t")
+    de_results_store[["limma_voom"]] <- de_voom
+    log_msg("modern_de", sprintf("limma-voom done in %.1f sec (%d padj<0.05)",
+                                 as.numeric(difftime(Sys.time(), t0, units = "secs")),
+                                 sum(de_voom$padj < 0.05, na.rm = TRUE)))
+  }
+  if (has_feature("limma_trend")) {
+    log_msg("modern_de", "Running limma-trend ...")
+    t0 <- Sys.time()
+    logcpm <- edgeR::cpm(dge, log = TRUE, prior.count = 2)
+    fit_t <- lmFit(logcpm, design)
+    fit_t <- eBayes(fit_t, trend = TRUE, robust = TRUE)
+    tt <- topTable(fit_t, coef = coef_name, number = Inf, sort.by = "none")
+    de_trend <- data.frame(gene_id = rownames(tt), AveExpr = tt$AveExpr,
+                           logFC = tt$logFC, t = tt$t, pvalue = tt$P.Value,
+                           padj = tt$adj.P.Val, B = tt$B, stringsAsFactors = FALSE)
+    de_trend <- add_annotation(de_trend)
+    de_trend <- de_trend[order(is.na(de_trend$padj), de_trend$padj), , drop = FALSE]
+    fwrite(de_trend, out_file("de_limma_trend.tsv"), sep = "\t")
+    de_results_store[["limma_trend"]] <- de_trend
+    log_msg("modern_de", sprintf("limma-trend done in %.1f sec (%d padj<0.05)",
+                                 as.numeric(difftime(Sys.time(), t0, units = "secs")),
+                                 sum(de_trend$padj < 0.05, na.rm = TRUE)))
+  }
+}
+
+# ---- volcano / MA plots ------------------------------------------------------
+if (has_feature("plots") && length(de_results_store)) {
+  suppressPackageStartupMessages(library(ggrepel))
+  plot_one <- function(df, lfc_col, p_col, x_lab, method) {
+    d <- data.frame(lfc = df[[lfc_col]], padj = df[[p_col]], gene = df$gene_id,
+                    symbol = if ("symbol" %in% names(df)) df$symbol else NA,
+                    stringsAsFactors = FALSE)
+    d <- d[is.finite(d$lfc) & !is.na(d$padj), , drop = FALSE]
+    d$neg_log10_padj <- -log10(pmax(d$padj, .Machine$double.xmin))
+    thr_lfc <- 1
+    d$status <- ifelse(d$padj < 0.05 & d$lfc > thr_lfc, "Up",
+                       ifelse(d$padj < 0.05 & d$lfc < -thr_lfc, "Down", "NS"))
+    d$label <- ifelse(!is.na(d$symbol) & nzchar(d$symbol), d$symbol, d$gene)
+    top <- d[order(d$padj), , drop = FALSE]
+    top <- head(top[top$status != "NS", , drop = FALSE], 10)
+    p <- ggplot(d, aes(x = lfc, y = neg_log10_padj, color = status)) +
+      geom_point(size = 0.9, alpha = 0.7) +
+      scale_color_manual(values = c(Up = "#d62728", Down = "#1f77b4", NS = "grey65")) +
+      geom_vline(xintercept = c(-thr_lfc, thr_lfc), linetype = "dashed", color = "grey40", linewidth = 0.3) +
+      geom_hline(yintercept = -log10(0.05), linetype = "dashed", color = "grey40", linewidth = 0.3) +
+      labs(x = x_lab, y = "-log10(FDR)", color = NULL,
+           title = sprintf("%s: %s", model, method)) +
+      theme_bw(base_size = 11) +
+      theme(legend.position = "top")
+    if (nrow(top)) {
+      p <- p + geom_text_repel(data = top, aes(label = label), size = 3,
+                               max.overlaps = 20, show.legend = FALSE)
+    }
+    for (ext in c("png", "pdf")) {
+      fn <- sprintf("volcano_%s.%s", method, ext)
+      ggsave(out_file(file.path("plots", fn)), p,
+             width = 7.5, height = 6, dpi = if (ext == "png") 150 else NA)
+    }
+    if ("baseMean" %in% names(df) || "AveExpr" %in% names(df)) {
+      xval <- if ("baseMean" %in% names(df)) log10(df$baseMean + 1) else df$AveExpr
+      d2 <- data.frame(x = xval, lfc = df[[lfc_col]])
+      p2 <- ggplot(d2[is.finite(d2$x) & is.finite(d2$lfc), , drop = FALSE],
+                   aes(x = x, y = lfc)) +
+        geom_point(size = 0.7, alpha = 0.5, color = "grey30") +
+        geom_hline(yintercept = 0, color = "red", linewidth = 0.4) +
+        labs(x = if ("baseMean" %in% names(df)) "log10(baseMean + 1)" else "AveExpr",
+             y = x_lab, title = sprintf("%s: %s (MA)", model, method)) +
+        theme_bw(base_size = 11)
+      for (ext in c("png", "pdf")) {
+        fn <- sprintf("ma_%s.%s", method, ext)
+        ggsave(out_file(file.path("plots", fn)), p2,
+               width = 7.5, height = 5, dpi = if (ext == "png") 150 else NA)
+      }
+    }
+  }
+  if (!is.null(de_results_store$deseq2)) {
+    plot_one(de_results_store$deseq2, "log2FoldChange", "padj", "log2 fold change (apeglm)", "deseq2")
+  }
+  if (!is.null(de_results_store$limma_voom)) {
+    plot_one(de_results_store$limma_voom, "logFC", "padj", "log2 fold change (limma-voom)", "limma_voom")
+  }
+  if (!is.null(de_results_store$limma_trend)) {
+    plot_one(de_results_store$limma_trend, "logFC", "padj", "log2 fold change (limma-trend)", "limma_trend")
+  }
+}
+
+# Ranked statistic for GSEA: prefer limma-voom, else DESeq2.
+rank_stats_ensg <- function() {
+  if (!is.null(de_results_store$limma_voom)) {
+    d <- de_results_store$limma_voom
+    v <- setNames(d$t, d$gene_id)
+  } else if (!is.null(de_results_store$deseq2)) {
+    d <- de_results_store$deseq2
+    v <- setNames(d$stat, d$gene_id)
+  } else {
+    return(NULL)
+  }
+  v <- v[is.finite(v)]
+  v <- v[order(-abs(v))]
+  v <- v[!duplicated(names(v))]
+  sort(v, decreasing = TRUE)
+}
+
+# ---- fgsea -------------------------------------------------------------------
+if (has_feature("fgsea")) {
+  suppressPackageStartupMessages(library(fgsea))
+  stats <- rank_stats_ensg()
+  if (is.null(stats) || length(stats) < 100) {
+    warning("No suitable DE ranking available for fgsea; skipping")
+  } else {
+    for (gs in gene_set_collections) {
+      log_msg("modern_de", sprintf("Running fgsea for MSigDB collection %s ...", gs))
+      sets_raw <- get_msigdb_sets(gs, species)
+      if (!length(sets_raw$genes)) { warning("Empty collection ", gs); next }
+      sets <- lapply(sets_raw$genes, function(x) intersect(unique(x), names(stats)))
+      sizes <- lengths(sets)
+      sets <- sets[sizes >= 15 & sizes <= 500]
+      if (!length(sets)) { warning("No gene sets of suitable size in ", gs); next }
+      set.seed(42)
+      fg <- fgsea::fgsea(pathways = sets, stats = stats, minSize = 15, maxSize = 500,
+                         eps = 0, nPermSimple = 10000)
+      fg <- as.data.frame(fg)
+      fg$leadingEdge <- vapply(fg$leadingEdge, function(x) paste(x, collapse = ";"), character(1))
+      if (!is.null(ann)) {
+        idx <- match(fg$pathway, names(sets_raw$genes))
+        sym <- vapply(sets_raw$symbols[names(sets_raw$genes)[idx]], function(x) paste(unique(x), collapse = ";"), character(1))
+        fg$genes <- unname(sym)
+      }
+      fg <- fg[order(fg$padj, fg$pval), , drop = FALSE]
+      fwrite(fg, out_file(sprintf("fgsea_%s.tsv", gsub("[^A-Za-z0-9]+", "_", gs))), sep = "\t")
+      log_msg("modern_de", sprintf("fgsea %s: %d sets tested, %d padj<0.25", gs, nrow(fg), sum(fg$padj < 0.25, na.rm = TRUE)))
+    }
+  }
+}
+
+# ---- GSVA / ssGSEA -----------------------------------------------------------
+if (any(c("gsva", "ssgsea") %in% features)) {
+  suppressPackageStartupMessages(library(GSVA))
+  expr <- log2(cpm_mat[, rownames(meta2), drop = FALSE] + 1)
+  for (gs in gene_set_collections) {
+    sets_raw <- get_msigdb_sets(gs, species)
+    if (!length(sets_raw$genes)) next
+    sets <- lapply(sets_raw$genes, function(x) intersect(unique(x), rownames(expr)))
+    sizes <- lengths(sets)
+    sets <- sets[sizes >= 15 & sizes <= 500]
+    if (!length(sets)) next
+    if (has_feature("ssgsea")) {
+      log_msg("modern_de", sprintf("Running ssGSEA for MSigDB collection %s ...", gs))
+      t0 <- Sys.time()
+      param <- ssgseaParam(exprData = expr, geneSets = sets, minSize = 15, maxSize = 500,
+                           normalize = TRUE, verbose = FALSE)
+      sc <- gsva(param, verbose = FALSE)
+      df <- data.frame(gene_set = rownames(sc), as.data.frame(sc, check.names = FALSE),
+                       check.names = FALSE, stringsAsFactors = FALSE)
+      fwrite(df, out_file(sprintf("ssgsea_%s.tsv", gsub("[^A-Za-z0-9]+", "_", gs))), sep = "\t")
+      log_msg("modern_de", sprintf("ssGSEA %s done in %.1f sec", gs, as.numeric(difftime(Sys.time(), t0, units = "secs"))))
+    }
+    if (has_feature("gsva")) {
+      log_msg("modern_de", sprintf("Running GSVA for MSigDB collection %s ...", gs))
+      t0 <- Sys.time()
+      param <- gsvaParam(exprData = expr, geneSets = sets, minSize = 15, maxSize = 500,
+                         kcdf = "Gaussian", verbose = FALSE)
+      sc <- gsva(param, verbose = FALSE)
+      df <- data.frame(gene_set = rownames(sc), as.data.frame(sc, check.names = FALSE),
+                       check.names = FALSE, stringsAsFactors = FALSE)
+      fwrite(df, out_file(sprintf("gsva_%s.tsv", gsub("[^A-Za-z0-9]+", "_", gs))), sep = "\t")
+      log_msg("modern_de", sprintf("GSVA %s done in %.1f sec", gs, as.numeric(difftime(Sys.time(), t0, units = "secs"))))
+    }
+  }
+}
+
+# ---- manifest ----------------------------------------------------------------
+write_manifest(
+  file.path(out_dir, "modern_de.manifest.json"),
+  step = "modern_de",
+  model = model,
+  files = as.list(produced),
+  extra = list(
+    slug = slug,
+    features = as.list(features),
+    gene_sets = as.list(gene_set_collections),
+    predictors = as.list(orig_predictors),
+    coefficient = coef_name,
+    samples_used = as.list(rownames(meta2)),
+    created_files = as.list(produced)
+  )
+)
+log_msg("modern_de", sprintf("Done: %d files in %s", length(produced), out_dir))

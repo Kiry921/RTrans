@@ -50,6 +50,18 @@ steps:
     reactome: true
   summaries: true
   wgcna: false
+  modern_de: true
+modern_de:
+  features:
+  - deseq2
+  - limma_voom
+  - limma_trend
+  - fgsea
+  - ssgsea
+  - gsva
+  - plots
+  gene_sets:
+  - H
 resources:
   de_threads: 1
   enrichment_threads: 1

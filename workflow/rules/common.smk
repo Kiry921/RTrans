@@ -84,6 +84,30 @@ def per_model_targets(step_key, flag_path):
     return [manifest_path(m["slug"], step_key) for m in MODELS]
 
 
+MODERN_FEATURES = ["deseq2", "limma_voom", "limma_trend", "fgsea", "gsva", "ssgsea", "plots"]
+
+
+def modern_de_features():
+    cfg = config.get("modern_de", {})
+    feats = cfg.get("features", MODERN_FEATURES)
+    if isinstance(feats, str):
+        feats = [f.strip() for f in feats.split(",") if f.strip()]
+    return [f for f in MODERN_FEATURES if f in feats]
+
+
+def modern_de_targets():
+    return [os.path.join(RESULTS, "models", m["slug"], "modern", "modern_de.manifest.json")
+            for m in MODELS] if step_enabled("modern_de", True) else []
+
+
+def modern_gene_sets():
+    cfg = config.get("modern_de", {})
+    gs = cfg.get("gene_sets", ["H"])
+    if isinstance(gs, str):
+        gs = [g.strip() for g in gs.split(",") if g.strip()]
+    return gs
+
+
 def sample_names():
     samples_file = config["samples"]
     samples = pd.read_csv(os.path.join(ROOT, samples_file), sep="\t", dtype=str)
