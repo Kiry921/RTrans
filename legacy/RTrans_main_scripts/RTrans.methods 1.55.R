@@ -10158,16 +10158,26 @@ trends.Enrichment = function(Startup.Data, Analysis.Data = NULL, GLM.model = NUL
       if(Pars$trends.Enrich__with.clusterProfiler___Render.EnrichMap){
         png.mod(filename = sprintf("%s[enrichMap] %s, %s trends enrich.png", prefixes[[t]], Analysis.Data$Analysis.name, printed.name),
             units="in", width=12, height=7, pointsize=8, res=300)
-        #print({
-        emapplot(res.list[[t]], color = 'pvalue')
-        #})
+        # (snakemake branch) modern enrichplot requires pairwise_termsim() before
+        # emapplot(); wrap in tryCatch so plotting problems do not abort the step.
+        tryCatch({
+          res_emap <- res.list[[t]]
+          if (exists("pairwise_termsim", mode = "function")) {
+            res_emap <- tryCatch(pairwise_termsim(res_emap), error = function(e) res_emap)
+          }
+          print(emapplot(res_emap, color = 'pvalue'))
+        }, error = function(e) {
+          warning(sprintf("emapplot skipped for %s: %s", printed.name, conditionMessage(e)))
+        })
         dev.off()
       }
       
       if(Pars$trends.Enrich__with.clusterProfiler___Render.Ridge.plot){
         png.mod(filename = sprintf("%s[ridgeplot] %s, %s trends enrich.png", prefixes[[t]], Analysis.Data$Analysis.name, printed.name),
             units="in", width=12, height=7, pointsize=3, res=300)
-        ridgeplot(res.list[[t]], fill = 'pvalue')
+        tryCatch(print(ridgeplot(res.list[[t]], fill = 'pvalue')), error = function(e) {
+          warning(sprintf("ridgeplot skipped for %s: %s", printed.name, conditionMessage(e)))
+        })
         dev.off()
       }
 
