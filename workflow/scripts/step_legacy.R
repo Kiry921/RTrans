@@ -38,7 +38,7 @@ sd <- read_startup(results_abs)
 # Use the freshly downloaded WikiPathways GMT (rule wikipathways_gmt) instead of
 # the 2019-09-10 files bundled with legacy RTrans.
 wp_gmt <- args[["wikipathways-gmt"]]
-if (!is.null(wp_gmt) && nzchar(wp_gmt) && wp_gmt != "null") {
+if (!is.null(wp_gmt) && nzchar(wp_gmt) && !(toupper(wp_gmt) %in% c("TRUE", "FALSE", "NULL", "NA"))) {
   if (!file.exists(wp_gmt)) stop("WikiPathways GMT file not found: ", wp_gmt)
   sd$Pars$WikiPathways.GMT.file <- normalizePath(wp_gmt, winslash = "/", mustWork = TRUE)
   log_msg(step, "Using current WikiPathways GMT: ", sd$Pars$WikiPathways.GMT.file)

@@ -66,7 +66,7 @@ rule enrichment:
         model_name = lambda wildcards: SLUG_TO_MODEL[wildcards.model],
         db = lambda wildcards: wildcards.db,
         kind = lambda wildcards: wildcards.kind,
-        wp_gmt = lambda wildcards: WIKIPATHWAYS_GMT if wildcards.db == "wikipathways" else "",
+        wp_arg = lambda wildcards: (f'--wikipathways-gmt "{WIKIPATHWAYS_GMT}"' if wildcards.db == "wikipathways" else ""),
         logs = os.path.join(LOGS, "models", "{model}"),
     threads: 1
     resources:
@@ -76,7 +76,7 @@ rule enrichment:
     shell:
         """
         mkdir -p {params.logs:q}
-        {params.cmd} --results-dir {params.results_dir:q} --species {params.species:q} --model {params.model_name:q} --slug {wildcards.model:q} --step enrichment --db {params.db} --kind {params.kind} --wikipathways-gmt {params.wp_gmt:q} > {log:q} 2>&1
+        {params.cmd} --results-dir {params.results_dir:q} --species {params.species:q} --model {params.model_name:q} --slug {wildcards.model:q} --step enrichment --db {params.db} --kind {params.kind} {params.wp_arg} > {log:q} 2>&1
         """
 
 
