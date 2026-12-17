@@ -33,8 +33,15 @@ if (is.null(samples_file)) samples_file <- "config/samples.tsv"
 samples_abs <- if (grepl("^(/|[A-Za-z]:)", samples_file)) samples_file else file.path(root, samples_file)
 features <- tolower(trimws(strsplit(if (is.null(args[["features"]])) "" else args[["features"]], ",")[[1]]))
 features <- features[nzchar(features)]
-gene_set_collections <- trimws(strsplit(if (is.null(args[["gene-sets"]])) "H" else args[["gene-sets"]], ",")[[1]])
-gene_set_collections <- gene_set_collections[nzchar(gene_set_collections)]
+gs_arg <- args[["gene-sets"]]
+if (is.null(gs_arg) || grepl("^--", gs_arg)) {
+  gene_set_collections <- "H"
+} else if (toupper(trimws(as.character(gs_arg))) %in% c("", "NONE", "NULL", "NA", "TRUE", "FALSE")) {
+  gene_set_collections <- character(0)
+} else {
+  gene_set_collections <- trimws(strsplit(as.character(gs_arg), ",")[[1]])
+  gene_set_collections <- gene_set_collections[nzchar(gene_set_collections)]
+}
 if (any(vapply(list(model, slug), is.null, logical(1)))) stop("--model and --slug are required")
 has_feature <- function(f) f %in% features
 org <- organism_from_cli(args, root, species)

@@ -158,6 +158,12 @@ organism:
   gene_sets: [go_bp, go_cc, go_mf]
 ```
 
+Для собственных/неопубликованных геномов предусмотрен профиль `custom`
+(алиасы `other`, `unknown`): в `organism` можно указать `profile: custom`,
+локальный GTF (`ensembl.local_path`) и таблицу аннотации в формате biomaRt
+(`annotation_tsv`); `gene_sets` можно оставить пустым — тогда modern-стек
+выполнит DE/графики/отчёты, а обогащение будет помечено `skipped`.
+
 Медленные зеркала: при недоступности/низкой скорости источник пропускается со
 статусом `skipped (...)`; файл можно положить вручную в
 `resources/annotation_cache/_raw/` (например, `Ensembl2PlantReactome.txt`,

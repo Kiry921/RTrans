@@ -20,7 +20,7 @@ rule modern_de:
         counts_suffix = config.get("counts", {}).get("suffix", ".txt"),
         counts_table = config.get("counts", {}).get("table") or "null",
         features = ",".join(modern_de_features()),
-        gene_sets = ",".join(modern_gene_sets()),
+        gene_sets = (",".join(modern_gene_sets()) or "none"),
         tmpdir = os.path.join(ROOT, "resources", "tmp"),
     threads: config.get("resources", {}).get("modern_de_threads", 1)
     resources:

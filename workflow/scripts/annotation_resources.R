@@ -280,6 +280,13 @@ extract_archive_gtf <- function(archive, raw_dir, member = NULL, pattern = NULL)
 fetch_organism_gtf <- function(root, org, raw_dir) {
   ens <- org$ensembl
   if (is.null(ens)) return(NULL)
+  local_gtf <- ens$local_path
+  if (!is.null(local_gtf) && nzchar(as.character(local_gtf))) {
+    lp <- as.character(local_gtf)
+    if (!grepl("^(/|[A-Za-z]:)", lp)) lp <- file.path(root, lp)
+    if (!file.exists(lp)) stop("GTF local_path not found: ", lp)
+    return(normalizePath(lp, winslash = "/", mustWork = TRUE))
+  }
   source <- tolower(as.character(if (is.null(ens$source)) "none" else ens$source))
   if (identical(source, "none") || !nzchar(source)) return(NULL)
   if (identical(source, "custom")) {
@@ -444,6 +451,73 @@ orgdb_annotation_fill <- function(org, ann) {
   ann
 }
 
+read_external_annotation_tsv <- function(root, org) {
+  ap <- org$annotation_tsv
+  if (is.null(ap) || !length(ap) || !nzchar(as.character(ap))) return(NULL)
+  ap <- as.character(ap)[1]
+  if (!grepl("^(/|[A-Za-z]:|https?://)", ap)) ap <- file.path(root, ap)
+  path <- ap
+  if (grepl("^https?://", ap)) {
+    path <- tryCatch(download_cached(ap, file.path(raw_cache_dir(root), sanitize_filename(ap, "annotation_table.tsv")),
+                                     min_bytes = 20, timeout = 600L),
+                     error = function(e) { warning("annotation_tsv download failed: ", conditionMessage(e)); NULL })
+    if (is.null(path)) return(NULL)
+  }
+  if (!file.exists(path)) {
+    warning("annotation_tsv not found: ", path)
+    return(NULL)
+  }
+  dt <- tryCatch(data.table::fread(path, sep = "\t", header = TRUE, fill = TRUE,
+                                   colClasses = "character", data.table = FALSE,
+                                   showProgress = FALSE, check.names = FALSE),
+                 error = function(e) NULL)
+  if (is.null(dt) || !nrow(dt)) return(NULL)
+  nms <- tolower(names(dt))
+  clean_vals <- function(v) {
+    v <- trimws(as.character(v))
+    v[v %in% c("", "NA", "gene_name", "NA_character_")] <- NA_character_
+    v
+  }
+  if (all(c("gene_id", "description") %in% nms)) {
+    pick <- function(cands, default = NA_character_) {
+      hit <- names(dt)[tolower(names(dt)) %in% cands]
+      if (length(hit)) as.character(dt[[hit[1]]]) else default
+    }
+    gene <- pick(c("gene_id"))
+    sym <- pick(c("symbol", "external_gene_name"))
+    desc <- pick(c("description"))
+    bio <- pick(c("biotype", "gene_biotype"))
+    entrez <- pick(c("entrez", "entrezgene_id", "entrezid"))
+  } else {
+    if (ncol(dt) < 2) return(NULL)
+    gene <- as.character(dt[[1]])
+    sym <- as.character(dt[[2]])
+    desc <- NA_character_
+    bio <- NA_character_
+    entrez <- NA_character_
+    if (ncol(dt) >= 3) {
+      c3 <- trimws(as.character(dt[[3]]))
+      c4 <- if (ncol(dt) >= 4) as.character(dt[[4]]) else rep(NA_character_, nrow(dt))
+      nonempty3 <- c3[!is.na(c3) & nzchar(c3)]
+      quirky <- length(nonempty3) > 0 && all(nonempty3 == "gene_name")
+      if (quirky) {
+        # e.g. Atlant.annotation.biomaRt.table.tsv: gene_id, symbol, "gene_name", description, ...
+        desc <- c4
+      } else {
+        desc <- c3
+        if (ncol(dt) >= 4) bio <- c4
+        if (ncol(dt) >= 5) entrez <- as.character(dt[[5]])
+      }
+    }
+  }
+  out <- data.frame(gene_id = clean_vals(gene), symbol = clean_vals(sym),
+                    description = clean_vals(desc), biotype = clean_vals(bio),
+                    entrez = clean_vals(entrez), stringsAsFactors = FALSE)
+  out <- out[!is.na(out$gene_id) & nzchar(out$gene_id), , drop = FALSE]
+  out <- out[!duplicated(out$gene_id), , drop = FALSE]
+  out
+}
+
 build_generic_annotation <- function(root, org, raw_dir, cache_dir, force = FALSE) {
   out_file <- file.path(cache_dir, "annotation.tsv")
   if (!force && file.exists(out_file) && file.info(out_file)$size > 100) {
@@ -458,10 +532,40 @@ build_generic_annotation <- function(root, org, raw_dir, cache_dir, force = FALS
     lenient <- if (!is.null(org$ensembl$lenient_gtf)) isTRUE(org$ensembl$lenient_gtf) else FALSE
     ann <- parse_gtf_gene_attributes(gtf, strip_version = strip_version, lenient = lenient)
   }
+  # Optional external annotation table (custom species / unpublished genomes):
+  # legacy biomaRt layout (ensembl_gene_id, external_gene_name, description,
+  # gene_biotype, entrezgene_id) or modern (gene_id, symbol, description,
+  # biotype, entrez).  Values fill missing columns; extra genes are appended.
+  ext_tab <- read_external_annotation_tsv(root, org)
+  if (!is.null(ext_tab) && nrow(ext_tab)) {
+    if (is.null(ann) || !nrow(ann)) {
+      ann <- ext_tab
+    } else {
+      for (cn in c("symbol", "description", "biotype", "entrez")) {
+        if (!(cn %in% names(ann))) ann[[cn]] <- NA_character_
+        ann[[cn]] <- as.character(ann[[cn]])
+      }
+      idx <- match(ann$gene_id, ext_tab$gene_id)
+      for (cn in c("symbol", "description", "biotype", "entrez")) {
+        target <- ann[[cn]]
+        source <- as.character(ext_tab[[cn]])
+        empty <- is.na(target) | !nzchar(target)
+        hit <- empty & !is.na(idx) & !is.na(source[idx]) & nzchar(source[idx])
+        target[hit] <- source[idx][hit]
+        ann[[cn]] <- target
+      }
+      extra <- ext_tab[!(ext_tab$gene_id %in% ann$gene_id), , drop = FALSE]
+      if (nrow(extra)) {
+        for (cn in setdiff(names(ann), names(extra))) extra[[cn]] <- NA_character_
+        ann <- rbind(ann, extra[, names(ann), drop = FALSE])
+      }
+    }
+    annotation_log(sprintf("External annotation table %s: %d genes", basename(as.character(org$annotation_tsv)), nrow(ext_tab)))
+  }
   od <- org$orgdb
   if (is.null(ann) || !nrow(ann)) {
     if (is.null(od) || is.null(od$package) || !requireNamespace(od$package, quietly = TRUE)) {
-      stop(sprintf("No annotation source available for organism '%s': no GTF and no installed OrgDb", org$code))
+      stop(sprintf("No annotation source available for organism '%s': no GTF/local_path, no annotation_tsv and no installed OrgDb", org$code))
     }
     obj <- orgdb_get(od$package)
     keytype <- as.character(if (is.null(od$keytype)) "ENSEMBL" else od$keytype)

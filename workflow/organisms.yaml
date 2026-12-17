@@ -30,6 +30,26 @@
 version: 1
 
 profiles:
+  # --------------------------------------------------- custom / unknown species
+  # Use with config overrides, e.g.:
+  #   organism:
+  #     profile: custom
+  #     code: myplant
+  #     ensembl: {source: custom, local_path: /path/genome.gtf, strip_version: false}
+  #     annotation_tsv: /path/biomaRt.table.tsv
+  #     gene_sets: [go_bp, kegg]   # only if matching public sets are available
+  custom:
+    code: custom
+    aliases: [custom, other, unknown, none, na]
+    name: Custom organism
+    kingdom: custom
+    legacy: false
+    msigdb: false
+    wikipathways: null
+    ensembl: {source: none}
+    kegg: {code: null, mode: none}
+    gene_sets: []
+
   # ------------------------------------------------------------------ animals
   human:
     code: hsa
