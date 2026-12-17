@@ -1,5 +1,9 @@
 # Shared helpers for RTrans Snakemake rule scripts.
 # All scripts are executed from the project root (or receive --root).
+# Requires the jsonlite package; annotation.R is sourced by load_legacy().
+if (!exists("log_msg", mode = "function")) {
+  # placeholder so annotation.R can be sourced standalone if ever needed
+}
 
 parse_cli <- function(argv = commandArgs(trailingOnly = TRUE)) {
   out <- list()
@@ -146,6 +150,9 @@ load_legacy <- function(root, species, quiet = FALSE) {
   if (!length(methods_file)) stop("RTrans.methods*.R not found in ", script_dir)
   methods_file <- sort(methods_file, decreasing = TRUE)[1]
   source(methods_file, local = FALSE)
+  # Offline annotation builder override of legacy Get.BiomaRt.table()
+  source(file.path(root, "workflow", "scripts", "annotation.R"), local = FALSE)
+  options(RTRANS_ROOT = root)
   install_legacy_compat()
   list(root = root, script_dir = script_dir, base_dir = script_dir,
        methods_file = methods_file, org_db = org_db)

@@ -1,0 +1,218 @@
+# Offline gene annotation builder (replacement for online biomaRt queries).
+#
+# The legacy pipeline queries Ensembl BioMart for every gene in the dataset.
+# BioMart/biomaRt proved unreliable from the compute server (timeouts/resets),
+# so annotations are built once per species from:
+#   1) Ensembl GTF (ftp.ensembl.org, current release) - gene_id, gene_name,
+#      gene_biotype;
+#   2) the species OrgDb package (org.*.eg.db) - Entrez IDs, missing symbols,
+#      gene descriptions;
+#   3) legacy RefSeq summary table <species>.Ensembl.Genes.Info.txt (if present).
+#
+# The resulting table has the biomaRt columns expected by legacy code:
+#   ensembl_gene_id, external_gene_name, description, gene_biotype, entrezgene_id
+# and is cached under resources/annotation_cache/maRt.<species>.tsv
+
+ENSEMBL_FTP_DIRS <- c(
+  hsa = "homo_sapiens",
+  mmu = "mus_musculus",
+  ptr = "pan_troglodytes",
+  dme = "drosophila_melanogaster",
+  rno = "rattus_norvegicus",
+  dre = "danio_rerio",
+  cel = "caenorhabditis_elegans",
+  sce = "saccharomyces_cerevisiae",
+  ath = "arabidopsis_thaliana"
+)
+
+annotation_cache_dir <- function(root) {
+  d <- file.path(root, "resources", "annotation_cache")
+  dir.create(d, recursive = TRUE, showWarnings = FALSE)
+  d
+}
+
+fetch_ensembl_gtf <- function(species, cache_dir) {
+  sp_dir <- ENSEMBL_FTP_DIRS[[tolower(species)]]
+  if (is.null(sp_dir)) return(NULL)
+  base_url <- sprintf("https://ftp.ensembl.org/pub/current/gtf/%s/", sp_dir)
+  listing <- tryCatch({
+    h <- curl::new_handle()
+    res <- curl::curl_fetch_memory(base_url, handle = h)
+    if (res$status_code != 200) stop("HTTP ", res$status_code)
+    rawToChar(res$content)
+  }, error = function(e) {
+    warning(sprintf("Cannot list %s: %s", base_url, conditionMessage(e)))
+    NULL
+  })
+  if (is.null(listing)) return(NULL)
+  files <- unique(sub('.*href="([^"]+\\.gtf\\.gz)".*', "\\1", regmatches(listing, gregexpr('href="[^"]+\\.gtf\\.gz"', listing))[[1]]))
+  files <- files[!grepl("(chr_patch|abinitio|chromosome|\\.chr\\.)", files)]
+  if (!length(files)) return(NULL)
+  gtf_file <- files[which.min(nchar(files))]
+  dest <- file.path(cache_dir, sp_dir, gtf_file)
+  if (!file.exists(dest) || file.info(dest)$size < 1e6) {
+    dir.create(dirname(dest), recursive = TRUE, showWarnings = FALSE)
+    log_msg("annotation", sprintf("Downloading %s%s ...", base_url, gtf_file))
+    ok <- tryCatch({
+      curl::curl_download(paste0(base_url, gtf_file), dest, quiet = TRUE)
+      TRUE
+    }, error = function(e) {
+      warning(sprintf("Failed to download GTF %s: %s", paste0(base_url, gtf_file), conditionMessage(e)))
+      FALSE
+    })
+    if (!ok) return(NULL)
+  }
+  dest
+}
+
+parse_gtf_gene_attributes <- function(gtf_file) {
+  cmd <- sprintf("gzip -dc %s | awk -F'\\t' '$3 == \"gene\" {print $9}'", shQuote(gtf_file))
+  lines <- data.table::fread(cmd = cmd, sep = "\n", header = FALSE, quote = "",
+                             showProgress = FALSE, data.table = FALSE)[[1]]
+  if (!length(lines)) return(data.frame())
+  grab <- function(pattern) {
+    m <- stringr::str_match(lines, pattern)
+    m[, 2]
+  }
+  data.frame(
+    ensembl_gene_id = sub("\\.[0-9]+$", "", grab('gene_id "([^"]+)"')),
+    external_gene_name_gtf = grab('gene_name "([^"]+)"'),
+    gene_biotype = grab('gene_biotype "([^"]+)"'),
+    stringsAsFactors = FALSE
+  )
+}
+
+orgdb_select_annotation <- function(species, ensembl_ids) {
+  org_db <- org_db_for_species(species)
+  if (!requireNamespace(org_db, quietly = TRUE)) return(NULL)
+  org <- getExportedValue(org_db, org_db)
+  cols <- c("SYMBOL", "ENTREZID", "GENENAME")
+  if ("GENETYPE" %in% AnnotationDbi::keytypes(org)) cols <- c(cols, "GENETYPE")
+  tab <- tryCatch(
+    suppressMessages(suppressWarnings(
+      AnnotationDbi::select(org, keys = ensembl_ids, keytype = "ENSEMBL", columns = cols)
+    )),
+    error = function(e) NULL
+  )
+  if (is.null(tab) || !nrow(tab)) return(NULL)
+  names(tab)[names(tab) == "ENSEMBL"] <- "ensembl_gene_id"
+  tab
+}
+
+build_species_annotation <- function(species, root) {
+  species <- tolower(as.character(species))
+  cache_dir <- annotation_cache_dir(root)
+  out_file <- file.path(cache_dir, sprintf("maRt.%s.tsv", species))
+  if (file.exists(out_file) && file.info(out_file)$size > 1000) {
+    return(read.delim(out_file, sep = "\t", header = TRUE, quote = "", stringsAsFactors = FALSE, check.names = FALSE))
+  }
+
+  ann <- NULL
+  gtf <- fetch_ensembl_gtf(species, cache_dir)
+  if (!is.null(gtf)) {
+    log_msg("annotation", sprintf("Parsing Ensembl GTF %s ...", basename(gtf)))
+    ann <- parse_gtf_gene_attributes(gtf)
+    ann <- ann[nzchar(ann$ensembl_gene_id), , drop = FALSE]
+    ann <- ann[!duplicated(ann$ensembl_gene_id), , drop = FALSE]
+  }
+
+  ens_ids <- if (!is.null(ann)) ann$ensembl_gene_id else character()
+  if (!is.null(ann)) {
+    org_tab <- orgdb_select_annotation(species, ens_ids)
+    if (!is.null(org_tab)) {
+      org_first <- org_tab[!duplicated(org_tab$ensembl_gene_id), , drop = FALSE]
+      idx <- match(ann$ensembl_gene_id, org_first$ensembl_gene_id)
+      ann$external_gene_name <- ifelse(
+        is.na(ann$external_gene_name_gtf) | ann$external_gene_name_gtf == "",
+        org_first$SYMBOL[idx], ann$external_gene_name_gtf)
+      ann$entrezgene_id <- org_first$ENTREZID[idx]
+      ann$description <- org_first$GENENAME[idx]
+      if ("GENETYPE" %in% names(org_first) ) {
+        empty_bt <- is.na(ann$gene_biotype) | ann$gene_biotype == ""
+        ann$gene_biotype[empty_bt] <- org_first$GENETYPE[idx][empty_bt]
+      }
+    } else {
+      ann$external_gene_name <- ann$external_gene_name_gtf
+      ann$entrezgene_id <- NA_character_
+      ann$description <- NA_character_
+    }
+    ann$external_gene_name_gtf <- NULL
+  } else {
+    # No GTF available: build from OrgDb alone
+    org_db <- org_db_for_species(species)
+    if (!requireNamespace(org_db, quietly = TRUE)) {
+      stop(sprintf("No annotation source available for species '%s' (no Ensembl GTF mapping and no %s)", species, org_db))
+    }
+    org <- getExportedValue(org_db, org_db)
+    cols <- c("SYMBOL", "ENTREZID", "GENENAME")
+    if ("GENETYPE" %in% AnnotationDbi::keytypes(org)) cols <- c(cols, "GENETYPE")
+    tab <- suppressMessages(suppressWarnings(
+      AnnotationDbi::select(org, keys = AnnotationDbi::keys(org, keytype = "ENSEMBL"),
+                            keytype = "ENSEMBL", columns = cols)))
+    names(tab)[names(tab) == "ENSEMBL"] <- "ensembl_gene_id"
+    tab <- tab[!duplicated(tab$ensembl_gene_id), , drop = FALSE]
+    ann <- data.frame(
+      ensembl_gene_id = tab$ensembl_gene_id,
+      external_gene_name = tab$SYMBOL,
+      description = tab$GENENAME,
+      entrezgene_id = tab$ENTREZID,
+      stringsAsFactors = FALSE
+    )
+    ann$gene_biotype <- if ("GENETYPE" %in% names(tab)) tab$GENETYPE else NA_character_
+  }
+
+  # Merge legacy RefSeq descriptions (more detailed than OrgDb GENENAME)
+  refseq_file <- file.path(root, "legacy", "RTrans_main_scripts",
+                           sprintf("%s.Ensembl.Genes.Info.txt", species))
+  if (file.exists(refseq_file)) {
+    rs <- tryCatch(
+      read.delim(refseq_file, header = FALSE, skip = 1, sep = "\t", quote = "",
+                 col.names = c("ensembl_gene_id", "rs_symbol", "rs_description"),
+                 stringsAsFactors = FALSE, check.names = FALSE),
+      error = function(e) NULL)
+    if (!is.null(rs) && nrow(rs)) {
+      rs <- rs[!duplicated(rs$ensembl_gene_id), , drop = FALSE]
+      idx <- match(ann$ensembl_gene_id, rs$ensembl_gene_id)
+      use_rs <- !is.na(idx) & !is.na(rs$rs_description[idx]) & nzchar(rs$rs_description[idx])
+      ann$description[use_rs] <- rs$rs_description[idx][use_rs]
+      empty_sym <- is.na(ann$external_gene_name) | ann$external_gene_name == ""
+      fill_sym <- empty_sym & !is.na(idx) & !is.na(rs$rs_symbol[idx]) & nzchar(rs$rs_symbol[idx])
+      ann$external_gene_name[fill_sym] <- rs$rs_symbol[idx][fill_sym]
+    }
+  }
+
+  # Normalise missing values to NA and column order
+  ann$external_gene_name[!nzchar(ann$external_gene_name) | is.na(ann$external_gene_name)] <- NA_character_
+  ann$description[!nzchar(ann$description) | is.na(ann$description)] <- NA_character_
+  ann$gene_biotype[!nzchar(ann$gene_biotype) | is.na(ann$gene_biotype)] <- NA_character_
+  ann$entrezgene_id[!nzchar(ann$entrezgene_id) | is.na(ann$entrezgene_id)] <- NA_character_
+  ann <- ann[, c("ensembl_gene_id", "external_gene_name", "description", "gene_biotype", "entrezgene_id")]
+  write.table(ann, out_file, sep = "\t", quote = FALSE, row.names = FALSE, na = "NA")
+  log_msg("annotation", sprintf("Annotation table for %s saved: %s (%d genes)", species, out_file, nrow(ann)))
+  ann
+}
+
+# Drop-in replacement for legacy Get.BiomaRt.table() (offline, cached).
+Get.BiomaRt.table <- function(complete.gene.list, Pars, DB.data, forced.maRt.table = NULL,
+                              use.official.gene.symbol = FALSE) {
+  if (!is.null(forced.maRt.table)) {
+    tab <- read.delim(forced.maRt.table, header = TRUE, sep = "\t", quote = "", stringsAsFactors = FALSE, check.names = FALSE)
+    key_col <- if (use.official.gene.symbol) "external_gene_name" else "ensembl_gene_id"
+    if (!is.null(rownames(tab)) && !identical(rownames(tab), as.character(seq_len(nrow(tab))))) {
+      # already keyed
+    } else if (key_col %in% names(tab)) {
+      rownames(tab) <- tab[[key_col]]
+    }
+    return(tab)
+  }
+  root <- getOption("RTRANS_ROOT")
+  if (is.null(root)) root <- normalizePath(".", winslash = "/", mustWork = TRUE)
+  ann <- build_species_annotation(Pars$Species, root)
+  key_col <- if (use.official.gene.symbol) "external_gene_name" else "ensembl_gene_id"
+  wanted <- as.character(complete.gene.list)
+  idx <- match(wanted, ann[[key_col]])
+  out <- ann[idx[!is.na(idx)], , drop = FALSE]
+  out <- out[!duplicated(out[[key_col]]), , drop = FALSE]
+  rownames(out) <- out[[key_col]]
+  out
+}

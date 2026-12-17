@@ -7,6 +7,7 @@ results/
 *.rds
 *.RDS
 Rplots.pdf
+resources/annotation_cache/
 
 # Python
 __pycache__/
