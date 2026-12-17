@@ -36,10 +36,10 @@ out_file <- function(name) {
   p
 }
 
-for (p in c("WGCNA", "ggplot2")) {
+for (p in c("WGCNA", "ggplot2", "data.table")) {
   if (!requireNamespace(p, quietly = TRUE)) stop(sprintf("Package %s is required for WGCNA step", p))
 }
-suppressPackageStartupMessages({ library(WGCNA); library(ggplot2) })
+suppressPackageStartupMessages({ library(WGCNA); library(ggplot2); library(data.table) })
 options(stringsAsFactors = FALSE)
 allowWGCNAThreads(nThreads = n_threads)
 
