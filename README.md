@@ -44,11 +44,17 @@ snakemake -n --cores 1
 snakemake prepare --cores 1                 # Prepare(): Startup.Data.rds, CPMs.tsv
 snakemake de_all --cores 4                  # legacy DE (edgeR/DESeq2) для всех моделей
 snakemake modern_de_all --cores 4           # DESeq2+apeglm, limma-voom/trend, fgsea, GSVA/ssGSEA, графики
-snakemake enrichment_all --cores 8          # legacy-обогащение (все БД и виды classic/trends)
+snakemake enrichplot_all --cores 4          # современный слой ORA + enrichplot (dotplot/cnetplot/emapplot/heatplot, GSEA-графики)
+snakemake enrichment_all --cores 8          # legacy-обогащение (все БД и виды classic/trends; WikiPathways GMT скачивается автоматически)
 snakemake all --cores 8 --until reports_all               # всё до отчётов включительно
 snakemake reports_all --cores 4             # Quarto HTML-отчёты по моделям и сводный (UpSet, fgsea)
 snakemake all --cores 8                     # всё, что включено в config.yaml
 ```
+
+Актуальный WikiPathways GMT (вместо файлов 2019 года) загружается правилом
+`wikipathways_gmt` в `resources/wikipathways/wikipathways-current.gmt` с
+метаданными релиза; правило `enrichment` для WikiPathways автоматически зависит
+от него.
 
 ## Конфигурация
 
@@ -64,6 +70,11 @@ snakemake all --cores 8                     # всё, что включено в
 - `modern_de` — набор современных анализов (`features`: `deseq2`, `limma_voom`,
   `limma_trend`, `fgsea`, `ssgsea`, `gsva`, `plots`) и коллекции MSigDB
   (`gene_sets: [H]`);
+- `wikipathways.gmt_file` — путь для автоматически скачиваемого текущего GMT
+  WikiPathways (`resources/wikipathways/wikipathways-current.gmt`);
+- `steps.enrichplot_viz` — отдельный слой современных ORA-визуализаций
+  (GO BP, KEGG, Reactome, DisGeNET/NCG/DO через DOSE, MSigDB Hallmark;
+  dotplot/cnetplot/emapplot/heatplot + running-ES GSEA-графики);
 - `wgcna_groups` + `wgcna` — таблица признаков и параметры WGCNA (при наличии
   листа «WGCNA groups» в книге параметров включается конвертером);
 - `parameters_file` — Excel-книга исходного формата: на время гибридной
@@ -91,11 +102,15 @@ results/
   models/<slug>/kegg_viz/...                             # kegg_viz
   models/<slug>/profile_<db>/...                         # profile
   models/<slug>/modern/...                               # modern_de (DE, fgsea, GSVA, plots)
+  models/<slug>/enrichplot/ora_*.tsv, plots/...          # enrichplot_viz (ORA + графики)
   models/<slug>/report/model_report.html                 # Quarto-отчёт по модели
   reports/summary_report.html                            # сводный отчёт (UpSet, fgsea)
   wgcna/...                                              # WGCNA (если включена)
   summaries.manifest.json                                # summaries
   ~ <Model>, results/                                    # рабочие каталоги legacy-шагов
+resources/
+  wikipathways/wikipathways-current.gmt (+ .meta.json)   # актуальный WikiPathways GMT
+  annotation_cache/                                      # Ensembl/OrgDb аннотация и кэш
 ```
 
 Типовые сценарии:
@@ -116,7 +131,7 @@ snakemake all --until enrichment_all --cores 8
 
 Цели (target-правила): `all`, `prepare`, `de_all`, `heatmaps_all`,
 `indetails_all`, `enrichment_all`, `kegg_viz_all`, `profiles_all`,
-`modern_de_all`, `wgcna_all`, `reports_all`.
+`modern_de_all`, `enrichplot_all`, `wgcna_all`, `reports_all`.
 
 ## Структура репозитория
 
@@ -140,25 +155,29 @@ docs/architecture.md           аудит, архитектура, журнал 
       офлайн-аннотация генов (Ensembl GTF 116 + OrgDb) вместо `biomaRt`.
 - [x] `de` — `Analyze.GLM()` (edgeR QLF) для всех 4 моделей примера, канонические
       `de_results.tsv`/`de_results.rds` + legacy Excel-отчёты.
-- [x] `heatmaps` — проверено для `M1c vs M1b`.
-- [x] `enrichment` — classic: GO (BP/CC/MF), KEGG, Reactome, WikiPathways,
-      Disease Ontology, DisGeNET, NCG, topGO; trends: GO — проверено для
+- [x] `heatmaps`, `indetails` (314 файлов), `kegg_viz` (332 файла, штатный
+      pathview), `summaries` (88 файлов), `profile_kegg`, `profile_reactome`,
+      `profile_topgo`, `profile_go`, `profile_topgo_enriched` — проверено на
       `M1c vs M1b`.
-- [x] `indetails` (314 файлов), `kegg_viz` (332 файла, штатный pathview),
-      `summaries` (88 файлов), `profile_kegg`, `profile_reactome`, `profile_topgo`.
+- [x] `enrichment` — все classic- и trends-варианты для `M1c vs M1b`:
+      GO (BP/CC/MF), KEGG, Reactome, WikiPathways (свежий GMT 20261211,
+      991 путь), Disease Ontology, DisGeNET, NCG, topGO.
 - [x] `modern_de_all` — DESeq2 + apeglm, limma-voom, limma-trend, fgsea (MSigDB
       Hallmark 2026.1), GSVA, ssGSEA, volcano/MA — все 4 модели.
-- [x] `reports_all` — Quarto-отчёты по моделям и сводный отчёт с UpSet и
-      теплокартой NES fgsea.
-- [x] WGCNA-модуль — тестовый прогон на 2000 генах и 3 признаках (13 модулей).
-- [ ] Не проверены: trends-обогащения KEGG/Reactome/DO/DisGeNET/NCG,
-      WGCNA через правило Snakemake, `profile_go`/`profile_topgo_enriched`.
+- [x] `enrichplot_viz` — современный слой ORA (GO BP, KEGG, Reactome,
+      DisGeNET/NCG/DO через актуальный DOSE, MSigDB Hallmark) и графики
+      enrichplot: dotplot, cnetplot, emapplot, heatplot, running-ES GSEA-графики
+      по топ-3 fgsea-наборам; панели встроены в Quarto-отчёты.
+- [x] Автоматическая загрузка текущего WikiPathways GMT (`wikipathways_gmt`);
+      KEGG/Reactome/GO/DOSE используют актуальные REST/Bioconductor-источники.
+- [x] WGCNA-модуль — проверен скриптом и правилом Snakemake `wgcna_all` на
+      тестовой таблице признаков (2000 генов, 3 признака, 13 модулей, 13 файлов).
+- [x] `reports_all` — Quarto-отчёты по моделям (включая enrichplot-панели) и
+      сводный отчёт с UpSet и теплокартой NES fgsea.
 - [ ] Сверка с эталонным прогоном старой версии (R 3.6 / Bioc ~3.10): solve
-      старого окружения в фоне пока не завершился успешно.
-- [ ] Осталось из новых возможностей: отдельный слой enrichplot-визуализаций
-      (сейчас dotplot/barplot в отчётах на ggplot2), автоматическая загрузка
-      актуальных WikiPathways GMT/KEGG/Reactome вместо локальных данных 2019,
-      поддерживаемая замена DisGeNET/NCG.
+      старого окружения не собрался; проверки — функциональные на современном
+      стеке.
+- [ ] Полный прогон `all` на новых тестовых данных (следующий этап).
 
 ## Лицензия
 

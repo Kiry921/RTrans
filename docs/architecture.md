@@ -170,6 +170,51 @@ modern_de:
   таблица по моделям и методам, UpSet-диаграмма пересечения значимых генов
   (`ggupset`), теплокарта NES fgsea (Hallmark) по моделям.
 
+### 4.3a `enrichplot_viz` — современный слой визуализации обогащения
+
+Правило `enrichplot_viz` (скрипт `workflow/scripts/step_enrichplot_viz.R`, цель
+`enrichplot_all`, флаг `steps.enrichplot_viz`) работает независимо от legacy и
+читает значимые гены из `results/models/<slug>/modern/de_deseq2_apeglm.tsv`
+(fallback — limma-voom). Для малых контрастов строгий список
+(FDR<0.05 и |log2FC|≥1, по умолчанию <150 генов) расширяется топ-300 генами по
+`padj`, чтобы ORA-панели оставались информативными; фактические числа
+записываются в `ora_summary.tsv` и манифест.
+
+Анализы выполняются на актуальных данных:
+- GO BP — `clusterProfiler::enrichGO` + `org.*.eg.db`;
+- KEGG — `enrichKEGG` (KEGG REST в реальном времени);
+- Reactome — `ReactomePA::enrichPathway` + `reactome.db` 1.95 (Bioc 3.22);
+- DisGeNET / NCG / Disease Ontology — поддерживаемые функции современного DOSE
+  4.4 `enrichDGN`, `enrichNCG`, `enrichDO` (замена удалённых `enrichDisGeNET` и
+  устаревших обёрток);
+- MSigDB Hallmark — `msigdbr` 26.1.1 + `enricher`.
+
+Выходы в `results/models/<slug>/enrichplot/`: `ora_<db>.tsv` (go_bp, kegg,
+reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
+`<db>_cnetplot`, `<db>_emapplot`, `<db>_heatplot` (PNG+PDF), а также
+`plots/gsea_<pathway>.{png,pdf}` — собственные running-ES графики по топ-3
+наборам fgsea (штатный `enrichplot::gseaplot2` несовместим с результатом
+`fgsea` 1.36 в виде `data.table`). Модельные Quarto-отчёты включают эти
+панели и `ora_summary.tsv`.
+
+### 4.3b Актуальные источники вместо локальных данных 2019
+
+- **WikiPathways:** правило `wikipathways_gmt` (`workflow/rules/resources.smk`,
+  скрипт `workflow/scripts/fetch_wikipathways.py`) автоматически находит и
+  скачивает текущий GMT (`wikipathways-YYYYMMDD-gmt-<Species>.gmt`,
+  `https://data.wikipathways.org/current/gmt/`) в
+  `resources/wikipathways/wikipathways-current.gmt` + `.meta.json` (URL, дата
+  релиза, число путей, md5). Правило `enrichment` для `db=wikipathways`
+  зависит от этого файла и передаёт его в legacy-шаг через
+  `--wikipathways-gmt`, полностью заменяя GMT от 2019-09-10. Пример:
+  релиз 20261211, 991 путь.
+- **KEGG/Reactome/GO/DisGeNET/NCG/DO** уже используют актуальные источники:
+  KEGG REST через `clusterProfiler` (`prepare_KEGG`/`enrichKEGG`), ReactomePA +
+  `reactome.db` 1.95, `GO.db`/`org.*.eg.db` 3.22, DOSE 4.4. Локальные таблицы
+  2019 года в `legacy/` (KEGG-имена, RefSeq-описания) остаются только как
+  справочные подписи и не участвуют в расчёте геновых наборов.
+- **MSigDB:** `msigdbr` 26.1.1 (MSigDB 2026.1), коллекция `H` по умолчанию.
+
 ### 4.4 Особенности окружения
 
 - `biomaRt` не используется: аннотация генов строится офлайн из Ensembl GTF
@@ -197,21 +242,27 @@ modern_de:
 - [x] Этап 2. `prepare`, `de` (все 4 модели), `heatmaps`, `modern_de` (все 4 модели),
       `reports_all` (4 отчёта + сводный), WGCNA (тестовый прогон на 2000 генах,
       3 признака) — успешно на примере `counts_data`.
-- [x] Этап 3 (частично). Проверены на модели `M1c vs M1b`:
-      classic-обогащения GO (BP/CC/MF), KEGG, Reactome, WikiPathways,
-      Disease Ontology, DisGeNET, NCG, topGO; GO trends (276 файлов, после
-      патча `pairwise_termsim`/tryCatch для emapplot/ridgeplot); expression
-      profiles KEGG/Reactome/topGO; `kegg_viz` (332 файла, штатный pathview);
-      `summaries` (88 файлов). Исправлены несовместимости:
-      `read.gmt` (`term`→`ont`) для WikiPathways, опечатка с именем столбца
-      в `inDetails`, отключён устаревший `kegg.clusterProfiler.R`.
-      `inDetails`: исправлена опечатка (`CPMs.spacer.insertion.colname`),
-      прогон для `M1c vs M1b` завершён успешно (314 файлов, ~5.5 мин).
-      Не проверены: trends по KEGG/Reactome/DO/DisGeNET/NCG, WGCNA через
-      правило Snakemake, `profile_go`/`profile_topgo_enriched`.
-- [x] Этап 4 (частично). Реализованы `modern_de` (DESeq2+apeglm, limma-voom/trend,
-      fgsea + msigdbr 2026.1, GSVA/ssGSEA, volcano/MA), WGCNA-модуль и
-      Quarto-отчёты с UpSet и fgsea-теплокартой. Осталось: современные
-      ORA-визуализации enrichplot как отдельный слой, обновление/замена
-      источников DisGeNET/NCG и WikiPathways GMT-2019 на автоматическую загрузку
-      актуальных, эталонная сверка со старым окружением.
+- [x] Этап 3. Проверены на модели `M1c vs M1b` все legacy-шаги:
+      classic-обогащения GO (BP/CC/MF), KEGG, Reactome, WikiPathways (свежий
+      GMT 20261211, 991 путь), Disease Ontology, DisGeNET, NCG, topGO;
+      trends: GO (276 файлов), KEGG (65), Reactome (146), DO (88),
+      DisGeNET (143), NCG (11); expression profiles KEGG/Reactome/topGO/
+      go/topgo_enriched; `inDetails` (314 файлов, ~5.5 мин); `heatmaps` (30);
+      `kegg_viz` (332 файла, штатный pathview); `summaries` (88 файлов).
+      Исправлены несовместимости: `read.gmt` (`term`→`ont`) для WikiPathways,
+      `pairwise_termsim`/tryCatch/print для emapplot/ridgeplot, опечатка с
+      именем столбца в `inDetails`, отключён устаревший
+      `kegg.clusterProfiler.R`, аргумент `--wikipathways-gmt` в `enrichment`.
+- [x] Этап 4. Реализованы и проверены:
+      `modern_de_all` (DESeq2+apeglm, limma-voom/trend, fgsea + msigdbr
+      2026.1, GSVA/ssGSEA, volcano/MA) для всех 4 моделей;
+      `enrichplot_viz` (ORA на актуальных GO/KEGG/Reactome/DOSE(DGN,NCG,DO)/
+      MSigDB Hallmark + dotplot/cnetplot/emapplot/heatplot и running-ES
+      GSEA-графики; панели встроены в Quarto-отчёты);
+      автоматическая загрузка текущего WikiPathways GMT (`wikipathways_gmt`);
+      WGCNA-модуль (проверен и скриптом, и правилом Snakemake `wgcna_all` на
+      тестовой таблице признаков: 13 модулей, 13 файлов);
+      Quarto-отчёты `reports_all` (4 модельных + сводный с UpSet и fgsea).
+- [ ] Этап 5 (после новых тестовых данных): полный прогон `all` на новых данных,
+      эталонная сверка со старой версией R/Bioc (солвер старого окружения не
+      собрался; проверки — функциональные на современном стеке).
