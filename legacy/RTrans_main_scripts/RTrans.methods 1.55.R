@@ -14085,14 +14085,14 @@ inDetails = function(Startup.Data, Analysis.Data = NULL, GLM.model = NULL, GLM.w
   if(Analysis.Data$perform.classic.paired.test | Analysis.Data$perform.FC.associations.paired.test){
     stats.cols.count = which(colnames(ResTable) %in% 'LogFCs:')[1]
     LogFCs.col.start = which(colnames(ResTable) %in% 'LogFCs:')[1] + 1
-    CPMs.col.start = which(colnames(ResTable) %in% 'CPMs.spacer.insertion.colname')[1] + 1
+    CPMs.col.start = which(colnames(ResTable) %in% CPMs.spacer.insertion.colname)[1] + 1
     CPMs.cols.count = total.cols.count - CPMs.col.start + 1
     LogFCs.cols.count = CPMs.col.start - LogFCs.col.start - 1
     if(LogFCs.cols.count < 0)  stop('LogFCs.cols.count cannot be less than 0')
 
   } else {
-    stats.cols.count = which(colnames(ResTable) %in% 'CPMs.spacer.insertion.colname')[1]
-    CPMs.col.start = which(colnames(ResTable) %in% 'CPMs.spacer.insertion.colname')[1] + 1
+    stats.cols.count = which(colnames(ResTable) %in% CPMs.spacer.insertion.colname)[1]
+    CPMs.col.start = which(colnames(ResTable) %in% CPMs.spacer.insertion.colname)[1] + 1
     CPMs.cols.count = total.cols.count - CPMs.col.start + 1
     LogFCs.col.start = NA
     LogFCs.cols.count = NA
