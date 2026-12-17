@@ -122,14 +122,89 @@ docs/                             эта документация
 Целевые правила: `all`, `prepare`, `de_all`, `heatmaps_all`, `indetails_all`,
 `enrichment_all`, `kegg_viz_all`, `profiles_all`.
 
-## 4. Журнал миграции / статус
+## 4. Новые возможности (независимо от legacy-кода)
+
+### 4.1 `modern_de` (правило `modern_de`, цель `modern_de_all`)
+
+Скрипт `workflow/scripts/step_modern_de.R` читает `results/CPMs.tsv`, таблицу
+образцов и исходные counts; строит дизайн по модели (`~` / `+` поддерживаются,
+непрерывные предикторы масштабируются на диапазон, как в legacy). Выходы в
+`results/models/<slug>/modern/`:
+
+- `de_deseq2_apeglm.tsv` — DESeq2 (Wald) + `apeglm` shrinkage;
+- `de_limma_voom.tsv` — limma-voom (robust eBayes);
+- `de_limma_trend.tsv` — limma-trend по log2-CPM;
+- `fgsea_<collection>.tsv` — fgsea по MSigDB (по умолчанию `H` — Hallmark,
+  2026.1), ранжирование по t-статистике limma-voom (или DESeq2 stat);
+- `ssgsea_<collection>.tsv`, `gsva_<collection>.tsv` — оценки GSVA 2.x
+  (`ssgseaParam`, `gsvaParam`) по MSigDB;
+- `plots/volcano_<method>.{png,pdf}`, `plots/ma_<method>.{png,pdf}`;
+- `modern_de.manifest.json`.
+
+Включение/набор анализов — в `config.yaml`:
+
+```yaml
+modern_de:
+  features: [deseq2, limma_voom, limma_trend, fgsea, ssgsea, gsva, plots]
+  gene_sets: [H]
+```
+
+### 4.2 WGCNA (правило `wgcna`, цель `wgcna_all`)
+
+Скрипт `workflow/scripts/step_wgcna.R` — современная реализация WGCNA:
+выбор soft-threshold power, `blockwiseModules`, модули, eigengenes,
+корреляции модуль–признак, hub-гены, графики. Выходы в `results/wgcna/`:
+`soft_threshold.tsv`, `module_assignments.tsv`, `module_eigengenes.tsv`,
+`module_trait_correlations.tsv`, `hub_genes.tsv`, `*.png/pdf`,
+`wgcna.manifest.json`. Включается флагом `steps.wgcna: true` при наличии
+таблицы `wgcna_groups` (лист «WGCNA groups»: первый столбец — имена образцов,
+остальные — числовые признаки или бинарные 0/1). Параметры — секция `wgcna:`
+в config (`max_genes`, `min_module_size`, `merge_cut_height`, `hub_genes`).
+
+### 4.3 Отчёты Quarto (правила `report`, `summary_report`, цель `reports_all`)
+
+- `reports/model_report.qmd` → `results/models/<slug>/report/model_report.html`:
+  сводка DE (DESeq2/limma/legacy), volcano/MA, fgsea (таблица + барплот),
+  GSVA/ssGSEA, legacy-обогащение и графики.
+- `reports/summary_report.qmd` → `results/reports/summary_report.html`:
+  таблица по моделям и методам, UpSet-диаграмма пересечения значимых генов
+  (`ggupset`), теплокарта NES fgsea (Hallmark) по моделям.
+
+### 4.4 Особенности окружения
+
+- `biomaRt` не используется: аннотация генов строится офлайн из Ensembl GTF
+  (ftp.ensembl.org, current release) + OrgDb + локальные RefSeq-описания и
+  кэшируется в `resources/annotation_cache/maRt.<species>.tsv`
+  (`workflow/scripts/annotation.R`).
+- Устаревший `kegg.clusterProfiler.R` отключён; используются современные
+  `clusterProfiler`/`KEGGREST` (шим `prepare_KEGG` в `common.R`).
+- Убран рантайм-`install.packages` (`Load.RTrans.packages__internal` заменён).
+- Форк `pathview_mod` несовместим с современным стеком — пока используется
+  штатный `pathview` (`Pathway.Visualization___CPM.aware = FALSE`).
+- Conda-пакет `quarto` требует пост-фикса раскладки утилит:
+  `bash bin/postinstall-quarto-fix.sh /local/klimovKA/envs/rtrans`
+  (симлинки `deno`, `pandoc`, `esbuild`, `dart-sass/sass` в
+  `$PREFIX/bin/tools/x86_64/`); правила отчётов дополнительно выставляют
+  `QUARTO_SHARE_PATH`.
+
+## 5. Журнал миграции / статус
 
 - [x] Этап 0. Форк `Kiry921/RTrans`, ветка `snakemake`, legacy перенесён в `legacy/`,
       удалены `.Rhistory` и `KEGG.cache`.
 - [x] Этап 1. Аудит кода, конвертер Excel → YAML, окружение `rtrans`
-      (R 4.5.3, Bioconductor 3.22, Snakemake 9.27.2).
-- [ ] Этап 2. Проверка `prepare`/`de` на примере `counts_data`, исправление
-      несовместимостей legacy-кода с современными пакетами.
-- [ ] Этап 3. Остальные legacy-шаги + сверка с эталоном.
-- [ ] Этап 4. Новые возможности: DESeq2/apeglm, limma-voom, fgsea, GSVA,
-      Quarto-отчёты, enrichplot, UpSet, msigdbr, актуальные базы, полный WGCNA.
+      (R 4.5.3, Bioconductor 3.22, Snakemake 9.27.2) в
+      `/local/klimovKA/envs/rtrans`, клон на сервере `/local/klimovKA/RTrans`.
+- [x] Этап 2. `prepare`, `de` (все 4 модели), `heatmaps`, `modern_de` (все 4 модели),
+      `reports_all` (4 отчёта + сводный), WGCNA (тестовый прогон на 2000 генах,
+      3 признака) — успешно на примере `counts_data`.
+- [x] Этап 3 (частично). Проверены classic-обогащения для модели `M1c vs M1b`:
+      GO (BP/CC/MF), KEGG, Reactome, WikiPathways, Disease Ontology, DisGeNET,
+      NCG, topGO; expression profiles KEGG/Reactome/topGO. Не проверены:
+      trends-варианты, `inDetails`, `kegg_viz`, `summaries`, WGCNA через правило
+      Snakemake.
+- [x] Этап 4 (частично). Реализованы `modern_de` (DESeq2+apeglm, limma-voom/trend,
+      fgsea + msigdbr 2026.1, GSVA/ssGSEA, volcano/MA), WGCNA-модуль и
+      Quarto-отчёты с UpSet и fgsea-теплокартой. Осталось: современные
+      ORA-визуализации enrichplot как отдельный слой, обновление/замена
+      источников DisGeNET/NCG и WikiPathways GMT-2019 на автоматическую загрузку
+      актуальных, эталонная сверка со старым окружением.

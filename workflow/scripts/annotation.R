@@ -100,7 +100,7 @@ orgdb_select_annotation <- function(species, ensembl_ids) {
 }
 
 build_species_annotation <- function(species, root) {
-  species <- tolower(as.character(species))
+  species <- species_to_code(as.character(species))
   cache_dir <- annotation_cache_dir(root)
   out_file <- file.path(cache_dir, sprintf("maRt.%s.tsv", species))
   if (file.exists(out_file) && file.info(out_file)$size > 1000) {

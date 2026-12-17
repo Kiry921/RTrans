@@ -41,6 +41,17 @@ log_msg <- function(step, ...) {
   cat("\n")
 }
 
+# Map a user-facing species name to a 3-letter KEGG/Ensembl code.
+species_to_code <- function(species) {
+  key <- tolower(trimws(as.character(species)))
+  if (key %in% c("human", "hsa", "hsapiens", "homo sapiens")) return("hsa")
+  if (key %in% c("mouse", "mmu", "mmusculus", "mus musculus")) return("mmu")
+  if (key %in% c("fly", "fruitfly", "dmel", "drosophila melanogaster", "dmelanogaster", "dme")) return("dme")
+  if (key %in% c("rat", "rno", "rattus", "rattus norvegicus")) return("rno")
+  if (nchar(key) == 3L) return(key)
+  key
+}
+
 # Map a user-facing species name to a Bioconductor OrgDb package.
 org_db_for_species <- function(species) {
   key <- tolower(trimws(as.character(species)))

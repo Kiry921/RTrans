@@ -30,6 +30,8 @@ git checkout snakemake
 micromamba create -y -p /local/klimovKA/envs/rtrans -f workflow/envs/rtrans.yaml
 # При медленном доступе к bioconductor.org:
 #   BIOCONDUCTOR_MIRROR=https://bioconductor.posit.co micromamba create ...
+# Пост-фикс раскладки утилит для conda-пакета quarto (отчёты):
+bash bin/postinstall-quarto-fix.sh /local/klimovKA/envs/rtrans
 
 # 2. Конфигурация из Excel-книги параметров (пример уже сконвертирован в config/)
 python bin/rtrans-params-to-yaml.py examples/RTrans.parameters.xlsx --out-dir config
@@ -40,8 +42,11 @@ snakemake -n --cores 1
 
 # 4. Шаги по отдельности
 snakemake prepare --cores 1                 # Prepare(): Startup.Data.rds, CPMs.tsv
-snakemake de_all --cores 4                  # DE для всех моделей из config.yaml
-snakemake enrichment_all --cores 8          # обогащение (все БД и виды анализа)
+snakemake de_all --cores 4                  # legacy DE (edgeR/DESeq2) для всех моделей
+snakemake modern_de_all --cores 4           # DESeq2+apeglm, limma-voom/trend, fgsea, GSVA/ssGSEA, графики
+snakemake enrichment_all --cores 8          # legacy-обогащение (все БД и виды classic/trends)
+snakemake all --cores 8 --until reports_all               # всё до отчётов включительно
+snakemake reports_all --cores 4             # Quarto HTML-отчёты по моделям и сводный (UpSet, fgsea)
 snakemake all --cores 8                     # всё, что включено в config.yaml
 ```
 
@@ -55,7 +60,12 @@ snakemake all --cores 8                     # всё, что включено в
 - `models` — список моделей `{name, slug}` для правил `de`/`enrichment`/…;
 - `steps` — какие шаги включать (DE, heatmaps, inDetails, обогащение по БД и
   видам classic/trends, expression profiles, KEGG-визуализация, сводные отчёты,
-  WGCNA);
+  WGCNA, modern_de, reports);
+- `modern_de` — набор современных анализов (`features`: `deseq2`, `limma_voom`,
+  `limma_trend`, `fgsea`, `ssgsea`, `gsva`, `plots`) и коллекции MSigDB
+  (`gene_sets: [H]`);
+- `wgcna_groups` + `wgcna` — таблица признаков и параметры WGCNA (при наличии
+  листа «WGCNA groups» в книге параметров включается конвертером);
 - `parameters_file` — Excel-книга исходного формата: на время гибридной
   миграции `Prepare()` читает из неё расширенные и кастомные листы;
 - `resources` — потоки/память по умолчанию.
@@ -80,6 +90,10 @@ results/
   models/<slug>/enrichment_<db>_<kind>/...               # enrichment
   models/<slug>/kegg_viz/...                             # kegg_viz
   models/<slug>/profile_<db>/...                         # profile
+  models/<slug>/modern/...                               # modern_de (DE, fgsea, GSVA, plots)
+  models/<slug>/report/model_report.html                 # Quarto-отчёт по модели
+  reports/summary_report.html                            # сводный отчёт (UpSet, fgsea)
+  wgcna/...                                              # WGCNA (если включена)
   summaries.manifest.json                                # summaries
   ~ <Model>, results/                                    # рабочие каталоги legacy-шагов
 ```
@@ -101,7 +115,8 @@ snakemake all --until enrichment_all --cores 8
 ```
 
 Цели (target-правила): `all`, `prepare`, `de_all`, `heatmaps_all`,
-`indetails_all`, `enrichment_all`, `kegg_viz_all`, `profiles_all`.
+`indetails_all`, `enrichment_all`, `kegg_viz_all`, `profiles_all`,
+`modern_de_all`, `wgcna_all`, `reports_all`.
 
 ## Структура репозитория
 
@@ -119,18 +134,29 @@ counts_data/                   пример данных (84 образца, ч�
 docs/architecture.md           аудит, архитектура, журнал миграции
 ```
 
-## Что уже работает
+## Что уже работает (проверено на `counts_data`, сервер `eimb2`)
 
-- [x] `prepare` — полный прогон `Prepare()` на примере `counts_data`
-      (R 4.5.3 / Bioconductor 3.22).
-- [x] `de` — `Analyze.GLM()` (edgeR QLF и др.) для модели, канонические
-      `de_results.tsv`/`de_results.rds`.
-- [x] Каркас правил для `heatmaps`, `indetails`, `enrichment` (classic/trends по
-      7 базам), `kegg_viz`, `profile*`, `summaries` — обёртки над legacy-кодом.
-- [ ] Сверка с эталонным прогоном старой версии, исправление несовместимостей
-      legacy-шагов с современными пакетами.
-- [ ] Новые возможности: DESeq2/apeglm, limma-voom, fgsea, GSVA, Quarto-отчёты,
-      enrichplot, UpSet, msigdbr, актуальные базы обогащения, полный WGCNA.
+- [x] `prepare` — полный прогон `Prepare()` (R 4.5.3 / Bioconductor 3.22);
+      офлайн-аннотация генов (Ensembl GTF 116 + OrgDb) вместо `biomaRt`.
+- [x] `de` — `Analyze.GLM()` (edgeR QLF) для всех 4 моделей примера, канонические
+      `de_results.tsv`/`de_results.rds` + legacy Excel-отчёты.
+- [x] `heatmaps` — проверено для `M1c vs M1b`.
+- [x] `enrichment` (classic) — GO (BP/CC/MF), KEGG, Reactome, WikiPathways,
+      Disease Ontology, DisGeNET, NCG, topGO — проверено для `M1c vs M1b`.
+- [x] `profile_kegg`, `profile_reactome`, `profile_topgo` — проверено для `M1c vs M1b`.
+- [x] `modern_de_all` — DESeq2 + apeglm, limma-voom, limma-trend, fgsea (MSigDB
+      Hallmark 2026.1), GSVA, ssGSEA, volcano/MA — все 4 модели.
+- [x] `reports_all` — Quarto-отчёты по моделям и сводный отчёт с UpSet и
+      теплокартой NES fgsea.
+- [x] WGCNA-модуль — тестовый прогон на 2000 генах и 3 признаках (13 модулей).
+- [ ] Не проверены: trends-обогащения, `indetails`, `kegg_viz`, `summaries`,
+      WGCNA через правило Snakemake, `profile_go`/`profile_topgo_enriched`.
+- [ ] Сверка с эталонным прогоном старой версии (R 3.6 / Bioc ~3.10): solve
+      старого окружения в фоне пока не завершился успешно.
+- [ ] Осталось из новых возможностей: отдельный слой enrichplot-визуализаций
+      (сейчас dotplot/barplot в отчётах на ggplot2), автоматическая загрузка
+      актуальных WikiPathways GMT/KEGG/Reactome вместо локальных данных 2019,
+      поддерживаемая замена DisGeNET/NCG.
 
 ## Лицензия
 
