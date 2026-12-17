@@ -1,6 +1,8 @@
 # Snakemake
 .snakemake/
 snakemake_logs/
+logs/
+run_*.log
 
 # Analysis outputs
 results/
