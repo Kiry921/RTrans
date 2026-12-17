@@ -3029,8 +3029,10 @@ Prepare = function(Parameters.xlsx.file.name = NULL, forced.maRt.table = NULL, f
   Startup.Data$Pathway.names.table = Pathway.names.table
   # }
   
-  ## Downloading KEGG info using clusterProfiler functions - code is copied from clusterProfiler sources
-  source(sprintf('%s/kegg.clusterProfiler.R',Pars$suppl.data.dir))
+  ## Downloading KEGG info using clusterProfiler functions.
+  ## NOTE (snakemake branch): the bundled kegg.clusterProfiler.R is an outdated
+  ## copy of clusterProfiler 3.x KEGG helpers (old HTTP API, wrong list/pathway
+  ## call). Modern clusterProfiler is used instead via common.R compat shim.
   if(Pars$Species == 'dme'){
     Startup.Data$KEGG_DATA <- prepare_KEGG(species = Pars$Species, keyType = 'ncbi-geneid')
   } else {
@@ -7810,7 +7812,7 @@ Get.KEGG.IDs.for.Ensembl.genes = function(genes, Startup.Data, forced.parameters
 
   # KEGG.ID__to__KEGG.Name = KEGG_DATA$PATHID2NAME
 
-  source(sprintf('%s/kegg.clusterProfiler.R',Pars$suppl.data.dir))
+  # (snakemake branch) legacy kegg.clusterProfiler.R disabled; modern clusterProfiler is used
   if(Pars$Species == 'dme'){
     Startup.Data$KEGG_DATA <- prepare_KEGG(species = Pars$Species, keyType = 'ncbi-geneid')
   } else {
@@ -8050,7 +8052,7 @@ Get.Gene.Ensembl.IDs__for__KEGG.pathway.IDs = function(pathway.list, Startup.Dat
 
   # KEGG.ID__to__KEGG.Name = KEGG_DATA$PATHID2NAME
 
-  source(sprintf('%s/kegg.clusterProfiler.R',Pars$suppl.data.dir))
+  # (snakemake branch) legacy kegg.clusterProfiler.R disabled; modern clusterProfiler is used
   if(Pars$Species == 'dme'){
     Startup.Data$KEGG_DATA <- prepare_KEGG(species = Pars$Species, keyType = 'ncbi-geneid')
   } else {
@@ -8105,7 +8107,7 @@ Get.Gene.Ensembl.IDs__for__KEGG.pathway.IDs.pack = function(pathway.list, specie
 
   # KEGG.ID__to__KEGG.Name = KEGG_DATA$PATHID2NAME
 
-  source(sprintf('%s/kegg.clusterProfiler.R', suppl.data.dir))
+  # (snakemake branch) legacy kegg.clusterProfiler.R disabled; modern clusterProfiler is used
   if(species == 'dme'){
     KEGG_DATA <- prepare_KEGG(species = species, keyType = 'ncbi-geneid')
   } else {
