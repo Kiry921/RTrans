@@ -2,11 +2,13 @@
 # Rule: summaries -- cross-model summary reports (legacy
 # Summarize.results.by.Analyses.groups()).
 
-args <- parse_cli()
-if (length(args) == 0) stop("No arguments supplied")
-
-root <- normalizePath(args[["root"]], winslash = "/", mustWork = TRUE)
+.argv <- commandArgs(trailingOnly = TRUE)
+.root_idx <- which(.argv == "--root")
+if (!length(.root_idx) || .root_idx == length(.argv)) stop("--root argument is required")
+root <- normalizePath(.argv[.root_idx + 1L], winslash = "/", mustWork = TRUE)
 source(file.path(root, "workflow", "scripts", "common.R"))
+args <- parse_cli(.argv)
+if (length(args) == 0) stop("No arguments supplied")
 
 results_dir <- args[["results-dir"]]
 results_abs <- if (grepl("^(/|[A-Za-z]:)", results_dir)) norm_path(results_dir) else norm_path(root, results_dir)
