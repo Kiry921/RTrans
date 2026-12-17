@@ -370,3 +370,52 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   отдаёт `plantreactome.gramene.org` и `current.geneontology.org` — файл
   Plant Reactome закэширован в `_raw/`, GO для растений/грибов/дрожжей идёт
   через QuickGO/OrgDb/PLAZA/Zenodo/AmaranthGDB.
+
+## 7. Исправления по аудиту (P0: корректность и воспроизводимость)
+
+- **Counts (`step_modern_de.R`)**: строгая валидация per-sample файлов и
+  `counts.table` — уникальные непустые `gene_id`, числовые конечные
+  неотрицательные значения (NA/NaN/Inf/отрицательные — ошибка с указанием
+  файла/строки/гена), обязательное совпадение наборов генов между образцами
+  (при отличии — ошибка с missing/extra по образцам). Убрана замена
+  `NA -> 0` и потеря генов, зависящая от порядка образцов.
+- **Дизайн и коэффициент (`step_modern_de.R`)**: неявный `tail(coef)` заменён
+  явным разрешением эффекта. Одиночный коэффициент однозначен; для
+  многокоэффициентных моделей обязательны `coefficient` или `contrast` в
+  `config$models[]`. Поддержаны `formula`, `reference_levels`,
+  `contrast {factor, numerator, denominator}`; проверяются константные
+  предикторы, ранк матрицы дизайна, уровни, коэффициент; одинаковый эффект
+  применяется в DESeq2 и limma. Имена предикторов с пробелами маппятся в
+  безопасные для модели имена (как в прежнем коде). Дизайн/эффект пишутся в
+  `modern_de.manifest.json` и таблицу отчёта «Дизайн модели и проверяемый
+  эффект».
+- **Устаревшие результаты**: `step_modern_de.R`, `step_enrichplot_viz.R`,
+  `step_legacy.R`, `step_de.R`, `step_summaries.R`, `step_wgcna.R` очищают
+  каноническую папку шага перед записью; манифесты содержат `file_sizes`;
+  отчёты читают только файлы из манифестов шагов текущей конфигурации
+  (`manifests_b64` из `reports.smk`) и показывают предупреждение о
+  отсутствующих/изменённых файлах; `bin/check_results.py` проверяет размеры,
+  stale-файлы, ожидаемые манифесты/отчёты по `--config`.
+- **Зависимости правил**: R-скрипты и общие хелперы (`common.R`,
+  `annotation.R`, `plot_utils.R`), `config_validation.py`, шаблоны Quarto
+  (`reports/*.qmd`), `fetch_wikipathways.py` добавлены во `input` правил;
+  изменение кода/шаблонов вызывает пересчёт/пересборку.
+- **Валидация конфигурации**: `workflow/schemas/config.schema.yaml` ужесточена
+  (`additionalProperties: false` для верхнего уровня, моделей, шагов;
+  типизированы поля дизайна/models/consistency); `common.smk` вызывает
+  `validate_workflow_config` при старте (схема, уникальность slug/имён,
+  наличие предикторов в `samples`, форматы полей, consistency). Явно заданный
+  профиль организма при ошибке больше не откатывается молча на `species`.
+- **Excel/YAML/TSV**: конвертер пишет `consistency` (SHA-256 книги и
+  сгенерированных TSV с нормализацией переводов строк + сигнатура списка
+  моделей name/slug); Snakefile/`bin/check_config.py` обнаруживают дрейф.
+  При `--configfile` проверка базового `consistency` не применяется, так как
+  конфиг намеренно переопределён.
+- **Проверено на сервере**: юнит-сценарии R для counts (mismatch/NA/дубликаты),
+  дизайна (простая модель, contrast, multi-predictor без эффекта — ошибка,
+  explicit coefficient, numeric предиктор, имена с пробелами, two-sample
+  log2FC-only), очистки stale-файлов и `check_results.py` (scan + `--config` +
+  stale-обнаружение); полный `all` на `config_smoke.yaml` (2 модели Atlant:
+  replicated DESeq2/limma + paired two-sample log2FC-only) за 1 мин: 9 задач,
+  modern/enrichplot/manifest/отчёты, `check_results.py --config` — OK;
+  Quarto-отчёты с новыми манифестами отрендерены и проверены.

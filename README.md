@@ -51,8 +51,10 @@ snakemake all --cores 8 --until reports_all               # всё до отчё
 snakemake reports_all --cores 4             # Quarto HTML-отчёты по моделям и сводный (UpSet, fgsea)
 snakemake all --cores 8                     # всё, что включено в config.yaml
 
-# Проверка, что канонические папки шагов содержат реальные файлы, а не только manifest.json
-python bin/check_results.py --results results
+# Проверка конфигурации и результатов (схема, согласованность Excel/YAML/TSV,
+# полный список ожидаемых манифестов/отчётов, размеры файлов, отсутствие stale-файлов)
+python bin/check_config.py config/config.yaml
+python bin/check_results.py --results results --config config/config.yaml
 ```
 
 Для не-модельных организмов (растения, грибы, дрожжи) legacy-шаги (`prepare`,
@@ -82,6 +84,11 @@ reports`).
   имена образцов из `samples`);
 - `samples` — таблица образцов (из листа «Sample setup»);
 - `models` — список моделей `{name, slug}` для правил `de`/`enrichment`/…;
+  у элемента модели можно явно задать дизайн `formula`, `coefficient` или
+  `contrast`, `reference_levels` (см. раздел «Корректность расчётов»);
+- `consistency` — контрольные суммы Excel-книги и сгенерированных TSV (их
+  пишет конвертер; при расхождении Snakefile/`check_config.py` останавливаются
+  с просьбой перегенерировать `config/`);
 - `steps` — какие шаги включать (DE, heatmaps, inDetails, обогащение по БД и
   видам classic/trends, expression profiles, KEGG-визуализация, сводные отчёты,
   WGCNA, modern_de, reports);
@@ -142,6 +149,103 @@ gene_sets              [interpro]
 `config.yaml` автоматически отключаются, а `modern_de.gene_sets` заполняется
 коллекциями профиля. Готовый шаблон книги с листом `Organism` —
 `examples/RTrans.parameters.organisms.xlsx`.
+
+### Корректность расчётов и контроль целостности (P0)
+
+По результатам аудита проекта устранены критические риски:
+
+**1. Строгая проверка counts и объединение генов (`step_modern_de.R`).**
+- Для per-sample файлов проверяются непустые уникальные `gene_id`
+  (дубликаты — ошибка с перечнем), числовые конечные неотрицательные значения
+  (NA/NaN/Inf/отрицательные/нечисловые токены — ошибка с номером строки и геном).
+- Наборы генов во всех файлах должны совпадать; при отличии выводится
+  сообщение, в каком образце сколько генов не хватает/лишних и примеры ID.
+  Гены больше не теряются молча и не зависят от порядка образцов; NA никогда
+  не заменяются нулём (`out[is.na(out)] <- 0` удалён).
+- Для `counts.table` проверяются уникальность `gene_id` и столбцов образцов,
+  отсутствие дубликатов/NA/отрицательных значений; нецелые counts
+  округляются с явным предупреждением.
+
+**2. Явный дизайн модели и проверяемый эффект.**
+- Для простой модели с одним коэффициентом (одна бинарная/числовая переменная)
+  эффект однозначен. Если в формуле несколько коэффициентов (например,
+  `~ Condition + Age`, фактор с 3+ уровнями, взаимодействия), расчёт
+  останавливается с требованием явно указать `coefficient` или `contrast` —
+  неявный выбор «последнего коэффициента» исключён.
+- Поля модели в `config.yaml`:
+  ```yaml
+  models:
+    - name: "Condition + Age"
+      slug: condition_age
+      formula: "~ Condition + Age"
+      coefficient: "Conditiontreatment"   # или contrast вместо coefficient
+      reference_levels: {Condition: control}
+    - name: "Condition (treatment vs control)"
+      slug: condition_treatment_vs_control
+      formula: "~ Condition"
+      contrast: {factor: Condition, numerator: treatment, denominator: control}
+      reference_levels: {Condition: control}
+  ```
+  `reference_levels` задаёт референсный уровень факторов; `contrast` —
+  числитель/знаменатель сравнения (поддерживается для моделей без
+  взаимодействий). Для `DESeq2` и `limma-voom/limma-trend` один и тот же
+  эффект автоматически отображается в их коэффициенты/контрасты.
+- Перед расчётом проверяются: наличие предикторов в `samples`, константные
+  предикторы, допустимость уровней/референсов/коэффициентов, наличие
+  intercept, полный ранг матрицы дизайна (алиасинг/коллинеарность).
+- Фактический дизайн (`design_formula`, `design_columns`, `effect_description`,
+  `coefficient`, `deseq2_coefficient`, `contrast`, `reference_levels`,
+  `predictor_info`, `samples_used`) записывается в
+  `modern_de.manifest.json` и выводится в отчёте модели (таблица «Дизайн
+  модели и проверяемый эффект»).
+
+**3. Защита от смешения результатов разных запусков.**
+- Перед записью новых результатов `modern_de`, `enrichplot_viz`, legacy-шаги
+  (`step_legacy.R`, `step_de.R`, `step_summaries.R`) и WGCNA очищают свою
+  каноническую папку от старых файлов.
+- Манифесты содержат `file_sizes`; `bin/check_results.py` проверяет наличие
+  каждого файла из манифеста, совпадение размера и отсутствие в папке файлов,
+  не перечисленных в манифесте (stale/foreign).
+- Отчёты `model_report.qmd` и `summary_report.qmd` больше не сканируют каталоги
+  (`list.files()`/`list.dirs()`): они читают только файлы из манифестов шагов,
+  включённых в текущей конфигурации; отсутствующие/изменённые файлы
+  показываются отдельным предупреждением и не попадают в таблицы.
+- `bin/check_results.py --config config/config.yaml` дополнительно строит
+  полный список ожидаемых манифестов и HTML-отчётов по моделям и флагам шагов
+  (отсутствующие каталоги/манифесты/отчёты — ошибка).
+
+**4. Зависимости Snakemake и валидация конфигурации.**
+- R-скрипты, общие хелперы (`common.R`, `annotation.R`, `plot_utils.R`),
+  `config_validation.py` и шаблоны Quarto включены в `input` правил — их
+  изменение вызывает пересчёт/пересборку.
+- В `Snakefile` (через `common.smk`) при старте выполняется проверка
+  `config.yaml` по `workflow/schemas/config.schema.yaml` (строгая: неизвестные
+  ключи верхнего уровня/моделей/шагов запрещены), проверка уникальности
+  `slug`/имён, наличия предикторов в `samples`, форматов `formula`/`contrast`/
+  `reference_levels`. Ошибки выводятся списком с указанием пути/модели.
+- Явно указанный профиль организма (`organism: ...` или `organism.profile`)
+  должен существовать в `workflow/organisms.yaml`; молчаливый fallback на
+  `species` при опечатке исключён (одинаково в `common.smk`, `common.R` и
+  конвертере).
+
+**5. Согласованность Excel / YAML / TSV.**
+- Конвертер пишет в `config.yaml` блок `consistency`: SHA-256 исходной книги,
+  сгенерированных `samples.tsv`/`params.tsv`/`annotations.tsv`/
+  `analyses_groups.tsv`/`wgcna_groups.tsv` (с нормализацией переводов строк для
+  кроссплатформенности) и сигнатуру списка моделей `name+slug`.
+- При старте Snakefile и `bin/check_config.py` сверяют эти хэши и пути: правка
+  Excel или сгенерированных TSV после конвертации, либо ручное изменение списка
+  моделей без перегенерации даёт понятную ошибку с инструкцией перезапустить
+  `bin/rtrans-params-to-yaml.py`. Поля дизайна моделей (`formula`,
+  `coefficient`, `contrast`, `reference_levels`) можно добавлять в YAML
+  вручную — сигнатура списка моделей от этого не меняется.
+- При запуске с `--configfile` (Snakemake объединяет его с базовым
+  `config/config.yaml`) проверка `consistency` базового файла не применяется,
+  чтобы альтернативные конфиги не наследовали чужие хэши.
+
+Новые служебные команды/файлы: `bin/check_config.py`,
+`workflow/scripts/config_validation.py`; проверка выполняется и автоматически
+при каждом запуске Snakemake.
 
 ### Поддержка организмов (растения, грибы, дрожжи)
 
@@ -269,6 +373,9 @@ workflow/envs/rtrans.yaml      закреплённое окружение
 workflow/schemas/              JSON-схема config.yaml
 config/                        сконвертированная конфигурация примера
 bin/rtrans-params-to-yaml.py   конвертер Excel → config/
+bin/check_config.py            проверка config.yaml (схема, модели, consistency)
+bin/check_results.py           проверка манифестов/файлов/отчётов (--config)
+workflow/scripts/config_validation.py  валидация конфигурации для Snakefile/CLI
 legacy/                        оригинальный код RTrans (справочник)
 examples/                      пример книги параметров
 counts_data/                   пример данных (84 образца, человек)

@@ -56,6 +56,7 @@ if (!file.exists(combined_src)) {
 }
 
 out_dir <- file.path(results_abs, "models", slug, "de")
+clean_output_dir(out_dir)
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 dst_tsv <- file.path(out_dir, "de_results.tsv")
 dst_rds <- file.path(out_dir, "de_results.rds")

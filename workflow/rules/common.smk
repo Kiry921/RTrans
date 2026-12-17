@@ -2,6 +2,7 @@
 
 import os
 import re
+import sys
 import json
 import base64
 import yaml
@@ -11,6 +12,32 @@ import pandas as pd
 WORKFLOW_DIR = os.path.join(ROOT, "workflow")
 SCRIPTS_DIR = os.path.join(WORKFLOW_DIR, "scripts")
 
+if SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, SCRIPTS_DIR)
+from config_validation import validate_workflow_config
+
+try:
+    from snakemake.exceptions import WorkflowError
+except Exception:  # pragma: no cover - standalone parsing
+    WorkflowError = ValueError
+
+# Fail fast on schema violations, unknown config keys, duplicate/invalid
+# models, missing predictors and drift between Excel / YAML / TSV.  When the
+# user explicitly passed --configfile, Snakemake merges it over the base
+# config/config.yaml; in that case the base converter consistency hashes do not
+# describe the overridden experiment and are not enforced.
+try:
+    _loaded_cfgfiles = {
+        os.path.abspath(str(p)) for p in list(getattr(workflow, "configfiles", []) or [])
+    }
+    _merged_override = len(_loaded_cfgfiles) > 1
+except Exception:
+    _merged_override = False
+try:
+    validate_workflow_config(config, ROOT, enforce_consistency=not _merged_override)
+except ValueError as exc:
+    raise WorkflowError(str(exc))
+
 RESULTS = config.get("results_dir", "results").rstrip("/")
 LOGS = config.get("log_dir", "logs")
 
@@ -18,6 +45,21 @@ MODELS = config.get("models", [])
 MODEL_NAMES = [m["name"] for m in MODELS]
 SLUG_TO_MODEL = {m["slug"]: m["name"] for m in MODELS}
 MODEL_TO_SLUG = {m["name"]: m["slug"] for m in MODELS}
+MODEL_BY_SLUG = {m["slug"]: m for m in MODELS}
+
+
+def model_spec_b64(slug):
+    """Pass the per-model design specification (formula/coefficient/contrast/
+    reference_levels) from config to the R scripts."""
+    m = MODEL_BY_SLUG.get(slug, {"name": SLUG_TO_MODEL.get(slug, slug), "slug": slug})
+    spec = {k: m[k] for k in ("name", "slug", "formula", "coefficient", "contrast", "reference_levels")
+            if k in m and m[k] is not None}
+    return base64.b64encode(json.dumps(spec, ensure_ascii=False, default=str).encode("utf-8")).decode("ascii")
+
+
+def script_list(*names):
+    """Workflow scripts tracked as rule inputs so code changes trigger reruns."""
+    return [os.path.join(SCRIPTS_DIR, n) for n in names]
 
 
 def _deep_merge(base, override):
@@ -61,17 +103,34 @@ def resolve_organism_profile(cfg, root):
     key = None
     override = {}
     if isinstance(org_cfg, str):
-        key = org_cfg
+        key = org_cfg.strip() or None
     elif isinstance(org_cfg, dict):
         override = dict(org_cfg)
         key = override.get("profile") or override.get("extends") or override.get("code")
-    matched = _find_profile_key(profiles, key) or _find_profile_key(profiles, cfg.get("species"))
-    if not matched:
-        raise ValueError(
-            "Cannot resolve organism profile for organism={!r}, species={!r}. "
-            "Known profiles: {}. Set `organism:` in config/config.yaml or add a profile "
-            "to workflow/organisms.yaml.".format(org_cfg, cfg.get("species"), ", ".join(sorted(profiles)))
-        )
+        key = str(key).strip() if key is not None else None
+        if not key:
+            raise ValueError(
+                "`organism` mapping must define `profile` (or `extends`); got keys: {}".format(
+                    ", ".join(sorted(override))
+                )
+            )
+    if key:
+        # An explicitly requested profile must resolve; never silently fall back
+        # to `species` (that could run a different organism than requested).
+        matched = _find_profile_key(profiles, key)
+        if not matched:
+            raise ValueError(
+                "Explicit organism profile {!r} is not defined in workflow/organisms.yaml. "
+                "Known profiles: {}.".format(key, ", ".join(sorted(profiles)))
+            )
+    else:
+        matched = _find_profile_key(profiles, cfg.get("species"))
+        if not matched:
+            raise ValueError(
+                "Cannot resolve organism profile for species={!r}. "
+                "Known profiles: {}. Set `organism:` in config/config.yaml or add a profile "
+                "to workflow/organisms.yaml.".format(cfg.get("species"), ", ".join(sorted(profiles)))
+            )
     prof = dict(profiles[matched])
     prof = _deep_merge(prof, {k: v for k, v in override.items() if k not in ("profile", "extends")})
     prof["profile_key"] = matched
@@ -248,6 +307,7 @@ def annotation_rule_inputs(wildcards=None):
     inputs = {
         "config": os.path.join(ROOT, "config", "config.yaml"),
         "organisms": os.path.join(ROOT, "workflow", "organisms.yaml"),
+        "scripts": script_list("step_annotation.R", "annotation.R", "annotation_resources.R", "common.R"),
     }
     gs = [str(g) for g in (ORGANISM.get("gene_sets", []) or [])]
     if "wikipathways" in gs:
@@ -259,6 +319,7 @@ def modern_de_inputs(wildcards):
     inputs = {
         "samples": os.path.join(ROOT, config["samples"]),
         "annotation": ANNOTATION_MANIFEST,
+        "scripts": script_list("step_modern_de.R", "common.R", "annotation.R"),
     }
     if LEGACY_ENABLED:
         inputs["startup"] = os.path.join(RESULTS, "Startup.Data.rds")

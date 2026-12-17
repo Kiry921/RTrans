@@ -6,6 +6,7 @@ rule prepare:
         parameters = os.path.join(ROOT, config["parameters_file"]),
         samples = os.path.join(ROOT, config["samples"]),
         counts = counts_inputs,
+        scripts = script_list("step_prepare.R", "common.R", "annotation.R", "plot_utils.R"),
     output:
         startup = os.path.join(RESULTS, "Startup.Data.rds"),
         cpm = os.path.join(RESULTS, "CPMs.tsv"),

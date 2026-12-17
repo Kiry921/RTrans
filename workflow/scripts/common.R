@@ -134,25 +134,44 @@ resolve_organism <- function(root, species = NULL, config_file = NULL,
   cfg <- if (!is.null(config_file) && file.exists(config_file)) {
     tryCatch(yaml::read_yaml(config_file), error = function(e) list())
   } else list()
-  if (is.null(organism_override)) organism_override <- cfg$organism
+  species_explicit <- !is.null(species)
   if (is.null(species)) species <- cfg$species
+  if (is.null(organism_override) && !species_explicit) organism_override <- cfg$organism
 
   key <- NULL
   override <- list()
   if (is.character(organism_override) && length(organism_override) == 1L) {
-    key <- organism_override
+    key <- trimws(organism_override)
+    if (!nzchar(key)) key <- NULL
   } else if (is.list(organism_override)) {
     override <- organism_override
     key <- override$profile
     if (is.null(key)) key <- override$extends
     if (is.null(key) && !is.null(override$code)) key <- override$code
+    if (!is.null(key)) {
+      key <- trimws(as.character(key)[1])
+      if (!nzchar(key)) key <- NULL
+    }
+    if (is.null(key)) {
+      stop(sprintf("`organism` mapping must define `profile` (or `extends`); got keys: %s",
+                   paste(sort(names(override)), collapse = ", ")))
+    }
   }
-  matched <- find_profile_key(profiles, key)
-  if (is.null(matched)) matched <- find_profile_key(profiles, species)
-  if (is.null(matched)) {
-    known <- paste(sort(names(profiles)), collapse = ", ")
-    stop(sprintf("Cannot resolve organism profile for organism='%s', species='%s'. Known profiles: %s. Set `organism:` in config/config.yaml to one of them (or define a new profile in workflow/organisms.yaml).",
-                 paste(as.character(key), collapse = ","), paste(as.character(species), collapse = ","), known))
+  known <- paste(sort(names(profiles)), collapse = ", ")
+  if (!is.null(key)) {
+    # Explicitly requested profiles must resolve; never silently fall back to
+    # `species` (that could run a different organism than requested).
+    matched <- find_profile_key(profiles, key)
+    if (is.null(matched)) {
+      stop(sprintf("Explicit organism profile '%s' is not defined in workflow/organisms.yaml. Known profiles: %s.",
+                   key, known))
+    }
+  } else {
+    matched <- find_profile_key(profiles, species)
+    if (is.null(matched)) {
+      stop(sprintf("Cannot resolve organism profile for species='%s'. Known profiles: %s. Set `organism:` in config/config.yaml to one of them (or define a new profile in workflow/organisms.yaml).",
+                   paste(as.character(species), collapse = ","), known))
+    }
   }
   prof <- profiles[[matched]]
   if (!is.null(override$profile) && !is.null(profiles[[tolower(as.character(override$profile))]])) {
@@ -178,7 +197,7 @@ organism_cache_dir <- function(root, org) {
 # (--organism-profile-b64), so alternative --configfile runs use the same
 # profile as the DAG.  Standalone script runs can omit it; the profile is then
 # resolved from config/config.yaml + workflow/organisms.yaml.
-decode_organism_profile_b64 <- function(s) {
+decode_json_b64 <- function(s) {
   if (is.null(s) || !length(s) || !nzchar(as.character(s))) return(NULL)
   s <- as.character(s)[1]
   if (toupper(s) %in% c("TRUE", "FALSE", "NULL", "NA", "NONE")) return(NULL)
@@ -186,6 +205,10 @@ decode_organism_profile_b64 <- function(s) {
   txt <- tryCatch(rawToChar(base64enc::base64decode(s)), error = function(e) NULL)
   if (is.null(txt)) return(NULL)
   tryCatch(jsonlite::fromJSON(txt, simplifyVector = FALSE), error = function(e) NULL)
+}
+
+decode_organism_profile_b64 <- function(s) {
+  decode_json_b64(s)
 }
 
 organism_from_cli <- function(args, root, species = NULL) {
@@ -436,16 +459,45 @@ write_json_file <- function(x, path) {
   jsonlite::write_json(x, path, auto_unbox = TRUE, pretty = TRUE, null = "null", na = "null")
 }
 
-# Record a step manifest next to its outputs.
+# Record a step manifest next to its outputs.  File sizes are stored so that
+# check_results.py / reports can detect truncated or replaced files.
 write_manifest <- function(path, step, model = NULL, files = character(), extra = list()) {
+  files_chr <- as.character(unlist(files, use.names = FALSE))
+  files_chr <- files_chr[nzchar(files_chr)]
+  base_dir <- dirname(path)
+  sizes <- list()
+  for (f in files_chr) {
+    fp <- file.path(base_dir, f)
+    if (file.exists(fp) && !dir.exists(fp)) {
+      sz <- file.info(fp)$size
+      if (!is.na(sz)) sizes[[f]] <- as.numeric(sz)
+    }
+  }
   payload <- c(list(
     step = step,
     model = model,
     created = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"),
-    files = as.list(files)
+    files = as.list(files_chr),
+    file_sizes = sizes
   ), extra)
   write_json_file(payload, path)
   invisible(path)
+}
+
+# Remove old outputs of a step before a fresh run.  Prevents mixing files from
+# previous runs with different configs (e.g. disabled features/methods still
+# present on disk).  `keep` is an optional regex passed to grepl().
+clean_output_dir <- function(dir, keep = NULL) {
+  if (!dir.exists(dir)) return(invisible(character()))
+  fs <- list.files(dir, all.files = TRUE, full.names = TRUE, no.. = TRUE)
+  removed <- character()
+  for (f in fs) {
+    bn <- basename(f)
+    if (!is.null(keep) && grepl(keep, bn)) next
+    unlink(f, recursive = TRUE, force = TRUE)
+    removed <- c(removed, bn)
+  }
+  invisible(removed)
 }
 
 # List files in a directory relative to it (helper for manifests).

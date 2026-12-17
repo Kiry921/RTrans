@@ -137,6 +137,9 @@ modified <- existing_after[!is.na(info$mtime) & info$mtime >= (t0 - 1)]
 produced <- unique(c(produced, modified))
 
 out_dir <- file.path(results_abs, "models", slug, step_key)
+# Replace the canonical folder contents with this run's outputs so files from
+# previous runs/configs cannot be mixed into reports.
+clean_output_dir(out_dir)
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 manifest_path <- file.path(out_dir, paste0(step_key, ".manifest.json"))
 # Place real files (including subfolders) into the canonical step directory;

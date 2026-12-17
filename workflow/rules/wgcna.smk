@@ -6,6 +6,7 @@ rule wgcna:
         cpm = os.path.join(RESULTS, "CPMs.tsv"),
         startup = os.path.join(RESULTS, "Startup.Data.rds"),
         groups = lambda wildcards: os.path.join(ROOT, config["wgcna_groups"]),
+        scripts = script_list("step_wgcna.R", "common.R", "annotation.R"),
     output:
         manifest = os.path.join(RESULTS, "wgcna", "wgcna.manifest.json"),
     params:

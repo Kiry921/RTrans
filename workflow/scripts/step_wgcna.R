@@ -29,6 +29,8 @@ n_threads <- if (is.null(args[["threads"]])) 1L else as.integer(args[["threads"]
 n_hub <- if (is.null(args[["hub-n"]])) 10L else as.integer(args[["hub-n"]])
 
 out_dir <- file.path(results_abs, "wgcna")
+# Remove stale WGCNA outputs from previous runs/configs before writing new ones.
+clean_output_dir(out_dir)
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 produced <- character()
 out_file <- function(name) {

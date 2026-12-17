@@ -24,6 +24,11 @@ import openpyxl
 import pandas as pd
 import yaml
 
+_SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "workflow" / "scripts"
+if str(_SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS_DIR))
+from config_validation import file_sha256, model_list_signature
+
 TRUE_VALUES = {"true", "yes", "1", "y", "t"}
 FALSE_VALUES = {"false", "no", "0", "n", "f"}
 
@@ -344,20 +349,21 @@ def main():
     # --- resolve organism profile (new organisms / custom genomes) -----------
     profiles = load_organism_profiles()
     organism_top, organism_overrides = read_organism_sheet(wb)
-    organism_requested = args.organism or organism_top.get("profile") or organism_top.get("extends") or species
-    matched_key = find_profile_key(profiles, organism_requested) or find_profile_key(profiles, species)
-    profile = {}
-    if matched_key:
-        profile = deep_merge_dict(profiles.get(matched_key, {}), organism_overrides)
-    elif organism_overrides:
-        profile = dict(organism_overrides)
-    if matched_key:
-        profile_key = matched_key
-    else:
-        profile_key = organism_requested
-        if organism_requested and organism_requested not in ("", "other"):
-            print(f"warning: organism profile {organism_requested!r} not found in workflow/organisms.yaml; "
-                  f"known profiles: {', '.join(sorted(profiles))}", file=sys.stderr)
+    explicit_profile = args.organism or organism_top.get("profile") or organism_top.get("extends")
+    if explicit_profile is not None:
+        explicit_profile = str(explicit_profile).strip() or None
+    requested = explicit_profile or species
+    matched_key = find_profile_key(profiles, requested)
+    known = ", ".join(sorted(profiles))
+    if explicit_profile and not matched_key:
+        sys.exit(f"error: explicit organism profile {explicit_profile!r} is not defined in "
+                 f"workflow/organisms.yaml. Known profiles: {known}")
+    if not matched_key:
+        sys.exit(f"error: cannot resolve organism profile for species {species!r}. "
+                 f"Pass --organism <profile> or add an 'Organism' sheet with `profile` "
+                 f"(for a new genome: profile=custom + annotation overrides). Known profiles: {known}")
+    profile_key = matched_key
+    profile = deep_merge_dict(profiles.get(matched_key, {}), organism_overrides)
     if organism_overrides:
         organism_config = {"profile": profile_key}
         organism_config.update(organism_overrides)
@@ -479,25 +485,59 @@ def main():
                   "add an 'Organism' sheet with ensembl.local_path / annotation_tsv "
                   "(see examples/RTrans.parameters.organisms.xlsx)", file=sys.stderr)
 
-    def rel(p):
-        """Return path relative to project root if it lives inside it."""
-        return p
+    samples_cfg_path = f"{out_rel}/samples.tsv" if out_rel else "samples.tsv"
+    params_cfg_path = f"{out_rel}/params.tsv" if out_rel else "params.tsv"
+    annotations_cfg_path = (f"{out_rel}/annotations.tsv" if out_rel else "annotations.tsv") if not annotations.empty else None
+    analyses_groups_cfg_path = (f"{out_rel}/analyses_groups.tsv" if out_rel else "analyses_groups.tsv") if analyses_groups else None
+
+    # Consistency metadata: allows Snakefile/check_config to detect drift when
+    # the Excel workbook or generated TSV tables are edited after conversion.
+    consistency_files = {
+        "samples": {"path": samples_cfg_path,
+                    "sha256": file_sha256(out / "samples.tsv", normalize_newlines=True)},
+        "params": {"path": params_cfg_path,
+                   "sha256": file_sha256(out / "params.tsv", normalize_newlines=True)},
+    }
+    if annotations_cfg_path:
+        consistency_files["annotations"] = {
+            "path": annotations_cfg_path,
+            "sha256": file_sha256(out / "annotations.tsv", normalize_newlines=True)}
+    if analyses_groups_cfg_path:
+        consistency_files["analyses_groups"] = {
+            "path": analyses_groups_cfg_path,
+            "sha256": file_sha256(out / "analyses_groups.tsv", normalize_newlines=True)}
+    if wgcna_groups_path:
+        consistency_files["wgcna_groups"] = {
+            "path": wgcna_groups_path,
+            "sha256": file_sha256(out / "wgcna_groups.tsv", normalize_newlines=True)}
+    model_entries = [{"name": n, "slug": s} for n, s in zip(models, slugs)]
+    repo_root = Path(__file__).resolve().parent.parent
+    try:
+        xlsx_cfg_path = args.xlsx.resolve().relative_to(repo_root.resolve()).as_posix()
+    except ValueError:
+        xlsx_cfg_path = str(args.xlsx.resolve()).replace("\\", "/")
+    consistency = {
+        "converter": "rtrans-params-to-yaml.py",
+        "parameters_file_sha256": file_sha256(args.xlsx),
+        "models_sha256": model_list_signature(model_entries),
+        "files": consistency_files,
+    }
 
     config = {
         "species": species,
         "organism": organism_config,
         "results_dir": results_dir,
-        "parameters_file": str(args.xlsx).replace("\\", "/"),
+        "parameters_file": xlsx_cfg_path,
         "counts": {
             "dir": counts_dir,
             "suffix": counts_suffix,
             "table": counts_table or None,
         },
-        "samples": f"{out_rel}/samples.tsv" if out_rel else "samples.tsv",
-        "annotations": (f"{out_rel}/annotations.tsv" if out_rel else "annotations.tsv") if not annotations.empty else None,
+        "samples": samples_cfg_path,
+        "annotations": annotations_cfg_path,
         "wgcna_groups": wgcna_groups_path,
-        "analyses_groups": (f"{out_rel}/analyses_groups.tsv" if out_rel else "analyses_groups.tsv") if analyses_groups else None,
-        "models": [{"name": n, "slug": s} for n, s in zip(models, slugs)],
+        "analyses_groups": analyses_groups_cfg_path,
+        "models": model_entries,
         "steps": steps,
         "modern_de": {
             "features": ["deseq2", "limma_voom", "limma_trend", "fgsea", "ssgsea", "gsva", "plots"],
@@ -512,12 +552,15 @@ def main():
             "wgcna_threads": 4,
             "mem_mb": 8000,
         },
+        "consistency": consistency,
     }
 
     with open(out / "config.yaml", "w", encoding="utf-8") as fh:
         fh.write("# Generated by bin/rtrans-params-to-yaml.py from "
                  f"{args.xlsx.as_posix()}\n")
-        fh.write("# Edit freely, then run `snakemake <target>`.\n")
+        fh.write("# Model design fields (formula/coefficient/contrast/reference_levels) and\n")
+        fh.write("# workflow options may be edited here; if the Excel workbook or generated TSV\n")
+        fh.write("# tables change, re-run the converter (see `consistency` below).\n")
         yaml.safe_dump(config, fh, sort_keys=False, allow_unicode=True)
 
     print(f"Wrote {out / 'config.yaml'} ({len(models)} models)")

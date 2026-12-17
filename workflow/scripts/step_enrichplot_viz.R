@@ -35,6 +35,9 @@ if (any(vapply(list(model, slug), is.null, logical(1)))) stop("--model and --slu
 org <- organism_from_cli(args, root, species)
 
 out_dir <- file.path(results_abs, "models", slug, "enrichplot")
+# Remove stale files from previous runs/configs before writing new results;
+# reports only use files listed in the manifest.
+removed_stale <- clean_output_dir(out_dir)
 plots_dir <- file.path(out_dir, "plots")
 dir.create(plots_dir, recursive = TRUE, showWarnings = FALSE)
 produced <- character()
@@ -50,6 +53,9 @@ suppressPackageStartupMessages({
   library(data.table); library(stringr)
 })
 log_msg("enrichplot_viz", sprintf("Model '%s' (slug=%s), organism=%s", model, slug, org$code))
+if (length(removed_stale)) {
+  log_msg("enrichplot_viz", sprintf("Removed %d stale output entries from %s", length(removed_stale), out_dir))
+}
 
 # ---- load DE results ---------------------------------------------------------
 modern_dir <- file.path(results_abs, "models", slug, "modern")

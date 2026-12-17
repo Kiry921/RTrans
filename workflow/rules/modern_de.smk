@@ -15,6 +15,7 @@ rule modern_de:
         species = config["species"],
         organism_b64 = ORGANISM_B64,
         model_name = lambda wildcards: SLUG_TO_MODEL[wildcards.model],
+        model_spec_b64 = lambda wildcards: model_spec_b64(wildcards.model),
         samples = config["samples"],
         counts_dir = config.get("counts", {}).get("dir", "counts_data"),
         counts_suffix = config.get("counts", {}).get("suffix", ".txt"),
@@ -30,5 +31,5 @@ rule modern_de:
     shell:
         """
         mkdir -p "{params.tmpdir}" "{LOGS}/models/{wildcards.model}"
-        TMPDIR={params.tmpdir:q} {params.cmd} --results-dir {params.results_dir:q} --species {params.species:q} --organism-profile-b64 {params.organism_b64} --model {params.model_name:q} --slug {wildcards.model:q} --samples {params.samples:q} --counts-dir {params.counts_dir:q} --counts-suffix {params.counts_suffix:q} --counts-table {params.counts_table:q} --features {params.features:q} --gene-sets {params.gene_sets:q} > {log:q} 2>&1
+        TMPDIR={params.tmpdir:q} {params.cmd} --results-dir {params.results_dir:q} --species {params.species:q} --organism-profile-b64 {params.organism_b64} --model {params.model_name:q} --slug {wildcards.model:q} --model-spec-b64 {params.model_spec_b64:q} --samples {params.samples:q} --counts-dir {params.counts_dir:q} --counts-suffix {params.counts_suffix:q} --counts-table {params.counts_table:q} --features {params.features:q} --gene-sets {params.gene_sets:q} > {log:q} 2>&1
         """

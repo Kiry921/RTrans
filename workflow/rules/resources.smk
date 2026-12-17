@@ -1,6 +1,8 @@
 # Rules that fetch/refresh external annotation resources.
 
 rule wikipathways_gmt:
+    input:
+        script = os.path.join(SCRIPTS_DIR, "fetch_wikipathways.py"),
     output:
         gmt = WIKIPATHWAYS_GMT,
         meta = WIKIPATHWAYS_GMT + ".meta.json",

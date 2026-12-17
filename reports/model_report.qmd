@@ -12,6 +12,7 @@ params:
   slug: "m1c_vs_m1b"
   model: "M1c vs M1b"
   organism: ""
+  manifests_b64: ""
 ---
 
 ```{=html}
@@ -36,8 +37,6 @@ res <- if (grepl("^(/|[A-Za-z]:)", results_dir)) results_dir else file.path(root
 slug <- params$slug
 model <- params$model
 model_dir <- file.path(res, "models", slug)
-modern_dir <- file.path(model_dir, "modern")
-plots_dir <- file.path(modern_dir, "plots")
 
 cfg_path <- file.path(root, "config", "config.yaml")
 cfg <- if (file.exists(cfg_path)) tryCatch(yaml::read_yaml(cfg_path), error = function(e) list()) else list()
@@ -129,52 +128,150 @@ db_label <- function(key) {
   )
   if (key %in% names(labels)) unname(labels[[key]]) else key
 }
-# Real files inside a canonical step directory (manifests are not counted).
-canonical_files <- function(dir_path) {
-  if (!dir.exists(dir_path)) return(character())
-  fs <- list.files(dir_path, recursive = TRUE, full.names = FALSE)
-  fs[!grepl("\\.manifest\\.json$", fs)]
+# Reports read only files listed in manifests of steps enabled in the current
+# config (manifest paths are passed by Snakemake as manifests_b64).
+resolve_rel <- function(p) if (grepl("^(/|[A-Za-z]:)", p)) p else file.path(root, p)
+manifest_paths <- list()
+if (!is.null(params$manifests_b64) && nzchar(params$manifests_b64) &&
+    requireNamespace("base64enc", quietly = TRUE)) {
+  manifest_paths <- tryCatch(
+    jsonlite::fromJSON(rawToChar(base64enc::base64decode(params$manifests_b64)),
+                       simplifyVector = FALSE),
+    error = function(e) list())
+}
+if (is.null(manifest_paths)) manifest_paths <- list()
+if (!length(manifest_paths)) {
+  # Fallback only when the qmd is rendered manually without Snakemake params.
+  cand <- list(
+    modern = file.path(res, "models", slug, "modern", "modern_de.manifest.json"),
+    enrichplot = file.path(res, "models", slug, "enrichplot", "enrichplot.manifest.json"),
+    de = file.path(res, "models", slug, "de", "de.manifest.json"))
+  manifest_paths <- cand[file.exists(vapply(cand, resolve_rel, character(1)))]
+}
+read_manifest_info <- function(path) {
+  if (is.null(path) || !nzchar(path)) return(NULL)
+  p <- resolve_rel(path)
+  m <- read_manifest(p)
+  if (is.null(m)) return(NULL)
+  base_dir <- dirname(p)
+  fl <- unlist(m$files, use.names = FALSE)
+  fl <- as.character(fl); fl <- fl[nzchar(fl)]
+  sizes <- m$file_sizes
+  ok <- file.exists(file.path(base_dir, fl))
+  if (!is.null(sizes) && is.list(sizes) && length(fl)) {
+    for (i in seq_along(fl)) {
+      if (!ok[i]) next
+      exp_sz <- sizes[[fl[i]]]
+      if (!is.null(exp_sz)) {
+        actual <- file.info(file.path(base_dir, fl[i]))$size
+        if (!is.na(actual) && !is.na(exp_sz) && actual != as.numeric(exp_sz)) ok[i] <- FALSE
+      }
+    }
+  }
+  list(manifest = m, dir = base_dir, path = p,
+       files = fl[ok], invalid = fl[!ok], all_files = fl,
+       status = if (!is.null(m$status)) as.character(m$status) else "")
+}
+minfo <- lapply(manifest_paths, read_manifest_info)
+names(minfo) <- names(manifest_paths)
+minfo <- minfo[!vapply(minfo, is.null, logical(1))]
+mfiles <- function(key, pattern = NULL) {
+  mi <- minfo[[key]]
+  if (is.null(mi)) return(character())
+  fs <- mi$files
+  if (!is.null(pattern)) fs <- fs[grepl(pattern, fs)]
+  fs
+}
+modern_info <- minfo[["modern"]]
+ep_info <- minfo[["enrichplot"]]
+de_info <- minfo[["de"]]
+modern_dir <- if (!is.null(modern_info)) modern_info$dir else file.path(model_dir, "modern")
+ep_dir <- if (!is.null(ep_info)) ep_info$dir else file.path(model_dir, "enrichplot")
+val_or <- function(x, default = "—") {
+  if (is.null(x) || !length(x) || all(is.na(x)) || !nzchar(as.character(x)[1])) default else as.character(x)[1]
 }
 ```
 
 ## Модель: `r model`
 
 ```{r availability, results='asis'}
-files_modern <- if (dir.exists(modern_dir)) list.files(modern_dir, recursive = TRUE) else character()
-de_legacy_manifest <- file.path(model_dir, "de", "de.manifest.json")
-de_legacy_files <- if (file.exists(de_legacy_manifest)) {
-  m <- read_manifest(de_legacy_manifest)
-  f <- unlist(m$files)
-  f[file.exists(file.path(model_dir, "de", f))]
-} else character()
-step_dirs <- if (dir.exists(model_dir)) {
-  sort(list.dirs(model_dir, recursive = FALSE, full.names = TRUE))
-} else character()
-step_dirs <- step_dirs[basename(step_dirs) != "report"]
+files_modern <- mfiles("modern")
+legacy_keys <- setdiff(names(minfo), c("modern", "enrichplot"))
+legacy_files_count <- sum(vapply(legacy_keys, function(k) length(mfiles(k)), integer(1)))
 avail <- data.frame(
   Компонент = c("Legacy DE (edgeR/DESeq2)", "Modern DE (DESeq2/limma)",
                 "enrichplot_viz", "Legacy-шаги (канонические файлы)"),
-  Доступно = c(length(de_legacy_files) > 0, length(files_modern) > 0,
-               dir.exists(file.path(model_dir, "enrichplot")),
-               any(vapply(step_dirs, function(d) length(canonical_files(d)) > 0, logical(1)))),
-  Файлов = c(length(de_legacy_files), length(files_modern),
-             length(canonical_files(file.path(model_dir, "enrichplot"))),
-             sum(vapply(step_dirs, function(d) length(canonical_files(d)), integer(1)))),
+  Доступно = c("de_results.tsv" %in% mfiles("de"), length(files_modern) > 0,
+               !is.null(ep_info) && length(ep_info$files) > 0,
+               any(vapply(legacy_keys, function(k) length(mfiles(k)) > 0, logical(1)))),
+  Файлов = c(length(mfiles("de")), length(files_modern),
+             if (!is.null(ep_info)) length(ep_info$files) else 0,
+             legacy_files_count),
   check.names = FALSE
 )
 if (nzchar(organism_cfg)) {
   cat(sprintf("Организм: `%s`.\n\n", organism_cfg))
 }
-show_table(avail, caption = "Доступные результаты")
+show_table(avail, caption = "Доступные результаты (только шаги текущей конфигурации; файлы из манифестов)")
+
+invalid_rows <- list()
+for (k in names(minfo)) {
+  mi <- minfo[[k]]
+  if (length(mi$invalid)) {
+    invalid_rows[[length(invalid_rows) + 1]] <- data.frame(Шаг = k, Файл = mi$invalid, check.names = FALSE)
+  }
+}
+if (length(invalid_rows)) {
+  cat("\n**Внимание:** часть файлов из манифестов отсутствует на диске или изменилась по размеру; они исключены из отчёта:\n\n")
+  show_table(do.call(rbind, invalid_rows), caption = "Недоступные/повреждённые файлы манифестов")
+}
+
+if (!is.null(modern_info)) {
+  m <- modern_info$manifest
+  ref <- m$reference_levels
+  ref_txt <- if (!is.null(ref) && length(ref)) {
+    paste(vapply(names(ref), function(nm) sprintf("%s = %s", nm, paste(unlist(ref[[nm]]), collapse = ", ")), character(1)), collapse = "; ")
+  } else "—"
+  contrast_txt <- "—"
+  if (!is.null(m$contrast) && is.list(m$contrast) && length(m$contrast)) {
+    contrast_txt <- sprintf("%s: %s vs %s", val_or(m$contrast$factor), val_or(m$contrast$numerator), val_or(m$contrast$denominator))
+  }
+  two_sample <- identical(val_or(m$method, ""), "two_sample_log2fc_only")
+  design_rows <- data.frame(
+    Параметр = c("Формула дизайна", "Проверяемый эффект", "Коэффициент (limma)", "Коэффициент DESeq2",
+                 "Контраст", "Референсные уровни", "Использовано образцов", "Метод",
+                 "Признаки (features)", "Генные наборы", "Источник counts"),
+    Значение = c(
+      val_or(m$design_formula),
+      val_or(m$effect_description),
+      if (two_sample) "— (limma не выполнялся: 2 образца)" else val_or(m$limma_effect),
+      if (two_sample) "— (DESeq2 не выполнялся: 2 образца)" else val_or(m$deseq2_coefficient),
+      contrast_txt,
+      ref_txt,
+      val_or(m$n_samples_used),
+      val_or(m$method),
+      { f <- unlist(m$features); if (length(f)) paste(f, collapse = ", ") else "—" },
+      { g <- unlist(m$gene_sets); if (length(g)) paste(g, collapse = ", ") else "—" },
+      val_or(m$counts_source)
+    ),
+    check.names = FALSE
+  )
+  cat("\n### Дизайн модели и проверяемый эффект\n\n")
+  show_table(design_rows, caption = "Параметры дизайна из modern_de.manifest.json")
+}
 ```
 
 ## Современный дифференциальный анализ (modern_de)
 
 ```{r modern-de, results='asis'}
-de_deseq <- read_tsv_safe(file.path(modern_dir, "de_deseq2_apeglm.tsv"))
-de_voom  <- read_tsv_safe(file.path(modern_dir, "de_limma_voom.tsv"))
-de_trend <- read_tsv_safe(file.path(modern_dir, "de_limma_trend.tsv"))
-de_lfc   <- read_tsv_safe(file.path(modern_dir, "de_log2fc_only.tsv"))
+read_modern <- function(fn) {
+  if (!(fn %in% mfiles("modern"))) return(NULL)
+  read_tsv_safe(file.path(modern_dir, fn))
+}
+de_deseq <- read_modern("de_deseq2_apeglm.tsv")
+de_voom  <- read_modern("de_limma_voom.tsv")
+de_trend <- read_modern("de_limma_trend.tsv")
+de_lfc   <- read_modern("de_log2fc_only.tsv")
 
 summary_rows <- list()
 if (!is.null(de_deseq)) {
@@ -223,23 +320,31 @@ if (!is.null(de_lfc)) {
 ```
 
 ```{r volcano, results='asis'}
-if (file.exists(file.path(plots_dir, "volcano_deseq2.png"))) {
-  cat("\n### Volcano и MA (DESeq2)\n\n")
-  cat(img_b64_tag(file.path(plots_dir, "volcano_deseq2.png")), "\n")
-  if (file.exists(file.path(plots_dir, "ma_deseq2.png"))) {
-    cat(img_b64_tag(file.path(plots_dir, "ma_deseq2.png")), "\n")
-  }
+modern_plot <- function(fn) {
+  rel <- paste0("plots/", fn)
+  if (!(rel %in% mfiles("modern"))) return("")
+  p <- file.path(modern_dir, rel)
+  if (!file.exists(p)) return("")
+  p
 }
-if (file.exists(file.path(plots_dir, "log2fc_only.png"))) {
+p_volcano <- modern_plot("volcano_deseq2.png")
+if (nzchar(p_volcano)) {
+  cat("\n### Volcano и MA (DESeq2)\n\n")
+  cat(img_b64_tag(p_volcano), "\n")
+  p_ma <- modern_plot("ma_deseq2.png")
+  if (nzchar(p_ma)) cat(img_b64_tag(p_ma), "\n")
+}
+p_lfc <- modern_plot("log2fc_only.png")
+if (nzchar(p_lfc)) {
   cat("\n### log2FC (2 образца, без p-value)\n\n")
-  cat(img_b64_tag(file.path(plots_dir, "log2fc_only.png")), "\n")
+  cat(img_b64_tag(p_lfc), "\n")
 }
 ```
 
 ## Генные наборы (fgsea)
 
 ```{r fgsea, results='asis'}
-fg_files <- if (dir.exists(modern_dir)) list.files(modern_dir, pattern = "^fgsea_.*\\.tsv$", full.names = TRUE) else character()
+fg_files <- file.path(modern_dir, mfiles("modern", "^fgsea_.*\\.tsv$"))
 if (length(fg_files)) {
   for (f in fg_files) {
     fg <- read_tsv_safe(f)
@@ -286,9 +391,7 @@ if (length(fg_files)) {
 ## GSVA / ssGSEA
 
 ```{r gsva, results='asis'}
-gs_files <- if (dir.exists(modern_dir)) {
-  sort(list.files(modern_dir, pattern = "^(gsva|ssgsea)_.*\\.tsv$", full.names = TRUE))
-} else character()
+gs_files <- file.path(modern_dir, sort(mfiles("modern", "^(gsva|ssgsea)_.*\\.tsv$")))
 if (length(gs_files)) {
   for (f in gs_files) {
     g <- read_tsv_safe(f)
@@ -353,8 +456,10 @@ if (length(gs_files)) {
 ## Legacy-анализ: edgeR и обогащение
 
 ```{r legacy, results='asis'}
-de_legacy_path <- file.path(model_dir, "de", "de_results.tsv")
-de_legacy <- read_tsv_safe(de_legacy_path)
+de_legacy_path <- if (!is.null(de_info) && ("de_results.tsv" %in% mfiles("de"))) {
+  file.path(de_info$dir, "de_results.tsv")
+} else ""
+de_legacy <- if (nzchar(de_legacy_path)) read_tsv_safe(de_legacy_path) else NULL
 if (!is.null(de_legacy)) {
   fdr_col <- grep("^FDR", names(de_legacy), value = TRUE)[1]
   lfc_col <- grep("^(LogFC|logFC)", names(de_legacy), value = TRUE)[1]
@@ -370,37 +475,30 @@ if (!is.null(de_legacy)) {
   cat("Legacy DE не выполнялся для этой модели (не применимо для организма или шаг отключён).\n")
 }
 
-legacy_step_dirs <- if (dir.exists(model_dir)) {
-  d <- sort(list.dirs(model_dir, recursive = FALSE, full.names = TRUE))
-  d[grepl("^(enrichment_|profile_)", basename(d)) |
-      basename(d) %in% c("heatmaps", "indetails", "kegg_viz")]
-} else character()
+legacy_keys <- setdiff(names(minfo), c("modern", "enrichplot", "de"))
 legacy_rows <- list()
-for (d in legacy_step_dirs) {
-  mf <- list.files(d, pattern = "\\.manifest\\.json$", full.names = TRUE)
-  m <- if (length(mf)) read_manifest(mf[1]) else NULL
-  fs_manifest <- if (!is.null(m) && !is.null(m$files)) unlist(m$files) else list.files(d, recursive = TRUE)
-  real <- fs_manifest[file.exists(file.path(d, fs_manifest))]
+for (k in legacy_keys) {
+  mi <- minfo[[k]]
   legacy_rows[[length(legacy_rows) + 1]] <- data.frame(
-    Шаг = basename(d),
-    Файлов_в_манифесте = length(fs_manifest),
-    Реальных_файлов = length(real),
-    Статус = if (!is.null(m$status)) as.character(m$status) else if (length(real)) "ok" else "empty",
+    Шаг = k,
+    Файлов_в_манифесте = length(mi$all_files),
+    Валидных_файлов = length(mi$files),
+    Отсутствует_или_изменено = length(mi$invalid),
+    Статус = if (nzchar(mi$status)) mi$status else if (length(mi$files)) "ok" else "empty",
     check.names = FALSE, stringsAsFactors = FALSE)
 }
 if (length(legacy_rows)) {
-  cat("\n### Доступные legacy-шаги\n\n")
+  cat("\n### Доступные legacy-шаги (по манифестам)\n\n")
   show_table(do.call(rbind, legacy_rows), caption = "Канонические папки legacy-шагов")
 }
 
-go_dir <- file.path(model_dir, "enrichment_go_classic")
-go_manifest <- read_manifest(file.path(go_dir, "enrichment_go_classic.manifest.json"))
-if (!is.null(go_manifest) && length(go_manifest$files)) {
-  files_go <- unlist(go_manifest$files)
+go_info <- minfo[["enrichment_go_classic"]]
+if (!is.null(go_info) && length(go_info$files)) {
+  files_go <- go_info$files
   bp <- files_go[grepl("\\[barplot\\].*top-250 upreg.*\\.png$", files_go)]
   if (!length(bp)) bp <- files_go[grepl("\\[barplot\\].*\\.png$", files_go)]
   if (length(bp)) {
-    p <- file.path(go_dir, bp[1])
+    p <- file.path(go_info$dir, bp[1])
     if (file.exists(p)) {
       cat("\n### GO (BP), classic enrichment, barplot\n\n")
       cat(img_b64_tag(p), "\n")
@@ -412,9 +510,11 @@ if (!is.null(go_manifest) && length(go_manifest$files)) {
 ## Современные визуализации обогащения (enrichplot)
 
 ```{r enrichplot, results='asis'}
-ep_dir <- file.path(model_dir, "enrichplot")
-ep_plots <- file.path(ep_dir, "plots")
-ep_summary <- read_tsv_safe(file.path(ep_dir, "ora_summary.tsv"))
+ep_files <- if (!is.null(ep_info)) ep_info$files else character()
+ep_summary <- if ("ora_summary.tsv" %in% ep_files) {
+  read_tsv_safe(file.path(ep_dir, "ora_summary.tsv"))
+} else NULL
+ep_status <- if (!is.null(ep_info)) val_or(ep_info$manifest$status, "") else ""
 if (!is.null(ep_summary) && nrow(ep_summary)) {
   ep_show <- ep_summary
   ep_show$database_label <- vapply(as.character(ep_show$database), db_label, character(1))
@@ -422,7 +522,9 @@ if (!is.null(ep_summary) && nrow(ep_summary)) {
                                    "n_terms", "status"), names(ep_show)), drop = FALSE]
   show_table(ep_show, caption = "Статус ORA по базам (включая пропущенные)")
 
-  ep_pngs <- if (dir.exists(ep_plots)) sort(list.files(ep_plots, pattern = "\\.png$", full.names = FALSE)) else character()
+  ep_png_paths <- ep_files[grepl("^plots/.*\\.png$", ep_files)]
+  ep_rel <- stats::setNames(ep_png_paths, basename(ep_png_paths))
+  ep_pngs <- sort(basename(ep_png_paths))
   non_gsea <- ep_pngs[!grepl("^gsea_", ep_pngs)]
   db_keys <- unique(as.character(ep_summary$database))
   db_keys <- db_keys[order(-nchar(db_keys))]
@@ -447,12 +549,12 @@ if (!is.null(ep_summary) && nrow(ep_summary)) {
     cat(sprintf("\n### %s\n\n", lbl))
     dot_i <- idx[plot_kind[idx] %in% c("dotplot", "barplot")]
     if (!length(dot_i)) dot_i <- idx[1]
-    show_img(sprintf("%s: dotplot", lbl), file.path(ep_plots, non_gsea[dot_i[1]]))
+    show_img(sprintf("%s: dotplot", lbl), file.path(ep_dir, ep_rel[non_gsea[dot_i[1]]]))
     extra_i <- setdiff(idx, dot_i[1])
     if (length(extra_i)) {
       cat("<details><summary>Дополнительные графики</summary>\n\n")
       for (j in extra_i) {
-        show_img(sprintf("%s: %s", lbl, plot_kind[j]), file.path(ep_plots, non_gsea[j]))
+        show_img(sprintf("%s: %s", lbl, plot_kind[j]), file.path(ep_dir, ep_rel[non_gsea[j]]))
       }
       cat("\n</details>\n\n")
     }
@@ -461,9 +563,11 @@ if (!is.null(ep_summary) && nrow(ep_summary)) {
   if (length(gsea_pngs)) {
     cat("\n### GSEA (running enrichment)\n\n")
     for (gp in utils::head(gsea_pngs, 6)) {
-      show_img(sub("^gsea_(.*)\\.png$", "\\1", gp), file.path(ep_plots, gp))
+      show_img(sub("^gsea_(.*)\\.png$", "\\1", gp), file.path(ep_dir, ep_rel[gp]))
     }
   }
+} else if (nzchar(ep_status) && grepl("^skipped", ep_status)) {
+  cat(sprintf("Результаты enrichplot_viz пропущены: %s.\n", ep_status))
 } else {
   cat("Результаты enrichplot_viz отсутствуют.\n")
 }
@@ -472,27 +576,26 @@ if (!is.null(ep_summary) && nrow(ep_summary)) {
 ## Файлы
 
 ```{r files, results='asis'}
-if (dir.exists(model_dir)) {
-  dirs <- sort(list.dirs(model_dir, recursive = FALSE, full.names = TRUE))
-  if (length(dirs)) {
-    cat("\n\n```\n")
-    for (d in dirs) {
-      cat(sprintf("%-28s %d файлов\n", paste0(basename(d), "/"),
-                  length(canonical_files(d))))
-    }
-    cat("```\n\n")
-    cat("<details><summary>Полный список файлов по шагам</summary>\n\n")
-    for (d in dirs) {
-      fs <- list.files(d, recursive = TRUE, full.names = FALSE)
-      if (!length(fs)) next
-      cat(sprintf("\n**%s/** (%d файлов)\n\n", basename(d), length(fs)))
-      show_fs <- utils::head(fs, 300)
-      cat("<pre class=\"file-list\">", paste(show_fs, collapse = "\n"), "</pre>\n")
-      if (length(fs) > length(show_fs)) {
-        cat(sprintf("\n... и ещё %d файлов (см. папку `results/models/%s/%s/`).\n", length(fs) - length(show_fs), slug, basename(d)))
-      }
-    }
-    cat("\n</details>\n")
+if (length(minfo)) {
+  cat("\n\n```\n")
+  for (k in names(minfo)) {
+    mi <- minfo[[k]]
+    cat(sprintf("%-28s %d файлов%s\n", paste0(k, "/"), length(mi$files),
+                if (length(mi$invalid)) sprintf(" (%d недоступно/изменено)", length(mi$invalid)) else ""))
   }
+  cat("```\n\n")
+  cat("<details><summary>Полный список файлов по манифестам</summary>\n\n")
+  for (k in names(minfo)) {
+    mi <- minfo[[k]]
+    fs <- c(mi$files, if (length(mi$invalid)) paste0(mi$invalid, "  [отсутствует/изменён]"))
+    if (!length(fs)) next
+    cat(sprintf("\n**%s/** (%d файлов)\n\n", k, length(fs)))
+    show_fs <- utils::head(fs, 300)
+    cat("<pre class=\"file-list\">", paste(show_fs, collapse = "\n"), "</pre>\n")
+    if (length(fs) > length(show_fs)) {
+      cat(sprintf("\n... и ещё %d файлов (см. папку `results/models/%s/%s/`).\n", length(fs) - length(show_fs), slug, k))
+    }
+  }
+  cat("\n</details>\n")
 }
 ```

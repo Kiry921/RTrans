@@ -2,34 +2,44 @@ $schema: "https://json-schema.org/draft/2020-12/schema"
 title: RTrans Snakemake configuration
 type: object
 required: [species, results_dir, samples, counts, models]
-additionalProperties: true
+additionalProperties: false
 properties:
   species:
     type: string
+    minLength: 1
     description: Organism name or KEGG code (human/hsa, mouse/mmu, fly/dme, ...)
   organism:
     description: >-
       Organism profile key/alias from workflow/organisms.yaml (human, mouse,
       rat, fly, arabidopsis, medicago, linum, amaranthus, aspergillus,
-      neurospora, candida, yeast, ...), or a mapping with `profile:` plus
-      overrides deep-merged into the selected profile.  If omitted, resolved
-      from `species`.
+      neurospora, candida, yeast, custom, ...), or a mapping with `profile:`
+      plus overrides deep-merged into the selected profile.  If omitted,
+      resolved from `species`.  An explicitly specified profile must exist;
+      unknown explicit profiles are rejected (no silent fallback).
     oneOf:
       - type: string
       - type: object
         properties:
           profile: {type: string}
           extends: {type: string}
+          code: {type: string}
         additionalProperties: true
       - type: "null"
   results_dir:
     type: string
+    minLength: 1
     default: results
+  log_dir:
+    type: string
+    minLength: 1
+    default: logs
   parameters_file:
     type: string
+    minLength: 1
     description: Legacy Excel parameter workbook used by Prepare()
   samples:
     type: string
+    minLength: 1
     description: Sample setup table (TSV)
   annotations:
     type: [string, "null"]
@@ -40,24 +50,129 @@ properties:
   excel_reports:
     type: boolean
     default: true
+  merge_samples_separator:
+    type: string
+    description: Separator inside merged sample names (default ",")
   counts:
     type: object
     required: [dir, suffix]
+    additionalProperties: false
     properties:
-      dir: {type: string}
-      suffix: {type: string}
+      dir: {type: string, minLength: 1}
+      suffix: {type: string, minLength: 1}
       table: {type: [string, "null"]}
   models:
     type: array
+    minItems: 1
     items:
       type: object
       required: [name, slug]
+      additionalProperties: false
       properties:
-        name: {type: string}
+        name: {type: string, minLength: 1}
         slug: {type: string, pattern: "^[a-z0-9_]+$"}
+        formula:
+          type: string
+          minLength: 1
+          description: >-
+            Optional R design formula (e.g. "~ treatment + age"). Defaults to
+            "~ <name>" or "~ <A> + <B>" when the model name contains "+".
+        coefficient:
+          type: string
+          minLength: 1
+          description: >-
+            Explicit design-matrix coefficient to test. Required (together with
+            `contrast`) for models with more than one non-intercept coefficient.
+        contrast:
+          description: >-
+            Explicit effect as numerator vs denominator of a categorical
+            predictor: {factor, numerator, denominator} or a 3-item list.
+          oneOf:
+            - type: object
+              required: [factor, numerator, denominator]
+              additionalProperties: false
+              properties:
+                factor: {type: string, minLength: 1}
+                numerator: {type: string, minLength: 1}
+                denominator: {type: string, minLength: 1}
+            - type: array
+              minItems: 3
+              maxItems: 3
+              items: {type: string, minLength: 1}
+        reference_levels:
+          type: object
+          description: Reference level per predictor (mapping predictor -> level).
+          additionalProperties: {type: string, minLength: 1}
   steps:
     type: object
-    additionalProperties: true
+    additionalProperties: false
+    properties:
+      prepare: {type: boolean}
+      de: {type: boolean}
+      heatmaps: {type: boolean}
+      indetails: {type: boolean}
+      kegg_viz: {type: boolean}
+      enrichment:
+        type: object
+        additionalProperties: false
+        properties:
+          go_classic: {type: boolean}
+          go_trends: {type: boolean}
+          topgo: {type: boolean}
+          kegg_classic: {type: boolean}
+          kegg_trends: {type: boolean}
+          reactome_classic: {type: boolean}
+          reactome_trends: {type: boolean}
+          disease_ontology_classic: {type: boolean}
+          disease_ontology_trends: {type: boolean}
+          wikipathways_classic: {type: boolean}
+          disgenet_classic: {type: boolean}
+          disgenet_trends: {type: boolean}
+          ncg_classic: {type: boolean}
+          ncg_trends: {type: boolean}
+      expression_profiles:
+        type: object
+        additionalProperties: false
+        properties:
+          go: {type: boolean}
+          go_enriched: {type: boolean}
+          topgo: {type: boolean}
+          topgo_enriched: {type: boolean}
+          kegg: {type: boolean}
+          reactome: {type: boolean}
+      summaries: {type: boolean}
+      wgcna: {type: boolean}
+      modern_de: {type: boolean}
+      enrichplot_viz: {type: boolean}
+      reports: {type: boolean}
+  modern_de:
+    type: object
+    additionalProperties: false
+    properties:
+      features:
+        type: array
+        items:
+          type: string
+          enum: [deseq2, limma_voom, limma_trend, fgsea, gsva, ssgsea, plots]
+      gene_sets:
+        oneOf:
+          - type: string
+          - type: array
+            items: {type: string}
+  wikipathways:
+    type: object
+    additionalProperties: false
+    properties:
+      gmt_file: {type: string}
   resources:
     type: object
     additionalProperties: true
+  wgcna:
+    type: object
+    additionalProperties: true
+  consistency:
+    type: object
+    additionalProperties: true
+    description: >-
+      Hashes written by bin/rtrans-params-to-yaml.py to detect drift between
+      the Excel workbook, YAML configuration and generated TSV files.

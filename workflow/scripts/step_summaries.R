@@ -46,6 +46,7 @@ modified <- existing_after[!is.na(info$mtime) & info$mtime >= (t0 - 1)]
 changed <- unique(c(changed, modified))
 
 out_dir <- file.path(results_abs, "summaries")
+clean_output_dir(out_dir)
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 relocated <- relocate_relative_files(scratch, out_dir, changed)
 log_msg("summaries", sprintf("Done: %d files created/updated (%d linked into %s)",

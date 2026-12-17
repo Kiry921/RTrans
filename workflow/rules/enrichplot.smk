@@ -5,6 +5,7 @@ def enrichplot_inputs(wildcards):
     inputs = {
         "config": os.path.join(ROOT, "config", "config.yaml"),
         "annotation": ANNOTATION_MANIFEST,
+        "scripts": script_list("step_enrichplot_viz.R", "common.R", "annotation.R", "plot_utils.R"),
     }
     if LEGACY_ENABLED and step_enabled("de", True):
         inputs["de"] = manifest_path(slug, "de")

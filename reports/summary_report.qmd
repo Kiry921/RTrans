@@ -10,6 +10,7 @@ params:
   root: "."
   results_dir: "results"
   models_b64: ""
+  manifests_b64: ""
 ---
 
 ```{=html}
@@ -46,6 +47,72 @@ read_tsv_safe <- function(path) {
   tryCatch(data.table::fread(path, data.table = FALSE, check.names = FALSE),
            error = function(e) NULL)
 }
+read_manifest <- function(path) {
+  if (!file.exists(path)) return(NULL)
+  tryCatch(jsonlite::fromJSON(path, simplifyVector = FALSE), error = function(e) NULL)
+}
+resolve_rel <- function(p) if (grepl("^(/|[A-Za-z]:)", p)) p else file.path(root, p)
+manifests_payload <- NULL
+if (!is.null(params$manifests_b64) && nzchar(params$manifests_b64) &&
+    requireNamespace("base64enc", quietly = TRUE)) {
+  manifests_payload <- tryCatch(
+    jsonlite::fromJSON(rawToChar(base64enc::base64decode(params$manifests_b64)), simplifyVector = FALSE),
+    error = function(e) NULL)
+}
+if (!is.null(manifests_payload) && is.list(manifests_payload) && !is.null(manifests_payload$models)) {
+  models <- manifests_payload$models
+}
+manifest_map <- if (!is.null(manifests_payload) && is.list(manifests_payload$manifests)) {
+  manifests_payload$manifests
+} else list()
+if (!length(manifest_map) && length(models)) {
+  # Fallback only when the qmd is rendered manually without Snakemake params.
+  manifest_map <- lapply(models, function(m) {
+    base <- file.path(res, "models", m$slug)
+    cand <- list(modern = file.path(base, "modern", "modern_de.manifest.json"),
+                 enrichplot = file.path(base, "enrichplot", "enrichplot.manifest.json"),
+                 de = file.path(base, "de", "de.manifest.json"))
+    cand[file.exists(unlist(cand))]
+  })
+  names(manifest_map) <- vapply(models, function(m) m$slug, character(1))
+}
+read_manifest_info <- function(path) {
+  if (is.null(path) || !nzchar(path)) return(NULL)
+  p <- resolve_rel(path)
+  m <- read_manifest(p)
+  if (is.null(m)) return(NULL)
+  base_dir <- dirname(p)
+  fl <- unlist(m$files, use.names = FALSE)
+  fl <- as.character(fl); fl <- fl[nzchar(fl)]
+  sizes <- m$file_sizes
+  ok <- file.exists(file.path(base_dir, fl))
+  if (!is.null(sizes) && is.list(sizes) && length(fl)) {
+    for (i in seq_along(fl)) {
+      if (!ok[i]) next
+      exp_sz <- sizes[[fl[i]]]
+      if (!is.null(exp_sz)) {
+        actual <- file.info(file.path(base_dir, fl[i]))$size
+        if (!is.na(actual) && !is.na(exp_sz) && actual != as.numeric(exp_sz)) ok[i] <- FALSE
+      }
+    }
+  }
+  list(manifest = m, dir = base_dir, path = p,
+       files = fl[ok], invalid = fl[!ok], all_files = fl,
+       status = if (!is.null(m$status)) as.character(m$status) else "")
+}
+model_minfo <- function(slug) {
+  mp <- manifest_map[[slug]]
+  if (is.null(mp) || !length(mp)) return(list())
+  out <- lapply(mp, read_manifest_info)
+  out[!vapply(out, is.null, logical(1))]
+}
+mfiles_mi <- function(mi, key, pattern = NULL) {
+  x <- mi[[key]]
+  if (is.null(x)) return(character())
+  fs <- x$files
+  if (!is.null(pattern)) fs <- fs[grepl(pattern, fs)]
+  fs
+}
 show_table <- function(df, caption = NULL) {
   k <- knitr::kable(df, format = "html", row.names = FALSE, caption = caption,
                     escape = TRUE)
@@ -74,8 +141,13 @@ rows <- list()
 sig_sets <- list()
 for (m in models) {
   slug <- m$slug
-  mdir <- file.path(res, "models", slug)
-  d <- read_tsv_safe(file.path(mdir, "modern", "de_deseq2_apeglm.tsv"))
+  mi <- model_minfo(slug)
+  modern_mi <- mi[["modern"]]
+  modern_dir <- if (!is.null(modern_mi)) modern_mi$dir else file.path(res, "models", slug, "modern")
+  modern_files <- mfiles_mi(mi, "modern")
+  d <- if ("de_deseq2_apeglm.tsv" %in% modern_files) {
+    read_tsv_safe(file.path(modern_dir, "de_deseq2_apeglm.tsv"))
+  } else NULL
   if (!is.null(d) && nrow(d)) {
     sig <- d$gene_id[!is.na(d$padj) & d$padj < 0.05 & abs(d$log2FoldChange) >= 1]
     sig_sets[[m$name]] <- sig
@@ -85,7 +157,9 @@ for (m in models) {
       `FDR<0.05, |log2FC|>=1` = length(sig),
       check.names = FALSE)
   }
-  v <- read_tsv_safe(file.path(mdir, "modern", "de_limma_voom.tsv"))
+  v <- if ("de_limma_voom.tsv" %in% modern_files) {
+    read_tsv_safe(file.path(modern_dir, "de_limma_voom.tsv"))
+  } else NULL
   if (!is.null(v) && nrow(v)) {
     rows[[length(rows) + 1]] <- data.frame(
       Модель = m$name, Метод = "limma-voom", Генов = nrow(v),
@@ -93,7 +167,10 @@ for (m in models) {
       `FDR<0.05, |log2FC|>=1` = sum(v$padj < 0.05 & abs(v$logFC) >= 1, na.rm = TRUE),
       check.names = FALSE)
   }
-  lg <- read_tsv_safe(file.path(mdir, "de", "de_results.tsv"))
+  de_mi <- mi[["de"]]
+  lg <- if (!is.null(de_mi) && ("de_results.tsv" %in% mfiles_mi(mi, "de"))) {
+    read_tsv_safe(file.path(de_mi$dir, "de_results.tsv"))
+  } else NULL
   if (!is.null(lg) && nrow(lg)) {
     fdr_col <- grep("^FDR", names(lg), value = TRUE)[1]
     lfc_col <- grep("^(LogFC|logFC)", names(lg), value = TRUE)[1]
@@ -103,7 +180,9 @@ for (m in models) {
       `FDR<0.05, |log2FC|>=1` = sum(lg[[fdr_col]] < 0.05 & abs(lg[[lfc_col]]) >= 1, na.rm = TRUE),
       check.names = FALSE)
   }
-  lf <- read_tsv_safe(file.path(mdir, "modern", "de_log2fc_only.tsv"))
+  lf <- if ("de_log2fc_only.tsv" %in% modern_files) {
+    read_tsv_safe(file.path(modern_dir, "de_log2fc_only.tsv"))
+  } else NULL
   if (is.null(d) && is.null(v) && is.null(lg) && !is.null(lf) && nrow(lf)) {
     rows[[length(rows) + 1]] <- data.frame(
       Модель = m$name, Метод = "log2FC only (2 образца)", Генов = nrow(lf),
@@ -161,7 +240,8 @@ if (length(sig_sets) >= 2) {
 fg_collection <- NULL
 cand <- character()
 for (m in models) {
-  fs <- list.files(file.path(res, "models", m$slug, "modern"), pattern = "^fgsea_.*\\.tsv$")
+  mi <- model_minfo(m$slug)
+  fs <- mfiles_mi(mi, "modern", "^fgsea_.*\\.tsv$")
   if (length(fs)) cand <- c(cand, sub("^fgsea_(.*)\\.tsv$", "\\1", fs))
 }
 cand <- unique(cand)
@@ -175,8 +255,12 @@ if (length(cand)) {
 if (!is.null(fg_collection)) {
   fg_list <- list()
   for (m in models) {
-    f <- file.path(res, "models", m$slug, "modern", sprintf("fgsea_%s.tsv", fg_collection))
-    if (file.exists(f)) {
+    mi <- model_minfo(m$slug)
+    modern_mi <- mi[["modern"]]
+    modern_dir <- if (!is.null(modern_mi)) modern_mi$dir else file.path(res, "models", m$slug, "modern")
+    fn <- sprintf("fgsea_%s.tsv", fg_collection)
+    f <- if (fn %in% mfiles_mi(mi, "modern")) file.path(modern_dir, fn) else ""
+    if (nzchar(f) && file.exists(f)) {
       d <- read_tsv_safe(f)
       if (!is.null(d) && nrow(d)) fg_list[[m$name]] <- d
     }
@@ -240,21 +324,19 @@ if (!is.null(fg_collection)) {
 ```{r steps, results='asis'}
 tab <- list()
 for (m in models) {
-  mdir <- file.path(res, "models", m$slug)
-  steps <- if (dir.exists(mdir)) basename(list.dirs(mdir, recursive = FALSE)) else character()
-  steps <- steps[steps != "report"]
-  real_counts <- vapply(steps, function(s) {
-    d <- file.path(mdir, s)
-    fs <- list.files(d, recursive = TRUE)
-    length(fs[!grepl("\\.manifest\\.json$", fs)])
-  }, integer(1))
+  mi <- model_minfo(m$slug)
+  steps <- names(mi)
   show_steps <- if (length(steps)) {
-    keep <- real_counts > 0 | steps %in% c("modern", "enrichplot", "de")
-    paste(sprintf("%s (%d)", steps[keep], real_counts[keep]), collapse = ", ")
+    parts <- vapply(steps, function(k) {
+      n_ok <- length(mi[[k]]$files)
+      n_bad <- length(mi[[k]]$invalid)
+      sprintf("%s (%d%s)", k, n_ok, if (n_bad > 0) sprintf(", %d недоступно", n_bad) else "")
+    }, character(1))
+    paste(parts, collapse = ", ")
   } else "—"
   tab[[m$slug]] <- data.frame(Модель = m$name,
                               Шаги = if (nzchar(show_steps)) show_steps else "—",
                               check.names = FALSE)
 }
-if (length(tab)) show_table(do.call(rbind, tab), caption = "Шаги и число реальных файлов (без манифестов)")
+if (length(tab)) show_table(do.call(rbind, tab), caption = "Шаги и число валидных файлов из манифестов (шаги текущей конфигурации)")
 ```

@@ -45,8 +45,13 @@ if (is.null(gs_arg) || grepl("^--", gs_arg)) {
 if (any(vapply(list(model, slug), is.null, logical(1)))) stop("--model and --slug are required")
 has_feature <- function(f) f %in% features
 org <- organism_from_cli(args, root, species)
+model_spec <- decode_json_b64(args[["model-spec-b64"]])
+if (is.null(model_spec)) model_spec <- list(name = model, slug = slug)
 
 out_dir <- file.path(results_abs, "models", slug, "modern")
+# Remove stale outputs from previous runs/configs before writing new results;
+# reports only use files listed in the manifest.
+removed_stale <- clean_output_dir(out_dir)
 dir.create(file.path(out_dir, "plots"), recursive = TRUE, showWarnings = FALSE)
 produced <- character()
 out_file <- function(name) {
@@ -55,6 +60,9 @@ out_file <- function(name) {
   p
 }
 log_msg("modern_de", sprintf("Model '%s' (slug=%s), organism=%s, features: %s", model, slug, org$code, paste(features, collapse = ", ")))
+if (length(removed_stale)) {
+  log_msg("modern_de", sprintf("Removed %d stale output entries from %s", length(removed_stale), out_dir))
+}
 
 # ---- packages ---------------------------------------------------------------
 need_pkgs <- c("data.table", "ggplot2", "ggrepel")
@@ -72,20 +80,142 @@ suppressPackageStartupMessages({
 })
 
 # ---- inputs: samples, model design, raw counts, CPMs -------------------------
+spec_text <- function(x) {
+  if (is.null(x) || !length(x)) return(NULL)
+  s <- trimws(as.character(x)[1])
+  if (is.na(s) || !nzchar(s)) NULL else s
+}
+bt <- function(x) paste0("`", gsub("`", "\\\\`", x), "`")
+
 samples <- read.delim(samples_abs, check.names = FALSE, stringsAsFactors = FALSE)
-sample_ids <- as.character(samples[["Sample names"]])
+if (!("Sample names" %in% colnames(samples))) stop("Sample table has no 'Sample names' column: ", samples_abs)
+sample_ids <- trimws(as.character(samples[["Sample names"]]))
+if (anyNA(sample_ids) || any(!nzchar(sample_ids))) stop("Sample table contains empty sample names")
+if (anyDuplicated(sample_ids)) {
+  stop("Duplicate sample names in sample table: ",
+       paste(head(unique(sample_ids[duplicated(sample_ids)]), 5), collapse = ", "))
+}
 rownames(samples) <- sample_ids
 
-# Model definition: either a single predictor column or "~ A + B" / "A + B".
-model_clean <- gsub("~", "", model, fixed = TRUE)
-if (grepl("+", model_clean, fixed = TRUE)) {
-  predictors <- trimws(strsplit(model_clean, "+", fixed = TRUE)[[1]])
-} else {
-  predictors <- trimws(model_clean)
+# Model definition: optional explicit formula / coefficient / contrast /
+# reference_levels from config$models[] (passed as --model-spec-b64); otherwise
+# derive the design formula from the model name as before (single predictor or
+# "A + B" for multi-predictor legacy models).
+formula_explicit <- spec_text(model_spec$formula)
+coef_explicit <- spec_text(model_spec$coefficient)
+contrast_raw <- model_spec$contrast
+if (is.list(contrast_raw) && is.null(names(contrast_raw)) && length(contrast_raw) == 3L) {
+  contrast_raw <- vapply(contrast_raw, function(x) as.character(x)[1], character(1))
 }
+if (is.list(contrast_raw) && !length(contrast_raw)) contrast_raw <- NULL
+if (is.character(contrast_raw) && all(!nzchar(trimws(contrast_raw)))) contrast_raw <- NULL
+if (!is.null(contrast_raw) && !(is.list(contrast_raw) || (is.character(contrast_raw) && length(contrast_raw) == 3L))) {
+  stop("Model '", model, "': invalid `contrast` specification; expected {factor, numerator, denominator} or a 3-item list")
+}
+if (!is.null(coef_explicit) && !is.null(contrast_raw)) {
+  stop("Model '", model, "': specify either `coefficient` or `contrast`, not both")
+}
+ref_levels_raw <- model_spec$reference_levels
+if (is.null(ref_levels_raw)) ref_levels_raw <- list()
+if (length(ref_levels_raw) > 0) {
+  if (!is.list(ref_levels_raw) || is.null(names(ref_levels_raw)) || any(!nzchar(names(ref_levels_raw)))) {
+    stop("Model '", model, "': `reference_levels` must be a mapping predictor -> reference level")
+  }
+  ref_levels <- lapply(ref_levels_raw, function(x) as.character(x)[1])
+  names(ref_levels) <- names(ref_levels_raw)
+} else {
+  ref_levels <- list()
+}
+
+rewrite_formula_expr <- function(expr, map) {
+  if (is.symbol(expr)) {
+    nm <- as.character(expr)
+    if (nm %in% names(map)) return(as.name(map[[nm]]))
+    return(expr)
+  }
+  if (is.call(expr)) {
+    for (i in seq_along(expr)) {
+      if (i == 1L) next
+      ei <- tryCatch(expr[[i]], error = function(e) NULL)
+      if (is.null(ei) || identical(ei, quote(expr = ))) next
+      expr[[i]] <- rewrite_formula_expr(ei, map)
+    }
+  }
+  expr
+}
+
+formula_input <- NULL
+if (!is.null(formula_explicit)) {
+  fstr <- formula_explicit
+  if (!startsWith(fstr, "~")) fstr <- paste("~", fstr)
+  formula_input <- tryCatch(as.formula(fstr), error = function(e) stop("Invalid formula for model '", model, "': ", conditionMessage(e)))
+  if (attr(terms(formula_input), "response") != 0L) {
+    stop("Model '", model, "': formula must not contain a response variable (use e.g. '~ treatment + age')")
+  }
+  predictors <- unique(all.vars(formula_input))
+  formula_source <- "config"
+  if (!length(predictors) || any(predictors == ".")) {
+    stop("Model '", model, "': formula must reference explicit predictor columns")
+  }
+  design_formula_display <- fstr
+} else {
+  model_clean <- gsub("~", "", model, fixed = TRUE)
+  predictors <- trimws(strsplit(model_clean, "+", fixed = TRUE)[[1]])
+  predictors <- unique(predictors[nzchar(predictors)])
+  if (!length(predictors)) stop("Model '", model, "' has no predictors")
+  formula_source <- "derived"
+  display_pred <- vapply(predictors, function(p) if (identical(make.names(p), p)) p else bt(p), character(1))
+  design_formula_display <- paste("~", paste(display_pred, collapse = " + "))
+}
+if (!length(predictors)) stop("Model '", model, "' has no predictors")
 missing_preds <- setdiff(predictors, colnames(samples))
 if (length(missing_preds)) {
   stop("Predictor(s) not found in sample table: ", paste(missing_preds, collapse = ", "))
+}
+unknown_ref <- setdiff(names(ref_levels), predictors)
+if (length(unknown_ref)) {
+  stop("Model '", model, "': reference_levels refers to predictor(s) not in the model: ",
+       paste(unknown_ref, collapse = ", "))
+}
+
+# Model matrices / DESeq2 require syntactically valid column names.  Map raw
+# sample-table predictor names to safe names for modeling while keeping the
+# original names in the design summary / manifest.
+safe_predictors <- make.names(predictors, unique = TRUE)
+predictor_safe <- stats::setNames(safe_predictors, predictors)
+if (!is.null(formula_input)) {
+  rhs <- rewrite_formula_expr(formula_input[[length(formula_input)]], predictor_safe)
+  design_formula <- eval(call("~", rhs))
+} else {
+  design_formula <- as.formula(paste("~", paste(safe_predictors, collapse = " + ")))
+}
+
+contrast_factor <- contrast_num <- contrast_den <- NULL
+contrast_factor_safe <- NULL
+if (!is.null(contrast_raw)) {
+  if (is.list(contrast_raw) && !is.null(names(contrast_raw))) {
+    contrast_factor <- spec_text(contrast_raw$factor)
+    contrast_num <- spec_text(contrast_raw$numerator)
+    contrast_den <- spec_text(contrast_raw$denominator)
+  } else if (is.character(contrast_raw) && length(contrast_raw) == 3L) {
+    contrast_factor <- spec_text(contrast_raw[1])
+    contrast_num <- spec_text(contrast_raw[2])
+    contrast_den <- spec_text(contrast_raw[3])
+  }
+  if (any(vapply(list(contrast_factor, contrast_num, contrast_den), is.null, logical(1)))) {
+    stop("Model '", model, "': `contrast` must define factor, numerator and denominator")
+  }
+  if (!(contrast_factor %in% predictors)) {
+    stop("Model '", model, "': contrast factor '", contrast_factor, "' is not a model predictor")
+  }
+  if (identical(contrast_num, contrast_den)) {
+    stop("Model '", model, "': contrast numerator and denominator must differ")
+  }
+  tlabels <- attr(terms(design_formula), "term.labels")
+  if (any(grepl(":", tlabels, fixed = TRUE))) {
+    stop("Model '", model, "': explicit factor `contrast` is not supported with interaction terms; use `coefficient` or a main-effects formula")
+  }
+  contrast_factor_safe <- predictor_safe[[contrast_factor]]
 }
 
 cpm_file <- file.path(results_abs, "CPMs.tsv")
@@ -109,6 +239,8 @@ for (cn in names(meta)) {
     v <- trimws(v)
     v[v == ""] <- NA_character_
     meta[[cn]] <- v
+  } else if (is.numeric(v) && any(!is.finite(v) & !is.na(v))) {
+    stop("Predictor '", cn, "' contains NaN/Inf values")
   }
 }
 keep <- complete.cases(meta)
@@ -116,51 +248,213 @@ if (sum(keep) < 2) stop("Not enough samples with complete predictor values")
 meta <- meta[keep, , drop = FALSE]
 log_msg("modern_de", sprintf("Samples used: %d (dropped %d with NA predictors)", nrow(meta), sum(!keep)))
 
-# Coerce predictor types. Numeric (incl. 0/1) are scaled by range (like legacy
-# Normalize.predictors) so that coefficients correspond to the full observed
-# range of the predictor; other columns become factors.
-orig_predictors <- predictors
-safe_predictors <- make.names(predictors, unique = TRUE)
+# Coerce predictor types and validate the design before fitting any model.
+# Factor predictors use alphabetical levels by default (or the reference level
+# configured in `reference_levels`); numeric predictors (incl. 0/1) are scaled
+# by range (like legacy Normalize.predictors) so coefficients correspond to
+# the full observed range.
+factor_preds <- intersect(unique(c(names(ref_levels), contrast_factor)), predictors)
 meta2 <- as.data.frame(meta, check.names = FALSE)
 colnames(meta2) <- safe_predictors
+predictor_info <- list()
 for (i in seq_along(predictors)) {
-  v <- meta2[[i]]
-  if (is.character(v) || is.factor(v)) {
-    meta2[[i]] <- factor(v)
+  p <- predictors[i]
+  sp <- safe_predictors[i]
+  v <- meta[[p]]
+  if (p %in% factor_preds) {
+    ch <- trimws(as.character(v))
+    vals <- sort(unique(ch[!is.na(ch)]))
+    if (length(vals) < 2L) {
+      stop("Predictor '", p, "' is constant (levels: ", paste(vals, collapse = ", "), "); design is not estimable")
+    }
+    ref <- if (p %in% names(ref_levels)) ref_levels[[p]] else NULL
+    if (!is.null(ref) && !(ref %in% vals)) {
+      stop("Reference level '", ref, "' for predictor '", p, "' not found among observed levels: ",
+           paste(vals, collapse = ", "))
+    }
+    lv <- if (!is.null(ref)) c(ref, setdiff(vals, ref)) else vals
+    meta2[[sp]] <- factor(ch, levels = lv)
+    predictor_info[[p]] <- list(type = "factor", levels = as.list(lv),
+                                reference = if (is.null(ref)) lv[1] else ref)
+  } else if (is.character(v) || is.factor(v)) {
+    ch <- trimws(as.character(v))
+    vals <- sort(unique(ch[!is.na(ch)]))
+    if (length(vals) < 2L) {
+      stop("Predictor '", p, "' is constant (levels: ", paste(vals, collapse = ", "), "); design is not estimable")
+    }
+    meta2[[sp]] <- factor(ch, levels = vals)
+    predictor_info[[p]] <- list(type = "factor", levels = as.list(vals), reference = vals[1])
   } else {
-    v <- as.numeric(v)
-    rng <- diff(range(v, na.rm = TRUE))
-    meta2[[i]] <- if (is.finite(rng) && rng > 0) v / rng else v
+    num <- as.numeric(v)
+    if (any(!is.finite(num))) stop("Predictor '", p, "' contains non-finite values")
+    u <- unique(num)
+    if (length(u) < 2L) {
+      stop("Predictor '", p, "' is constant (", u[1], "); design is not estimable")
+    }
+    rng <- diff(range(num))
+    meta2[[sp]] <- if (is.finite(rng) && rng > 0) num / rng else num
+    predictor_info[[p]] <- list(type = "numeric", range = as.list(range(num)))
   }
 }
-design_formula <- as.formula(paste("~", paste(safe_predictors, collapse = " + ")))
+design_formula_str <- design_formula_display
+design_formula_used <- paste(deparse(design_formula, width.cutoff = 500L), collapse = "")
 design <- model.matrix(design_formula, data = meta2)
-coef_name <- tail(colnames(design), 1)
+if (anyNA(design)) stop("Design matrix contains missing values for model '", model, "'")
+if (!("(Intercept)" %in% colnames(design))) {
+  stop("Model '", model, "': formula must include an intercept (e.g. '~ treatment + age')")
+}
+design_rank <- qr(design)$rank
+if (design_rank < ncol(design)) {
+  stop(sprintf("Design matrix is rank-deficient for model '%s' (rank %d < %d columns: %s). Check for constant/collinear/aliased predictors.",
+               model, design_rank, ncol(design), paste(colnames(design), collapse = ", ")))
+}
+non_int_cols <- setdiff(colnames(design), "(Intercept)")
+
 two_sample_mode <- nrow(meta2) < 3L
 if (two_sample_mode) {
-  if (nrow(meta2) != 2L || length(unique(meta2[[1]])) != 2L) {
-    stop("Not enough samples with complete predictor values (need >=3, or exactly 2 groups with 1 sample each for log2FC-only mode)")
+  if (nrow(meta2) != 2L) {
+    stop("Not enough samples with complete predictor values (need >=3, or exactly 2 samples for log2FC-only mode)")
+  }
+  if (length(predictors) != 1L) {
+    stop("Two-sample log2FC-only mode supports a single predictor; model '", model,
+         "' has predictors: ", paste(predictors, collapse = ", "))
+  }
+  if (!is.null(contrast_raw) && !identical(contrast_factor, predictors[1])) {
+    stop("Model '", model, "': contrast factor does not match the single predictor")
+  }
+  if (length(unique(as.character(meta2[[safe_predictors[1]]]))) != 2L) {
+    stop("Two-sample log2FC-only mode requires exactly 2 distinct groups (1 sample each)")
   }
   log_msg("modern_de", "Only 2 samples (1 per group): descriptive log2FC-only mode (no p-values; DESeq2/limma skipped)")
 }
-log_msg("modern_de", sprintf("Design: ~ %s | coefficient of interest: %s",
-                             paste(safe_predictors, collapse = " + "), coef_name))
+
+# Resolve the tested effect explicitly.  A model with one non-intercept
+# coefficient is unambiguous; models with several coefficients must declare
+# `coefficient` or `contrast` in config so the tested effect is not chosen
+# implicitly (e.g. "last coefficient").
+contrast_info <- NULL
+contrast_vec <- NULL
+coef_col <- NULL
+effect_description <- NULL
+if (!is.null(contrast_raw)) {
+  f <- contrast_factor; f_safe <- contrast_factor_safe; num <- contrast_num; den <- contrast_den
+  if (!is.factor(meta2[[f_safe]])) {
+    stop("Model '", model, "': predictor '", f, "' used in factor contrast must be categorical")
+  }
+  lv <- levels(meta2[[f_safe]])
+  if (!(num %in% lv)) {
+    stop("Contrast numerator level '", num, "' not found in predictor '", f, "' levels: ",
+         paste(lv, collapse = ", "))
+  }
+  if (!(den %in% lv)) {
+    stop("Contrast denominator level '", den, "' not found in predictor '", f, "' levels: ",
+         paste(lv, collapse = ", "))
+  }
+  tmpl <- meta2[1, , drop = FALSE]
+  row_num <- tmpl; row_num[[f_safe]] <- factor(num, levels = lv)
+  row_den <- tmpl; row_den[[f_safe]] <- factor(den, levels = lv)
+  X2 <- model.matrix(design_formula, data = rbind(row_num, row_den))
+  if (!all(colnames(design) %in% colnames(X2))) {
+    stop("Failed to align design columns when building contrast vector for model '", model, "'")
+  }
+  cv <- X2[1, colnames(design)] - X2[2, colnames(design)]
+  names(cv) <- colnames(design)
+  if (anyNA(cv)) stop("Failed to build contrast vector for model '", model, "'")
+  if (all(abs(cv) < 1e-12)) {
+    stop("Contrast '", num, "' vs '", den, "' for '", f, "' yields a zero contrast vector")
+  }
+  contrast_vec <- cv
+  contrast_info <- list(factor = f, numerator = num, denominator = den)
+  effect_description <- sprintf("%s: %s vs %s", f, num, den)
+} else if (!is.null(coef_explicit)) {
+  if (!(coef_explicit %in% non_int_cols)) {
+    stop("Coefficient '", coef_explicit, "' not found in design matrix for model '", model,
+         "'. Available non-intercept coefficients: ", paste(non_int_cols, collapse = ", "))
+  }
+  coef_col <- coef_explicit
+  effect_description <- sprintf("coefficient '%s'", coef_col)
+} else {
+  if (length(non_int_cols) != 1L) {
+    stop(sprintf(paste0("Model '%s' has %d coefficients (%s); the tested effect is ambiguous. ",
+                        "Specify `coefficient` or `contrast` explicitly in the model entry in config/config.yaml."),
+                 model, length(non_int_cols), paste(non_int_cols, collapse = ", ")))
+  }
+  coef_col <- non_int_cols[1]
+  effect_description <- sprintf("coefficient '%s'", coef_col)
+}
+log_msg("modern_de", sprintf("Design: %s | effect: %s", design_formula_str, effect_description))
 
 use_samples <- rownames(meta2)
 counts_cfg <- args[["counts-dir"]]
 counts_suffix <- args[["counts-suffix"]]
 counts_table <- args[["counts-table"]]
 
+validate_gene_ids <- function(ids, source) {
+  ids <- as.character(ids)
+  if (!length(ids)) stop("No genes found in counts source: ", source)
+  if (anyNA(ids) || any(!nzchar(trimws(ids)))) {
+    stop("Counts source ", source, " contains empty or NA gene IDs")
+  }
+  ids <- trimws(ids)
+  dups <- unique(ids[duplicated(ids)])
+  if (length(dups)) {
+    stop("Duplicate gene IDs in ", source, ": ", paste(head(dups, 5), collapse = ", "),
+         if (length(dups) > 5) sprintf(" ... (%d duplicated IDs total)", length(dups)) else "")
+  }
+  ids
+}
+
+validate_count_vector <- function(raw, source, gene_ids) {
+  if (inherits(raw, "integer64")) raw <- as.numeric(raw)
+  if (!is.numeric(raw)) {
+    num <- suppressWarnings(as.numeric(raw))
+    bad <- which(is.na(num) | !is.finite(num))
+    if (length(bad)) {
+      stop("Non-numeric count value(s) in ", source, " at row(s) ",
+           paste(head(bad, 5), collapse = ", "), " (e.g. '",
+           as.character(raw[bad[1]]), "' for gene ", gene_ids[bad[1]], ")")
+    }
+    raw <- num
+  }
+  bad_na <- is.na(raw) | is.nan(raw)
+  if (any(bad_na)) {
+    stop("NA/NaN count value(s) in ", source, " at row(s) ",
+         paste(head(which(bad_na), 5), collapse = ", "), " (e.g. gene ",
+         gene_ids[which(bad_na)[1]], "); missing values are not allowed in counts")
+  }
+  bad_inf <- !is.finite(raw)
+  if (any(bad_inf)) {
+    stop("Non-finite count value(s) in ", source, " at row(s) ",
+         paste(head(which(bad_inf), 5), collapse = ", "))
+  }
+  neg <- raw < 0
+  if (any(neg)) {
+    stop("Negative count value(s) in ", source, " at row(s) ",
+         paste(head(which(neg), 5), collapse = ", "), " (e.g. gene ",
+         gene_ids[which(neg)[1]], ", value ", raw[which(neg)[1]], ")")
+  }
+  raw
+}
+
 read_counts_full <- function(samples_keep) {
   if (!is.null(counts_table) && nzchar(counts_table) && counts_table != "null") {
     tab_path <- if (grepl("^(/|[A-Za-z]:)", counts_table)) counts_table else file.path(root, counts_table)
-    raw <- data.table::fread(tab_path, data.table = FALSE, check.names = TRUE, showProgress = FALSE)
-    gene_col <- as.character(raw[[1]])
-    raw_mat <- as.matrix(raw[, -1, drop = FALSE])
-    rownames(raw_mat) <- gene_col
-    miss_cols <- setdiff(samples_keep, colnames(raw_mat))
+    if (!file.exists(tab_path)) stop("Counts table not found: ", tab_path)
+    raw <- data.table::fread(tab_path, data.table = FALSE, check.names = FALSE, showProgress = FALSE)
+    if (ncol(raw) < 2L) stop("Counts table must contain a gene_id column and sample columns: ", tab_path)
+    gene_ids <- validate_gene_ids(raw[[1]], tab_path)
+    sample_cols <- colnames(raw)[-1]
+    if (anyDuplicated(sample_cols)) {
+      stop("Duplicate sample columns in counts table ", tab_path, ": ",
+           paste(unique(sample_cols[duplicated(sample_cols)]), collapse = ", "))
+    }
+    miss_cols <- setdiff(samples_keep, sample_cols)
     if (length(miss_cols)) stop("Samples not found in counts table: ", paste(miss_cols, collapse = ", "))
-    out <- raw_mat[, samples_keep, drop = FALSE]
+    out <- matrix(NA_real_, nrow = length(gene_ids), ncol = length(samples_keep),
+                  dimnames = list(gene_ids, samples_keep))
+    for (s in samples_keep) {
+      out[, s] <- validate_count_vector(raw[[s]], paste0(tab_path, " [", s, "]"), gene_ids)
+    }
   } else {
     counts_dir <- if (is.null(counts_cfg)) "counts_data" else counts_cfg
     if (is.null(counts_suffix)) counts_suffix <- ".txt"
@@ -169,23 +463,50 @@ read_counts_full <- function(samples_keep) {
       f <- file.path(counts_abs, paste0(sample, counts_suffix))
       if (!file.exists(f)) stop("Counts file not found: ", f)
       d <- data.table::fread(f, header = FALSE, data.table = FALSE, showProgress = FALSE)
-      v <- as.numeric(d[[2]])
-      names(v) <- as.character(d[[1]])
+      if (ncol(d) < 2L) stop("Counts file must have at least 2 columns (gene_id, count): ", f)
+      ids <- validate_gene_ids(d[[1]], f)
+      v <- validate_count_vector(d[[2]], f, ids)
+      names(v) <- ids
       v
     }
     cols <- lapply(samples_keep, read_one)
-    genes_all <- names(cols[[1]])
-    cols <- lapply(cols, function(v) v[genes_all])
+    names(cols) <- samples_keep
+    ref_ids <- names(cols[[1]])
+    ref_sample <- samples_keep[1]
+    same_sets <- vapply(seq_along(cols), function(i) {
+      ids <- names(cols[[i]])
+      length(ids) == length(ref_ids) && !anyNA(match(ids, ref_ids)) && !anyNA(match(ref_ids, ids))
+    }, logical(1))
+    if (!all(same_sets)) {
+      details <- vapply(which(!same_sets), function(i) {
+        ids <- names(cols[[i]])
+        missing <- setdiff(ref_ids, ids); extra <- setdiff(ids, ref_ids)
+        sprintf("%s: %d missing%s, %d extra%s", samples_keep[i], length(missing),
+                if (length(missing)) paste0(" (e.g. ", paste(head(missing, 3), collapse = ", "), ")") else "",
+                length(extra),
+                if (length(extra)) paste0(" (e.g. ", paste(head(extra, 3), collapse = ", "), ")") else "")
+      }, character(1))
+      stop("Count files have different gene sets (reference: ", ref_sample, ", ", length(ref_ids),
+           " genes): ", paste(details, collapse = "; "),
+           ". Align annotation/count files before running modern_de; genes are never dropped or zero-filled silently.")
+    }
+    cols <- lapply(cols, function(v) v[ref_ids])
     out <- do.call(cbind, cols)
-    rownames(out) <- genes_all
+    rownames(out) <- ref_ids
     colnames(out) <- samples_keep
   }
   storage.mode(out) <- "numeric"
-  out[is.na(out)] <- 0
+  if (any(!is.finite(out))) stop("Counts matrix contains non-finite values after validation")
+  non_int <- abs(out - round(out)) > 1e-8
+  if (any(non_int)) {
+    warning(sprintf("Non-integer count values detected (%d values); rounding to nearest integer", sum(non_int)))
+  }
   round(out)
 }
 
 counts_full <- read_counts_full(use_samples)
+log_msg("modern_de", sprintf("Counts matrix validated: %d genes x %d samples (no NA/zero-filled values)",
+                             nrow(counts_full), ncol(counts_full)))
 cpm_mat <- NULL
 if (legacy_cpm_available) {
   dt <- data.table::fread(cpm_file, sep = "\t", header = FALSE, skip = 1, data.table = FALSE,
@@ -269,7 +590,9 @@ msig_species_name <- function(sp) {
 }
 get_msigdb_sets <- function(collection, species_name) {
   if (!isTRUE(org$msigdb)) stop("MSigDB is not applicable to this organism profile")
-  cache_rds <- file.path(out_dir, sprintf("msigdb_%s_%s.rds", msig_species_name(species), collection))
+  cache_dir <- file.path(root, "resources", "cache", "msigdb")
+  dir.create(cache_dir, recursive = TRUE, showWarnings = FALSE)
+  cache_rds <- file.path(cache_dir, sprintf("msigdb_%s_%s.rds", msig_species_name(species), collection))
   if (file.exists(cache_rds)) return(readRDS(cache_rds))
   tab <- tryCatch(
     suppressMessages(suppressWarnings(
@@ -281,9 +604,11 @@ get_msigdb_sets <- function(collection, species_name) {
   )
   tab <- as.data.frame(tab)
   if (!nrow(tab)) return(list())
-  list(genes = split(tab$ensembl_gene, tab$gs_name),
-       symbols = split(tab$gene_symbol, tab$gs_name),
-       source = tab)
+  res <- list(genes = split(tab$ensembl_gene, tab$gs_name),
+              symbols = split(tab$gene_symbol, tab$gs_name),
+              source = tab)
+  try(saveRDS(res, cache_rds), silent = TRUE)
+  res
 }
 
 # Unified collection loader: cached TERM2GENE sets (plants/fungi/yeast and
@@ -317,21 +642,33 @@ record_collection_status <- function(analysis, collection, status, n_sets = 0L,
 
 # ---- analysis outputs registry ----------------------------------------------
 de_results_store <- list()
+deseq2_coef_name <- NULL
+deseq2_contrast_used <- NULL
+deseq2_effect_label <- NULL
+two_sample_groups <- NULL
 
 # ---- two-sample descriptive log2FC (no replicates: no p-values) ---------------
 two_sample_de <- NULL
 if (two_sample_mode) {
-  v <- meta2[[1]]
-  if (is.factor(v)) {
-    lv <- levels(v)
-    i1 <- which(v == lv[1]); i2 <- which(v == lv[2])
+  p <- predictors[1]
+  p_safe <- safe_predictors[1]
+  if (!is.null(contrast_info)) {
+    grp1 <- contrast_info$denominator; grp2 <- contrast_info$numerator
+    raw_ch <- trimws(as.character(meta[[p]]))
+    i1 <- which(raw_ch == grp1); i2 <- which(raw_ch == grp2)
+  } else if (is.factor(meta2[[p_safe]])) {
+    lv <- levels(meta2[[p_safe]])
     grp1 <- lv[1]; grp2 <- lv[2]
+    i1 <- which(meta2[[p_safe]] == lv[1]); i2 <- which(meta2[[p_safe]] == lv[2])
   } else {
-    u <- sort(unique(v))
-    i1 <- which(v == u[1]); i2 <- which(v == u[2])
+    u <- sort(unique(meta[[p]]))
     grp1 <- as.character(u[1]); grp2 <- as.character(u[2])
+    i1 <- which(meta[[p]] == u[1]); i2 <- which(meta[[p]] == u[2])
   }
-  s1 <- rownames(meta2)[i1][1]; s2 <- rownames(meta2)[i2][1]
+  if (length(i1) != 1L || length(i2) != 1L) {
+    stop("Two-sample log2FC-only mode requires exactly one sample per group")
+  }
+  s1 <- rownames(meta2)[i1]; s2 <- rownames(meta2)[i2]
   if (requireNamespace("edgeR", quietly = TRUE)) {
     cpm_two <- edgeR::cpm(counts_nz, log = FALSE)
   } else {
@@ -365,8 +702,52 @@ if (two_sample_mode) {
   log_msg("modern_de", sprintf("Two-sample log2FC table saved: %d genes (%s vs %s; no p-values)",
                                nrow(de_two), grp2, grp1))
   two_sample_de <- de_two
+  two_sample_groups <- list(denominator = grp1, numerator = grp2)
+  effect_description <- sprintf("descriptive log2FC: %s vs %s (no p-values)", grp2, grp1)
   if (has_feature("fgsea")) record_collection_status("fgsea", "all", "skipped (two-sample log2FC-only mode)")
   if (any(c("gsva", "ssgsea") %in% features)) record_collection_status("gsva", "all", "skipped (two-sample log2FC-only mode)")
+}
+
+resolve_deseq_effect <- function(rn) {
+  rn_nonint <- setdiff(rn, "Intercept")
+  if (!is.null(contrast_info)) {
+    f_raw <- contrast_info$factor; f_safe <- contrast_factor_safe
+    num <- contrast_info$numerator; den <- contrast_info$denominator
+    cand <- rn_nonint[startsWith(rn_nonint, paste0(f_safe, "_")) &
+                        endsWith(rn_nonint, paste0("_", num, "_vs_", den))]
+    if (length(cand) == 1L) return(list(mode = "name", name = cand, label = cand))
+    return(list(mode = "contrast", contrast = c(f_safe, num, den),
+                label = paste0(f_raw, ":", num, "_vs_", den)))
+  }
+  if (!is.null(coef_col)) {
+    if (coef_col %in% rn_nonint) return(list(mode = "name", name = coef_col, label = coef_col))
+    for (i in seq_along(predictors)) {
+      p_raw <- predictors[i]
+      p_safe <- safe_predictors[i]
+      if (!is.factor(meta2[[p_safe]])) next
+      lv <- levels(meta2[[p_safe]])
+      if (length(lv) < 2L) next
+      mmf <- model.matrix(as.formula(paste("~", p_safe)), data = meta2)
+      cnames <- setdiff(colnames(mmf), "(Intercept)")
+      idx <- match(coef_col, cnames)
+      if (!is.na(idx) && idx <= length(lv) - 1L) {
+        lev <- lv[idx + 1L]; ref <- lv[1]
+        cand <- rn_nonint[startsWith(rn_nonint, paste0(p_safe, "_")) &
+                            endsWith(rn_nonint, paste0("_", lev, "_vs_", ref))]
+        if (length(cand) == 1L) return(list(mode = "name", name = cand, label = cand))
+        return(list(mode = "contrast", contrast = c(p_safe, lev, ref),
+                    label = paste0(p_raw, ":", lev, "_vs_", ref)))
+      }
+    }
+    stop("Cannot map coefficient '", coef_col, "' to a DESeq2 results name for model '", model,
+         "'. Available DESeq2 coefficients: ", paste(rn_nonint, collapse = ", "),
+         ". Use `contrast: {factor: ..., numerator: ..., denominator: ...}` in config.")
+  }
+  if (length(rn_nonint) != 1L) {
+    stop("DESeq2: tested coefficient is ambiguous (", paste(rn_nonint, collapse = ", "),
+         "); specify `coefficient` or `contrast` in config")
+  }
+  list(mode = "name", name = rn_nonint[1], label = rn_nonint[1])
 }
 
 # ---- DESeq2 ------------------------------------------------------------------
@@ -377,15 +758,31 @@ if (has_feature("deseq2") && !two_sample_mode) {
   dds <- DESeqDataSetFromMatrix(countData = counts_nz, colData = meta2, design = design_formula)
   dds <- DESeq(dds, quiet = TRUE)
   rn <- resultsNames(dds)
-  coef_dds <- tail(rn, 1)
-  res_mle <- results(dds, name = coef_dds, alpha = 0.05)
-  res_shr <- tryCatch(
-    suppressMessages(lfcShrink(dds, coef = coef_dds, type = "apeglm", quiet = TRUE)),
-    error = function(e) {
-      warning("apeglm lfcShrink failed (", conditionMessage(e), "); using MLE log2FC")
-      res_mle
-    }
-  )
+  eff <- resolve_deseq_effect(rn)
+  deseq2_effect_label <- eff$label
+  if (identical(eff$mode, "name")) {
+    deseq2_coef_name <- eff$name
+    deseq2_contrast_used <- NULL
+    res_mle <- results(dds, name = eff$name, alpha = 0.05)
+    res_shr <- tryCatch(
+      suppressMessages(lfcShrink(dds, coef = eff$name, type = "apeglm", quiet = TRUE)),
+      error = function(e) {
+        warning("apeglm lfcShrink failed (", conditionMessage(e), "); using MLE log2FC")
+        res_mle
+      }
+    )
+  } else {
+    deseq2_coef_name <- NULL
+    deseq2_contrast_used <- eff$contrast
+    res_mle <- results(dds, contrast = eff$contrast, alpha = 0.05)
+    res_shr <- tryCatch(
+      suppressMessages(lfcShrink(dds, contrast = eff$contrast, type = "apeglm", quiet = TRUE)),
+      error = function(e) {
+        warning("apeglm lfcShrink failed (", conditionMessage(e), "); using MLE log2FC")
+        res_mle
+      }
+    )
+  }
   de_deseq2 <- data.frame(
     gene_id = rownames(res_mle),
     baseMean = res_mle$baseMean,
@@ -401,23 +798,36 @@ if (has_feature("deseq2") && !two_sample_mode) {
   de_deseq2 <- de_deseq2[order(is.na(de_deseq2$padj), de_deseq2$padj), , drop = FALSE]
   fwrite(de_deseq2, out_file("de_deseq2_apeglm.tsv"), sep = "\t")
   de_results_store[["deseq2"]] <- de_deseq2
-  log_msg("modern_de", sprintf("DESeq2 done in %.1f sec (%d genes, %d padj<0.05)",
+  log_msg("modern_de", sprintf("DESeq2 done in %.1f sec (%d genes, %d padj<0.05; effect: %s)",
                                as.numeric(difftime(Sys.time(), t0, units = "secs")),
-                               nrow(de_deseq2), sum(de_deseq2$padj < 0.05, na.rm = TRUE)))
+                               nrow(de_deseq2), sum(de_deseq2$padj < 0.05, na.rm = TRUE), eff$label))
 }
 
 # ---- limma-voom / limma-trend ------------------------------------------------
+apply_limma_effect <- function(fit, trend = FALSE) {
+  if (!is.null(contrast_vec)) {
+    cm <- matrix(contrast_vec, ncol = 1L, dimnames = list(names(contrast_vec), "contrast"))
+    fit <- contrasts.fit(fit, cm)
+    fit <- eBayes(fit, trend = isTRUE(trend), robust = TRUE)
+    topTable(fit, coef = 1L, number = Inf, sort.by = "none")
+  } else {
+    fit <- eBayes(fit, trend = isTRUE(trend), robust = TRUE)
+    topTable(fit, coef = coef_col, number = Inf, sort.by = "none")
+  }
+}
 if ((has_feature("limma_voom") || has_feature("limma_trend")) && !two_sample_mode) {
   suppressPackageStartupMessages({ library(limma); library(edgeR) })
   dge <- DGEList(counts = counts_nz)
   dge <- calcNormFactors(dge, method = "TMM")
+  limma_effect_label <- if (!is.null(contrast_info)) {
+    paste0(contrast_info$factor, ":", contrast_info$numerator, "_vs_", contrast_info$denominator)
+  } else coef_col
   if (has_feature("limma_voom")) {
     log_msg("modern_de", "Running limma-voom ...")
     t0 <- Sys.time()
     v <- voom(dge, design, plot = FALSE)
     fit <- lmFit(v, design)
-    fit <- eBayes(fit, robust = TRUE)
-    tt <- topTable(fit, coef = coef_name, number = Inf, sort.by = "none")
+    tt <- apply_limma_effect(fit, trend = FALSE)
     de_voom <- data.frame(gene_id = rownames(tt), AveExpr = tt$AveExpr,
                           logFC = tt$logFC, t = tt$t, pvalue = tt$P.Value,
                           padj = tt$adj.P.Val, B = tt$B, stringsAsFactors = FALSE)
@@ -425,17 +835,16 @@ if ((has_feature("limma_voom") || has_feature("limma_trend")) && !two_sample_mod
     de_voom <- de_voom[order(is.na(de_voom$padj), de_voom$padj), , drop = FALSE]
     fwrite(de_voom, out_file("de_limma_voom.tsv"), sep = "\t")
     de_results_store[["limma_voom"]] <- de_voom
-    log_msg("modern_de", sprintf("limma-voom done in %.1f sec (%d padj<0.05)",
+    log_msg("modern_de", sprintf("limma-voom done in %.1f sec (%d padj<0.05; effect: %s)",
                                  as.numeric(difftime(Sys.time(), t0, units = "secs")),
-                                 sum(de_voom$padj < 0.05, na.rm = TRUE)))
+                                 sum(de_voom$padj < 0.05, na.rm = TRUE), limma_effect_label))
   }
   if (has_feature("limma_trend")) {
     log_msg("modern_de", "Running limma-trend ...")
     t0 <- Sys.time()
     logcpm <- edgeR::cpm(dge, log = TRUE, prior.count = 2)
     fit_t <- lmFit(logcpm, design)
-    fit_t <- eBayes(fit_t, trend = TRUE, robust = TRUE)
-    tt <- topTable(fit_t, coef = coef_name, number = Inf, sort.by = "none")
+    tt <- apply_limma_effect(fit_t, trend = TRUE)
     de_trend <- data.frame(gene_id = rownames(tt), AveExpr = tt$AveExpr,
                            logFC = tt$logFC, t = tt$t, pvalue = tt$P.Value,
                            padj = tt$adj.P.Val, B = tt$B, stringsAsFactors = FALSE)
@@ -443,9 +852,9 @@ if ((has_feature("limma_voom") || has_feature("limma_trend")) && !two_sample_mod
     de_trend <- de_trend[order(is.na(de_trend$padj), de_trend$padj), , drop = FALSE]
     fwrite(de_trend, out_file("de_limma_trend.tsv"), sep = "\t")
     de_results_store[["limma_trend"]] <- de_trend
-    log_msg("modern_de", sprintf("limma-trend done in %.1f sec (%d padj<0.05)",
+    log_msg("modern_de", sprintf("limma-trend done in %.1f sec (%d padj<0.05; effect: %s)",
                                  as.numeric(difftime(Sys.time(), t0, units = "secs")),
-                                 sum(de_trend$padj < 0.05, na.rm = TRUE)))
+                                 sum(de_trend$padj < 0.05, na.rm = TRUE), limma_effect_label))
   }
 }
 
@@ -638,9 +1047,31 @@ write_manifest(
     n_samples_used = nrow(meta2),
     features = as.list(features),
     gene_sets = as.list(gene_set_collections),
-    predictors = as.list(orig_predictors),
-    coefficient = coef_name,
+    design_formula = design_formula_str,
+    design_formula_used = design_formula_used,
+    design_columns = as.list(colnames(design)),
+    formula_source = formula_source,
+    predictors = as.list(predictors),
+    predictor_map = as.list(predictor_safe),
+    predictor_info = predictor_info,
+    reference_levels = if (length(ref_levels)) as.list(ref_levels) else list(),
+    coefficient = if (!is.null(coef_col)) coef_col else NA_character_,
+    limma_effect = if (!is.null(contrast_info)) {
+      paste0(contrast_info$factor, ":", contrast_info$numerator, "_vs_", contrast_info$denominator)
+    } else coef_col,
+    deseq2_coefficient = if (!is.null(deseq2_coef_name)) deseq2_coef_name else NA_character_,
+    deseq2_contrast = if (!is.null(deseq2_contrast_used)) as.list(deseq2_contrast_used) else NA_character_,
+    contrast = if (!is.null(contrast_info)) contrast_info else NA_character_,
+    two_sample_groups = if (!is.null(two_sample_groups)) two_sample_groups else NA_character_,
+    effect_description = effect_description,
     samples_used = as.list(rownames(meta2)),
+    counts_source = if (!is.null(counts_table) && nzchar(counts_table) && counts_table != "null") {
+      counts_table
+    } else if (legacy_cpm_available) {
+      "legacy Prepare CPMs.tsv + raw counts"
+    } else if (is.null(counts_cfg)) "counts_data" else counts_cfg,
+    n_genes_input = nrow(counts_mat),
+    n_genes_tested = nrow(counts_nz),
     collections = if (nrow(collection_status_df)) split(collection_status_df, seq_len(nrow(collection_status_df))) else list(),
     created_files = as.list(produced)
   )
