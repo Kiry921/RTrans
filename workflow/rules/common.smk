@@ -55,7 +55,7 @@ ENRICHMENT_DBS = ["go", "kegg", "reactome", "disease_ontology", "wikipathways", 
 PROFILE_DBS = ["go", "kegg", "reactome", "topgo", "topgo_enriched"]
 
 
-def enrichment_targets():
+def enrichment_targets(include_topgo=True):
     if not step_enabled("de", True):
         return []
     targets = []
@@ -64,6 +64,8 @@ def enrichment_targets():
             for kind in ("classic", "trends"):
                 if step_enabled(f"enrichment.{db}_{kind}", False):
                     targets.append(manifest_path(m["slug"], f"enrichment_{db}_{kind}"))
+        if include_topgo and step_enabled("enrichment.topgo", False):
+            targets.append(manifest_path(m["slug"], "enrichment_topgo"))
     return targets
 
 

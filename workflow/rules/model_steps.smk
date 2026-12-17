@@ -80,6 +80,30 @@ rule enrichment:
         """
 
 
+rule topgo_enrichment:
+    input:
+        de = os.path.join(RESULTS, "models", "{model}", "de", "de.manifest.json"),
+        startup = os.path.join(RESULTS, "Startup.Data.rds"),
+    output:
+        manifest = os.path.join(RESULTS, "models", "{model}", "enrichment_topgo", "enrichment_topgo.manifest.json"),
+    params:
+        cmd = rscript("step_legacy.R"),
+        results_dir = RESULTS,
+        species = config["species"],
+        model_name = lambda wildcards: SLUG_TO_MODEL[wildcards.model],
+        logs = os.path.join(LOGS, "models", "{model}"),
+    threads: 1
+    resources:
+        mem_mb = config.get("resources", {}).get("step_mem_mb", 12000),
+    log:
+        os.path.join(LOGS, "models", "{model}", "enrichment_topgo.log"),
+    shell:
+        """
+        mkdir -p {params.logs:q}
+        {params.cmd} --results-dir {params.results_dir:q} --species {params.species:q} --model {params.model_name:q} --slug {wildcards.model:q} --step enrichment --db topgo > {log:q} 2>&1
+        """
+
+
 rule kegg_viz:
     input:
         de = os.path.join(RESULTS, "models", "{model}", "de", "de.manifest.json"),

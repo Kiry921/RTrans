@@ -41,8 +41,13 @@ existing_before <- list_relative_files(legacy_dir)
 
 step_key <- step
 if (step == "enrichment") {
-  if (is.null(db) || is.null(kind)) stop("--db and --kind are required for enrichment")
-  step_key <- paste0("enrichment_", db, "_", kind)
+  if (is.null(db)) stop("--db is required for enrichment")
+  if (db == "topgo") {
+    step_key <- "enrichment_topgo"
+  } else {
+    if (is.null(kind)) stop("--kind is required for enrichment (except db=topgo)")
+    step_key <- paste0("enrichment_", db, "_", kind)
+  }
 } else if (step == "profile") {
   if (is.null(db)) stop("--db is required for profile")
   step_key <- paste0("profile_", db)
@@ -60,19 +65,23 @@ res <- switch(
               add.biotypes = sd$Pars$inDetails.additional.biotypes)
   },
   enrichment = {
-    fn_names <- c(
-      go = "GO", kegg = "KEGG", reactome = "Reactome",
-      disease_ontology = "Disease_Ont", wikipathways = "WikiPathways",
-      disgenet = "DisGeNET", ncg = "NCG"
-    )
-    if (!(db %in% names(fn_names))) stop("Unknown enrichment database: ", db)
-    if (!(kind %in% c("classic", "trends"))) stop("Unknown enrichment kind: ", kind)
-    fname <- sprintf("%s.%s.Enrichment", fn_names[[db]], kind)
-    fn <- get(fname, mode = "function")
-    if (db == "go") {
-      fn(sd, GLM.model = model, GO.types = c("BP", "CC", "MF"))
+    if (db == "topgo") {
+      topGO.Enrichment(sd, GLM.model = model, GO.types = sd$Pars$topGO.enrichment.namespaces)
     } else {
-      fn(sd, GLM.model = model)
+      fn_names <- c(
+        go = "GO", kegg = "KEGG", reactome = "Reactome",
+        disease_ontology = "Disease_Ont", wikipathways = "WikiPathways",
+        disgenet = "DisGeNET", ncg = "NCG"
+      )
+      if (!(db %in% names(fn_names))) stop("Unknown enrichment database: ", db)
+      if (!(kind %in% c("classic", "trends"))) stop("Unknown enrichment kind: ", kind)
+      fname <- sprintf("%s.%s.Enrichment", fn_names[[db]], kind)
+      fn <- get(fname, mode = "function")
+      if (db == "go") {
+        fn(sd, GLM.model = model, GO.types = c("BP", "CC", "MF"))
+      } else {
+        fn(sd, GLM.model = model)
+      }
     }
   },
   kegg_viz = {
