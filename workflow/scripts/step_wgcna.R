@@ -12,6 +12,7 @@
 if (!length(.root_idx) || .root_idx == length(.argv)) stop("--root argument is required")
 root <- normalizePath(.argv[.root_idx + 1L], winslash = "/", mustWork = TRUE)
 source(file.path(root, "workflow", "scripts", "common.R"))
+source(file.path(root, "workflow", "scripts", "annotation.R"))
 args <- parse_cli(.argv)
 
 results_dir <- args[["results-dir"]]
