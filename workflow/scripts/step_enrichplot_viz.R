@@ -75,18 +75,29 @@ de$entrez[!nzchar(de$entrez)] <- NA_character_
 de$symbol[!nzchar(de$symbol)] <- NA_character_
 
 sig_mask <- !is.na(de$padj) & de$padj < padj_cut & abs(de[[lfc_col]]) >= lfc_cut
-if (sum(sig_mask) < 5) {
-  log_msg("enrichplot_viz", "Too few significant genes; falling back to top 200 by padj")
-  ord <- order(de$padj)
-  sig_mask <- seq_len(nrow(de)) %in% head(ord, 200)
+n_sig_strict <- sum(sig_mask)
+min_ora_genes <- if (is.null(args[["min-ora-genes"]])) 150L else as.integer(args[["min-ora-genes"]])
+ora_top_n <- if (is.null(args[["ora-top-n"]])) 300L else as.integer(args[["ora-top-n"]])
+# Strict FDR+|LFC| lists can be small for subtle contrasts; ORA with <150 genes
+# often yields no terms at p<0.05. Extend by top-ranked genes (padj) up to 300
+# genes so enrichplot panels remain informative. The exact numbers are recorded
+# in the manifest and ora_summary.tsv.
+if (sum(sig_mask) < min_ora_genes) {
+  ord <- order(de$padj, na.last = NA)
+  sig_mask <- seq_len(nrow(de)) %in% head(ord, ora_top_n)
+  log_msg("enrichplot_viz", sprintf("Strict significant genes: %d (< %d); using top %d genes by padj for ORA",
+                                    n_sig_strict, min_ora_genes, sum(sig_mask)))
+} else {
+  log_msg("enrichplot_viz", sprintf("Using %d significant genes for ORA (padj < %g, |LFC| >= %g)",
+                                    sum(sig_mask), padj_cut, lfc_cut))
 }
 sig <- de[sig_mask, , drop = FALSE]
-log_msg("enrichplot_viz", sprintf("Significant genes: %d (padj < %g, |LFC| >= %g)", nrow(sig), padj_cut, lfc_cut))
+log_msg("enrichplot_viz", sprintf("ORA input genes: %d (strict FDR+LFC significant: %d)", nrow(sig), n_sig_strict))
 
-entrez_sig <- unique(stats::na.omit(sig$entrez))
-entrez_univ <- unique(stats::na.omit(de$entrez))
-sym_sig <- unique(stats::na.omit(sig$symbol))
-sym_univ <- unique(stats::na.omit(de$symbol))
+entrez_sig <- unique(as.character(stats::na.omit(sig$entrez)))
+entrez_univ <- unique(as.character(stats::na.omit(de$entrez)))
+sym_sig <- unique(as.character(stats::na.omit(sig$symbol)))
+sym_univ <- unique(as.character(stats::na.omit(de$symbol)))
 log_msg("enrichplot_viz", sprintf("Mapped IDs: %d sig / %d universe Entrez; %d sig / %d universe symbols",
                                   length(entrez_sig), length(entrez_univ), length(sym_sig), length(sym_univ)))
 
@@ -303,7 +314,10 @@ write_manifest(
     de_method = method_used,
     padj_cutoff = padj_cut,
     lfc_cutoff = lfc_cut,
-    n_significant = nrow(sig),
+    n_significant_strict = n_sig_strict,
+    n_ora_input = nrow(sig),
+    min_ora_genes = min_ora_genes,
+    ora_top_n = ora_top_n,
     ora = as.list(status_rows)
   )
 )
