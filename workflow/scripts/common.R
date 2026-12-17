@@ -208,3 +208,28 @@ list_relative_files <- function(dir, pattern = NULL, recursive = TRUE) {
 
 # Normalize a directory path with forward slashes.
 norm_path <- function(...) normalizePath(file.path(...), winslash = "/", mustWork = FALSE)
+
+# Read results/CPMs.tsv (genes x samples) produced by Prepare().
+# Returns list(genes = character, mat = numeric matrix genes x samples).
+read_cpms_matrix <- function(cpm_file) {
+  if (!file.exists(cpm_file)) stop("CPMs.tsv not found: ", cpm_file)
+  header_line <- readLines(cpm_file, n = 1)
+  cpm_cols <- gsub('^"|"$', "", strsplit(header_line, "\t", fixed = TRUE)[[1]])
+  dt <- data.table::fread(cpm_file, sep = "\t", header = FALSE, skip = 1,
+                          data.table = FALSE, check.names = FALSE, showProgress = FALSE)
+  if (ncol(dt) == length(cpm_cols) + 1L) {
+    genes <- as.character(dt[[1]])
+    mat <- as.matrix(dt[, -1, drop = FALSE])
+  } else if (ncol(dt) == length(cpm_cols)) {
+    genes <- as.character(dt[[1]])
+    mat <- as.matrix(dt[, -1, drop = FALSE])
+    cpm_cols <- cpm_cols[-1]
+  } else {
+    stop(sprintf("Unexpected CPMs.tsv layout: %d columns vs %d header fields",
+                 ncol(dt), length(cpm_cols)))
+  }
+  storage.mode(mat) <- "double"
+  rownames(mat) <- genes
+  colnames(mat) <- cpm_cols
+  list(genes = genes, mat = mat)
+}

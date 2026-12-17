@@ -102,6 +102,20 @@ def modern_de_targets():
             for m in MODELS] if step_enabled("modern_de", True) else []
 
 
+def wgcna_targets():
+    if step_enabled("wgcna", False) and config.get("wgcna_groups"):
+        return [os.path.join(RESULTS, "wgcna", "wgcna.manifest.json")]
+    return []
+
+
+def report_targets():
+    if not step_enabled("reports", True):
+        return []
+    targets = [os.path.join(RESULTS, "models", m["slug"], "report", "model_report.html") for m in MODELS]
+    targets.append(os.path.join(RESULTS, "reports", "summary_report.html"))
+    return targets
+
+
 def modern_gene_sets():
     cfg = config.get("modern_de", {})
     gs = cfg.get("gene_sets", ["H"])

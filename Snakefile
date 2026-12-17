@@ -20,6 +20,8 @@ include: os.path.join(ROOT, "workflow", "rules", "prepare.smk")
 include: os.path.join(ROOT, "workflow", "rules", "de.smk")
 include: os.path.join(ROOT, "workflow", "rules", "model_steps.smk")
 include: os.path.join(ROOT, "workflow", "rules", "modern_de.smk")
+include: os.path.join(ROOT, "workflow", "rules", "wgcna.smk")
+include: os.path.join(ROOT, "workflow", "rules", "reports.smk")
 
 
 rule de_all:
@@ -58,6 +60,16 @@ rule modern_de_all:
         modern_de_targets()
 
 
+rule wgcna_all:
+    input:
+        wgcna_targets()
+
+
+rule reports_all:
+    input:
+        report_targets()
+
+
 rule all:
     default_target: True
     input:
@@ -71,3 +83,5 @@ rule all:
         profile_targets(),
         [os.path.join(RESULTS, "summaries.manifest.json")] if step_enabled("summaries", True) else [],
         modern_de_targets(),
+        wgcna_targets(),
+        report_targets(),

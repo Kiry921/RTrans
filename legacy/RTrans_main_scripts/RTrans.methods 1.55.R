@@ -8648,7 +8648,12 @@ classic.Enrichment = function(Startup.Data, Analysis.Data = NULL, GLM.model = NU
           return(invisible(Analysis.Data))
         }
         wp2gene <- read.gmt(Pars$WikiPathways.GMT.file)
-        wp2gene <- wp2gene %>% tidyr::separate(ont, c("name","version","wpid","org"), "%")
+        # (snakemake branch) modern clusterProfiler::read.gmt returns columns term/gene;
+        # legacy code expected a column named 'ont'.
+        if (!("ont" %in% colnames(wp2gene)) && ("term" %in% colnames(wp2gene))) {
+          colnames(wp2gene)[colnames(wp2gene) == "term"] <- "ont"
+        }
+        wp2gene <- wp2gene %>% tidyr::separate(ont, c("name","version","wpid","org"), "%", extra = "drop", fill = "right")
         wpid2gene <- wp2gene %>% dplyr::select(wpid, gene) #TERM2GENE
         wpid2name <- wp2gene %>% dplyr::select(wpid, name) #TERM2NAME
 

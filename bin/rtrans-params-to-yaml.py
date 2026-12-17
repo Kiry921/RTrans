@@ -293,6 +293,7 @@ def main():
         "summaries": flag("Create summary reports", True),
         "wgcna": not wgcna_df.empty,
         "modern_de": True,
+        "reports": True,
     }
 
     def rel(p):

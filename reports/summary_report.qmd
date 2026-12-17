@@ -1,0 +1,158 @@
+---
+title: "RTrans: сводный отчёт по моделям"
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    embed-resources: true
+    code-fold: true
+params:
+  root: "."
+  results_dir: "results"
+---
+
+```{r setup, echo=FALSE, message=FALSE, warning=FALSE}
+knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE,
+                      fig.width = 9, fig.height = 5.5, dpi = 120)
+options(stringsAsFactors = FALSE)
+
+root <- normalizePath(params$root, winslash = "/", mustWork = TRUE)
+results_dir <- params$results_dir
+res <- if (grepl("^(/|[A-Za-z]:)", results_dir)) results_dir else file.path(root, results_dir)
+cfg <- yaml::read_yaml(file.path(root, "config", "config.yaml"))
+models <- cfg$models
+read_tsv_safe <- function(path) {
+  if (!file.exists(path)) return(NULL)
+  tryCatch(data.table::fread(path, data.table = FALSE, check.names = FALSE),
+           error = function(e) NULL)
+}
+```
+
+## Сводка по моделям
+
+```{r summary-table}
+rows <- list()
+sig_sets <- list()
+for (m in models) {
+  slug <- m$slug
+  mdir <- file.path(res, "models", slug)
+  # Modern DESeq2
+  d <- read_tsv_safe(file.path(mdir, "modern", "de_deseq2_apeglm.tsv"))
+  if (!is.null(d) && nrow(d)) {
+    sig <- d$gene_id[!is.na(d$padj) & d$padj < 0.05 & abs(d$log2FoldChange) >= 1]
+    sig_sets[[paste0(m$name, " (DESeq2)")]] <- sig
+    rows[[length(rows) + 1]] <- data.frame(
+      Модель = m$name, Метод = "DESeq2 + apeglm", Генов = nrow(d),
+      `FDR<0.05` = sum(d$padj < 0.05, na.rm = TRUE),
+      `FDR<0.05, |log2FC|>=1` = length(sig),
+      check.names = FALSE)
+  }
+  # Modern limma-voom
+  v <- read_tsv_safe(file.path(mdir, "modern", "de_limma_voom.tsv"))
+  if (!is.null(v) && nrow(v)) {
+    rows[[length(rows) + 1]] <- data.frame(
+      Модель = m$name, Метод = "limma-voom", Генов = nrow(v),
+      `FDR<0.05` = sum(v$padj < 0.05, na.rm = TRUE),
+      `FDR<0.05, |log2FC|>=1` = sum(v$padj < 0.05 & abs(v$logFC) >= 1, na.rm = TRUE),
+      check.names = FALSE)
+  }
+  # Legacy DE
+  lg <- read_tsv_safe(file.path(mdir, "de", "de_results.tsv"))
+  if (!is.null(lg) && nrow(lg)) {
+    fdr_col <- grep("^FDR", names(lg), value = TRUE)[1]
+    lfc_col <- grep("^(LogFC|logFC)", names(lg), value = TRUE)[1]
+    rows[[length(rows) + 1]] <- data.frame(
+      Модель = m$name, Метод = "legacy (edgeR)", Генов = nrow(lg),
+      `FDR<0.05` = sum(lg[[fdr_col]] < 0.05, na.rm = TRUE),
+      `FDR<0.05, |log2FC|>=1` = sum(lg[[fdr_col]] < 0.05 & abs(lg[[lfc_col]]) >= 1, na.rm = TRUE),
+      check.names = FALSE)
+  }
+}
+if (length(rows)) {
+  knitr::kable(do.call(rbind, rows), row.names = FALSE)
+} else {
+  cat("Результаты DE пока отсутствуют.\n")
+}
+```
+
+## Пересечение значимых генов (UpSet)
+
+```{r upset}
+sig_sets <- sig_sets[lengths(sig_sets) > 0]
+if (length(sig_sets) >= 2) {
+  all_genes <- unique(unlist(sig_sets))
+  membership <- lapply(all_genes, function(g) names(sig_sets)[vapply(sig_sets, function(s) g %in% s, logical(1))])
+  df <- data.frame(gene = all_genes, stringsAsFactors = FALSE)
+  df$sets <- membership
+  df <- df[lengths(df$sets) > 0, , drop = FALSE]
+  if (requireNamespace("ggupset", quietly = TRUE)) {
+    p <- ggplot2::ggplot(df, ggplot2::aes(x = sets)) +
+      ggplot2::geom_bar() +
+      ggupset::scale_x_upset(order_by = "degree", n_intersections = 20) +
+      ggplot2::labs(x = "Комбинации моделей", y = "Число генов",
+                    title = "Пересечение генов: DESeq2 FDR<0.05 и |log2FC|>=1") +
+      ggplot2::theme_bw(base_size = 10) +
+      ggplot2::theme(axis.text.x = ggplot2::element_text(angle = 0))
+    print(p)
+  } else {
+    print(knitr::kable(data.frame(gene = all_genes, sets = vapply(membership, paste, character(1), collapse = ";"))))
+  }
+} else {
+  cat("Недостаточно моделей со значимыми генами DESeq2 для построения UpSet-диаграммы.\n")
+}
+```
+
+## fgsea (MSigDB Hallmark): топ-пути по моделям
+
+```{r fgsea}
+fg_list <- list()
+for (m in models) {
+  f <- file.path(res, "models", m$slug, "modern", "fgsea_H.tsv")
+  if (file.exists(f)) {
+    d <- read_tsv_safe(f)
+    if (!is.null(d) && nrow(d)) fg_list[[m$name]] <- d
+  }
+}
+if (length(fg_list)) {
+  all_pw <- unique(unlist(lapply(fg_list, function(d) d$pathway)))
+  padj_mat <- sapply(fg_list, function(d) {
+    v <- setNames(d$padj, d$pathway)[all_pw]; unname(v)
+  })
+  nes_mat <- sapply(fg_list, function(d) {
+    v <- setNames(d$NES, d$pathway)[all_pw]; unname(v)
+  })
+  rownames(padj_mat) <- all_pw; rownames(nes_mat) <- all_pw
+  padj_mat[is.na(padj_mat)] <- 1
+  ord <- order(apply(padj_mat, 1, min))
+  top <- head(ord, 15)
+  show <- data.frame(pathway = all_pw[top], round(padj_mat[top, , drop = FALSE], 4),
+                     check.names = FALSE)
+  knitr::kable(show, row.names = FALSE, caption = "padj fgsea (15 наборов с минимальным padj)")
+
+  if (requireNamespace("pheatmap", quietly = TRUE) && ncol(nes_mat) >= 1) {
+    m_nes <- nes_mat[top, , drop = FALSE]
+    rownames(m_nes) <- gsub("_", " ", sub("^HALLMARK_", "", rownames(m_nes)))
+    pheatmap::pheatmap(m_nes, cluster_cols = ncol(m_nes) > 1, cluster_rows = FALSE,
+                       main = "NES fgsea (Hallmark), топ-15 наборов",
+                       color = colorRampPalette(c("#2166ac", "white", "#b2182b"))(101),
+                       breaks = seq(-3, 3, length.out = 102),
+                       silent = FALSE)
+  }
+} else {
+  cat("Результаты fgsea отсутствуют.\n")
+}
+```
+
+## Доступные legacy-шаги по моделям
+
+```{r legacy-steps}
+tab <- list()
+for (m in models) {
+  mdir <- file.path(res, "models", m$slug)
+  steps <- if (dir.exists(mdir)) basename(list.dirs(mdir, recursive = FALSE)) else character()
+  steps <- steps[steps != "modern"]
+  tab[[m$slug]] <- data.frame(Модель = m$name,
+                              Шаги = if (length(steps)) paste(sort(steps), collapse = ", ") else "—")
+}
+if (length(tab)) knitr::kable(do.call(rbind, tab), row.names = FALSE)
+```

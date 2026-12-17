@@ -51,6 +51,7 @@ steps:
   summaries: true
   wgcna: false
   modern_de: true
+  reports: true
 modern_de:
   features:
   - deseq2

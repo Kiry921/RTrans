@@ -1,0 +1,65 @@
+# Rules: Quarto HTML reports (per-model and cross-model summary).
+
+def report_inputs(wildcards):
+    slug = wildcards.model
+    inputs = {
+        "de": manifest_path(slug, "de"),
+        "config": os.path.join(ROOT, "config", "config.yaml"),
+    }
+    if step_enabled("modern_de", True):
+        inputs["modern"] = os.path.join(RESULTS, "models", slug, "modern", "modern_de.manifest.json")
+    return inputs
+
+
+rule report:
+    input:
+        unpack(report_inputs),
+    output:
+        html = os.path.join(RESULTS, "models", "{model}", "report", "model_report.html"),
+    params:
+        root = ROOT,
+        results_dir = RESULTS,
+        model_name = lambda wildcards: SLUG_TO_MODEL[wildcards.model],
+        outdir = lambda wildcards: os.path.join(ROOT, RESULTS, "models", wildcards.model, "report"),
+        tmpdir = os.path.join(ROOT, "resources", "tmp"),
+        qmd = os.path.join(ROOT, "reports", "model_report.qmd"),
+        logs = os.path.join(LOGS, "models", "{model}"),
+    threads: 1
+    resources:
+        mem_mb = config.get("resources", {}).get("report_mem_mb", 8000),
+    log:
+        os.path.join(LOGS, "models", "{model}", "report.log"),
+    shell:
+        """
+        mkdir -p {params.outdir:q} {params.tmpdir:q} {params.logs:q}
+        TMPDIR={params.tmpdir:q} quarto render {params.qmd:q} -P root:{params.root} -P results_dir:{params.results_dir} -P slug:{wildcards.model} -P "model:{params.model_name}" --output-dir {params.outdir:q} --output model_report.html > {log:q} 2>&1
+        test -s {output.html:q}
+        """
+
+
+rule summary_report:
+    input:
+        de = expand(os.path.join(RESULTS, "models", "{model}", "de", "de.manifest.json"),
+                    model=enabled_models("de", True)),
+        modern = modern_de_targets(),
+        config = os.path.join(ROOT, "config", "config.yaml"),
+    output:
+        html = os.path.join(RESULTS, "reports", "summary_report.html"),
+    params:
+        root = ROOT,
+        results_dir = RESULTS,
+        outdir = os.path.join(ROOT, RESULTS, "reports"),
+        tmpdir = os.path.join(ROOT, "resources", "tmp"),
+        qmd = os.path.join(ROOT, "reports", "summary_report.qmd"),
+        logs = LOGS,
+    threads: 1
+    resources:
+        mem_mb = config.get("resources", {}).get("report_mem_mb", 8000),
+    log:
+        os.path.join(LOGS, "summary_report.log"),
+    shell:
+        """
+        mkdir -p {params.outdir:q} {params.tmpdir:q} {params.logs:q}
+        TMPDIR={params.tmpdir:q} quarto render {params.qmd:q} -P root:{params.root} -P results_dir:{params.results_dir} --output-dir {params.outdir:q} --output summary_report.html > {log:q} 2>&1
+        test -s {output.html:q}
+        """
