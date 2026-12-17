@@ -10,8 +10,8 @@ import argparse
 import hashlib
 import json
 import re
+import subprocess
 import sys
-import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -31,9 +31,22 @@ SPECIES_FILES = {
 
 
 def fetch(url: str, timeout: int = 90) -> bytes:
-    req = urllib.request.Request(url, headers={"User-Agent": "RTrans-snakemake/1.0"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return resp.read()
+    """Fetch URL with the system curl client.
+
+    Python's urllib may pick a blackholed IPv6 route on some compute servers,
+    whereas curl over IPv4 is fast and reliable here.
+    """
+    cmd = [
+        "curl", "-fsSL", "--max-time", str(timeout),
+        "-A", "RTrans-snakemake/1.0", url,
+    ]
+    proc = subprocess.run(cmd, capture_output=True)
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"curl failed with exit code {proc.returncode}: "
+            f"{proc.stderr.decode('utf-8', errors='replace').strip()}"
+        )
+    return proc.stdout
 
 
 def main() -> int:

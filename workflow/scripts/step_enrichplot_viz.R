@@ -131,7 +131,7 @@ ORA <- list()
 if (!is.null(org_obj) && length(entrez_sig)) {
   ORA$go_bp <- run_ora("go_bp", enrichGO(
     gene = entrez_sig, universe = entrez_univ, OrgDb = org_obj, keyType = "ENTREZID",
-    ont = "BP", pvalueCutoff = 0.05, pAdjustMethod = "BH", qvalueCutoff = 0.2,
+    ont = "BP", pvalueCutoff = 0.05, pAdjustMethod = "BH", qvalueCutoff = 1,
     minGSSize = 10, maxGSSize = 500, readable = TRUE))
 } else {
   ORA$go_bp <- save_res(NULL, "go_bp", "skipped (no Entrez IDs)")
@@ -139,19 +139,19 @@ if (!is.null(org_obj) && length(entrez_sig)) {
 if (length(entrez_sig)) {
   ORA$kegg <- run_ora("kegg", enrichKEGG(
     gene = entrez_sig, universe = entrez_univ, organism = sp_code, keyType = "ncbi-geneid",
-    pvalueCutoff = 0.05, pAdjustMethod = "BH", qvalueCutoff = 0.2))
+    pvalueCutoff = 0.05, pAdjustMethod = "BH", qvalueCutoff = 1))
   ORA$reactome <- run_ora("reactome", enrichPathway(
     gene = entrez_sig, universe = entrez_univ, organism = reactome_org,
-    pvalueCutoff = 0.05, pAdjustMethod = "BH", qvalueCutoff = 0.2, readable = TRUE))
+    pvalueCutoff = 0.05, pAdjustMethod = "BH", qvalueCutoff = 1, readable = TRUE))
   ORA$dgn <- run_ora("dgn", DOSE::enrichDGN(
     gene = entrez_sig, universe = entrez_univ, pvalueCutoff = 0.05, pAdjustMethod = "BH",
-    qvalueCutoff = 0.2, readable = TRUE))
+    qvalueCutoff = 1, readable = TRUE))
   ORA$ncg <- run_ora("ncg", DOSE::enrichNCG(
     gene = entrez_sig, universe = entrez_univ, pvalueCutoff = 0.05, pAdjustMethod = "BH",
-    qvalueCutoff = 0.2, readable = TRUE))
+    qvalueCutoff = 1, readable = TRUE))
   ORA$do <- run_ora("do", DOSE::enrichDO(
     gene = entrez_sig, universe = entrez_univ, ont = "HDO", organism = sp_code,
-    pvalueCutoff = 0.05, pAdjustMethod = "BH", qvalueCutoff = 0.2, readable = TRUE))
+    pvalueCutoff = 0.05, pAdjustMethod = "BH", qvalueCutoff = 1, readable = TRUE))
 } else {
   for (db in c("kegg", "reactome", "dgn", "ncg", "do")) ORA[[db]] <- save_res(NULL, db, "skipped (no Entrez IDs)")
 }
@@ -164,7 +164,7 @@ ORA$hallmark <- run_ora("hallmark", {
   hm <- as.data.frame(msigdbr::msigdbr(species = msig_species, collection = "H"))
   enricher(gene = sym_sig, universe = sym_univ,
            TERM2GENE = data.frame(term = hm$gs_name, gene = hm$gene_symbol),
-           pvalueCutoff = 0.05, pAdjustMethod = "BH", qvalueCutoff = 0.2,
+           pvalueCutoff = 0.05, pAdjustMethod = "BH", qvalueCutoff = 1,
            minGSSize = 10, maxGSSize = 500)
 })
 
@@ -212,7 +212,7 @@ for (db in names(ORA)) {
                 error = function(e) { warning(sprintf("cnetplot %s: %s", db, conditionMessage(e))); NULL })
   if (!is.null(p)) save_ggplot(p, file.path("plots", paste0(db, "_cnetplot")), 10, 8)
 
-  if (nrow(df) >= 2) {
+  if (nrow(df) >= 3) {
     p <- tryCatch({
       res_ts <- tryCatch(pairwise_termsim(res), error = function(e) res)
       emapplot(res_ts, showCategory = min(20, nrow(df)))
@@ -252,17 +252,39 @@ if (file.exists(fg_file)) {
       sets <- sets[lengths(sets) >= 15 & lengths(sets) <= 500]
       fg_ok <- fg[fg$pathway %in% names(sets), , drop = FALSE]
       fg_ok <- head(fg_ok[order(fg_ok$padj), , drop = FALSE], 3)
+      # enrichplot::gseaplot2 in enrichplot 1.30 expects the removed S4
+      # fgseaResult class (fgsea >= 1.36 returns data.table), so draw the
+      # classic running-enrichment panel directly with ggplot2.
+      custom_gsea_plot <- function(stats, set_genes, title, subtitle = "") {
+        N <- length(stats)
+        hit <- names(stats) %in% set_genes
+        Nh <- sum(hit)
+        if (Nh < 1 || Nh >= N) return(NULL)
+        w <- abs(stats) * hit
+        rw <- cumsum(w) / sum(w)
+        nrw <- cumsum(!hit) / (N - Nh)
+        running <- rw - nrw
+        es <- running[which.max(abs(running))]
+        df <- data.frame(rank = seq_len(N), running = running, hit = hit)
+        hit_df <- df[df$hit, , drop = FALSE]
+        ggplot2::ggplot(df, ggplot2::aes(x = rank, y = running)) +
+          ggplot2::geom_hline(yintercept = 0, colour = "grey50", linewidth = 0.3) +
+          ggplot2::geom_vline(xintercept = hit_df$rank, colour = "forestgreen", alpha = 0.25, linewidth = 0.2) +
+          ggplot2::geom_line(colour = "forestgreen", linewidth = 0.8) +
+          ggplot2::labs(x = "Gene rank", y = "Running enrichment score",
+                        title = title, subtitle = sprintf("%s (ES = %.2f, hits = %d)", subtitle, es, Nh)) +
+          ggplot2::theme_bw(base_size = 11)
+      }
       for (i in seq_len(nrow(fg_ok))) {
         pw <- fg_ok$pathway[i]
         p <- tryCatch({
-          set.seed(42)
-          fg_obj <- fgsea::fgsea(pathways = sets[pw], stats = stats, minSize = 15, maxSize = 500,
-                                 eps = 0, nPermSimple = 10000)
-          gseaplot2(fg_obj, geneSetID = pw, title = sprintf("%s: %s", model, pw))
-        }, error = function(e) { warning(sprintf("gseaplot2 %s: %s", pw, conditionMessage(e))); NULL })
+          custom_gsea_plot(stats, sets[[pw]], title = pw,
+                           subtitle = sprintf("%s | NES=%.2f, padj=%.2g", model,
+                                              fg_ok$NES[i], fg_ok$padj[i]))
+        }, error = function(e) { warning(sprintf("GSEA plot %s: %s", pw, conditionMessage(e))); NULL })
         if (!is.null(p)) {
           fn <- paste0("gsea_", gsub("[^A-Za-z0-9]+", "_", pw))
-          save_ggplot(p, file.path("plots", fn), 9, 6.5)
+          save_ggplot(p, file.path("plots", fn), 9, 5.5)
         }
       }
     }
