@@ -10,6 +10,7 @@ results/
 *.RDS
 Rplots.pdf
 resources/annotation_cache/
+resources/wikipathways/
 resources/tmp/
 reports/*_files/
 reports/*.knit.md
