@@ -1,0 +1,589 @@
+source	variable	value
+basic	Species	human
+basic	results dir	.
+basic	counts dir	counts_data
+basic	counts suffix	.txt
+basic	read counts table	
+basic	Models to Test	{auto}
+basic	RNA Seq norm method	TMM
+basic	sufficient CPM to analyze	{auto}
+basic	sufficient CPM  autoadjust  multiplier	0.7
+basic	min samples with sufficient CPM	{auto}
+basic	Adjust Transcript length bias__in Read counts	False
+basic	Adjust Expression level bias__in Read counts	False
+advanced	Models.to.Test	{from basic parameters}
+advanced	Species	{from basic parameters}
+advanced	DE.package	edgeR
+advanced	results.dir	{from basic parameters}
+advanced	counts.dir	{from basic parameters}
+advanced	counts.suffix	{from basic parameters}
+advanced	read.counts.table	{from basic parameters}
+advanced	suppl.data.dir	{auto}
+advanced	Bypass.Completed.steps	False
+advanced	Perform DE analysis	True
+advanced	Create summary reports	True
+advanced	Create Venn-Euler diagrams	True
+advanced	Create heatmaps	True
+advanced	Perform inDetails analysis	True
+advanced	Create heatmaps for inDetails analyses	True
+advanced	Perform KEGG pathway visualization	True
+advanced	Perform classic GO enrichment	True
+advanced	Perform trends GO enrichment	True
+advanced	GO enrichment namespaces	BP, CC, MF
+advanced	Perform topGO enrichment	True
+advanced	topGO enrichment namespaces	BP
+advanced	Perform KEGG classic enrichment	True
+advanced	Perform KEGG trends enrichment	True
+advanced	Perform Reactome classic enrichment	True
+advanced	Perform Reactome trends enrichment	True
+advanced	Perform Disease Ontology classic enrichment	True
+advanced	Perform Disease Ontology trends enrichment	True
+advanced	Perform WikiPathways classic enrichment	True
+advanced	Perform DisGeNET classic enrichment	True
+advanced	Perform DisGeNET trends enrichment	True
+advanced	Perform Network of Cancer Genes classic enrichment	True
+advanced	Perform Network of Cancer Genes trends enrichment	True
+advanced	Create topGO-centric expression profiles	True
+advanced	topGO-centric expression profiles__namespace	BP
+advanced	Create topGO-centric expression profiles for enriched terms	False
+advanced	topGO-centric expression profiles for enriched terms__namespace	BP
+advanced	Create GO-centric expression profiles	False
+advanced	Create GO-centric expression profiles for enriched terms	False
+advanced	Create KEGG-centric expression profiles	True
+advanced	Create Reactome-centric expression profiles	True
+advanced	Stop if an error occurs	False
+advanced	add.MDS.dims.as.predictors	False
+advanced	Normalize.predictors	True
+advanced	RNA.Seq.norm.method	{from basic parameters}
+advanced	sufficient.CPM.to.analyze	{from basic parameters}
+advanced	sufficient.CPM..autoadjust..multiplier	{from basic parameters}
+advanced	min.samples.with.sufficient.CPM	{from basic parameters}
+advanced	use.quasi.likelihood.test	True
+advanced	use.likelihood.ratio.test	False
+advanced	use.quasi.likelihood.test..paired	True
+advanced	use.likelihood.ratio.test..paired	False
+advanced	use.exact.test.in.binary.predictors	False
+advanced	Main.test	QL
+advanced	Genes.sorting.criterium	QLF test
+advanced	Score.calculating.method	{auto}
+advanced	PValue.score.weigth	1
+advanced	NP.PValue.score.weigth	1
+advanced	DeltaFreq.score.weigth	2.6
+advanced	LogFC.score.weigth	0.75
+advanced	LogCPM.score.weigth	0.85
+advanced	classic.paired.test	{auto}
+advanced	FC.associations.paired.test	False
+advanced	Preferred.FC.association.test	t-test (FC)
+advanced	use.Mann.Whitney.criterium.for.FC.association.paired.test	True
+advanced	use.ttest.for.FC.association.paired.test	True
+advanced	use.Linear.Models.for.FC.association.paired.test	False
+advanced	paired.LogFCs.calculating..CPM.const.add	0.25
+advanced	add.Trimmed.LogFC.if.Samples.N.is.greater.than	8
+advanced	highest.expression.trimming.percents	10
+advanced	lowest.expression.trimming.percents	5
+advanced	trimmed.LogFC.const.add	0.5
+advanced	Max.Levels.to.split.Sparkline.groups	4
+advanced	inDetails.additional.biotypes	lncRNA: lncRNA + lincRNA + antisense_RNA + macro_lincRNA
+advanced	create.inDetails.Euler.Venn.diagrams	True
+advanced	report.norm.read.counts.instead.of.CPM	True
+advanced	white.background.in.Excel.reports	True
+advanced	colored.LogFC.cells.in.Excel.reports	False
+advanced	bidirectional.bars.in.LogFC.cells.in.Excel.reports	True
+advanced	Include.small.heatmaps.in.Excel.reports	True
+advanced	freeze.header.in.Excel.reports	True
+advanced	freeze.gene.names.in.Excel.reports	False
+advanced	sufficient raw read counts to analyze	{auto}
+advanced	sufficient norm read counts to analyze	{auto}
+advanced	disable.biomaRt	{auto}
+advanced	Evaluate.bias.factors.Associations	True
+advanced	Bias.factors.to.analyze	Avg. Transcript Length, Expression level
+advanced	gene.bias.factors.file	
+advanced	Draw.bias.associations.plots	True
+advanced	Draw.CPM..to..bias.factor.density.plots	True
+advanced	Draw.bias.associations.plots..for.WGCNA.samples	True
+advanced	Draw.CPM..to..bias.factor.density.plots..for.WGCNA.samples	True
+advanced	Adjust.Transcript.length.bias__in.Read.counts	{from basic parameters}
+advanced	Adjust.Transcript.length.bias__in.Read.counts__exclude.bins	False
+advanced	Adjust.Transcript.length.bias__in.Read.counts__StDev.ratio__in.bin.to.exclude	1.6
+advanced	Adjust.Transcript.length.bias__in.Read.counts__StDev.abs.value__in.bin.to.exclude	0.007
+advanced	Adjust.Transcript.length.bias__in.Read.counts__max.bins.to.exclude__count	1
+advanced	Adjust.Transcript.length.bias__in.Read.counts__max.bins.to.exclude__percentage	25
+advanced	Adjust.Transcript.length.bias__in.LogFC	False
+advanced	Adjust.Transcript.length.bias__in.LogFC__mode	before GLM
+advanced	Adjust.Expression.level.bias__in.Read.counts	{from basic parameters}
+advanced	Adjust.Expression.level.bias__in.Read.counts__exclude.bins	False
+advanced	Adjust.Expression.level.bias__in.Read.counts__StDev.ratio__in.bin.to.exclude	1.6
+advanced	Adjust.Expression.level.bias__in.Read.counts__StDev.abs.value__in.bin.to.exclude	0.007
+advanced	Adjust.Expression.level.bias__in.Read.counts__max.bins.to.exclude__count	1
+advanced	Adjust.Expression.level.bias__in.Read.counts__max.bins.to.exclude__percentage	25
+advanced	minimal.Transcript.length	0
+advanced	include.Transcript.length__quantile.statistics	True
+advanced	include.Expression.level__quantile.statistics	True
+advanced	Create.Excel.results	True
+advanced	Max.genes.in.Excel.results	{auto}
+advanced	Cluster.samples.in.Excel.results	True
+advanced	re.Cluster.samples.in.Details.Excel.results	True
+advanced	Clustering.method	complete
+advanced	Min.group.size.to..cluster	4
+advanced	use.N.top.Genes.to.Cluster.samples	500
+advanced	Keep.original..in.Details..gene.order	False
+advanced	Create.CPM.profiles.in.Excel.results	False
+advanced	Create.rel.LogCPM.profiles.in.Excel.results	True
+advanced	Include.Kruskal.Wallis.FDR	True
+advanced	Include.Mann.Whitney.FDR	True
+advanced	Include.ttest.FDR.for.FC.association.paired.test	True
+advanced	Include.Wilcoxon.FDR.for.FC.association.paired.test	True
+advanced	Include.Spearman.corr	True
+advanced	Include.Pearson.corr	True
+advanced	Include.Corr.PValues	True
+advanced	Mann.Wh..Kr.Wall..zero.level.CPM	0.5
+advanced	Include.DeltaFreq.data	{auto}
+advanced	DeltaFreq..delta.log.CPM.level	0.5
+advanced	DeltaFreq..CPM.const.add	1
+advanced	Include.GO.annotation.in.Excel.results	True
+advanced	Include.KEGG.annotation.in.Excel.results	True
+advanced	Include.Reactome.annotation.in.Excel.results	True
+advanced	Include.Anno.entry.names.in.Excel.results	True
+advanced	Include.annotation..top.genes.limit	0
+advanced	Venn.diagrams___types.list	Euler, Venn, Euler_NP, Venn_NP
+advanced	Venn.diagrams___threshold.names.list	light filt., med. filt., hard filt.
+advanced	Venn.diagrams___PValue.higher.bounds.list	0.05, 0.05, 0.05
+advanced	Venn.diagrams___PValue.lower.bounds.list	0.01, 0.01, 0.01
+advanced	Venn.diagrams___FDR.higher.bounds.list	1, 0.1, 0.01
+advanced	Venn.diagrams___FDR.lower.bounds.list	1, 0.05, 0.005
+advanced	Venn.diagrams___NP.PValue.higher.bounds.list	0.07, 0.03, 0.005
+advanced	Venn.diagrams___NP.PValue.lower.bounds.list	0.05, 0.01, 0.001
+advanced	Venn.diagrams___abs.LogFC.higher.bounds.list	0.5, 0.6, 1.0
+advanced	Venn.diagrams___abs.LogFC.lower.bounds.list	0.3, 0.4, 0.5
+advanced	Venn.diagrams___LogCPM.higher.bounds.list	1.5, 1.5, 1.5
+advanced	Venn.diagrams___LogCPM.lower.bounds.list	1, 1, 1
+advanced	Venn.diagrams___Include.NP.diagrams.if.avg.samples.N.per.group.exceeds	8
+advanced	Venn.diagrams___image.resolution	300
+advanced	sufficient.CPM.to.analyze.for.WGCNA.samples	{auto}
+advanced	min.samples.with.sufficient.CPM.for.WGCNA.samples	{auto}
+advanced	sufficient.CPM..autoadjust..multiplier.for.WGCNA.samples	1.5
+advanced	Create.CPM.density.plots.for.WGCNA.samples	True
+advanced	Create.MDS.plots.for.WGCNA.samples	True
+advanced	Create.Distance.matrices.for.WGCNA.samples	True
+advanced	WGCNA.threads	{auto}
+advanced	WGCNA.fit.desired.slope	0.04
+advanced	WGCNA.power	{auto}
+advanced	Perform.Randomization.test	True
+advanced	Randomization.test__permutations.count	100
+advanced	Randomization.test__Score.threshold	0
+advanced	Randomization.test__PValue.threshold	0.05
+advanced	Randomization.test__FDR.threshold	1
+advanced	Randomization.test__abs.LogFC.threshold	0
+advanced	Randomization.test__LogCPM.threshold	2
+advanced	Randomization.test__Mann.Whitney.PValue.threshold	0.01
+advanced	Randomization.test__Mann.Whitney.FDR.threshold	1
+advanced	Randomization.test__deltaFreq.positive.threshold	0
+advanced	Randomization.test__deltaFreq.negative.threshold	0
+advanced	Randomization.test__max.deltaFreq.threshold	0.25
+advanced	Create.Distance.matrices	{auto}
+advanced	Distance.method	canberra.weighted
+advanced	Minkowski.power	0.5
+advanced	Canberra.weight.power	0.4
+advanced	Min.CPM.to.include.in.dist	25
+advanced	Create.Heatmaps	True
+advanced	Top.genes.to.include.in.heatmaps.list	50,100,500,2000,5000
+advanced	Top.genes.to.include.inDetails.heatmaps.list	50,100,500,2000,5000
+advanced	Heatmaps.PValue.threshold	1
+advanced	Heatmaps.NP.PValue.threshold	1
+advanced	Heatmaps.FDR.threshold	1
+advanced	Heatmaps.abs.LogFC.threshold	0
+advanced	Heatmaps.LogCPM.threshold	-100
+advanced	Create.heatmaps..with.Src.sample.order	True
+advanced	Create.heatmaps..with.Sorted.samples	True
+advanced	Create.heatmaps..with.Clustered.samples	True
+advanced	Create.heatmaps..with.re.Clustered.samples.inDetails	True
+advanced	Create.heatmaps..with.All.samples	True
+advanced	Create.heatmaps..CPM	False
+advanced	Create.heatmaps..ZScore	True
+advanced	Create.heatmaps..Log.rel.CPM	True
+advanced	Create.heatmaps..Log.rel.CPM..using.ext.samples	True
+advanced	Create.heatmaps..Log.rel.CPM..log.range	2.5
+advanced	Create.heatmaps..Log.rel.CPM..const.CPM.add	2
+advanced	Create.heatmaps..Log.rel.CPM..include.ref.samples.with.suffix	N
+advanced	Discretize.sample.annotations	True
+advanced	Max.Levels.to.discretize	4
+advanced	Perform.GO.Enrich__with.topGO	True
+advanced	GO.Enrich__with.topGO___mode.list	upreg, downreg
+advanced	GO.Enrich__with.topGO___max.DE.genes.list	40, 80, 250, 500, 1000
+advanced	GO.Enrich__with.topGO___gene.min.Score.threshold	0
+advanced	GO.Enrich__with.topGO___gene.max.PValue.threshold	0.01
+advanced	GO.Enrich__with.topGO___gene.max.NP.PValue.threshold	1
+advanced	GO.Enrich__with.topGO___gene.min.abs.LogFC.threshold	0.3
+advanced	GO.Enrich__with.topGO___gene.min.LogCPM.threshold	-100
+advanced	GO.Enrich__with.topGO___max.Genes.in.term.to.show	100
+advanced	Create.topGO.Expression.Profiles	True
+advanced	topGO.Expression.Profiles___Max.gene.PValue.list	0.05, 1.00
+advanced	topGO.Expression.Profiles___Min.gene.logCPM.list	0, 1, 3, 5, 7
+advanced	topGO.Expression.Profiles___Max.gene.PValue.for.summary.across.models	1
+advanced	topGO.Expression.Profiles___Min.gene.logCPM.for.summary.across.models	3
+advanced	topGO.Expression.Profiles___Sort.LogFCs	True
+advanced	topGO.Expression.Profiles___Maximal.genes.in.terms.to.visualize	120
+advanced	topGO.Expression.Profiles___remove.redundant.GO.terms	True
+advanced	topGO.Enriched.Expression.Profiles___Max.terms.to.visualize	300
+advanced	topGO.Enriched.Expression.Profiles___Max.PValue.threshold	0.01
+advanced	topGO.Enriched.Expression.Profiles___Max.FDR.threshold	1
+advanced	topGO.Enriched.Expression.Profiles___scoring.adjustment.to.gene.list.size	True
+advanced	topGO.Enriched.Expression.Profiles___scoring.adj.list.range.optimal.size	100
+advanced	topGO.Enriched.Expression.Profiles___scoring.adj.list.range.start	40
+advanced	topGO.Enriched.Expression.Profiles___scoring.adj.list.range.end	350
+advanced	topGO.Enriched.Expression.Profiles___limit.PValues.to	1e-30
+advanced	topGO.Enriched.Expression.Profiles___sum.scores.with.power	2.7
+advanced	topGO.Enriched.Expression.Profiles___minimal.score	40
+advanced	topGO.Enriched.Expression.Profiles___desired.GO.terms.count__to.discard.score	40
+advanced	topGO.Enriched.Expression.Profiles___minimal.term.size	5
+advanced	topGO.Enriched.Expression.Profiles___sort.terms.by	name
+advanced	Perform.classic.Enrich__with.clusterProfiler	True
+advanced	classic.Enrich__with.clusterProfiler___mode.list	upreg, downreg
+advanced	classic.Enrich__with.clusterProfiler___max.DE.genes.list	40, 80, 250, 500, 1000
+advanced	classic.Enrich__with.clusterProfiler___gene.min.Score.threshold	0
+advanced	classic.Enrich__with.clusterProfiler___gene.max.PValue.threshold	0.01
+advanced	classic.Enrich__with.clusterProfiler___gene.max.NP.PValue.threshold	1
+advanced	classic.Enrich__with.clusterProfiler___gene.min.LogCPM.threshold	2.5
+advanced	classic.Enrich__with.clusterProfiler___gene.min.abs.LogFC.threshold	0.3
+advanced	classic.Enrich__with.clusterProfiler___term.max.PValue.threshold	0.05
+advanced	classic.Enrich__with.clusterProfiler___term.max.FDR.threshold	1
+advanced	classic.Enrich__with.clusterProfiler___term.max.Qvalue.threshold	1
+advanced	classic.Enrich__with.clusterProfiler___Render.Summary.Plot	True
+advanced	classic.Enrich__with.clusterProfiler___Render.Bar.plots	True
+advanced	classic.Enrich__with.clusterProfiler___Render.Dot.plots	True
+advanced	classic.Enrich__with.clusterProfiler___Render.CNE.plots	True
+advanced	classic.Enrich__with.clusterProfiler___Render.Heat.plots	True
+advanced	trends.Enrich__with.clusterProfiler___term.max.PValue.threshold	0.05
+advanced	trends.Enrich__with.clusterProfiler___term.max.FDR.threshold	1
+advanced	trends.Enrich__with.clusterProfiler___term.max.Qvalue.threshold	1
+advanced	trends.Enrich__with.clusterProfiler___Render.EnrichMap	True
+advanced	trends.Enrich__with.clusterProfiler___Render.Ridge.plot	True
+advanced	WikiPathways GMT file	{auto}
+advanced	Create.clusterProfiler.Expression.Profiles	True
+advanced	clusterProfiler.Expression.Profiles___Max.gene.PValue.list	0.05, 1.00
+advanced	clusterProfiler.Expression.Profiles___Min.gene.logCPM.list	0, 1, 3, 5, 7
+advanced	clusterProfiler.Expression.Profiles___Max.gene.PValue.for.summary.across.models	1
+advanced	clusterProfiler.Expression.Profiles___Min.gene.logCPM.for.summary.across.models	3
+advanced	clusterProfiler.Expression.Profiles___Sort.LogFCs	True
+advanced	clusterProfiler.Expression.Profiles___Maximal.genes.in.terms.to.visualize	120
+advanced	clusterProfiler.Expression.Profiles___remove.redundant.entries	True
+advanced	clusterProfiler.Enriched.Expression.Profiles___Max.terms.to.visualize	300
+advanced	clusterProfiler.Enriched.Expression.Profiles___balance.between.Classic.and.Trends.Enrich	0.5
+advanced	clusterProfiler.Enriched.Expression.Profiles___Max.PValue.threshold__classic.test	0.01
+advanced	clusterProfiler.Enriched.Expression.Profiles___Max.PValue.threshold__trends.test	0.01
+advanced	clusterProfiler.Enriched.Expression.Profiles___Max.NP.PValue.threshold__classic.test	1
+advanced	clusterProfiler.Enriched.Expression.Profiles___Max.NP.PValue.threshold__trends.test	1
+advanced	clusterProfiler.Enriched.Expression.Profiles___Max.FDR.threshold__classic.test	1
+advanced	clusterProfiler.Enriched.Expression.Profiles___Max.FDR.threshold__trends.test	1
+advanced	clusterProfiler.Enriched.Expression.Profiles___scoring.adjustment.to.gene.list.size	True
+advanced	clusterProfiler.Enriched.Expression.Profiles___scoring.adj.list.range.optimal.size	100
+advanced	clusterProfiler.Enriched.Expression.Profiles___scoring.adj.list.range.start	40
+advanced	clusterProfiler.Enriched.Expression.Profiles___scoring.adj.list.range.end	350
+advanced	clusterProfiler.Enriched.Expression.Profiles___limit.PValues.to	1e-30
+advanced	clusterProfiler.Enriched.Expression.Profiles___sum.scores.with.power	2.7
+advanced	clusterProfiler.Enriched.Expression.Profiles___minimal.score	40
+advanced	clusterProfiler.Enriched.Expression.Profiles___desired.DB.entries.count__to.discard.score	40
+advanced	clusterProfiler.Enriched.Expression.Profiles___minimal.DB.entry.size	5
+advanced	clusterProfiler.Enriched.Expression.Profiles___sort.terms.by	name
+advanced	Pathway.Visualization___CPM.aware	True
+advanced	Pathway.Visualization___max.gene.PValue	0.05
+advanced	Pathway.Visualization___LogFC.limits	2
+advanced	Use.Info.Table	True
+advanced	Merge.samples.in.sample.setup	True
+advanced	Merge.samples..separator	,
+advanced	Perform.GO.classic.Enrich__with.clusterProfiler	True
+advanced	GO.classic.Enrich__with.clusterProfiler___mode.list	""""
+advanced	GO.classic.Enrich__with.clusterProfiler___max.DE.genes.list	""""
+advanced	GO.classic.Enrich__with.clusterProfiler___gene.min.Score.threshold	""""
+advanced	GO.classic.Enrich__with.clusterProfiler___gene.max.PValue.threshold	""""
+advanced	GO.classic.Enrich__with.clusterProfiler___gene.max.NP.PValue.threshold	""""
+advanced	GO.classic.Enrich__with.clusterProfiler___gene.min.LogCPM.threshold	""""
+advanced	GO.classic.Enrich__with.clusterProfiler___gene.min.abs.LogFC.threshold	""""
+advanced	GO.classic.Enrich__with.clusterProfiler___term.max.PValue.threshold	""""
+advanced	GO.classic.Enrich__with.clusterProfiler___term.max.FDR.threshold	""""
+advanced	GO.classic.Enrich__with.clusterProfiler___term.max.Qvalue.threshold	""""
+advanced	GO.classic.Enrich__with.clusterProfiler___Render.Summary.Plot	False
+advanced	GO.classic.Enrich__with.clusterProfiler___Render.Bar.plots	""""
+advanced	GO.classic.Enrich__with.clusterProfiler___Render.Dot.plots	""""
+advanced	GO.classic.Enrich__with.clusterProfiler___Render.CNE.plots	""""
+advanced	GO.classic.Enrich__with.clusterProfiler___Render.Heat.plots	""""
+advanced	GO.trends.Enrich__with.clusterProfiler___term.max.PValue.threshold	""""
+advanced	GO.trends.Enrich__with.clusterProfiler___term.max.FDR.threshold	""""
+advanced	GO.trends.Enrich__with.clusterProfiler___term.max.Qvalue.threshold	""""
+advanced	GO.trends.Enrich__with.clusterProfiler___Render.EnrichMap	""""
+advanced	GO.trends.Enrich__with.clusterProfiler___Render.Ridge.plot	""""
+advanced	GO.Enrich__with.clusterProfiler___Ontology.list	BP, MF, CC
+advanced	Perform.KEGG.classic.Enrich__with.clusterProfiler	True
+advanced	KEGG.classic.Enrich__with.clusterProfiler___mode.list	""""
+advanced	KEGG.classic.Enrich__with.clusterProfiler___max.DE.genes.list	""""
+advanced	KEGG.classic.Enrich__with.clusterProfiler___gene.min.Score.threshold	""""
+advanced	KEGG.classic.Enrich__with.clusterProfiler___gene.max.PValue.threshold	""""
+advanced	KEGG.classic.Enrich__with.clusterProfiler___gene.max.NP.PValue.threshold	""""
+advanced	KEGG.classic.Enrich__with.clusterProfiler___gene.min.LogCPM.threshold	""""
+advanced	KEGG.classic.Enrich__with.clusterProfiler___gene.min.abs.LogFC.threshold	""""
+advanced	KEGG.classic.Enrich__with.clusterProfiler___term.max.PValue.threshold	""""
+advanced	KEGG.classic.Enrich__with.clusterProfiler___term.max.FDR.threshold	""""
+advanced	KEGG.classic.Enrich__with.clusterProfiler___term.max.Qvalue.threshold	""""
+advanced	KEGG.classic.Enrich__with.clusterProfiler___Render.Summary.Plot	""""
+advanced	KEGG.classic.Enrich__with.clusterProfiler___Render.Bar.plots	""""
+advanced	KEGG.classic.Enrich__with.clusterProfiler___Render.Dot.plots	""""
+advanced	KEGG.classic.Enrich__with.clusterProfiler___Render.CNE.plots	""""
+advanced	KEGG.classic.Enrich__with.clusterProfiler___Render.Heat.plots	""""
+advanced	KEGG.trends.Enrich__with.clusterProfiler___term.max.PValue.threshold	""""
+advanced	KEGG.trends.Enrich__with.clusterProfiler___term.max.FDR.threshold	""""
+advanced	KEGG.trends.Enrich__with.clusterProfiler___term.max.Qvalue.threshold	""""
+advanced	KEGG.trends.Enrich__with.clusterProfiler___Render.EnrichMap	""""
+advanced	KEGG.trends.Enrich__with.clusterProfiler___Render.Ridge.plot	""""
+advanced	Perform.Reactome.classic.Enrich__with.clusterProfiler	True
+advanced	Reactome.classic.Enrich__with.clusterProfiler___mode.list	""""
+advanced	Reactome.classic.Enrich__with.clusterProfiler___max.DE.genes.list	""""
+advanced	Reactome.classic.Enrich__with.clusterProfiler___gene.min.Score.threshold	""""
+advanced	Reactome.classic.Enrich__with.clusterProfiler___gene.max.PValue.threshold	""""
+advanced	Reactome.classic.Enrich__with.clusterProfiler___gene.max.NP.PValue.threshold	""""
+advanced	Reactome.classic.Enrich__with.clusterProfiler___gene.min.LogCPM.threshold	""""
+advanced	Reactome.classic.Enrich__with.clusterProfiler___gene.min.abs.LogFC.threshold	""""
+advanced	Reactome.classic.Enrich__with.clusterProfiler___term.max.PValue.threshold	""""
+advanced	Reactome.classic.Enrich__with.clusterProfiler___term.max.FDR.threshold	""""
+advanced	Reactome.classic.Enrich__with.clusterProfiler___term.max.Qvalue.threshold	""""
+advanced	Reactome.classic.Enrich__with.clusterProfiler___Render.Summary.Plot	""""
+advanced	Reactome.classic.Enrich__with.clusterProfiler___Render.Bar.plots	""""
+advanced	Reactome.classic.Enrich__with.clusterProfiler___Render.Dot.plots	""""
+advanced	Reactome.classic.Enrich__with.clusterProfiler___Render.CNE.plots	""""
+advanced	Reactome.classic.Enrich__with.clusterProfiler___Render.Heat.plots	""""
+advanced	Reactome.trends.Enrich__with.clusterProfiler___term.max.PValue.threshold	""""
+advanced	Reactome.trends.Enrich__with.clusterProfiler___term.max.FDR.threshold	""""
+advanced	Reactome.trends.Enrich__with.clusterProfiler___term.max.Qvalue.threshold	""""
+advanced	Reactome.trends.Enrich__with.clusterProfiler___Render.EnrichMap	""""
+advanced	Reactome.trends.Enrich__with.clusterProfiler___Render.Ridge.plot	""""
+advanced	Perform.Disease_Ont.classic.Enrich__with.clusterProfiler	True
+advanced	Disease_Ont.classic.Enrich__with.clusterProfiler___mode.list	""""
+advanced	Disease_Ont.classic.Enrich__with.clusterProfiler___max.DE.genes.list	""""
+advanced	Disease_Ont.classic.Enrich__with.clusterProfiler___gene.min.Score.threshold	""""
+advanced	Disease_Ont.classic.Enrich__with.clusterProfiler___gene.max.PValue.threshold	""""
+advanced	Disease_Ont.classic.Enrich__with.clusterProfiler___gene.max.NP.PValue.threshold	""""
+advanced	Disease_Ont.classic.Enrich__with.clusterProfiler___gene.min.LogCPM.threshold	""""
+advanced	Disease_Ont.classic.Enrich__with.clusterProfiler___gene.min.abs.LogFC.threshold	""""
+advanced	Disease_Ont.classic.Enrich__with.clusterProfiler___term.max.PValue.threshold	""""
+advanced	Disease_Ont.classic.Enrich__with.clusterProfiler___term.max.FDR.threshold	""""
+advanced	Disease_Ont.classic.Enrich__with.clusterProfiler___term.max.Qvalue.threshold	""""
+advanced	Disease_Ont.classic.Enrich__with.clusterProfiler___Render.Summary.Plot	""""
+advanced	Disease_Ont.classic.Enrich__with.clusterProfiler___Render.Bar.plots	""""
+advanced	Disease_Ont.classic.Enrich__with.clusterProfiler___Render.Dot.plots	""""
+advanced	Disease_Ont.classic.Enrich__with.clusterProfiler___Render.CNE.plots	""""
+advanced	Disease_Ont.classic.Enrich__with.clusterProfiler___Render.Heat.plots	""""
+advanced	Disease_Ont.trends.Enrich__with.clusterProfiler___term.max.PValue.threshold	""""
+advanced	Disease_Ont.trends.Enrich__with.clusterProfiler___term.max.FDR.threshold	""""
+advanced	Disease_Ont.trends.Enrich__with.clusterProfiler___term.max.Qvalue.threshold	""""
+advanced	Disease_Ont.trends.Enrich__with.clusterProfiler___Render.EnrichMap	""""
+advanced	Disease_Ont.trends.Enrich__with.clusterProfiler___Render.Ridge.plot	""""
+advanced	Perform.NCG.classic.Enrich__with.clusterProfiler	True
+advanced	NCG.classic.Enrich__with.clusterProfiler___mode.list	""""
+advanced	NCG.classic.Enrich__with.clusterProfiler___max.DE.genes.list	""""
+advanced	NCG.classic.Enrich__with.clusterProfiler___gene.min.Score.threshold	""""
+advanced	NCG.classic.Enrich__with.clusterProfiler___gene.max.PValue.threshold	""""
+advanced	NCG.classic.Enrich__with.clusterProfiler___gene.max.NP.PValue.threshold	""""
+advanced	NCG.classic.Enrich__with.clusterProfiler___gene.min.LogCPM.threshold	""""
+advanced	NCG.classic.Enrich__with.clusterProfiler___gene.min.abs.LogFC.threshold	""""
+advanced	NCG.classic.Enrich__with.clusterProfiler___term.max.PValue.threshold	""""
+advanced	NCG.classic.Enrich__with.clusterProfiler___term.max.FDR.threshold	""""
+advanced	NCG.classic.Enrich__with.clusterProfiler___term.max.Qvalue.threshold	""""
+advanced	NCG.classic.Enrich__with.clusterProfiler___Render.Summary.Plot	""""
+advanced	NCG.classic.Enrich__with.clusterProfiler___Render.Bar.plots	""""
+advanced	NCG.classic.Enrich__with.clusterProfiler___Render.Dot.plots	""""
+advanced	NCG.classic.Enrich__with.clusterProfiler___Render.CNE.plots	""""
+advanced	NCG.classic.Enrich__with.clusterProfiler___Render.Heat.plots	""""
+advanced	NCG.trends.Enrich__with.clusterProfiler___term.max.PValue.threshold	""""
+advanced	NCG.trends.Enrich__with.clusterProfiler___term.max.FDR.threshold	""""
+advanced	NCG.trends.Enrich__with.clusterProfiler___term.max.Qvalue.threshold	""""
+advanced	NCG.trends.Enrich__with.clusterProfiler___Render.EnrichMap	""""
+advanced	NCG.trends.Enrich__with.clusterProfiler___Render.Ridge.plot	""""
+advanced	Perform.DisGeNET.classic.Enrich__with.clusterProfiler	True
+advanced	DisGeNET.classic.Enrich__with.clusterProfiler___mode.list	""""
+advanced	DisGeNET.classic.Enrich__with.clusterProfiler___max.DE.genes.list	""""
+advanced	DisGeNET.classic.Enrich__with.clusterProfiler___gene.min.Score.threshold	""""
+advanced	DisGeNET.classic.Enrich__with.clusterProfiler___gene.max.PValue.threshold	""""
+advanced	DisGeNET.classic.Enrich__with.clusterProfiler___gene.max.NP.PValue.threshold	""""
+advanced	DisGeNET.classic.Enrich__with.clusterProfiler___gene.min.LogCPM.threshold	""""
+advanced	DisGeNET.classic.Enrich__with.clusterProfiler___gene.min.abs.LogFC.threshold	""""
+advanced	DisGeNET.classic.Enrich__with.clusterProfiler___term.max.PValue.threshold	""""
+advanced	DisGeNET.classic.Enrich__with.clusterProfiler___term.max.FDR.threshold	""""
+advanced	DisGeNET.classic.Enrich__with.clusterProfiler___term.max.Qvalue.threshold	""""
+advanced	DisGeNET.classic.Enrich__with.clusterProfiler___Render.Summary.Plot	""""
+advanced	DisGeNET.classic.Enrich__with.clusterProfiler___Render.Bar.plots	""""
+advanced	DisGeNET.classic.Enrich__with.clusterProfiler___Render.Dot.plots	""""
+advanced	DisGeNET.classic.Enrich__with.clusterProfiler___Render.CNE.plots	""""
+advanced	DisGeNET.classic.Enrich__with.clusterProfiler___Render.Heat.plots	""""
+advanced	DisGeNET.trends.Enrich__with.clusterProfiler___term.max.PValue.threshold	""""
+advanced	DisGeNET.trends.Enrich__with.clusterProfiler___term.max.FDR.threshold	""""
+advanced	DisGeNET.trends.Enrich__with.clusterProfiler___term.max.Qvalue.threshold	""""
+advanced	DisGeNET.trends.Enrich__with.clusterProfiler___Render.EnrichMap	""""
+advanced	DisGeNET.trends.Enrich__with.clusterProfiler___Render.Ridge.plot	""""
+advanced	Perform.WikiPathways.classic.Enrich__with.clusterProfiler	True
+advanced	WikiPathways.classic.Enrich__with.clusterProfiler___mode.list	""""
+advanced	WikiPathways.classic.Enrich__with.clusterProfiler___max.DE.genes.list	""""
+advanced	WikiPathways.classic.Enrich__with.clusterProfiler___gene.min.Score.threshold	""""
+advanced	WikiPathways.classic.Enrich__with.clusterProfiler___gene.max.PValue.threshold	""""
+advanced	WikiPathways.classic.Enrich__with.clusterProfiler___gene.max.NP.PValue.threshold	""""
+advanced	WikiPathways.classic.Enrich__with.clusterProfiler___gene.min.LogCPM.threshold	""""
+advanced	WikiPathways.classic.Enrich__with.clusterProfiler___gene.min.abs.LogFC.threshold	""""
+advanced	WikiPathways.classic.Enrich__with.clusterProfiler___term.max.PValue.threshold	""""
+advanced	WikiPathways.classic.Enrich__with.clusterProfiler___term.max.FDR.threshold	""""
+advanced	WikiPathways.classic.Enrich__with.clusterProfiler___term.max.Qvalue.threshold	""""
+advanced	WikiPathways.classic.Enrich__with.clusterProfiler___Render.Summary.Plot	""""
+advanced	WikiPathways.classic.Enrich__with.clusterProfiler___Render.Bar.plots	""""
+advanced	WikiPathways.classic.Enrich__with.clusterProfiler___Render.Dot.plots	""""
+advanced	WikiPathways.classic.Enrich__with.clusterProfiler___Render.CNE.plots	""""
+advanced	WikiPathways.classic.Enrich__with.clusterProfiler___Render.Heat.plots	""""
+advanced	Create.clusterProfiler.Custom.GO.Expression.Profiles	True
+advanced	Create.clusterProfiler.Enriched.GO.Expression.Profiles	True
+advanced	GO.clusterProfiler.Expression.Profiles___Max.gene.PValue.list	""""
+advanced	GO.clusterProfiler.Expression.Profiles___Min.gene.logCPM.list	""""
+advanced	GO.clusterProfiler.Expression.Profiles___Max.gene.PValue.for.summary.across.models	""""
+advanced	GO.clusterProfiler.Expression.Profiles___Min.gene.logCPM.for.summary.across.models	""""
+advanced	GO.clusterProfiler.Expression.Profiles___Sort.LogFCs	""""
+advanced	GO.clusterProfiler.Expression.Profiles___Maximal.genes.in.terms.to.visualize	""""
+advanced	GO.clusterProfiler.Expression.Profiles___remove.redundant.entries	""""
+advanced	Create.clusterProfiler.Custom.KEGG.Expression.Profiles	True
+advanced	Create.clusterProfiler.Enriched.KEGG.Expression.Profiles	True
+advanced	KEGG.clusterProfiler.Expression.Profiles___Max.gene.PValue.list	""""
+advanced	KEGG.clusterProfiler.Expression.Profiles___Min.gene.logCPM.list	""""
+advanced	KEGG.clusterProfiler.Expression.Profiles___Max.gene.PValue.for.summary.across.models	""""
+advanced	KEGG.clusterProfiler.Expression.Profiles___Min.gene.logCPM.for.summary.across.models	""""
+advanced	KEGG.clusterProfiler.Expression.Profiles___Sort.LogFCs	""""
+advanced	KEGG.clusterProfiler.Expression.Profiles___Maximal.genes.in.terms.to.visualize	""""
+advanced	KEGG.clusterProfiler.Expression.Profiles___remove.redundant.entries	""""
+advanced	Create.clusterProfiler.Custom.Reactome.Expression.Profiles	True
+advanced	Create.clusterProfiler.Enriched.Reactome.Expression.Profiles	True
+advanced	Reactome.clusterProfiler.Expression.Profiles___Max.gene.PValue.list	""""
+advanced	Reactome.clusterProfiler.Expression.Profiles___Min.gene.logCPM.list	""""
+advanced	Reactome.clusterProfiler.Expression.Profiles___Max.gene.PValue.for.summary.across.models	""""
+advanced	Reactome.clusterProfiler.Expression.Profiles___Min.gene.logCPM.for.summary.across.models	""""
+advanced	Reactome.clusterProfiler.Expression.Profiles___Sort.LogFCs	""""
+advanced	Reactome.clusterProfiler.Expression.Profiles___Maximal.genes.in.terms.to.visualize	""""
+advanced	Reactome.clusterProfiler.Expression.Profiles___remove.redundant.entries	""""
+advanced	GO.clusterProfiler.Enriched.Expression.Profiles___Max.terms.to.visualize	""""
+advanced	GO.clusterProfiler.Enriched.Expression.Profiles___balance.between.Classic.and.Trends.Enrich	""""
+advanced	GO.clusterProfiler.Enriched.Expression.Profiles___Max.PValue.threshold__classic.test	""""
+advanced	GO.clusterProfiler.Enriched.Expression.Profiles___Max.PValue.threshold__trends.test	""""
+advanced	GO.clusterProfiler.Enriched.Expression.Profiles___Max.NP.PValue.threshold__classic.test	""""
+advanced	GO.clusterProfiler.Enriched.Expression.Profiles___Max.NP.PValue.threshold__trends.test	""""
+advanced	GO.clusterProfiler.Enriched.Expression.Profiles___Max.FDR.threshold__classic.test	""""
+advanced	GO.clusterProfiler.Enriched.Expression.Profiles___Max.FDR.threshold__trends.test	""""
+advanced	GO.clusterProfiler.Enriched.Expression.Profiles___scoring.adjustment.to.gene.list.size	""""
+advanced	GO.clusterProfiler.Enriched.Expression.Profiles___scoring.adj.list.range.optimal.size	""""
+advanced	GO.clusterProfiler.Enriched.Expression.Profiles___scoring.adj.list.range.start	""""
+advanced	GO.clusterProfiler.Enriched.Expression.Profiles___scoring.adj.list.range.end	""""
+advanced	GO.clusterProfiler.Enriched.Expression.Profiles___limit.PValues.to	""""
+advanced	GO.clusterProfiler.Enriched.Expression.Profiles___sum.scores.with.power	""""
+advanced	GO.clusterProfiler.Enriched.Expression.Profiles___minimal.score	""""
+advanced	GO.clusterProfiler.Enriched.Expression.Profiles___desired.DB.entries.count__to.discard.score	""""
+advanced	GO.clusterProfiler.Enriched.Expression.Profiles___minimal.DB.entry.size	""""
+advanced	GO.clusterProfiler.Enriched.Expression.Profiles___sort.terms.by	""""
+advanced	KEGG.clusterProfiler.Enriched.Expression.Profiles___Max.terms.to.visualize	""""
+advanced	KEGG.clusterProfiler.Enriched.Expression.Profiles___balance.between.Classic.and.Trends.Enrich	""""
+advanced	KEGG.clusterProfiler.Enriched.Expression.Profiles___Max.PValue.threshold__classic.test	""""
+advanced	KEGG.clusterProfiler.Enriched.Expression.Profiles___Max.PValue.threshold__trends.test	""""
+advanced	KEGG.clusterProfiler.Enriched.Expression.Profiles___Max.NP.PValue.threshold__classic.test	""""
+advanced	KEGG.clusterProfiler.Enriched.Expression.Profiles___Max.NP.PValue.threshold__trends.test	""""
+advanced	KEGG.clusterProfiler.Enriched.Expression.Profiles___Max.FDR.threshold__classic.test	""""
+advanced	KEGG.clusterProfiler.Enriched.Expression.Profiles___Max.FDR.threshold__trends.test	""""
+advanced	KEGG.clusterProfiler.Enriched.Expression.Profiles___scoring.adjustment.to.gene.list.size	""""
+advanced	KEGG.clusterProfiler.Enriched.Expression.Profiles___scoring.adj.list.range.optimal.size	""""
+advanced	KEGG.clusterProfiler.Enriched.Expression.Profiles___scoring.adj.list.range.start	""""
+advanced	KEGG.clusterProfiler.Enriched.Expression.Profiles___scoring.adj.list.range.end	""""
+advanced	KEGG.clusterProfiler.Enriched.Expression.Profiles___limit.PValues.to	""""
+advanced	KEGG.clusterProfiler.Enriched.Expression.Profiles___sum.scores.with.power	""""
+advanced	KEGG.clusterProfiler.Enriched.Expression.Profiles___minimal.score	""""
+advanced	KEGG.clusterProfiler.Enriched.Expression.Profiles___desired.DB.entries.count__to.discard.score	""""
+advanced	KEGG.clusterProfiler.Enriched.Expression.Profiles___minimal.DB.entry.size	""""
+advanced	KEGG.clusterProfiler.Enriched.Expression.Profiles___sort.terms.by	""""
+advanced	Reactome.clusterProfiler.Enriched.Expression.Profiles___Max.terms.to.visualize	""""
+advanced	Reactome.clusterProfiler.Enriched.Expression.Profiles___balance.between.Classic.and.Trends.Enrich	""""
+advanced	Reactome.clusterProfiler.Enriched.Expression.Profiles___Max.PValue.threshold__classic.test	""""
+advanced	Reactome.clusterProfiler.Enriched.Expression.Profiles___Max.PValue.threshold__trends.test	""""
+advanced	Reactome.clusterProfiler.Enriched.Expression.Profiles___Max.NP.PValue.threshold__classic.test	""""
+advanced	Reactome.clusterProfiler.Enriched.Expression.Profiles___Max.NP.PValue.threshold__trends.test	""""
+advanced	Reactome.clusterProfiler.Enriched.Expression.Profiles___Max.FDR.threshold__classic.test	""""
+advanced	Reactome.clusterProfiler.Enriched.Expression.Profiles___Max.FDR.threshold__trends.test	""""
+advanced	Reactome.clusterProfiler.Enriched.Expression.Profiles___scoring.adjustment.to.gene.list.size	""""
+advanced	Reactome.clusterProfiler.Enriched.Expression.Profiles___scoring.adj.list.range.optimal.size	""""
+advanced	Reactome.clusterProfiler.Enriched.Expression.Profiles___scoring.adj.list.range.start	""""
+advanced	Reactome.clusterProfiler.Enriched.Expression.Profiles___scoring.adj.list.range.end	""""
+advanced	Reactome.clusterProfiler.Enriched.Expression.Profiles___limit.PValues.to	""""
+advanced	Reactome.clusterProfiler.Enriched.Expression.Profiles___sum.scores.with.power	""""
+advanced	Reactome.clusterProfiler.Enriched.Expression.Profiles___minimal.score	""""
+advanced	Reactome.clusterProfiler.Enriched.Expression.Profiles___desired.DB.entries.count__to.discard.score	""""
+advanced	Reactome.clusterProfiler.Enriched.Expression.Profiles___minimal.DB.entry.size	""""
+advanced	Reactome.clusterProfiler.Enriched.Expression.Profiles___sort.terms.by	""""
+advanced	Disease_Ont.clusterProfiler.Enriched.Expression.Profiles___Max.terms.to.visualize	""""
+advanced	Disease_Ont.clusterProfiler.Enriched.Expression.Profiles___balance.between.Classic.and.Trends.Enrich	""""
+advanced	Disease_Ont.clusterProfiler.Enriched.Expression.Profiles___Max.PValue.threshold__classic.test	""""
+advanced	Disease_Ont.clusterProfiler.Enriched.Expression.Profiles___Max.PValue.threshold__trends.test	""""
+advanced	Disease_Ont.clusterProfiler.Enriched.Expression.Profiles___Max.NP.PValue.threshold__classic.test	""""
+advanced	Disease_Ont.clusterProfiler.Enriched.Expression.Profiles___Max.NP.PValue.threshold__trends.test	""""
+advanced	Disease_Ont.clusterProfiler.Enriched.Expression.Profiles___Max.FDR.threshold__classic.test	""""
+advanced	Disease_Ont.clusterProfiler.Enriched.Expression.Profiles___Max.FDR.threshold__trends.test	""""
+advanced	Disease_Ont.clusterProfiler.Enriched.Expression.Profiles___scoring.adjustment.to.gene.list.size	""""
+advanced	Disease_Ont.clusterProfiler.Enriched.Expression.Profiles___scoring.adj.list.range.optimal.size	""""
+advanced	Disease_Ont.clusterProfiler.Enriched.Expression.Profiles___scoring.adj.list.range.start	""""
+advanced	Disease_Ont.clusterProfiler.Enriched.Expression.Profiles___scoring.adj.list.range.end	""""
+advanced	Disease_Ont.clusterProfiler.Enriched.Expression.Profiles___limit.PValues.to	""""
+advanced	Disease_Ont.clusterProfiler.Enriched.Expression.Profiles___sum.scores.with.power	""""
+advanced	Disease_Ont.clusterProfiler.Enriched.Expression.Profiles___minimal.score	""""
+advanced	Disease_Ont.clusterProfiler.Enriched.Expression.Profiles___desired.DB.entries.count__to.discard.score	""""
+advanced	Disease_Ont.clusterProfiler.Enriched.Expression.Profiles___minimal.DB.entry.size	""""
+advanced	Disease_Ont.clusterProfiler.Enriched.Expression.Profiles___sort.terms.by	""""
+advanced	NCG.clusterProfiler.Enriched.Expression.Profiles___Max.terms.to.visualize	""""
+advanced	NCG.clusterProfiler.Enriched.Expression.Profiles___balance.between.Classic.and.Trends.Enrich	""""
+advanced	NCG.clusterProfiler.Enriched.Expression.Profiles___Max.PValue.threshold__classic.test	""""
+advanced	NCG.clusterProfiler.Enriched.Expression.Profiles___Max.PValue.threshold__trends.test	""""
+advanced	NCG.clusterProfiler.Enriched.Expression.Profiles___Max.NP.PValue.threshold__classic.test	""""
+advanced	NCG.clusterProfiler.Enriched.Expression.Profiles___Max.NP.PValue.threshold__trends.test	""""
+advanced	NCG.clusterProfiler.Enriched.Expression.Profiles___Max.FDR.threshold__classic.test	""""
+advanced	NCG.clusterProfiler.Enriched.Expression.Profiles___Max.FDR.threshold__trends.test	""""
+advanced	NCG.clusterProfiler.Enriched.Expression.Profiles___scoring.adjustment.to.gene.list.size	""""
+advanced	NCG.clusterProfiler.Enriched.Expression.Profiles___scoring.adj.list.range.optimal.size	""""
+advanced	NCG.clusterProfiler.Enriched.Expression.Profiles___scoring.adj.list.range.start	""""
+advanced	NCG.clusterProfiler.Enriched.Expression.Profiles___scoring.adj.list.range.end	""""
+advanced	NCG.clusterProfiler.Enriched.Expression.Profiles___limit.PValues.to	""""
+advanced	NCG.clusterProfiler.Enriched.Expression.Profiles___sum.scores.with.power	""""
+advanced	NCG.clusterProfiler.Enriched.Expression.Profiles___minimal.score	""""
+advanced	NCG.clusterProfiler.Enriched.Expression.Profiles___desired.DB.entries.count__to.discard.score	""""
+advanced	NCG.clusterProfiler.Enriched.Expression.Profiles___minimal.DB.entry.size	""""
+advanced	NCG.clusterProfiler.Enriched.Expression.Profiles___sort.terms.by	""""
+advanced	DisGeNET.clusterProfiler.Enriched.Expression.Profiles___Max.terms.to.visualize	""""
+advanced	DisGeNET.clusterProfiler.Enriched.Expression.Profiles___balance.between.Classic.and.Trends.Enrich	""""
+advanced	DisGeNET.clusterProfiler.Enriched.Expression.Profiles___Max.PValue.threshold__classic.test	""""
+advanced	DisGeNET.clusterProfiler.Enriched.Expression.Profiles___Max.PValue.threshold__trends.test	""""
+advanced	DisGeNET.clusterProfiler.Enriched.Expression.Profiles___Max.NP.PValue.threshold__classic.test	""""
+advanced	DisGeNET.clusterProfiler.Enriched.Expression.Profiles___Max.NP.PValue.threshold__trends.test	""""
+advanced	DisGeNET.clusterProfiler.Enriched.Expression.Profiles___Max.FDR.threshold__classic.test	""""
+advanced	DisGeNET.clusterProfiler.Enriched.Expression.Profiles___Max.FDR.threshold__trends.test	""""
+advanced	DisGeNET.clusterProfiler.Enriched.Expression.Profiles___scoring.adjustment.to.gene.list.size	""""
+advanced	DisGeNET.clusterProfiler.Enriched.Expression.Profiles___scoring.adj.list.range.optimal.size	""""
+advanced	DisGeNET.clusterProfiler.Enriched.Expression.Profiles___scoring.adj.list.range.start	""""
+advanced	DisGeNET.clusterProfiler.Enriched.Expression.Profiles___scoring.adj.list.range.end	""""
+advanced	DisGeNET.clusterProfiler.Enriched.Expression.Profiles___limit.PValues.to	""""
+advanced	DisGeNET.clusterProfiler.Enriched.Expression.Profiles___sum.scores.with.power	""""
+advanced	DisGeNET.clusterProfiler.Enriched.Expression.Profiles___minimal.score	""""
+advanced	DisGeNET.clusterProfiler.Enriched.Expression.Profiles___desired.DB.entries.count__to.discard.score	""""
+advanced	DisGeNET.clusterProfiler.Enriched.Expression.Profiles___minimal.DB.entry.size	""""
+advanced	DisGeNET.clusterProfiler.Enriched.Expression.Profiles___sort.terms.by	""""
+advanced	WikiPathways.clusterProfiler.Enriched.Expression.Profiles___Max.terms.to.visualize	""""
+advanced	WikiPathways.clusterProfiler.Enriched.Expression.Profiles___balance.between.Classic.and.Trends.Enrich	""""
+advanced	WikiPathways.clusterProfiler.Enriched.Expression.Profiles___Max.PValue.threshold__classic.test	""""
+advanced	WikiPathways.clusterProfiler.Enriched.Expression.Profiles___Max.PValue.threshold__trends.test	""""
+advanced	WikiPathways.clusterProfiler.Enriched.Expression.Profiles___Max.NP.PValue.threshold__classic.test	""""
+advanced	WikiPathways.clusterProfiler.Enriched.Expression.Profiles___Max.NP.PValue.threshold__trends.test	""""
+advanced	WikiPathways.clusterProfiler.Enriched.Expression.Profiles___Max.FDR.threshold__classic.test	""""
+advanced	WikiPathways.clusterProfiler.Enriched.Expression.Profiles___Max.FDR.threshold__trends.test	""""
+advanced	WikiPathways.clusterProfiler.Enriched.Expression.Profiles___scoring.adjustment.to.gene.list.size	""""
+advanced	WikiPathways.clusterProfiler.Enriched.Expression.Profiles___scoring.adj.list.range.optimal.size	""""
+advanced	WikiPathways.clusterProfiler.Enriched.Expression.Profiles___scoring.adj.list.range.start	""""
+advanced	WikiPathways.clusterProfiler.Enriched.Expression.Profiles___scoring.adj.list.range.end	""""
+advanced	WikiPathways.clusterProfiler.Enriched.Expression.Profiles___limit.PValues.to	""""
+advanced	WikiPathways.clusterProfiler.Enriched.Expression.Profiles___sum.scores.with.power	""""
+advanced	WikiPathways.clusterProfiler.Enriched.Expression.Profiles___minimal.score	""""
+advanced	WikiPathways.clusterProfiler.Enriched.Expression.Profiles___desired.DB.entries.count__to.discard.score	""""
+advanced	WikiPathways.clusterProfiler.Enriched.Expression.Profiles___minimal.DB.entry.size	""""
+advanced	WikiPathways.clusterProfiler.Enriched.Expression.Profiles___sort.terms.by	""""

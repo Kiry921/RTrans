@@ -1,0 +1,153 @@
+# Shared helpers for RTrans Snakemake rule scripts.
+# All scripts are executed from the project root (or receive --root).
+
+parse_cli <- function(argv = commandArgs(trailingOnly = TRUE)) {
+  out <- list()
+  i <- 1L
+  n <- length(argv)
+  while (i <= n) {
+    a <- argv[[i]]
+    if (grepl("^--[^=]+=", a)) {
+      key <- sub("^--([^=]+)=.*$", "\\1", a)
+      out[[key]] <- sub("^--[^=]+=", "", a)
+      i <- i + 1L
+    } else if (grepl("^--", a)) {
+      key <- sub("^--", "", a)
+      if (i < n && !grepl("^--", argv[[i + 1L]])) {
+        out[[key]] <- argv[[i + 1L]]
+        i <- i + 2L
+      } else {
+        out[[key]] <- "TRUE"
+        i <- i + 1L
+      }
+    } else {
+      i <- i + 1L
+    }
+  }
+  out
+}
+
+cli_flag <- function(args, name, default = FALSE) {
+  if (is.null(args[[name]])) return(default)
+  tolower(as.character(args[[name]])) %in% c("true", "1", "yes", "y")
+}
+
+log_msg <- function(step, ...) {
+  cat(sprintf("[%s] [%s] ", step, format(Sys.time(), "%Y-%m-%d %H:%M:%S")), ...)
+  cat("\n")
+}
+
+# Map a user-facing species name to a Bioconductor OrgDb package.
+org_db_for_species <- function(species) {
+  key <- tolower(trimws(as.character(species)))
+  if (key %in% c("human", "hsa", "hsapiens", "homo sapiens")) return("org.Hs.eg.db")
+  if (key %in% c("mouse", "mmu", "mmusculus", "mus musculus")) return("org.Mm.eg.db")
+  if (key %in% c("fly", "fruitfly", "dmel", "drosophila melanogaster", "dmelanogaster", "dme")) return("org.Dm.eg.db")
+  if (key %in% c("rat", "rno", "rattus", "rattus norvegicus")) return("org.Rn.eg.db")
+  if (nchar(key) == 3L) {
+    return(sprintf("org.%s%s.eg.db", toupper(substr(key, 1, 1)), tolower(substr(key, 2, 2))))
+  }
+  stop(sprintf("Cannot map species '%s' to a Bioconductor OrgDb package", species))
+}
+
+# Attach the packages used by legacy RTrans code. Missing optional packages are
+# skipped with a warning instead of aborting.
+attach_legacy_packages <- function(org_db = NULL, quiet = FALSE) {
+  std <- c(
+    "gplots", "chemometrics", "ggdendro", "digest", "lme4", "readxl", "dendextend",
+    "ggplot2", "dplyr", "tidyr", "stringr", "forcats", "pheatmap", "magrittr",
+    "RColorBrewer", "foreach", "doParallel", "parallel", "fs", "eulerr", "venn",
+    "jsonlite", "yaml", "optparse"
+  )
+  bio <- c(
+    org_db, "GO.db", "ReactomePA", "Rgraphviz", "edgeR", "DESeq2", "biomaRt",
+    "topGO", "clusterProfiler", "GSEABase", "DOSE", "reactome.db",
+    "AnnotationDbi", "GOSemSim", "WGCNA", "goseq", "pathview"
+  )
+  bio <- bio[!is.na(bio) & nzchar(bio)]
+  missing <- character()
+  suppressPackageStartupMessages({
+    for (p in unique(c(std, bio))) {
+      if (requireNamespace(p, quietly = TRUE)) {
+        library(p, character.only = TRUE)
+      } else {
+        missing <- c(missing, p)
+      }
+    }
+  })
+  if (length(missing) && !quiet) {
+    warning(sprintf("Optional R packages not installed and skipped: %s",
+                    paste(missing, collapse = ", ")))
+  }
+  invisible(missing)
+}
+
+# Source legacy RTrans methods and attach expected packages.
+# Returns a list with legacy paths.
+load_legacy <- function(root, species, quiet = FALSE) {
+  root <- normalizePath(root, winslash = "/", mustWork = TRUE)
+  script_dir <- file.path(root, "legacy", "RTrans_main_scripts")
+  if (!dir.exists(script_dir)) stop("legacy/RTrans_main_scripts not found under ", root)
+  org_db <- org_db_for_species(species)
+  if (!requireNamespace(org_db, quietly = TRUE)) {
+    stop(sprintf("OrgDb package %s for species '%s' is not installed", org_db, species))
+  }
+  attach_legacy_packages(org_db, quiet = quiet)
+  methods_file <- list.files(script_dir, pattern = "^RTrans\\.methods.*\\.R$", full.names = TRUE)
+  if (!length(methods_file)) stop("RTrans.methods*.R not found in ", script_dir)
+  methods_file <- sort(methods_file, decreasing = TRUE)[1]
+  source(methods_file, local = FALSE)
+  list(root = root, script_dir = script_dir, base_dir = script_dir,
+       methods_file = methods_file, org_db = org_db)
+}
+
+# Read Startup.Data.rds and make sure paths point to the current results dir.
+read_startup <- function(results_dir) {
+  results_dir <- normalizePath(results_dir, winslash = "/", mustWork = TRUE)
+  f <- file.path(results_dir, "Startup.Data.rds")
+  if (!file.exists(f)) stop("Startup.Data.rds not found in ", results_dir)
+  sd <- readRDS(f)
+  sd$Pars$results.dir <- results_dir
+  sd$Pars$counts.dir <- sd$Pars$counts.dir
+  sd$Completed.steps.file <- file.path(results_dir, "Completed.steps.list")
+  sd
+}
+
+# Compute the legacy working directory for a model, e.g. "~ M1c vs M1b, results".
+legacy_model_dir <- function(results_dir, model) {
+  analysis_name <- Cleanup.Model.Name(model)
+  file.path(results_dir, sprintf("~ %s, results", analysis_name))
+}
+
+analysis_name_for_model <- function(model) {
+  Cleanup.Model.Name(gsub("~", "", model, fixed = TRUE))
+}
+
+write_json_file <- function(x, path) {
+  dir.create(dirname(path), showWarnings = FALSE, recursive = TRUE)
+  jsonlite::write_json(x, path, auto_unbox = TRUE, pretty = TRUE, null = "null", na = "null")
+}
+
+# Record a step manifest next to its outputs.
+write_manifest <- function(path, step, model = NULL, files = character(), extra = list()) {
+  payload <- c(list(
+    step = step,
+    model = model,
+    created = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"),
+    files = as.list(files)
+  ), extra)
+  write_json_file(payload, path)
+  invisible(path)
+}
+
+# List files in a directory relative to it (helper for manifests).
+list_relative_files <- function(dir, pattern = NULL, recursive = TRUE) {
+  if (!dir.exists(dir)) return(character())
+  fs <- list.files(dir, pattern = pattern, recursive = recursive, full.names = TRUE)
+  fs <- fs[!dir.exists(fs)]
+  sub(paste0("^", gsub("([][{}()+*^$|\\\\?.])", "\\\\\\1", normalizePath(dir, winslash = "/")), "/?"), "",
+      normalizePath(fs, winslash = "/"))
+}
+
+# Normalize a directory path with forward slashes.
+norm_path <- function(...) normalizePath(file.path(...), winslash = "/", mustWork = FALSE)

@@ -1,0 +1,24 @@
+# Snakemake
+.snakemake/
+snakemake_logs/
+
+# Analysis outputs
+results/
+*.rds
+*.RDS
+Rplots.pdf
+
+# Python
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+
+# Editors / OS
+.Rhistory
+.RData
+.Rproj.user/
+.DS_Store
+Thumbs.db
+
+# Local overrides
+config/local/

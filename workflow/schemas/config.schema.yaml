@@ -1,0 +1,48 @@
+$schema: "https://json-schema.org/draft/2020-12/schema"
+title: RTrans Snakemake configuration
+type: object
+required: [species, results_dir, samples, counts, models]
+additionalProperties: true
+properties:
+  species:
+    type: string
+    description: Organism name or KEGG code (human/hsa, mouse/mmu, fly/dme, ...)
+  results_dir:
+    type: string
+    default: results
+  parameters_file:
+    type: string
+    description: Legacy Excel parameter workbook used by Prepare()
+  samples:
+    type: string
+    description: Sample setup table (TSV)
+  annotations:
+    type: [string, "null"]
+  wgcna_groups:
+    type: [string, "null"]
+  analyses_groups:
+    type: [string, "null"]
+  excel_reports:
+    type: boolean
+    default: true
+  counts:
+    type: object
+    required: [dir, suffix]
+    properties:
+      dir: {type: string}
+      suffix: {type: string}
+      table: {type: [string, "null"]}
+  models:
+    type: array
+    items:
+      type: object
+      required: [name, slug]
+      properties:
+        name: {type: string}
+        slug: {type: string, pattern: "^[a-z0-9_]+$"}
+  steps:
+    type: object
+    additionalProperties: true
+  resources:
+    type: object
+    additionalProperties: true
