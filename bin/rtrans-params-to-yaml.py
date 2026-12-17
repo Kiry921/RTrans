@@ -170,6 +170,99 @@ def find_key(pairs, *names, default=None):
     return default
 
 
+def parse_scalar_value(value):
+    """Parse a cell value from the optional Organism sheet (YAML-ish scalars)."""
+    if value is None:
+        return None
+    if isinstance(value, (bool, int, float)):
+        return value
+    s = str(value).strip()
+    if not s:
+        return None
+    try:
+        return yaml.safe_load(s)
+    except Exception:
+        return s
+
+
+def nest_dotted_keys(flat):
+    """Turn {'ensembl.local_path': 'x'} into {'ensembl': {'local_path': 'x'}}."""
+    out = {}
+    for key, value in flat.items():
+        parts = [p for p in str(key).split(".") if p]
+        if not parts:
+            continue
+        cur = out
+        for part in parts[:-1]:
+            nxt = cur.get(part)
+            if not isinstance(nxt, dict):
+                nxt = {}
+                cur[part] = nxt
+            cur = nxt
+        cur[parts[-1]] = value
+    return out
+
+
+def deep_merge_dict(base, override):
+    if override is None:
+        return base
+    if base is None:
+        return override
+    if isinstance(base, dict) and isinstance(override, dict):
+        out = dict(base)
+        for k, v in override.items():
+            out[k] = deep_merge_dict(out.get(k), v) if k in out else v
+        return out
+    return override
+
+
+def load_organism_profiles():
+    pf = Path(__file__).resolve().parent.parent / "workflow" / "organisms.yaml"
+    if not pf.exists():
+        return {}
+    data = yaml.safe_load(pf.read_text(encoding="utf-8")) or {}
+    return data.get("profiles", data)
+
+
+def find_profile_key(profiles, key):
+    if not key:
+        return None
+    k = str(key).strip().lower()
+    if k in profiles:
+        return k
+    for name, prof in profiles.items():
+        aliases = [name] + [str(a) for a in (prof.get("aliases") or [])]
+        if k in [a.strip().lower() for a in aliases]:
+            return name
+    for name, prof in profiles.items():
+        if str(prof.get("code", "")).strip().lower() == k:
+            return name
+    return None
+
+
+def read_organism_sheet(wb):
+    """Optional sheet 'Organism' with key/value profile overrides (dotted keys)."""
+    if "Organism" not in wb.sheetnames:
+        return {}, {}
+    ws = wb["Organism"]
+    flat = {}
+    for row in ws.iter_rows(values_only=True):
+        if not row or row[0] is None:
+            continue
+        key = clean_text(row[0])
+        if not key or key.startswith("#"):
+            continue
+        if key.lower() in ("parameter", "key", "option"):
+            continue
+        val = parse_scalar_value(row[1] if len(row) > 1 else None)
+        if val is not None:
+            flat[key] = val
+    meta_keys = {"profile", "extends"}
+    top = {k: v for k, v in flat.items() if k in meta_keys}
+    nested_input = {k: v for k, v in flat.items() if k not in meta_keys}
+    return top, nest_dotted_keys(nested_input)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("xlsx", type=Path, help="RTrans.parameters.xlsx workbook")
@@ -188,6 +281,16 @@ def main():
     wb = openpyxl.load_workbook(args.xlsx, data_only=True)
     out = args.out_dir
     out.mkdir(parents=True, exist_ok=True)
+    # Config paths for files written next to config.yaml: keep the familiar
+    # "config/..." form when --out-dir config is used, otherwise write paths
+    # relative to the current directory (or absolute if outside).
+    out_abs = out.resolve()
+    try:
+        out_rel = out_abs.relative_to(Path.cwd().resolve()).as_posix()
+    except ValueError:
+        out_rel = str(out_abs).replace("\\", "/")
+    if out_rel in ("", "."):
+        out_rel = ""
 
     # --- parameters -------------------------------------------------------
     basic = read_kv_sheet(wb["Basic parameters"]) if "Basic parameters" in wb.sheetnames else []
@@ -229,7 +332,7 @@ def main():
         wgcna_df = read_table_sheet(wb["WGCNA groups"])
         if not wgcna_df.empty:
             wgcna_df.to_csv(out / "wgcna_groups.tsv", sep="\t", index=False)
-            wgcna_groups_path = "config/wgcna_groups.tsv"
+            wgcna_groups_path = f"{out_rel}/wgcna_groups.tsv" if out_rel else "wgcna_groups.tsv"
 
     analyses_groups = {}
     if "Analyses groups" in wb.sheetnames:
@@ -238,10 +341,45 @@ def main():
         pd.DataFrame(long_rows, columns=["group", "model"]).to_csv(
             out / "analyses_groups.tsv", sep="\t", index=False)
 
+    # --- resolve organism profile (new organisms / custom genomes) -----------
+    profiles = load_organism_profiles()
+    organism_top, organism_overrides = read_organism_sheet(wb)
+    organism_requested = args.organism or organism_top.get("profile") or organism_top.get("extends") or species
+    matched_key = find_profile_key(profiles, organism_requested) or find_profile_key(profiles, species)
+    profile = {}
+    if matched_key:
+        profile = deep_merge_dict(profiles.get(matched_key, {}), organism_overrides)
+    elif organism_overrides:
+        profile = dict(organism_overrides)
+    if matched_key:
+        profile_key = matched_key
+    else:
+        profile_key = organism_requested
+        if organism_requested and organism_requested not in ("", "other"):
+            print(f"warning: organism profile {organism_requested!r} not found in workflow/organisms.yaml; "
+                  f"known profiles: {', '.join(sorted(profiles))}", file=sys.stderr)
+    if organism_overrides:
+        organism_config = {"profile": profile_key}
+        organism_config.update(organism_overrides)
+    else:
+        organism_config = profile_key
+    legacy_enabled = bool(profile.get("legacy", True)) if profile else True
+
     # --- resolve model list -------------------------------------------------
     predictors = [c for c in samples.columns if c not in ("Sample names", "File names", "")]
+    vs_predictors = [c for c in predictors if "_vs_" in c]
     if models_raw in ("{auto}", "auto", ""):
-        models = list(predictors)
+        # New-organism sheets commonly contain metadata/QC columns next to
+        # contrast indicator columns.  When any column name contains "_vs_",
+        # auto-selection uses only those analysis columns; legacy sheets
+        # without "_vs_" keep the old behaviour (all predictor columns).
+        if vs_predictors:
+            models = list(vs_predictors)
+            skipped = [c for c in predictors if c not in vs_predictors]
+            print(f"info: auto models: using {len(vs_predictors)} columns containing '_vs_'; "
+                  f"non-analysis columns excluded: {skipped}", file=sys.stderr)
+        else:
+            models = list(predictors)
     else:
         models = []
         # legacy accepts comma/semicolon separated lists and quoted model strings
@@ -252,10 +390,10 @@ def main():
         for m in models:
             if m not in predictors:
                 print(f"warning: model {m!r} is not a predictor column in Sample setup", file=sys.stderr)
-    # models from analyses groups are appended (legacy behaviour)
+    # models from analyses groups are appended only if present as columns
     for grp, ms in analyses_groups.items():
         for m in ms:
-            if m not in models:
+            if m in predictors and m not in models:
                 models.append(m)
     models = list(dict.fromkeys(models))
     slugs = unique_slugs(models)
@@ -264,42 +402,82 @@ def main():
     def flag(name, default=True):
         return to_bool(find_key(adv_pairs, name, default=default), default)
 
-    steps = {
-        "prepare": True,
-        "de": flag("Perform DE analysis", True),
-        "heatmaps": flag("Create heatmaps", True),
-        "indetails": flag("Perform inDetails analysis", True),
-        "kegg_viz": flag("Perform KEGG pathway visualization", True),
-        "enrichment": {
-            "go_classic": flag("Perform classic GO enrichment", True),
-            "go_trends": flag("Perform trends GO enrichment", True),
-            "topgo": flag("Perform topGO enrichment", True),
-            "kegg_classic": flag("Perform KEGG classic enrichment", True),
-            "kegg_trends": flag("Perform KEGG trends enrichment", True),
-            "reactome_classic": flag("Perform Reactome classic enrichment", True),
-            "reactome_trends": flag("Perform Reactome trends enrichment", True),
-            "disease_ontology_classic": flag("Perform Disease Ontology classic enrichment", True),
-            "disease_ontology_trends": flag("Perform Disease Ontology trends enrichment", True),
-            "wikipathways_classic": flag("Perform WikiPathways classic enrichment", True),
-            "disgenet_classic": flag("Perform DisGeNET classic enrichment", True),
-            "disgenet_trends": flag("Perform DisGeNET trends enrichment", True),
-            "ncg_classic": flag("Perform Network of Cancer Genes classic enrichment", True),
-            "ncg_trends": flag("Perform Network of Cancer Genes trends enrichment", True),
-        },
-        "expression_profiles": {
-            "go": flag("Create GO-centric expression profiles", False),
-            "go_enriched": flag("Create GO-centric expression profiles for enriched terms", False),
-            "topgo": flag("Create topGO-centric expression profiles", True),
-            "topgo_enriched": flag("Create topGO-centric expression profiles for enriched terms", False),
-            "kegg": flag("Create KEGG-centric expression profiles", True),
-            "reactome": flag("Create Reactome-centric expression profiles", True),
-        },
-        "summaries": flag("Create summary reports", True),
-        "wgcna": not wgcna_df.empty,
-        "modern_de": True,
-        "enrichplot_viz": True,
-        "reports": True,
-    }
+    if legacy_enabled:
+        steps = {
+            "prepare": True,
+            "de": flag("Perform DE analysis", True),
+            "heatmaps": flag("Create heatmaps", True),
+            "indetails": flag("Perform inDetails analysis", True),
+            "kegg_viz": flag("Perform KEGG pathway visualization", True),
+            "enrichment": {
+                "go_classic": flag("Perform classic GO enrichment", True),
+                "go_trends": flag("Perform trends GO enrichment", True),
+                "topgo": flag("Perform topGO enrichment", True),
+                "kegg_classic": flag("Perform KEGG classic enrichment", True),
+                "kegg_trends": flag("Perform KEGG trends enrichment", True),
+                "reactome_classic": flag("Perform Reactome classic enrichment", True),
+                "reactome_trends": flag("Perform Reactome trends enrichment", True),
+                "disease_ontology_classic": flag("Perform Disease Ontology classic enrichment", True),
+                "disease_ontology_trends": flag("Perform Disease Ontology trends enrichment", True),
+                "wikipathways_classic": flag("Perform WikiPathways classic enrichment", True),
+                "disgenet_classic": flag("Perform DisGeNET classic enrichment", True),
+                "disgenet_trends": flag("Perform DisGeNET trends enrichment", True),
+                "ncg_classic": flag("Perform Network of Cancer Genes classic enrichment", True),
+                "ncg_trends": flag("Perform Network of Cancer Genes trends enrichment", True),
+            },
+            "expression_profiles": {
+                "go": flag("Create GO-centric expression profiles", False),
+                "go_enriched": flag("Create GO-centric expression profiles for enriched terms", False),
+                "topgo": flag("Create topGO-centric expression profiles", True),
+                "topgo_enriched": flag("Create topGO-centric expression profiles for enriched terms", False),
+                "kegg": flag("Create KEGG-centric expression profiles", True),
+                "reactome": flag("Create Reactome-centric expression profiles", True),
+            },
+            "summaries": flag("Create summary reports", True),
+            "wgcna": not wgcna_df.empty,
+            "modern_de": True,
+            "enrichplot_viz": True,
+            "reports": True,
+        }
+    else:
+        # New organism profiles (plants/fungi/yeast/custom) use only the modern
+        # Snakemake stack; legacy RTrans steps are not applicable.
+        steps = {
+            "prepare": False,
+            "de": False,
+            "heatmaps": False,
+            "indetails": False,
+            "kegg_viz": False,
+            "enrichment": {},
+            "expression_profiles": {},
+            "summaries": False,
+            "wgcna": False,
+            "modern_de": True,
+            "enrichplot_viz": True,
+            "reports": True,
+        }
+
+    # Gene set collections: MSigDB Hallmark for legacy animal profiles,
+    # organism profile collections for plants/fungi/yeast/custom profiles.
+    if legacy_enabled and bool(profile.get("msigdb", True)):
+        gene_sets = ["H"]
+    else:
+        raw_gs = profile.get("gene_sets", []) or []
+        if isinstance(raw_gs, str):
+            raw_gs = [g.strip() for g in raw_gs.split(",") if g.strip()]
+        gene_sets = [str(g) for g in raw_gs]
+
+    if not legacy_enabled and profile_key == "custom":
+        has_custom_source = bool(
+            isinstance(organism_config, dict) and (
+                organism_config.get("ensembl") or organism_config.get("annotation_tsv") or
+                organism_config.get("annotation_table")
+            )
+        )
+        if not has_custom_source:
+            print("warning: organism profile 'custom' has no annotation source overrides; "
+                  "add an 'Organism' sheet with ensembl.local_path / annotation_tsv "
+                  "(see examples/RTrans.parameters.organisms.xlsx)", file=sys.stderr)
 
     def rel(p):
         """Return path relative to project root if it lives inside it."""
@@ -307,7 +485,7 @@ def main():
 
     config = {
         "species": species,
-        "organism": args.organism or species,
+        "organism": organism_config,
         "results_dir": results_dir,
         "parameters_file": str(args.xlsx).replace("\\", "/"),
         "counts": {
@@ -315,15 +493,15 @@ def main():
             "suffix": counts_suffix,
             "table": counts_table or None,
         },
-        "samples": "config/samples.tsv",
-        "annotations": "config/annotations.tsv" if not annotations.empty else None,
+        "samples": f"{out_rel}/samples.tsv" if out_rel else "samples.tsv",
+        "annotations": (f"{out_rel}/annotations.tsv" if out_rel else "annotations.tsv") if not annotations.empty else None,
         "wgcna_groups": wgcna_groups_path,
-        "analyses_groups": "config/analyses_groups.tsv" if analyses_groups else None,
+        "analyses_groups": (f"{out_rel}/analyses_groups.tsv" if out_rel else "analyses_groups.tsv") if analyses_groups else None,
         "models": [{"name": n, "slug": s} for n, s in zip(models, slugs)],
         "steps": steps,
         "modern_de": {
             "features": ["deseq2", "limma_voom", "limma_trend", "fgsea", "ssgsea", "gsva", "plots"],
-            "gene_sets": ["H"],
+            "gene_sets": gene_sets,
         },
         "wikipathways": {
             "gmt_file": "resources/wikipathways/wikipathways-current.gmt",

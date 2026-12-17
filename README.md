@@ -112,6 +112,37 @@ python bin/rtrans-params-to-yaml.py path/to/RTrans.parameters.xlsx --out-dir con
 python bin/rtrans-params-to-yaml.py params.xlsx --out-dir config --species arabidopsis --organism arabidopsis
 ```
 
+Правила авто-выбора моделей в `Sample setup` (`Models to Test = {auto}` или пусто):
+
+- если среди столбцов-предикторов есть столбцы с `_vs_` (новые таблицы для
+  растений/грибов/дрожжей, например `Atl_vs_Lev_control__root`,
+  `Atl_drought_vs_control__stage1_root`), моделями считаются **только они**;
+  метаданные/QC (`Название сорта`, `Условие`, `Орган/ткань`, `total_sequences`,
+  `STAR_mapped_pct`, `pctGC` и т. п.) автоматически исключаются;
+- если столбцов с `_vs_` нет (старые human/mouse-книги вроде
+  `examples/RTrans.parameters.xlsx`), сохраняется прежнее поведение — все
+  столбцы-предикторы становятся моделями;
+- явный список `Models to Test` используется как задан.
+
+Для новых организмов в книгу можно добавить необязательный лист **`Organism`**
+(ключ–значение, вложенные ключи через точку), например:
+
+```text
+parameter              value
+profile                custom
+code                   atlant
+ensembl.source         custom
+ensembl.local_path     /mnt/raid/.../atlant_chromosomes_published.gtf
+annotation_tsv         /mnt/raid/.../Atlant.annotation.biomaRt.table.tsv
+gene_sets              [interpro]
+```
+
+Конвертер объединит эти переопределения с профилем из
+`workflow/organisms.yaml`; для профилей с `legacy: false` legacy-шаги в
+`config.yaml` автоматически отключаются, а `modern_de.gene_sets` заполняется
+коллекциями профиля. Готовый шаблон книги с листом `Organism` —
+`examples/RTrans.parameters.organisms.xlsx`.
+
 ### Поддержка организмов (растения, грибы, дрожжи)
 
 Профили организмов описаны в `workflow/organisms.yaml`:
