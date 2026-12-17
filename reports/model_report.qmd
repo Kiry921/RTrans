@@ -229,7 +229,14 @@ if (!is.null(ep_summary) && nrow(ep_summary)) {
     p <- file.path(ep_plots, fname)
     if (file.exists(p)) {
       cat(sprintf("\n### %s\n\n", title))
-      knitr::include_graphics(p)
+      if (requireNamespace("base64enc", quietly = TRUE)) {
+        # embed PNG explicitly: knitr::include_graphics() inside a helper
+        # function is not auto-printed by knitr
+        b64 <- base64enc::base64encode(p)
+        cat(sprintf('<img src="data:image/png;base64,%s" style="max-width:100%%" />\n\n', b64))
+      } else {
+        cat(sprintf("![](%s)\n\n", p))
+      }
     }
   }
   show_ep("go_bp_dotplot.png", "GO BP: dotplot")
@@ -245,7 +252,12 @@ if (!is.null(ep_summary) && nrow(ep_summary)) {
   gsea_pngs <- sort(list.files(ep_plots, pattern = "^gsea_.*\\.png$", full.names = TRUE))
   for (gp in utils::head(gsea_pngs, 3)) {
     cat(sprintf("\n### fgsea: %s\n\n", sub("^gsea_(.*)\\.png$", "\\1", basename(gp))))
-    knitr::include_graphics(gp)
+    if (requireNamespace("base64enc", quietly = TRUE)) {
+      b64 <- base64enc::base64encode(gp)
+      cat(sprintf('<img src="data:image/png;base64,%s" style="max-width:100%%" />\n\n', b64))
+    } else {
+      cat(sprintf("![](%s)\n\n", gp))
+    }
   }
 } else {
   cat("Результаты enrichplot_viz отсутствуют.\n")
