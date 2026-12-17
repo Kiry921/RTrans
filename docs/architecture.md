@@ -197,11 +197,18 @@ modern_de:
 - [x] Этап 2. `prepare`, `de` (все 4 модели), `heatmaps`, `modern_de` (все 4 модели),
       `reports_all` (4 отчёта + сводный), WGCNA (тестовый прогон на 2000 генах,
       3 признака) — успешно на примере `counts_data`.
-- [x] Этап 3 (частично). Проверены classic-обогащения для модели `M1c vs M1b`:
-      GO (BP/CC/MF), KEGG, Reactome, WikiPathways, Disease Ontology, DisGeNET,
-      NCG, topGO; expression profiles KEGG/Reactome/topGO. Не проверены:
-      trends-варианты, `inDetails`, `kegg_viz`, `summaries`, WGCNA через правило
-      Snakemake.
+- [x] Этап 3 (частично). Проверены на модели `M1c vs M1b`:
+      classic-обогащения GO (BP/CC/MF), KEGG, Reactome, WikiPathways,
+      Disease Ontology, DisGeNET, NCG, topGO; GO trends (276 файлов, после
+      патча `pairwise_termsim`/tryCatch для emapplot/ridgeplot); expression
+      profiles KEGG/Reactome/topGO; `kegg_viz` (332 файла, штатный pathview);
+      `summaries` (88 файлов). Исправлены несовместимости:
+      `read.gmt` (`term`→`ont`) для WikiPathways, опечатка с именем столбца
+      в `inDetails`, отключён устаревший `kegg.clusterProfiler.R`.
+      `inDetails`: исправлена опечатка (`CPMs.spacer.insertion.colname`),
+      полный прогон очень долгий (много heatmap-проходов) — проверяется.
+      Не проверены: trends по KEGG/Reactome/DO/DisGeNET/NCG, WGCNA через
+      правило Snakemake, `profile_go`/`profile_topgo_enriched`.
 - [x] Этап 4 (частично). Реализованы `modern_de` (DESeq2+apeglm, limma-voom/trend,
       fgsea + msigdbr 2026.1, GSVA/ssGSEA, volcano/MA), WGCNA-модуль и
       Quarto-отчёты с UpSet и fgsea-теплокартой. Осталось: современные
