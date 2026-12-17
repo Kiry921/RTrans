@@ -8,6 +8,8 @@ def report_inputs(wildcards):
     }
     if step_enabled("modern_de", True):
         inputs["modern"] = os.path.join(RESULTS, "models", slug, "modern", "modern_de.manifest.json")
+    if step_enabled("enrichplot_viz", True):
+        inputs["enrichplot"] = manifest_path(slug, "enrichplot")
     return inputs
 
 

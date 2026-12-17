@@ -56,8 +56,7 @@ rule indetails:
 
 rule enrichment:
     input:
-        de = os.path.join(RESULTS, "models", "{model}", "de", "de.manifest.json"),
-        startup = os.path.join(RESULTS, "Startup.Data.rds"),
+        unpack(enrichment_inputs),
     output:
         manifest = os.path.join(RESULTS, "models", "{model}", "enrichment_{db}_{kind}", "enrichment_{db}_{kind}.manifest.json"),
     params:
@@ -67,6 +66,7 @@ rule enrichment:
         model_name = lambda wildcards: SLUG_TO_MODEL[wildcards.model],
         db = lambda wildcards: wildcards.db,
         kind = lambda wildcards: wildcards.kind,
+        wp_gmt = lambda wildcards: WIKIPATHWAYS_GMT if wildcards.db == "wikipathways" else "",
         logs = os.path.join(LOGS, "models", "{model}"),
     threads: 1
     resources:
@@ -76,7 +76,7 @@ rule enrichment:
     shell:
         """
         mkdir -p {params.logs:q}
-        {params.cmd} --results-dir {params.results_dir:q} --species {params.species:q} --model {params.model_name:q} --slug {wildcards.model:q} --step enrichment --db {params.db} --kind {params.kind} > {log:q} 2>&1
+        {params.cmd} --results-dir {params.results_dir:q} --species {params.species:q} --model {params.model_name:q} --slug {wildcards.model:q} --step enrichment --db {params.db} --kind {params.kind} --wikipathways-gmt {params.wp_gmt:q} > {log:q} 2>&1
         """
 
 

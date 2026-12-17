@@ -116,6 +116,13 @@ def report_targets():
     return targets
 
 
+def enrichplot_targets():
+    if not step_enabled("enrichplot_viz", True):
+        return []
+    return [os.path.join(RESULTS, "models", m["slug"], "enrichplot", "enrichplot.manifest.json")
+            for m in MODELS]
+
+
 def modern_gene_sets():
     cfg = config.get("modern_de", {})
     gs = cfg.get("gene_sets", ["H"])
@@ -152,3 +159,20 @@ def counts_inputs(wildcards=None):
 def rscript(script, extra_args=""):
     """Shell snippet prefix to run one of the workflow R scripts."""
     return f'Rscript "{os.path.join(SCRIPTS_DIR, script)}" --root "{ROOT}" {extra_args}'
+
+
+_wp_cfg = config.get("wikipathways", {}) or {}
+WIKIPATHWAYS_GMT = _wp_cfg.get("gmt_file", "resources/wikipathways/wikipathways-current.gmt")
+if not os.path.isabs(WIKIPATHWAYS_GMT):
+    WIKIPATHWAYS_GMT = os.path.join(ROOT, WIKIPATHWAYS_GMT)
+
+
+def enrichment_inputs(wildcards):
+    """Inputs for rule enrichment; WikiPathways additionally needs the fresh GMT."""
+    inputs = {
+        "de": os.path.join(RESULTS, "models", wildcards.model, "de", "de.manifest.json"),
+        "startup": os.path.join(RESULTS, "Startup.Data.rds"),
+    }
+    if wildcards.db == "wikipathways":
+        inputs["wikipathways_gmt"] = WIKIPATHWAYS_GMT
+    return inputs

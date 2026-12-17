@@ -51,6 +51,7 @@ steps:
   summaries: true
   wgcna: false
   modern_de: true
+  enrichplot_viz: true
   reports: true
 modern_de:
   features:
@@ -63,6 +64,8 @@ modern_de:
   - plots
   gene_sets:
   - H
+wikipathways:
+  gmt_file: resources/wikipathways/wikipathways-current.gmt
 resources:
   de_threads: 1
   enrichment_threads: 1

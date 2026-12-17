@@ -35,6 +35,14 @@ log_msg(step, sprintf("Model '%s' (slug=%s)%s%s", model, slug,
 
 leg <- load_legacy(root, species)
 sd <- read_startup(results_abs)
+# Use the freshly downloaded WikiPathways GMT (rule wikipathways_gmt) instead of
+# the 2019-09-10 files bundled with legacy RTrans.
+wp_gmt <- args[["wikipathways-gmt"]]
+if (!is.null(wp_gmt) && nzchar(wp_gmt) && wp_gmt != "null") {
+  if (!file.exists(wp_gmt)) stop("WikiPathways GMT file not found: ", wp_gmt)
+  sd$Pars$WikiPathways.GMT.file <- normalizePath(wp_gmt, winslash = "/", mustWork = TRUE)
+  log_msg(step, "Using current WikiPathways GMT: ", sd$Pars$WikiPathways.GMT.file)
+}
 legacy_dir <- legacy_model_dir(results_abs, model)
 dir.create(legacy_dir, recursive = TRUE, showWarnings = FALSE)
 existing_before <- list_relative_files(legacy_dir)

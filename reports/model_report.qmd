@@ -217,6 +217,41 @@ if (file.exists(go_manifest)) {
 }
 ```
 
+## Современные визуализации обогащения (enrichplot)
+
+```{r enrichplot, results='asis'}
+ep_dir <- file.path(model_dir, "enrichplot")
+ep_plots <- file.path(ep_dir, "plots")
+ep_summary <- read_tsv_safe(file.path(ep_dir, "ora_summary.tsv"))
+if (!is.null(ep_summary) && nrow(ep_summary)) {
+  print(knitr::kable(ep_summary, row.names = FALSE))
+  show_ep <- function(fname, title) {
+    p <- file.path(ep_plots, fname)
+    if (file.exists(p)) {
+      cat(sprintf("\n### %s\n\n", title))
+      knitr::include_graphics(p)
+    }
+  }
+  show_ep("go_bp_dotplot.png", "GO BP: dotplot")
+  show_ep("go_bp_emapplot.png", "GO BP: emapplot")
+  show_ep("go_bp_cnetplot.png", "GO BP: cnetplot")
+  show_ep("go_bp_heatplot.png", "GO BP: heatplot")
+  show_ep("kegg_dotplot.png", "KEGG: dotplot")
+  show_ep("reactome_dotplot.png", "Reactome: dotplot")
+  show_ep("hallmark_dotplot.png", "MSigDB Hallmark: dotplot")
+  show_ep("dgn_dotplot.png", "DisGeNET (DOSE): dotplot")
+  show_ep("ncg_dotplot.png", "NCG (DOSE): dotplot")
+  show_ep("do_dotplot.png", "Disease Ontology (DOSE): dotplot")
+  gsea_pngs <- sort(list.files(ep_plots, pattern = "^gsea_.*\\.png$", full.names = TRUE))
+  for (gp in utils::head(gsea_pngs, 3)) {
+    cat(sprintf("\n### fgsea: %s\n\n", sub("^gsea_(.*)\\.png$", "\\1", basename(gp))))
+    knitr::include_graphics(gp)
+  }
+} else {
+  cat("Результаты enrichplot_viz отсутствуют.\n")
+}
+```
+
 ## Файлы
 
 ```{r files, results='asis'}

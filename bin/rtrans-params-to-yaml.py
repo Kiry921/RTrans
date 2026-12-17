@@ -293,6 +293,7 @@ def main():
         "summaries": flag("Create summary reports", True),
         "wgcna": not wgcna_df.empty,
         "modern_de": True,
+        "enrichplot_viz": True,
         "reports": True,
     }
 
@@ -318,6 +319,9 @@ def main():
         "modern_de": {
             "features": ["deseq2", "limma_voom", "limma_trend", "fgsea", "ssgsea", "gsva", "plots"],
             "gene_sets": ["H"],
+        },
+        "wikipathways": {
+            "gmt_file": "resources/wikipathways/wikipathways-current.gmt",
         },
         "resources": {
             "de_threads": 1,
