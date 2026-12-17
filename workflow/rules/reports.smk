@@ -21,6 +21,7 @@ rule report:
         results_dir = RESULTS,
         model_name = lambda wildcards: SLUG_TO_MODEL[wildcards.model],
         outdir = lambda wildcards: os.path.join(ROOT, RESULTS, "models", wildcards.model, "report"),
+        workdir = lambda wildcards: os.path.join(ROOT, RESULTS, "models", wildcards.model, "report", "_render"),
         tmpdir = os.path.join(ROOT, "resources", "tmp"),
         qmd = os.path.join(ROOT, "reports", "model_report.qmd"),
         logs = os.path.join(LOGS, "models", "{model}"),
@@ -31,9 +32,13 @@ rule report:
         os.path.join(LOGS, "models", "{model}", "report.log"),
     shell:
         """
-        mkdir -p {params.outdir:q} {params.tmpdir:q} {params.logs:q}
+        mkdir -p {params.outdir:q} {params.workdir:q} {params.tmpdir:q} {params.logs:q}
         export QUARTO_SHARE_PATH="$(cd "$(dirname "$(command -v quarto)")/../share/quarto" && pwd)"
-        TMPDIR={params.tmpdir:q} quarto render {params.qmd:q} -P root:{params.root} -P results_dir:{params.results_dir} -P slug:{wildcards.model} -P "model:{params.model_name}" --output-dir {params.outdir:q} --output model_report.html > {log:q} 2>&1
+        cp {params.qmd:q} {params.workdir:q}/model_report.qmd
+        cd {params.workdir:q}
+        TMPDIR={params.tmpdir:q} quarto render model_report.qmd -P root:{params.root} -P results_dir:{params.results_dir} -P slug:{wildcards.model} -P "model:{params.model_name}" --output model_report.html > {log:q} 2>&1
+        mv -f model_report.html {output.html:q}
+        cd {params.root:q} && rm -rf {params.workdir:q}
         test -s {output.html:q}
         """
 
@@ -50,6 +55,7 @@ rule summary_report:
         root = ROOT,
         results_dir = RESULTS,
         outdir = os.path.join(ROOT, RESULTS, "reports"),
+        workdir = os.path.join(ROOT, RESULTS, "reports", "_render"),
         tmpdir = os.path.join(ROOT, "resources", "tmp"),
         qmd = os.path.join(ROOT, "reports", "summary_report.qmd"),
         logs = LOGS,
@@ -60,8 +66,12 @@ rule summary_report:
         os.path.join(LOGS, "summary_report.log"),
     shell:
         """
-        mkdir -p {params.outdir:q} {params.tmpdir:q} {params.logs:q}
+        mkdir -p {params.outdir:q} {params.workdir:q} {params.tmpdir:q} {params.logs:q}
         export QUARTO_SHARE_PATH="$(cd "$(dirname "$(command -v quarto)")/../share/quarto" && pwd)"
-        TMPDIR={params.tmpdir:q} quarto render {params.qmd:q} -P root:{params.root} -P results_dir:{params.results_dir} --output-dir {params.outdir:q} --output summary_report.html > {log:q} 2>&1
+        cp {params.qmd:q} {params.workdir:q}/summary_report.qmd
+        cd {params.workdir:q}
+        TMPDIR={params.tmpdir:q} quarto render summary_report.qmd -P root:{params.root} -P results_dir:{params.results_dir} --output summary_report.html > {log:q} 2>&1
+        mv -f summary_report.html {output.html:q}
+        cd {params.root:q} && rm -rf {params.workdir:q}
         test -s {output.html:q}
         """
