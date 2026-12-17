@@ -1,0 +1,130 @@
+#!/usr/bin/env Rscript
+# Generic wrapper around legacy per-model RTrans step functions.
+# Runs one step for one model and writes a manifest with produced files.
+#
+# Usage:
+#   Rscript workflow/scripts/step_legacy.R --root <root> --results-dir results \
+#       --species human --model "M1c vs M1b" --slug m1c_vs_m1b \
+#       --step <heatmaps|indetails|enrichment|kegg_viz|profile|summaries|wgcna> \
+#       [--db <go|kegg|reactome|disease_ontology|wikipathways|disgenet|ncg|topgo|topgo_enriched>] \
+#       [--kind <classic|trends>]
+
+args <- parse_cli()
+if (length(args) == 0) stop("No arguments supplied")
+
+root <- normalizePath(args[["root"]], winslash = "/", mustWork = TRUE)
+source(file.path(root, "workflow", "scripts", "common.R"))
+
+results_dir <- args[["results-dir"]]
+results_abs <- if (grepl("^(/|[A-Za-z]:)", results_dir)) norm_path(results_dir) else norm_path(root, results_dir)
+species <- args[["species"]]
+model <- args[["model"]]
+slug <- args[["slug"]]
+step <- args[["step"]]
+db <- args[["db"]]
+kind <- args[["kind"]]
+if (any(vapply(list(model, slug, step), is.null, logical(1)))) {
+  stop("--model, --slug and --step are required")
+}
+
+log_msg(step, sprintf("Model '%s' (slug=%s)%s%s", model, slug,
+                      if (!is.null(db)) paste0(", db=", db) else "",
+                      if (!is.null(kind)) paste0(", kind=", kind) else ""))
+
+leg <- load_legacy(root, species)
+sd <- read_startup(results_abs)
+legacy_dir <- legacy_model_dir(results_abs, model)
+dir.create(legacy_dir, recursive = TRUE, showWarnings = FALSE)
+existing_before <- list_relative_files(legacy_dir)
+
+step_key <- step
+if (step == "enrichment") {
+  if (is.null(db) || is.null(kind)) stop("--db and --kind are required for enrichment")
+  step_key <- paste0("enrichment_", db, "_", kind)
+} else if (step == "profile") {
+  if (is.null(db)) stop("--db is required for profile")
+  step_key <- paste0("profile_", db)
+}
+
+t0 <- Sys.time()
+res <- switch(
+  step,
+  heatmaps = {
+    Create.Heatmaps(sd, GLM.model = model)
+  },
+  indetails = {
+    inDetails(sd, GLM.model = model, verbose = FALSE,
+              do.create.Heatmaps = isTRUE(sd$Pars$Create.heatmaps.for.inDetails.analyses),
+              add.biotypes = sd$Pars$inDetails.additional.biotypes)
+  },
+  enrichment = {
+    fn_names <- c(
+      go = "GO", kegg = "KEGG", reactome = "Reactome",
+      disease_ontology = "Disease_Ont", wikipathways = "WikiPathways",
+      disgenet = "DisGeNET", ncg = "NCG"
+    )
+    if (!(db %in% names(fn_names))) stop("Unknown enrichment database: ", db)
+    if (!(kind %in% c("classic", "trends"))) stop("Unknown enrichment kind: ", kind)
+    fname <- sprintf("%s.%s.Enrichment", fn_names[[db]], kind)
+    fn <- get(fname, mode = "function")
+    if (db == "go") {
+      fn(sd, GLM.model = model, GO.types = c("BP", "CC", "MF"))
+    } else {
+      fn(sd, GLM.model = model)
+    }
+  },
+  kegg_viz = {
+    KEGG.Pathways.Visualization(sd, GLM.model = model)
+  },
+  profile = {
+    switch(
+      db,
+      go = GO.Expression.Profiles.Custom(sd, GLM.model = model),
+      kegg = KEGG.Expression.Profiles.Custom(sd, GLM.model = model),
+      reactome = Reactome.Expression.Profiles.Custom(sd, GLM.model = model),
+      topgo = topGO.Expression.Profiles.Custom(
+        sd, GLM.model = model,
+        GO.type = sd$Pars$topGO_centric.expression.profiles__namespace),
+      topgo_enriched = topGO.Expression.Profiles.Enriched(
+        sd, GLM.model = model,
+        GO.type = sd$Pars$topGO_centric.expression.profiles.for.enriched.terms__namespace),
+      stop("Unknown profile database: ", db)
+    )
+  },
+  summaries = {
+    Summarize.results.by.Analyses.groups(sd, joint.GLM.results = TRUE, include.with.spaces = TRUE)
+  },
+  wgcna = {
+    if (is.null(sd$WGCNA.schema) || !nrow(sd$WGCNA.schema)) {
+      stop("WGCNA groups sheet is not defined; WGCNA step is unavailable")
+    }
+    WGCNA.groups <- colnames(sd$WGCNA.schema)[-1]
+    Perform.WGCNA(sd, WGCNA.groups[1])
+  },
+  stop("Unknown step: ", step)
+)
+
+existing_after <- list_relative_files(legacy_dir)
+produced <- setdiff(existing_after, existing_before)
+# Files overwritten by the step keep their names; include files modified since t0.
+info <- file.info(file.path(legacy_dir, existing_after))
+modified <- existing_after[!is.na(info$mtime) & info$mtime >= (t0 - 1)]
+produced <- unique(c(produced, modified))
+
+out_dir <- file.path(results_abs, "models", slug, step_key)
+dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
+manifest_path <- file.path(out_dir, paste0(step_key, ".manifest.json"))
+log_msg(step_key, sprintf("Done: %d files produced in legacy dir %s", length(produced), legacy_dir))
+
+write_manifest(
+  manifest_path,
+  step = step_key,
+  model = model,
+  files = as.list(produced),
+  extra = list(
+    slug = slug,
+    legacy_dir = legacy_dir,
+    db = if (is.null(db)) NULL else db,
+    kind = if (is.null(kind)) NULL else kind
+  )
+)

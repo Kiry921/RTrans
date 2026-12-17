@@ -20,6 +20,7 @@ MODEL_TO_SLUG = {m["name"]: m["slug"] for m in MODELS}
 wildcard_constraints:
     model = "|".join(re.escape(m["slug"]) for m in MODELS) if MODELS else r"[A-Za-z0-9_]+",
     database = r"[a-z0-9_]+",
+    db = r"(go|kegg|reactome|disease_ontology|wikipathways|disgenet|ncg|topgo|topgo_enriched)",
     kind = r"(classic|trends)"
 
 
@@ -38,6 +39,49 @@ def step_enabled(path, default=True):
     if node is None:
         return default
     return bool(node)
+
+
+def manifest_path(slug, step_key):
+    return os.path.join(RESULTS, "models", slug, step_key, f"{step_key}.manifest.json")
+
+
+def enabled_models(step_path, default=True):
+    if not step_enabled(step_path, default):
+        return []
+    return [m["slug"] for m in MODELS]
+
+
+ENRICHMENT_DBS = ["go", "kegg", "reactome", "disease_ontology", "wikipathways", "disgenet", "ncg"]
+PROFILE_DBS = ["go", "kegg", "reactome", "topgo", "topgo_enriched"]
+
+
+def enrichment_targets():
+    if not step_enabled("de", True):
+        return []
+    targets = []
+    for m in MODELS:
+        for db in ENRICHMENT_DBS:
+            for kind in ("classic", "trends"):
+                if step_enabled(f"enrichment.{db}_{kind}", False):
+                    targets.append(manifest_path(m["slug"], f"enrichment_{db}_{kind}"))
+    return targets
+
+
+def profile_targets():
+    if not step_enabled("de", True):
+        return []
+    targets = []
+    for m in MODELS:
+        for db in PROFILE_DBS:
+            if step_enabled(f"expression_profiles.{db}", False):
+                targets.append(manifest_path(m["slug"], f"profile_{db}"))
+    return targets
+
+
+def per_model_targets(step_key, flag_path):
+    if not step_enabled(flag_path, True):
+        return []
+    return [manifest_path(m["slug"], step_key) for m in MODELS]
 
 
 def sample_names():
