@@ -32,6 +32,7 @@ rule report:
     shell:
         """
         mkdir -p {params.outdir:q} {params.tmpdir:q} {params.logs:q}
+        export QUARTO_SHARE_PATH="$(cd "$(dirname "$(command -v quarto)")/../share/quarto" && pwd)"
         TMPDIR={params.tmpdir:q} quarto render {params.qmd:q} -P root:{params.root} -P results_dir:{params.results_dir} -P slug:{wildcards.model} -P "model:{params.model_name}" --output-dir {params.outdir:q} --output model_report.html > {log:q} 2>&1
         test -s {output.html:q}
         """
@@ -60,6 +61,7 @@ rule summary_report:
     shell:
         """
         mkdir -p {params.outdir:q} {params.tmpdir:q} {params.logs:q}
+        export QUARTO_SHARE_PATH="$(cd "$(dirname "$(command -v quarto)")/../share/quarto" && pwd)"
         TMPDIR={params.tmpdir:q} quarto render {params.qmd:q} -P root:{params.root} -P results_dir:{params.results_dir} --output-dir {params.outdir:q} --output summary_report.html > {log:q} 2>&1
         test -s {output.html:q}
         """
