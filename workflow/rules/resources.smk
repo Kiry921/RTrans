@@ -6,7 +6,7 @@ rule wikipathways_gmt:
         meta = WIKIPATHWAYS_GMT + ".meta.json",
     params:
         script = os.path.join(SCRIPTS_DIR, "fetch_wikipathways.py"),
-        species = config["species"],
+        species = wikipathways_species(),
         logs = LOGS,
     threads: 1
     resources:
@@ -17,4 +17,29 @@ rule wikipathways_gmt:
         """
         mkdir -p "$(dirname {output.gmt:q})" {params.logs:q}
         python3 {params.script:q} --species {params.species:q} --out-gmt {output.gmt:q} --out-meta {output.meta:q} > {log:q} 2>&1
+        """
+
+
+rule annotation_resources:
+    retries: 3
+    input:
+        unpack(annotation_rule_inputs),
+    output:
+        manifest = ANNOTATION_MANIFEST,
+    params:
+        cmd = rscript("step_annotation.R"),
+        species = config["species"],
+        organism_b64 = ORGANISM_B64,
+        wp_arg = (f'--wikipathways-gmt "{WIKIPATHWAYS_GMT}"'
+                  if "wikipathways" in [str(g) for g in (ORGANISM.get("gene_sets", []) or [])] else ""),
+        logs = os.path.join(LOGS, "annotation"),
+    threads: 1
+    resources:
+        mem_mb = config.get("resources", {}).get("annotation_mem_mb", 16000),
+    log:
+        os.path.join(LOGS, "annotation_resources.log"),
+    shell:
+        """
+        mkdir -p {params.logs:q}
+        {params.cmd} --species {params.species:q} --organism-profile-b64 {params.organism_b64} {params.wp_arg} > {log:q} 2>&1
         """

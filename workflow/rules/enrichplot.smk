@@ -3,9 +3,11 @@
 def enrichplot_inputs(wildcards):
     slug = wildcards.model
     inputs = {
-        "de": manifest_path(slug, "de"),
         "config": os.path.join(ROOT, "config", "config.yaml"),
+        "annotation": ANNOTATION_MANIFEST,
     }
+    if LEGACY_ENABLED and step_enabled("de", True):
+        inputs["de"] = manifest_path(slug, "de")
     if step_enabled("modern_de", True):
         inputs["modern"] = os.path.join(RESULTS, "models", slug, "modern", "modern_de.manifest.json")
     return inputs
@@ -21,6 +23,7 @@ rule enrichplot_viz:
         cmd = rscript("step_enrichplot_viz.R"),
         results_dir = RESULTS,
         species = config["species"],
+        organism_b64 = ORGANISM_B64,
         model_name = lambda wildcards: SLUG_TO_MODEL[wildcards.model],
         logs = os.path.join(LOGS, "models", "{model}"),
     threads: 1
@@ -31,5 +34,5 @@ rule enrichplot_viz:
     shell:
         """
         mkdir -p {params.logs:q}
-        {params.cmd} --results-dir {params.results_dir:q} --species {params.species:q} --model {params.model_name:q} --slug {wildcards.model:q} > {log:q} 2>&1
+        {params.cmd} --results-dir {params.results_dir:q} --species {params.species:q} --organism-profile-b64 {params.organism_b64} --model {params.model_name:q} --slug {wildcards.model:q} > {log:q} 2>&1
         """

@@ -7,6 +7,21 @@ properties:
   species:
     type: string
     description: Organism name or KEGG code (human/hsa, mouse/mmu, fly/dme, ...)
+  organism:
+    description: >-
+      Organism profile key/alias from workflow/organisms.yaml (human, mouse,
+      rat, fly, arabidopsis, medicago, linum, amaranthus, aspergillus,
+      neurospora, candida, yeast, ...), or a mapping with `profile:` plus
+      overrides deep-merged into the selected profile.  If omitted, resolved
+      from `species`.
+    oneOf:
+      - type: string
+      - type: object
+        properties:
+          profile: {type: string}
+          extends: {type: string}
+        additionalProperties: true
+      - type: "null"
   results_dir:
     type: string
     default: results

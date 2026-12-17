@@ -45,7 +45,6 @@ if (!is.null(wp_gmt) && nzchar(wp_gmt) && !(toupper(wp_gmt) %in% c("TRUE", "FALS
 }
 legacy_dir <- legacy_model_dir(results_abs, model)
 dir.create(legacy_dir, recursive = TRUE, showWarnings = FALSE)
-existing_before <- list_relative_files(legacy_dir)
 
 step_key <- step
 if (step == "enrichment") {
@@ -61,6 +60,13 @@ if (step == "enrichment") {
   step_key <- paste0("profile_", db)
 }
 
+# Legacy steps for one model share the same working directory and overwrite
+# shared summary plots; serialize them with a per-model directory lock.
+lock_dir <- file.path(legacy_scratch_root(results_abs), ".locks", paste0(slug, ".lock"))
+acquire_dir_lock(lock_dir)
+on.exit(release_dir_lock(lock_dir), add = TRUE)
+
+existing_before <- list_relative_files(legacy_dir)
 t0 <- Sys.time()
 res <- switch(
   step,
@@ -133,16 +139,23 @@ produced <- unique(c(produced, modified))
 out_dir <- file.path(results_abs, "models", slug, step_key)
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 manifest_path <- file.path(out_dir, paste0(step_key, ".manifest.json"))
-log_msg(step_key, sprintf("Done: %d files produced in legacy dir %s", length(produced), legacy_dir))
+# Place real files (including subfolders) into the canonical step directory;
+# legacy scratch keeps its own copies for downstream legacy steps.
+relocated <- relocate_relative_files(legacy_dir, out_dir, produced)
+log_msg(step_key, sprintf("Done: %d files produced in legacy dir %s (%d linked into %s)",
+                          length(produced), legacy_dir, length(relocated), out_dir))
 
 write_manifest(
   manifest_path,
   step = step_key,
   model = model,
-  files = as.list(produced),
+  files = as.list(relocated),
   extra = list(
     slug = slug,
-    legacy_dir = legacy_dir,
+    n_files = length(relocated),
+    status = if (length(relocated)) "ok" else "empty",
+    legacy_dir_rel = sub(paste0("^", gsub("([][{}()+*^$|\\\\?.])", "\\\\\\1", results_abs), "/?"), "",
+                         normalizePath(legacy_dir, winslash = "/", mustWork = FALSE)),
     db = if (is.null(db)) NULL else db,
     kind = if (is.null(kind)) NULL else kind
   )

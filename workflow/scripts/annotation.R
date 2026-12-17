@@ -192,6 +192,62 @@ build_species_annotation <- function(species, root) {
   ann
 }
 
+# ---------------------------------------------------------------------------
+# Modern generic annotation helpers (organism-independent stack)
+# ---------------------------------------------------------------------------
+# Read the cached annotation table built by rule `annotation_resources`.
+# Legacy model organisms fall back to the legacy maRt cache if the generic
+# cache has not been built yet (useful for standalone script runs).
+load_modern_annotation <- function(root, org) {
+  cache_dir <- organism_cache_dir(root, org)
+  f <- file.path(cache_dir, "annotation.tsv")
+  if (file.exists(f)) {
+    ann <- as.data.frame(data.table::fread(f, sep = "\t", data.table = FALSE,
+                                           check.names = FALSE, showProgress = FALSE))
+    for (cn in c("symbol", "description", "biotype", "entrez")) {
+      if (!(cn %in% names(ann))) ann[[cn]] <- NA_character_
+    }
+    return(ann)
+  }
+  if (isTRUE(org$legacy)) {
+    old <- build_species_annotation(org$code, root)
+    names(old)[names(old) == "ensembl_gene_id"] <- "gene_id"
+    names(old)[names(old) == "external_gene_name"] <- "symbol"
+    names(old)[names(old) == "entrezgene_id"] <- "entrez"
+    names(old)[names(old) == "gene_biotype"] <- "biotype"
+    return(as.data.frame(old))
+  }
+  stop(sprintf("Annotation cache not found for organism '%s' (%s). Run the annotation rule / `snakemake annotations_all` first.",
+               if (is.null(org$profile_key)) org$code else org$profile_key, f))
+}
+
+# Read a TERM2GENE collection from resources/annotation_cache/<code>/sets/.
+# Returns NULL when the collection is not available for this organism.
+load_gene_set_collection <- function(root, org, collection) {
+  cache_dir <- organism_cache_dir(root, org)
+  f <- file.path(cache_dir, "sets", sprintf("%s.tsv.gz", collection))
+  if (!file.exists(f) || file.info(f)$size < 10) return(NULL)
+  df <- tryCatch(as.data.frame(data.table::fread(f, sep = "\t", data.table = FALSE,
+                                                 showProgress = FALSE)),
+                 error = function(e) NULL)
+  if (is.null(df) || !nrow(df) || !all(c("term_id", "gene_id") %in% names(df))) return(NULL)
+  df$term_id <- as.character(df$term_id)
+  df$gene_id <- as.character(df$gene_id)
+  if (!("term_name" %in% names(df))) df$term_name <- df$term_id
+  df$term_name[is.na(df$term_name) | !nzchar(as.character(df$term_name))] <- df$term_id[is.na(df$term_name) | !nzchar(as.character(df$term_name))]
+  t2n <- df[!duplicated(df$term_id), c("term_id", "term_name"), drop = FALSE]
+  list(
+    file = f,
+    collection = collection,
+    term2gene = df[, c("term_id", "gene_id"), drop = FALSE],
+    term2name = t2n,
+    term_name = setNames(as.character(t2n$term_name), t2n$term_id),
+    terms = split(df$gene_id, df$term_id),
+    n_terms = length(unique(df$term_id)),
+    n_pairs = nrow(df)
+  )
+}
+
 # Drop-in replacement for legacy Get.BiomaRt.table() (offline, cached).
 Get.BiomaRt.table <- function(complete.gene.list, Pars, DB.data, forced.maRt.table = NULL,
                               use.official.gene.symbol = FALSE) {

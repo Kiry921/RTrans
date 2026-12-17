@@ -1,13 +1,11 @@
 # Rule: modern_de -- modern DE / gene set / plot stack for one model.
-# Independent of the legacy directory layout: reads results/CPMs.tsv, the
-# configured count files and the sample table; writes everything under
-# results/models/<slug>/modern/.
+# Organism-independent: reads CPMs (legacy Prepare for model organisms) or
+# computes CPMs from raw counts (plants/fungi/yeast), the configured count
+# files, the sample table and the cached organism annotation.
 
 rule modern_de:
     input:
-        startup = os.path.join(RESULTS, "Startup.Data.rds"),
-        cpm = os.path.join(RESULTS, "CPMs.tsv"),
-        samples = os.path.join(ROOT, config["samples"]),
+        unpack(modern_de_inputs),
         counts = counts_inputs,
     output:
         manifest = os.path.join(RESULTS, "models", "{model}", "modern", "modern_de.manifest.json"),
@@ -15,6 +13,7 @@ rule modern_de:
         cmd = rscript("step_modern_de.R"),
         results_dir = RESULTS,
         species = config["species"],
+        organism_b64 = ORGANISM_B64,
         model_name = lambda wildcards: SLUG_TO_MODEL[wildcards.model],
         samples = config["samples"],
         counts_dir = config.get("counts", {}).get("dir", "counts_data"),
@@ -31,5 +30,5 @@ rule modern_de:
     shell:
         """
         mkdir -p "{params.tmpdir}" "{LOGS}/models/{wildcards.model}"
-        TMPDIR={params.tmpdir:q} {params.cmd} --results-dir {params.results_dir:q} --species {params.species:q} --model {params.model_name:q} --slug {wildcards.model:q} --samples {params.samples:q} --counts-dir {params.counts_dir:q} --counts-suffix {params.counts_suffix:q} --counts-table {params.counts_table:q} --features {params.features:q} --gene-sets {params.gene_sets:q} > {log:q} 2>&1
+        TMPDIR={params.tmpdir:q} {params.cmd} --results-dir {params.results_dir:q} --species {params.species:q} --organism-profile-b64 {params.organism_b64} --model {params.model_name:q} --slug {wildcards.model:q} --samples {params.samples:q} --counts-dir {params.counts_dir:q} --counts-suffix {params.counts_suffix:q} --counts-table {params.counts_table:q} --features {params.features:q} --gene-sets {params.gene_sets:q} > {log:q} 2>&1
         """

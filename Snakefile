@@ -2,7 +2,8 @@
 #
 # Run from the project root:
 #   snakemake -n                    # dry-run of the default target (all)
-#   snakemake prepare --cores 1     # only the prepare step
+#   snakemake prepare --cores 1     # only the prepare step (legacy organisms)
+#   snakemake annotations_all --cores 1  # download/refresh annotation cache
 #   snakemake de_all --cores 4      # DE for all configured models
 #   snakemake enrichment_all --cores 8
 #   snakemake results/models/<slug>/de/de.manifest.json --cores 1
@@ -24,6 +25,11 @@ include: os.path.join(ROOT, "workflow", "rules", "modern_de.smk")
 include: os.path.join(ROOT, "workflow", "rules", "enrichplot.smk")
 include: os.path.join(ROOT, "workflow", "rules", "wgcna.smk")
 include: os.path.join(ROOT, "workflow", "rules", "reports.smk")
+
+
+rule annotations_all:
+    input:
+        ANNOTATION_MANIFEST
 
 
 rule de_all:
@@ -80,15 +86,15 @@ rule reports_all:
 rule all:
     default_target: True
     input:
-        os.path.join(RESULTS, "prepare.manifest.json"),
-        expand(os.path.join(RESULTS, "models", "{model}", "de", "de.manifest.json"),
-               model=enabled_models("de", True)),
+        legacy_prepare_targets(),
+        legacy_de_manifests(),
         per_model_targets("heatmaps", "heatmaps"),
         per_model_targets("indetails", "indetails"),
         enrichment_targets(),
         per_model_targets("kegg_viz", "kegg_viz"),
         profile_targets(),
-        [os.path.join(RESULTS, "summaries.manifest.json")] if step_enabled("summaries", True) else [],
+        ([os.path.join(RESULTS, "summaries", "summaries.manifest.json")]
+         if LEGACY_ENABLED and step_enabled("summaries", True) else []),
         modern_de_targets(),
         enrichplot_targets(),
         wgcna_targets(),

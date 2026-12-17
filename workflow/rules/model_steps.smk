@@ -162,10 +162,10 @@ rule profile:
 rule summaries:
     input:
         startup = os.path.join(RESULTS, "Startup.Data.rds"),
-        de = expand(os.path.join(RESULTS, "models", "{model}", "de", "de.manifest.json"),
-                    model=enabled_models("de", True)),
+        de = legacy_de_manifests(),
+        legacy_steps = legacy_step_targets(),
     output:
-        manifest = os.path.join(RESULTS, "summaries.manifest.json"),
+        manifest = os.path.join(RESULTS, "summaries", "summaries.manifest.json"),
     params:
         cmd = rscript("step_summaries.R"),
         results_dir = RESULTS,

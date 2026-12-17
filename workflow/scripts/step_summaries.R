@@ -1,6 +1,10 @@
 #!/usr/bin/env Rscript
 # Rule: summaries -- cross-model summary reports (legacy
 # Summarize.results.by.Analyses.groups()).
+#
+# Legacy code writes into Pars$results.dir; read_startup() points that to the
+# hidden scratch root results/.legacy.  Files produced by the summary step are
+# linked into the canonical results/summaries/ directory.
 
 .argv <- commandArgs(trailingOnly = TRUE)
 .root_idx <- which(.argv == "--root")
@@ -17,20 +21,43 @@ species <- args[["species"]]
 log_msg("summaries", "Loading legacy RTrans methods...")
 leg <- load_legacy(root, species)
 sd <- read_startup(results_abs)
+scratch <- legacy_scratch_root(results_abs)
+
+list_summary_candidates <- function(scratch_dir) {
+  all <- list_relative_files(scratch_dir)
+  if (!length(all)) return(character())
+  first <- sub("/.*$", "", all)
+  skip <- grepl("^~ ", first) | grepl("^\\.", first) |
+    first %in% c("CPMs.rds", "CPMs.tsv", "Startup.Data.rds", "Completed.steps.list")
+  all[!skip]
+}
+
+existing_before <- list_summary_candidates(scratch)
+dir.create(scratch, recursive = TRUE, showWarnings = FALSE)
 
 t0 <- Sys.time()
 log_msg("summaries", "Running Summarize.results.by.Analyses.groups()...")
 res <- Summarize.results.by.Analyses.groups(sd, joint.GLM.results = TRUE, include.with.spaces = TRUE)
 
-all_files <- list.files(results_abs, recursive = TRUE, full.names = FALSE)
-all_files <- all_files[!grepl("^models(/|$)", all_files)]
-info <- file.info(file.path(results_abs, all_files))
-changed <- all_files[!is.na(info$mtime) & info$mtime >= (t0 - 1)]
-log_msg("summaries", sprintf("Done: %d files created/updated", length(changed)))
+existing_after <- list_summary_candidates(scratch)
+changed <- setdiff(existing_after, existing_before)
+info <- file.info(file.path(scratch, existing_after))
+modified <- existing_after[!is.na(info$mtime) & info$mtime >= (t0 - 1)]
+changed <- unique(c(changed, modified))
+
+out_dir <- file.path(results_abs, "summaries")
+dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
+relocated <- relocate_relative_files(scratch, out_dir, changed)
+log_msg("summaries", sprintf("Done: %d files created/updated (%d linked into %s)",
+                             length(changed), length(relocated), out_dir))
 
 write_manifest(
-  file.path(results_abs, "summaries.manifest.json"),
+  file.path(out_dir, "summaries.manifest.json"),
   step = "summaries",
-  files = as.list(changed),
-  extra = list(species = species)
+  files = as.list(relocated),
+  extra = list(
+    species = species,
+    n_files = length(relocated),
+    status = if (length(relocated)) "ok" else "empty"
+  )
 )

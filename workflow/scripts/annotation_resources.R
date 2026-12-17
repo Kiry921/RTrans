@@ -1,0 +1,1406 @@
+# Generic, organism-independent annotation resource builder.
+#
+# Downloads public annotation files (Ensembl / Ensembl Plants / Ensembl Fungi
+# GTF, custom GTF, GO GAF/TSV, KEGG REST, Plant Reactome, PLAZA GO/MapMan,
+# WikiPathways GMT) into a per-organism cache and writes:
+#   resources/annotation_cache/_raw/...            (download cache)
+#   resources/annotation_cache/<code>/annotation.tsv
+#   resources/annotation_cache/<code>/sets/<collection>.tsv.gz
+#   resources/annotation_cache/<code>/annotation.manifest.json
+#
+# Hard safety guard: downloads whose advertised size exceeds 20 GB are refused
+# unless explicitly allowed (ask the user first for such databases).
+
+MAX_DOWNLOAD_BYTES <- 20 * 1024^3
+
+annotation_log <- function(...) log_msg("annotation", ...)
+
+sanitize_filename <- function(url, fallback = "download.bin") {
+  base <- basename(sub("[?#].*$", "", as.character(url)))
+  base <- gsub("[^A-Za-z0-9._-]+", "_", base)
+  if (!nzchar(base)) fallback else base
+}
+
+# Network helpers use the system curl client (IPv4, retries).  The R curl
+# package can hang on black-holed IPv6 routes on some compute servers, so all
+# downloads go through the command-line client, chunked into cached files.
+CURL_USER_AGENT <- "RTrans-snakemake/1.0"
+
+http_content_length <- function(url) {
+  tryCatch({
+    cmd <- sprintf("curl -4 -sIL --max-time 45 --connect-timeout 25 -A %s %s",
+                   shQuote(CURL_USER_AGENT), shQuote(url))
+    txt <- suppressWarnings(system(cmd, intern = TRUE, ignore.stderr = TRUE))
+    if (!length(txt)) return(NA_real_)
+    cl <- txt[grepl("^content-length:", tolower(txt))]
+    if (!length(cl)) return(NA_real_)
+    suppressWarnings(as.numeric(trimws(sub("^[^:]+:", "", cl[length(cl)]))))
+  }, error = function(e) NA_real_)
+}
+
+fetch_text_retry <- function(url, retries = 4L, timeout = 90L) {
+  last_err <- NULL
+  for (att in seq_len(retries)) {
+    cmd <- sprintf("curl -4 -fsSL --max-time %d --connect-timeout 25 --retry 2 --retry-delay 2 -A %s %s",
+                   as.integer(timeout), shQuote(CURL_USER_AGENT), shQuote(url))
+    out <- tryCatch({
+      res <- suppressWarnings(system(cmd, intern = TRUE, ignore.stderr = TRUE))
+      st <- attr(res, "status")
+      if (!is.null(st) && !identical(as.integer(st), 0L)) stop("curl exit status ", st)
+      txt <- paste(res, collapse = "\n")
+      if (!nzchar(txt)) stop("empty response")
+      txt
+    }, error = function(e) {
+      last_err <<- conditionMessage(e)
+      NULL
+    })
+    if (!is.null(out)) return(out)
+    Sys.sleep(min(20, 2 * att))
+  }
+  warning(sprintf("Cannot fetch %s: %s", url, if (is.null(last_err)) "unknown error" else last_err))
+  NULL
+}
+
+curl_header_args <- function(accept = NULL, referer = NULL) {
+  extra <- character()
+  if (!is.null(accept) && nzchar(as.character(accept))) {
+    extra <- c(extra, "-H", shQuote(paste0("Accept: ", accept)))
+  }
+  if (!is.null(referer) && nzchar(as.character(referer))) {
+    extra <- c(extra, "-e", shQuote(referer))
+  }
+  paste(extra, collapse = " ")
+}
+
+# Quick speed probe for large files from slow mirrors.  Returns estimated
+# seconds for the full download or NA when the size/speed is unknown.
+probe_download_seconds <- function(url, content_length, accept = NULL, referer = NULL) {
+  if (is.na(content_length) || content_length < 1e6) return(NA_real_)
+  hdr <- curl_header_args(accept, referer)
+  cmd <- sprintf("curl -4 -sL -m 8 --connect-timeout 5 -r 0-65535 -o /dev/null -w '%%{size_download} %%{speed_download}' -A %s %s %s",
+                 shQuote(CURL_USER_AGENT), hdr, shQuote(url))
+  out <- tryCatch(suppressWarnings(system(cmd, intern = TRUE, ignore.stderr = TRUE)), error = function(e) character())
+  vals <- suppressWarnings(as.numeric(strsplit(trimws(paste(out, collapse = " ")), "[[:space:]]+")[[1]]))
+  if (length(vals) < 2 || !is.finite(vals[2]) || vals[2] <= 1) return(Inf)
+  content_length / vals[2]
+}
+
+download_cached <- function(url, dest, force = FALSE, min_bytes = 100,
+                            retries = 4L, timeout = 3600L,
+                            max_bytes = MAX_DOWNLOAD_BYTES,
+                            accept = NULL, referer = NULL,
+                            probe_max_seconds = NULL) {
+  if (!force && file.exists(dest) && file.info(dest)$size >= min_bytes) return(dest)
+  dir.create(dirname(dest), recursive = TRUE, showWarnings = FALSE)
+  cl <- http_content_length(url)
+  if (!is.na(cl) && cl > max_bytes) {
+    stop(sprintf("Refusing to download %s (%.2f GB): exceeds the 20 GB guard. Ask the user before downloading such a database.",
+                 url, cl / 1024^3))
+  }
+  if (!is.null(probe_max_seconds) && is.finite(as.numeric(probe_max_seconds))) {
+    est <- probe_download_seconds(url, cl, accept = accept, referer = referer)
+    if (is.finite(est) && est > as.numeric(probe_max_seconds)) {
+      stop(sprintf(paste0("Download skipped: %s is %.1f MB and the mirror is too slow here ",
+                          "(estimated %.0f s > limit %.0f s). Pre-cache the file at %s ",
+                          "or raise the timeout in the organism profile."),
+                   url, if (is.na(cl)) NA_real_ else cl / 1024^2, est,
+                   as.numeric(probe_max_seconds), dest))
+    }
+  }
+  tmp <- paste0(dest, ".part")
+  hdr <- curl_header_args(accept, referer)
+  for (att in seq_len(retries)) {
+    if (file.exists(tmp)) unlink(tmp)
+    cmd <- sprintf(paste0("curl -4 -fL --retry 3 --retry-delay 3 --connect-timeout 30 ",
+                          "--max-time %d --speed-time 180 --speed-limit 10 -A %s %s -o %s %s"),
+                   as.integer(timeout), shQuote(CURL_USER_AGENT), hdr, shQuote(tmp), shQuote(url))
+    status <- suppressWarnings(system(cmd, ignore.stdout = TRUE, ignore.stderr = TRUE))
+    ok <- identical(as.integer(status), 0L) && file.exists(tmp) &&
+      file.info(tmp)$size >= min_bytes
+    if (isTRUE(ok)) {
+      if (file.exists(dest)) unlink(dest)
+      if (!file.rename(tmp, dest)) {
+        file.copy(tmp, dest, overwrite = TRUE)
+        unlink(tmp)
+      }
+      return(dest)
+    }
+    warning(sprintf("Download attempt %d failed for %s (curl status %s)", att, url, as.character(status)))
+    Sys.sleep(min(30, 3 * att))
+  }
+  if (file.exists(tmp)) unlink(tmp)
+  stop(sprintf("Failed to download %s after %d attempts", url, retries))
+}
+
+raw_cache_dir <- function(root) {
+  d <- file.path(root, "resources", "annotation_cache", "_raw")
+  dir.create(d, recursive = TRUE, showWarnings = FALSE)
+  d
+}
+
+# ---------------------------------------------------------------------------
+# GTF/GFF parsing (including lenient custom GTFs such as Linum YY5)
+# ---------------------------------------------------------------------------
+extract_gtf_gene_lines <- function(gtf_file) {
+  # Try gene features first; if the file uses GFF3-style or has no gene rows,
+  # fall back to all gene-like rows.
+  gz <- grepl("\\.gz$", gtf_file, ignore.case = TRUE)
+  decomp <- if (gz) sprintf("gzip -dc %s", shQuote(gtf_file)) else sprintf("cat %s", shQuote(gtf_file))
+  cmd <- sprintf("%s | awk -F'\\t' '$3 == \"gene\" || $3 == \"gene_models\" {print $9}'", decomp)
+  lines <- tryCatch(data.table::fread(cmd = cmd, sep = "\n", header = FALSE, quote = "",
+                                      showProgress = FALSE, data.table = FALSE, fill = TRUE)[[1]],
+                    error = function(e) character())
+  lines <- as.character(lines)
+  if (!length(lines)) {
+    cmd <- sprintf("%s | awk -F'\\t' '$9 != \"\" && $3 != \"exon\" && $3 != \"CDS\" {print $9}'", decomp)
+    lines <- tryCatch(data.table::fread(cmd = cmd, sep = "\n", header = FALSE, quote = "",
+                                        showProgress = FALSE, data.table = FALSE, fill = TRUE)[[1]],
+                      error = function(e) character())
+    lines <- unique(as.character(lines))
+  }
+  lines[nzchar(trimws(lines))]
+}
+
+parse_gene_attributes <- function(lines, lenient = FALSE, strip_version = TRUE) {
+  if (!length(lines)) {
+    return(data.frame(gene_id = character(), symbol = character(),
+                      description = character(), biotype = character(),
+                      stringsAsFactors = FALSE))
+  }
+  grab <- function(pattern) {
+    m <- stringr::str_match(lines, pattern)
+    m[, 2]
+  }
+  parse_kv <- function(key) {
+    # GTF: key "value"; GFF3: key=value (optionally gene:value)
+    v_gtf <- grab(sprintf('%s "([^"]+)"', key))
+    v_gff <- grab(sprintf('(?:^|;)\\s*%s=([^;]+)', key))
+    out <- ifelse(!is.na(v_gtf) & nzchar(v_gtf), v_gtf, v_gff)
+    out <- ifelse(is.na(out), NA_character_, sub("^gene:", "", trimws(out), ignore.case = TRUE))
+    out
+  }
+  gid <- parse_kv("gene_id")
+  if (all(is.na(gid) | !nzchar(gid))) {
+    id_v <- parse_kv("ID")
+    name_v <- parse_kv("Name")
+    gid <- ifelse(!is.na(id_v) & nzchar(id_v), id_v, name_v)
+  }
+  # GFF3 may only have ID=gene:Name + Name=Name
+  id_v <- parse_kv("ID")
+  name_v <- parse_kv("Name")
+  fill <- is.na(gid) | !nzchar(gid)
+  if (any(fill) && any(!is.na(name_v) & nzchar(name_v))) gid[fill] <- name_v[fill]
+  fill <- is.na(gid) | !nzchar(gid)
+  if (any(fill) && any(!is.na(id_v) & nzchar(id_v))) gid[fill] <- id_v[fill]
+  if (lenient && any(is.na(gid) | !nzchar(gid))) {
+    # Linum YY5 gene lines carry a bare token in column 9 (e.g. "jg32717")
+    miss <- is.na(gid) | !nzchar(gid)
+    raw <- trimws(lines[miss])
+    raw <- sub("^\"|\"$", "", raw)
+    raw <- sub(";.*$", "", raw)
+    raw <- trimws(raw)
+    raw[nchar(raw) > 200] <- NA_character_
+    gid[miss] <- raw
+  }
+  symbol <- parse_kv("gene_name")
+  if (all(is.na(symbol) | !nzchar(symbol))) symbol <- name_v
+  desc <- parse_kv("description")
+  if (all(is.na(desc) | !nzchar(desc))) {
+    desc2 <- parse_kv("Note")
+    desc <- ifelse(!is.na(desc2) & nzchar(desc2), desc2, desc)
+  }
+  biotype <- parse_kv("gene_biotype")
+  if (all(is.na(biotype) | !nzchar(biotype))) {
+    bt2 <- parse_kv("gene_type")
+    if (all(is.na(bt2) | !nzchar(bt2))) bt2 <- parse_kv("biotype")
+    biotype <- bt2
+  }
+  if (strip_version) {
+    has_dot <- !is.na(gid) & grepl("\\.[0-9]+$", gid)
+    gid[has_dot] <- sub("\\.[0-9]+$", "", gid[has_dot])
+  }
+  out <- data.frame(gene_id = gid, symbol = symbol, description = desc,
+                    biotype = biotype, stringsAsFactors = FALSE)
+  out <- out[!is.na(out$gene_id) & nzchar(out$gene_id), , drop = FALSE]
+  out <- out[!duplicated(out$gene_id), , drop = FALSE]
+  out
+}
+
+parse_gtf_gene_attributes <- function(gtf_file, strip_version = TRUE, lenient = FALSE) {
+  parse_gene_attributes(extract_gtf_gene_lines(gtf_file), lenient = lenient,
+                        strip_version = strip_version)
+}
+
+extract_archive_gtf <- function(archive, raw_dir, member = NULL, pattern = NULL) {
+  # List archive members (tar.gz/tar/zip) and extract the requested GTF/GFF.
+  lower <- tolower(archive)
+  members <- character()
+  if (grepl("\\.zip$", lower)) {
+    members <- tryCatch(utils::unzip(archive, list = TRUE)$Name, error = function(e) character())
+  } else {
+    cmd <- if (grepl("\\.(tar\\.gz|tgz)$", lower)) sprintf("tar -tzf %s", shQuote(archive)) else sprintf("tar -tf %s", shQuote(archive))
+    members <- tryCatch(system(cmd, intern = TRUE), error = function(e) character())
+  }
+  if (!length(members)) stop("Cannot list archive members: ", archive)
+  chosen <- NULL
+  if (!is.null(member) && nzchar(as.character(member))) {
+    chosen <- members[members == as.character(member)]
+    if (!length(chosen)) chosen <- members[grepl(as.character(member), members, fixed = TRUE)]
+  }
+  if (!length(chosen)) {
+    pat <- if (!is.null(pattern) && nzchar(as.character(pattern))) as.character(pattern) else "\\.(gtf|gff3?)(\\.gz)?$"
+    cand <- members[grepl(pat, members, ignore.case = TRUE)]
+    cand <- cand[!grepl("(chr\\.|_chr\\.|scaffold|\\.cds\\.|\\.protein\\.|\\.transcript\\.|\\.exon\\.|\\.pep\\.)", basename(cand), ignore.case = TRUE)]
+    if (!length(cand)) cand <- members[grepl(pat, members, ignore.case = TRUE)]
+    if (length(cand)) chosen <- cand[which.min(nchar(basename(cand)))]
+  }
+  if (is.null(chosen) || !length(chosen)) stop("No GTF/GFF member found in archive ", archive)
+  chosen <- chosen[1]
+  if (grepl("\\.zip$", lower)) {
+    exdir <- file.path(raw_dir, paste0("extracted_", tools::md5sum(archive), "_", gsub("[^A-Za-z0-9]+", "_", dirname(chosen))))
+    dir.create(exdir, recursive = TRUE, showWarnings = FALSE)
+    utils::unzip(archive, files = chosen, exdir = exdir, overwrite = TRUE)
+    out <- file.path(exdir, chosen)
+  } else {
+    exdir <- file.path(raw_dir, paste0("extracted_", as.character(tools::md5sum(archive))[1]))
+    dir.create(exdir, recursive = TRUE, showWarnings = FALSE)
+    out <- file.path(exdir, chosen)
+    if (!file.exists(out) || file.info(out)$size < 1000) {
+      system(sprintf("tar -xzf %s -C %s %s", shQuote(archive), shQuote(exdir), shQuote(chosen)), intern = TRUE)
+    }
+    if (!file.exists(out)) {
+      # try tar without -z for uncompressed
+      system(sprintf("tar -xf %s -C %s %s", shQuote(archive), shQuote(exdir), shQuote(chosen)), intern = TRUE)
+    }
+  }
+  if (!file.exists(out)) stop("Failed to extract ", chosen, " from ", archive)
+  out
+}
+
+fetch_organism_gtf <- function(root, org, raw_dir) {
+  ens <- org$ensembl
+  if (is.null(ens)) return(NULL)
+  source <- tolower(as.character(if (is.null(ens$source)) "none" else ens$source))
+  if (identical(source, "none") || !nzchar(source)) return(NULL)
+  if (identical(source, "custom")) {
+    if (is.null(ens$url) || !nzchar(as.character(ens$url))) stop("Custom Ensembl source requires ensembl.url")
+    url <- as.character(ens$url)
+    fname <- if (!is.null(ens$filename) && nzchar(as.character(ens$filename))) as.character(ens$filename) else sanitize_filename(url)
+    dest <- file.path(raw_dir, fname)
+    if (isTRUE(ens$archive_gtf)) {
+      dest <- download_cached(url, dest, min_bytes = 1000, timeout = 7200L,
+                              referer = ens$referer, accept = ens$accept)
+      return(extract_archive_gtf(dest, raw_dir, member = ens$archive_member, pattern = ens$archive_pattern))
+    }
+    dest <- download_cached(url, dest, min_bytes = 1000, timeout = 7200L,
+                            referer = ens$referer, accept = ens$accept)
+    return(dest)
+  }
+  base <- switch(source,
+                 ensembl = "https://ftp.ensembl.org/pub/current/gtf",
+                 plants = "https://ftp.ensemblgenomes.ebi.ac.uk/pub/plants/current/gtf",
+                 fungi = "https://ftp.ensemblgenomes.ebi.ac.uk/pub/fungi/current/gtf",
+                 stop("Unknown ensembl.source: ", source))
+  sp_dir <- as.character(ens$dir)
+  if (is.null(sp_dir) || !nzchar(sp_dir)) {
+    sp_dir <- as.character(org$code)
+  }
+  base_url <- sprintf("%s/%s/", base, sp_dir)
+  listing <- fetch_text_retry(base_url, retries = 4L, timeout = 90L)
+  if (is.null(listing)) {
+    # Maybe the directory uses a different species dir; try code.
+    base_url <- sprintf("%s/%s/", base, org$code)
+    listing <- fetch_text_retry(base_url, retries = 4L, timeout = 90L)
+  }
+  if (is.null(listing)) stop("Cannot list Ensembl GTF directory: ", base_url)
+  files <- unlist(regmatches(listing, gregexpr('href="[^"]+\\.gtf\\.gz"', listing)))
+  files <- unique(sub('^href="', "", sub('"$', "", files)))
+  files <- files[!grepl("(chr_patch|abinitio|chromosome|\\.chr\\.|_chr\\.)", files)]
+  if (!length(files)) stop("No GTF files found at ", base_url)
+  gtf_file <- files[which.min(nchar(files))]
+  # Reuse a previously cached Ensembl GTF from the legacy layout if present.
+  legacy_cached <- file.path(root, "resources", "annotation_cache", sp_dir, gtf_file)
+  if (file.exists(legacy_cached) && file.info(legacy_cached)$size > 50000) {
+    dest <- file.path(raw_dir, gtf_file)
+    if (!file.exists(dest)) link_or_copy_file(legacy_cached, dest)
+    return(dest)
+  }
+  dest <- file.path(raw_dir, gtf_file)
+  download_cached(paste0(base_url, gtf_file), dest, min_bytes = 50000, timeout = 3600L)
+}
+
+# ---------------------------------------------------------------------------
+# Identifier normalisation and lookup (gene_id / symbol / entrez / synonyms)
+# ---------------------------------------------------------------------------
+normalize_id_key <- function(x) {
+  s <- toupper(gsub("[^A-Za-z0-9]", "", as.character(x)))
+  s <- sub("^AFUA([0-9])", "AFU\\1", s)
+  s <- gsub("G0+([0-9])", "G\\1", s)
+  s
+}
+
+build_id_lookup <- function(ann) {
+  keys <- character()
+  vals <- character()
+  add <- function(key_vec, gene_vec) {
+    ok <- !is.na(key_vec) & nzchar(as.character(key_vec)) &
+      !is.na(gene_vec) & nzchar(as.character(gene_vec))
+    if (!any(ok)) return(invisible(NULL))
+    kv <- as.character(key_vec)[ok]
+    gv <- as.character(gene_vec)[ok]
+    for (kf in list(function(z) trimws(z), function(z) toupper(trimws(z)), normalize_id_key)) {
+      kk <- kf(kv)
+      good <- !is.na(kk) & nzchar(kk)
+      if (any(good)) {
+        keys <<- c(keys, kk[good])
+        vals <<- c(vals, gv[good])
+      }
+    }
+    invisible(NULL)
+  }
+  add(ann$gene_id, ann$gene_id)
+  if ("symbol" %in% names(ann)) add(ann$symbol, ann$gene_id)
+  if ("entrez" %in% names(ann)) add(ann$entrez, ann$gene_id)
+  add(ann$gene_id, ann$gene_id)
+  # Collapse duplicates (first wins) for faster matching.
+  keep <- !duplicated(keys)
+  keys <- keys[keep]
+  vals <- vals[keep]
+  list(keys = keys, vals = vals)
+}
+
+lookup_ids <- function(lookup, candidates) {
+  candidates <- as.character(candidates)
+  n <- length(candidates)
+  if (!n) return(character())
+  res <- rep(NA_character_, n)
+  base <- trimws(candidates)
+  for (kf in list(function(z) z, function(z) toupper(z), normalize_id_key)) {
+    kk <- kf(base)
+    idx <- match(kk, lookup$keys)
+    hit <- is.na(res) & !is.na(idx)
+    if (any(hit)) res[hit] <- lookup$vals[idx[hit]]
+    if (!any(is.na(res))) break
+  }
+  res
+}
+
+# ---------------------------------------------------------------------------
+# OrgDb helpers
+# ---------------------------------------------------------------------------
+orgdb_get <- function(pkg) {
+  if (is.null(pkg) || !nzchar(pkg)) return(NULL)
+  if (!requireNamespace(pkg, quietly = TRUE)) return(NULL)
+  getExportedValue(pkg, pkg)
+}
+
+orgdb_annotation_fill <- function(org, ann) {
+  od <- org$orgdb
+  if (is.null(od) || is.null(od$package)) return(ann)
+  pkg <- as.character(od$package)
+  obj <- orgdb_get(pkg)
+  if (is.null(obj)) {
+    warning(sprintf("OrgDb package %s is not installed; annotation relies on GTF/GAF only", pkg))
+    return(ann)
+  }
+  keytype <- as.character(if (is.null(od$keytype)) "ENSEMBL" else od$keytype)
+  kt <- tryCatch(AnnotationDbi::keytypes(obj), error = function(e) character())
+  if (!(keytype %in% kt)) {
+    warning(sprintf("Keytype %s is not available in %s", keytype, pkg))
+    return(ann)
+  }
+  all_keys <- tryCatch(AnnotationDbi::keys(obj, keytype = keytype), error = function(e) character())
+  wanted <- intersect(unique(ann$gene_id), all_keys)
+  if (!length(wanted)) {
+    warning(sprintf("No GTF gene IDs matched %s keytype %s", pkg, keytype))
+    return(ann)
+  }
+  cols <- c("SYMBOL", "ENTREZID", "GENENAME")
+  col_avail <- tryCatch(AnnotationDbi::columns(obj), error = function(e) character())
+  if ("GENETYPE" %in% col_avail) cols <- c(cols, "GENETYPE")
+  cols <- intersect(cols, col_avail)
+  tab <- tryCatch(
+    suppressMessages(suppressWarnings(
+      AnnotationDbi::select(obj, keys = wanted, keytype = keytype, columns = cols)
+    )),
+    error = function(e) { warning("OrgDb select failed: ", conditionMessage(e)); NULL })
+  if (is.null(tab) || !nrow(tab)) return(ann)
+  names(tab)[names(tab) == keytype] <- "gene_id"
+  tab <- tab[!duplicated(tab$gene_id), , drop = FALSE]
+  idx <- match(ann$gene_id, tab$gene_id)
+  if ("SYMBOL" %in% names(tab)) {
+    empty <- is.na(ann$symbol) | !nzchar(ann$symbol)
+    ann$symbol[empty] <- as.character(tab$SYMBOL[idx])[empty]
+  }
+  if ("ENTREZID" %in% names(tab)) ann$entrez <- as.character(tab$ENTREZID[idx])
+  if ("GENENAME" %in% names(tab)) {
+    empty <- is.na(ann$description) | !nzchar(ann$description)
+    ann$description[empty] <- as.character(tab$GENENAME[idx])[empty]
+  }
+  if ("GENETYPE" %in% names(tab)) {
+    empty <- is.na(ann$biotype) | !nzchar(ann$biotype)
+    ann$biotype[empty] <- as.character(tab$GENETYPE[idx])[empty]
+  }
+  ann
+}
+
+build_generic_annotation <- function(root, org, raw_dir, cache_dir, force = FALSE) {
+  out_file <- file.path(cache_dir, "annotation.tsv")
+  if (!force && file.exists(out_file) && file.info(out_file)$size > 100) {
+    return(as.data.frame(data.table::fread(out_file, sep = "\t", data.table = FALSE,
+                                           check.names = FALSE, showProgress = FALSE)))
+  }
+  gtf <- fetch_organism_gtf(root, org, raw_dir)
+  ann <- NULL
+  if (!is.null(gtf)) {
+    annotation_log(sprintf("Parsing GTF/GFF %s ...", basename(gtf)))
+    strip_version <- if (!is.null(org$ensembl$strip_version)) isTRUE(org$ensembl$strip_version) else TRUE
+    lenient <- if (!is.null(org$ensembl$lenient_gtf)) isTRUE(org$ensembl$lenient_gtf) else FALSE
+    ann <- parse_gtf_gene_attributes(gtf, strip_version = strip_version, lenient = lenient)
+  }
+  od <- org$orgdb
+  if (is.null(ann) || !nrow(ann)) {
+    if (is.null(od) || is.null(od$package) || !requireNamespace(od$package, quietly = TRUE)) {
+      stop(sprintf("No annotation source available for organism '%s': no GTF and no installed OrgDb", org$code))
+    }
+    obj <- orgdb_get(od$package)
+    keytype <- as.character(if (is.null(od$keytype)) "ENSEMBL" else od$keytype)
+    ks <- AnnotationDbi::keys(obj, keytype = keytype)
+    tab <- suppressMessages(suppressWarnings(
+      AnnotationDbi::select(obj, keys = ks, keytype = keytype,
+                            columns = intersect(c("SYMBOL", "ENTREZID", "GENENAME"), AnnotationDbi::columns(obj)))))
+    names(tab)[names(tab) == keytype] <- "gene_id"
+    tab <- tab[!duplicated(tab$gene_id), , drop = FALSE]
+    ann <- data.frame(gene_id = tab$gene_id,
+                      symbol = if ("SYMBOL" %in% names(tab)) tab$SYMBOL else NA_character_,
+                      description = if ("GENENAME" %in% names(tab)) tab$GENENAME else NA_character_,
+                      biotype = NA_character_, stringsAsFactors = FALSE)
+    if ("ENTREZID" %in% names(tab)) ann$entrez <- as.character(tab$ENTREZID) else ann$entrez <- NA_character_
+  }
+  ann$entrez <- if ("entrez" %in% names(ann)) as.character(ann$entrez) else NA_character_
+  if (nrow(ann)) ann <- fill_functional_annotation(ann, org, raw_dir)
+  ann <- orgdb_annotation_fill(org, ann)
+  # Legacy RefSeq descriptions (human/mouse/chimp etc.)
+  refseq_file <- file.path(root, "legacy", "RTrans_main_scripts",
+                           sprintf("%s.Ensembl.Genes.Info.txt", org$code))
+  if (file.exists(refseq_file) && nrow(ann)) {
+    rs <- tryCatch(
+      read.delim(refseq_file, header = FALSE, skip = 1, sep = "\t", quote = "",
+                 col.names = c("gene_id", "rs_symbol", "rs_description"),
+                 stringsAsFactors = FALSE, check.names = FALSE),
+      error = function(e) NULL)
+    if (!is.null(rs) && nrow(rs)) {
+      rs <- rs[!duplicated(rs$gene_id), , drop = FALSE]
+      idx <- match(ann$gene_id, rs$gene_id)
+      use_rs <- !is.na(idx) & !is.na(rs$rs_description[idx]) & nzchar(rs$rs_description[idx])
+      ann$description[use_rs] <- rs$rs_description[idx][use_rs]
+      empty_sym <- is.na(ann$symbol) | !nzchar(ann$symbol)
+      fill_sym <- empty_sym & !is.na(idx) & !is.na(rs$rs_symbol[idx]) & nzchar(rs$rs_symbol[idx])
+      ann$symbol[fill_sym] <- rs$rs_symbol[idx][fill_sym]
+    }
+  }
+  for (cn in c("symbol", "description", "biotype", "entrez")) {
+    if (!(cn %in% names(ann))) ann[[cn]] <- NA_character_
+    v <- as.character(ann[[cn]])
+    v[is.na(v) | !nzchar(v)] <- NA_character_
+    ann[[cn]] <- v
+  }
+  ann <- ann[, c("gene_id", "symbol", "description", "biotype", "entrez"), drop = FALSE]
+  dir.create(cache_dir, recursive = TRUE, showWarnings = FALSE)
+  data.table::fwrite(ann, out_file, sep = "\t", na = "NA")
+  annotation_log(sprintf("Annotation table for %s saved: %s (%d genes)", org$code, out_file, nrow(ann)))
+  ann
+}
+
+# ---------------------------------------------------------------------------
+# GO term metadata and TERM2GENE set files
+# ---------------------------------------------------------------------------
+GO_ONTOLOGY_MAP <- c(P = "BP", F = "MF", C = "CC", BP = "BP", MF = "MF", CC = "CC",
+                     biological_process = "BP", molecular_function = "MF",
+                     cellular_component = "CC", "biological process" = "BP",
+                     "molecular function" = "MF", "cellular component" = "CC")
+
+go_term_info <- function(go_ids, fallback_aspect = NULL) {
+  ids <- unique(as.character(go_ids))
+  n <- length(ids)
+  term <- setNames(rep(ids, n), ids)
+  ont <- setNames(rep(NA_character_, n), ids)
+  if (n && requireNamespace("GO.db", quietly = TRUE) && requireNamespace("AnnotationDbi", quietly = TRUE)) {
+    res <- tryCatch(
+      suppressMessages(AnnotationDbi::select(GO.db::GO.db, keys = ids, keytype = "GOID",
+                                             columns = c("TERM", "ONTOLOGY"))),
+      error = function(e) NULL)
+    if (!is.null(res) && nrow(res)) {
+      res <- res[!duplicated(res$GOID), , drop = FALSE]
+      ok <- !is.na(res$TERM) & nzchar(res$TERM)
+      term[res$GOID[ok]] <- as.character(res$TERM[ok])
+      ok2 <- !is.na(res$ONTOLOGY) & nzchar(res$ONTOLOGY)
+      ont[res$GOID[ok2]] <- as.character(res$ONTOLOGY[ok2])
+    } else {
+      got <- tryCatch(AnnotationDbi::mget(ids, GO.db::GOTERM, ifnotfound = NA), error = function(e) NULL)
+      if (!is.null(got)) {
+        term <- vapply(got, function(x) if (is.null(x) || identical(x, NA) || is.na(x)) NA_character_ else tryCatch(x@Term, error = function(e) NA_character_), character(1))
+        ont <- vapply(got, function(x) if (is.null(x) || identical(x, NA) || is.na(x)) NA_character_ else tryCatch(x@Ontology, error = function(e) NA_character_), character(1))
+      }
+    }
+  }
+  if (!is.null(fallback_aspect)) {
+    fa <- GO_ONTOLOGY_MAP[as.character(fallback_aspect)]
+    fa <- unname(fa)
+    need <- is.na(ont[ids])
+    ont[ids[need]] <- fa[need]
+  }
+  list(term = term, ontology = ont)
+}
+
+write_sets_tsv <- function(df, path) {
+  if (is.null(df) || !nrow(df)) {
+    if (file.exists(path)) unlink(path)
+    return(list(n_terms = 0L, n_genes = 0L))
+  }
+  df <- data.table::as.data.table(df)
+  df[, `:=`(term_id = as.character(term_id), term_name = as.character(term_name),
+            namespace = as.character(namespace), gene_id = as.character(gene_id))]
+  df <- unique(df[!is.na(term_id) & nzchar(term_id) & !is.na(gene_id) & nzchar(gene_id)])
+  data.table::setcolorder(df, c("term_id", "term_name", "namespace", "gene_id"))
+  data.table::setorder(df, term_id, gene_id)
+  data.table::fwrite(df, path, sep = "\t", compress = "gzip")
+  list(n_terms = length(unique(df$term_id)), n_genes = length(unique(df$gene_id)),
+       n_pairs = nrow(df))
+}
+
+empty_go_stats <- function(status) {
+  one <- list(status = status, n_terms = 0L, n_genes = 0L)
+  list(go_bp = one, go_cc = one, go_mf = one, status = status, n_terms = 0L, n_genes = 0L)
+}
+
+write_go_collections <- function(go_records, sets_dir, source_label = "go") {
+  # go_records: data.frame/list with gene_id, go_id, aspect (optional), term_name (optional)
+  if (is.null(go_records)) return(empty_go_stats("skipped (no GO source)"))
+  go <- data.table::as.data.table(go_records)
+  if (!nrow(go)) return(empty_go_stats("skipped (no GO annotations matched genes)"))
+  go[, `:=`(gene_id = as.character(gene_id), term_id = toupper(trimws(as.character(go_id))))]
+  go <- go[!is.na(gene_id) & nzchar(gene_id) & !is.na(term_id) & grepl("^GO:", term_id)]
+  if (!nrow(go)) return(empty_go_stats("skipped (no GO annotations matched genes)"))
+  if (!("aspect" %in% names(go))) go[, aspect := NA_character_]
+  if (!("term_name" %in% names(go))) go[, term_name := NA_character_]
+  info <- go_term_info(unique(go$term_id), fallback_aspect = go$aspect)
+  go[, `:=`(term_name_db = unname(info$term[term_id]),
+            namespace = unname(info$ontology[term_id]))]
+  need <- is.na(go$namespace) & !is.na(go$aspect)
+  if (any(need)) go[need, namespace := unname(GO_ONTOLOGY_MAP[as.character(aspect)])]
+  go[is.na(term_name_db) | !nzchar(term_name_db), term_name_db := ifelse(!is.na(term_name) & nzchar(term_name), term_name, term_id)]
+  go[is.na(namespace) | !nzchar(namespace), namespace := "GO"]
+  go <- unique(go[, .(term_id, term_name = term_name_db, namespace, gene_id)])
+  stats <- list()
+  total_terms <- 0L
+  total_genes <- 0L
+  for (ns in c("BP", "CC", "MF")) {
+    sub <- go[namespace == ns]
+    key <- switch(ns, BP = "go_bp", CC = "go_cc", MF = "go_mf")
+    st <- write_sets_tsv(as.data.frame(sub), file.path(sets_dir, paste0(key, ".tsv.gz")))
+    stats[[key]] <- list(status = if (st$n_terms > 0) "ok" else "skipped (empty)", n_terms = st$n_terms, n_genes = st$n_genes, source = source_label)
+    total_terms <- total_terms + st$n_terms
+    total_genes <- max(total_genes, st$n_genes)
+  }
+  stats$status <- if (total_terms > 0) "ok" else "skipped (no GO annotations matched genes)"
+  stats$n_terms <- total_terms
+  stats$n_genes <- total_genes
+  stats
+}
+
+# Parse GAF 2.x (gzip) and map to gene IDs.  Returns data.frame(gene_id, go_id, aspect).
+parse_gaf_go <- function(path, lookup, label = basename(path)) {
+  magic <- tryCatch(readBin(path, "raw", n = 2), error = function(e) raw())
+  is_gz <- length(magic) == 2 && identical(as.integer(magic), c(31L, 139L))
+  decomp <- if (is_gz) sprintf("gzip -dc %s", shQuote(path)) else sprintf("cat %s", shQuote(path))
+  cmd <- sprintf("%s | grep -v '^!' | cut -f2,3,4,5,9,10,11", decomp)
+  gaf <- tryCatch(
+    data.table::fread(cmd = cmd, sep = "\t", header = FALSE, quote = "", fill = TRUE,
+                      showProgress = FALSE, data.table = FALSE,
+                      col.names = c("object_id", "symbol", "qualifier", "go_id",
+                                    "aspect", "object_name", "synonyms")),
+    error = function(e) { warning("GAF read failed: ", conditionMessage(e)); NULL })
+  if (is.null(gaf) || !nrow(gaf)) return(data.frame())
+  # Drop NOT qualifiers
+  qual <- as.character(gaf$qualifier)
+  keep <- !grepl("(^|\\|)NOT(\\||$)", qual, ignore.case = TRUE)
+  gaf <- gaf[keep, , drop = FALSE]
+  if (!nrow(gaf)) return(data.frame())
+  gene <- lookup_ids(lookup, gaf$object_id)
+  miss <- is.na(gene)
+  if (any(miss)) {
+    g2 <- lookup_ids(lookup, gaf$symbol[miss])
+    gene[miss] <- g2
+  }
+  miss <- is.na(gene)
+  if (any(miss)) {
+    rows <- which(miss)
+    syn_split <- strsplit(as.character(gaf$synonyms[rows]), "\\|", fixed = FALSE)
+    syn_flat <- trimws(unlist(syn_split, use.names = FALSE))
+    if (length(syn_flat)) {
+      syn_hit <- lookup_ids(lookup, syn_flat)
+      row_id <- rep(rows, lengths(syn_split))
+      ok <- !is.na(syn_hit)
+      if (any(ok)) {
+        rid <- row_id[ok]
+        first <- !duplicated(rid)
+        gene[rid[first]] <- syn_hit[ok][first]
+      }
+    }
+  }
+  aspect <- unname(GO_ONTOLOGY_MAP[as.character(gaf$aspect)])
+  out <- data.frame(gene_id = gene, go_id = toupper(trimws(as.character(gaf$go_id))),
+                    aspect = aspect, stringsAsFactors = FALSE)
+  out <- out[!is.na(out$gene_id) & !is.na(out$go_id) & grepl("^GO:", out$go_id), , drop = FALSE]
+  out <- out[!is.na(out$aspect), , drop = FALSE]
+  out <- unique(out)
+  annotation_log(sprintf("GAF %s: %d annotations mapped to %d genes", label, nrow(out), length(unique(out$gene_id))))
+  out
+}
+
+parse_go_tsv_linum <- function(path, lookup) {
+  dt <- data.table::fread(path, sep = "\t", header = TRUE, data.table = TRUE,
+                          showProgress = FALSE, select = c("GO", "gene", "Description", "level"))
+  names(dt) <- tolower(names(dt))
+  data.table::setnames(dt, c("go", "gene", "description", "level"), c("go_id", "gene_raw", "term_name", "level"),
+                       skip_absent = TRUE)
+  if (!all(c("go_id", "gene_raw", "level") %in% names(dt))) stop("Unexpected linum_go columns in ", path)
+  if (!("term_name" %in% names(dt))) dt[, term_name := NA_character_]
+  dt[, `:=`(go_id = toupper(trimws(as.character(go_id))),
+            gene_raw = trimws(as.character(gene_raw)),
+            term_name = trimws(as.character(term_name)))]
+  dt[, aspect := unname(GO_ONTOLOGY_MAP[tolower(trimws(as.character(level)))] )]
+  dt <- dt[grepl("^GO:", go_id) & !is.na(aspect)]
+  uniq_genes <- unique(dt$gene_raw)
+  mapped <- lookup_ids(lookup, uniq_genes)
+  map_dt <- data.table::data.table(gene_raw = uniq_genes, gene_id = mapped)
+  dt <- merge(dt, map_dt, by = "gene_raw", all.x = TRUE, sort = FALSE)
+  dt <- dt[!is.na(gene_id)]
+  out <- unique(dt[, .(gene_id, go_id, aspect, term_name)])
+  annotation_log(sprintf("GO TSV %s: %d annotations mapped to %d genes", basename(path), nrow(out), length(unique(out$gene_id))))
+  as.data.frame(out)
+}
+
+orgdb_go_records <- function(org, ann) {
+  od <- org$orgdb
+  if (is.null(od) || is.null(od$package)) return(NULL)
+  obj <- orgdb_get(as.character(od$package))
+  if (is.null(obj)) return(NULL)
+  keytype <- as.character(if (is.null(od$keytype)) "ENSEMBL" else od$keytype)
+  cols <- tryCatch(AnnotationDbi::columns(obj), error = function(e) character())
+  go_col <- if ("GOALL" %in% cols) "GOALL" else if ("GO" %in% cols) "GO" else NULL
+  if (is.null(go_col)) return(NULL)
+  keys_present <- intersect(unique(ann$gene_id), tryCatch(AnnotationDbi::keys(obj, keytype = keytype), error = function(e) character()))
+  if (!length(keys_present)) return(NULL)
+  tab <- tryCatch(
+    suppressMessages(suppressWarnings(
+      AnnotationDbi::select(obj, keys = keys_present, keytype = keytype, columns = go_col))),
+    error = function(e) { warning("OrgDb GO select failed: ", conditionMessage(e)); NULL })
+  if (is.null(tab) || !nrow(tab)) return(NULL)
+  names(tab)[names(tab) == keytype] <- "gene_id"
+  names(tab)[names(tab) == go_col] <- "go_id"
+  tab <- tab[!is.na(tab$go_id) & nzchar(as.character(tab$go_id)), c("gene_id", "go_id"), drop = FALSE]
+  tab$gene_id <- as.character(tab$gene_id)
+  tab$go_id <- as.character(tab$go_id)
+  tab$aspect <- NA_character_
+  tab$term_name <- NA_character_
+  unique(tab)
+}
+
+# ---------------------------------------------------------------------------
+# KEGG REST, KO->pathway and PLANT Reactome
+# ---------------------------------------------------------------------------
+clean_kegg_pathway_name <- function(x) {
+  x <- trimws(as.character(x))
+  y <- sub(" - [^-]+$", "", x)
+  ifelse(nzchar(y), y, x)
+}
+
+build_kegg_rest_sets <- function(org, ann, lookup, raw_dir, sets_dir) {
+  code <- org$kegg$code
+  if (is.null(code) || !nzchar(as.character(code))) {
+    return(list(status = "skipped (no KEGG organism code)", n_terms = 0L, n_genes = 0L))
+  }
+  code <- as.character(code)
+  link_url <- sprintf("https://rest.kegg.jp/link/pathway/%s", code)
+  list_url <- sprintf("https://rest.kegg.jp/list/pathway/%s", code)
+  link_file <- download_cached(link_url, file.path(raw_dir, sprintf("kegg_link_pathway_%s.tsv", code)),
+                               min_bytes = 20, timeout = 300L)
+  list_file <- tryCatch(download_cached(list_url, file.path(raw_dir, sprintf("kegg_list_pathway_%s.tsv", code)),
+                                        min_bytes = 20, timeout = 300L), error = function(e) NULL)
+  link <- tryCatch(data.table::fread(link_file, sep = "\t", header = FALSE, quote = "",
+                                     showProgress = FALSE, data.table = FALSE, fill = TRUE),
+                   error = function(e) NULL)
+  if (is.null(link) || !nrow(link) || ncol(link) < 2) {
+    return(list(status = "skipped (empty KEGG link table)", n_terms = 0L, n_genes = 0L))
+  }
+  genes_raw <- sub("^[^:]+:", "", as.character(link[[1]]))
+  paths_raw <- sub("^path:", "", as.character(link[[2]]))
+  paths_raw <- sub("^[^:]+:", "", paths_raw)
+  gids <- lookup_ids(lookup, genes_raw)
+  keep <- !is.na(gids) & nzchar(paths_raw)
+  if (!any(keep)) {
+    return(list(status = sprintf("skipped (0 genes matched KEGG %s IDs)", code), n_terms = 0L, n_genes = 0L))
+  }
+  path_name <- setNames(paths_raw, paths_raw)
+  if (!is.null(list_file)) {
+    lt <- tryCatch(data.table::fread(list_file, sep = "\t", header = FALSE, quote = "",
+                                     showProgress = FALSE, data.table = FALSE, fill = TRUE),
+                   error = function(e) NULL)
+    if (!is.null(lt) && nrow(lt) && ncol(lt) >= 2) {
+      ids <- sub("^path:", "", as.character(lt[[1]]))
+      ids <- sub("^[^:]+:", "", ids)
+      nm <- clean_kegg_pathway_name(lt[[2]])
+      path_name <- setNames(nm, ids)
+    }
+  }
+  df <- data.frame(
+    term_id = paths_raw[keep],
+    term_name = ifelse(paths_raw[keep] %in% names(path_name), unname(path_name[paths_raw[keep]]), paths_raw[keep]),
+    namespace = "kegg",
+    gene_id = gids[keep],
+    stringsAsFactors = FALSE
+  )
+  df <- df[!is.na(df$term_name) | TRUE, , drop = FALSE]
+  st <- write_sets_tsv(df, file.path(sets_dir, "kegg.tsv.gz"))
+  if (st$n_terms == 0) return(list(status = "skipped (no KEGG terms)", n_terms = 0L, n_genes = 0L))
+  list(status = "ok (KEGG REST)", n_terms = st$n_terms, n_genes = st$n_genes,
+       source_url = link_url, n_genes_matched = length(unique(gids[keep])))
+}
+
+# KO table parser: supports Linum KOannotation.gene.tsv
+# (gene, KO, pathway, description) and optional gene->KO tables.
+parse_ko_tsv_sets <- function(org, lookup, raw_dir, sets_dir) {
+  entries <- org$ko_tsv
+  if (is.null(entries) || !length(entries)) return(NULL)
+  if (is.list(entries) && !is.null(entries$url)) entries <- list(entries)
+  ko_records <- list()
+  kegg_records <- list()
+  source_urls <- character()
+  for (ent in entries) {
+    url <- as.character(ent$url)
+    fname <- if (!is.null(ent$filename) && nzchar(as.character(ent$filename))) as.character(ent$filename) else sanitize_filename(url, "ko_table.tsv")
+    path <- download_cached(url, file.path(raw_dir, fname), min_bytes = 20, timeout = 1800L)
+    source_urls <- c(source_urls, url)
+    dt <- tryCatch(data.table::fread(path, sep = "\t", header = TRUE, data.table = TRUE,
+                                     showProgress = FALSE), error = function(e) NULL)
+    if (is.null(dt) || !nrow(dt)) next
+    names(dt) <- tolower(names(dt))
+    gene_col <- intersect(c("gene", "gene_id", "query", "protein"), names(dt))[1]
+    if (is.na(gene_col)) gene_col <- names(dt)[1]
+    genes_raw <- trimws(as.character(dt[[gene_col]]))
+    gids <- lookup_ids(lookup, genes_raw)
+    if ("ko" %in% names(dt)) {
+      ko <- trimws(as.character(dt[["ko"]]))
+      ok <- !is.na(gids) & grepl("^K[0-9]+", ko)
+      if (any(ok)) ko_records[[length(ko_records) + 1L]] <- data.table::data.table(gene_id = gids[ok], ko = ko[ok])
+    }
+    if ("pathway" %in% names(dt)) {
+      pw <- trimws(as.character(dt[["pathway"]]))
+      desc <- if ("description" %in% names(dt)) trimws(as.character(dt[["description"]])) else pw
+      pw <- sub("^path:", "", pw)
+      ok <- !is.na(gids) & nzchar(pw)
+      if (any(ok)) kegg_records[[length(kegg_records) + 1L]] <- data.table::data.table(
+        gene_id = gids[ok], term_id = pw[ok],
+        term_name = ifelse(nzchar(desc[ok]), desc[ok], pw[ok]))
+    }
+  }
+  if (!length(kegg_records) && length(ko_records)) {
+    # Generic KO -> reference pathway mapping through KEGG REST.
+    ko_all <- data.table::rbindlist(ko_records, fill = TRUE)
+    link_url <- "https://rest.kegg.jp/link/pathway/ko"
+    link_file <- tryCatch(download_cached(link_url, file.path(raw_dir, "kegg_link_pathway_ko.tsv"),
+                                          min_bytes = 20, timeout = 300L), error = function(e) NULL)
+    if (!is.null(link_file)) {
+      lk <- tryCatch(data.table::fread(link_file, sep = "\t", header = FALSE, quote = "",
+                                       showProgress = FALSE, data.table = FALSE, fill = TRUE),
+                     error = function(e) NULL)
+      if (!is.null(lk) && nrow(lk) && ncol(lk) >= 2) {
+        ko_ids <- sub("^[^:]+:", "", as.character(lk[[1]]))
+        pw_ids <- sub("^path:", "", as.character(lk[[2]]))
+        pw_ids <- sub("^[^:]+:", "", pw_ids)
+        merged <- merge(ko_all, data.table::data.table(ko = ko_ids, term_id = pw_ids), by = "ko", allow.cartesian = TRUE)
+        if (nrow(merged)) {
+          kegg_records[[1]] <- data.table::data.table(gene_id = merged$gene_id, term_id = merged$term_id,
+                                                      term_name = merged$term_id)
+        }
+      }
+    }
+  }
+  if (!length(kegg_records)) return(NULL)
+  kegg_dt <- data.table::rbindlist(kegg_records, fill = TRUE)
+  kegg_dt <- unique(kegg_dt[!is.na(gene_id) & nzchar(term_id)])
+  nm <- unique(kegg_dt[, .(term_id, term_name)])[!duplicated(term_id)]
+  kegg_dt <- merge(kegg_dt[, .(gene_id, term_id)], nm, by = "term_id", all.x = TRUE, sort = FALSE)
+  kegg_dt[, namespace := "kegg"]
+  st <- write_sets_tsv(as.data.frame(kegg_dt[, .(term_id, term_name, namespace, gene_id)]),
+                       file.path(sets_dir, "kegg.tsv.gz"))
+  list(status = "ok (KO table)", n_terms = st$n_terms, n_genes = st$n_genes,
+       source_url = paste(source_urls, collapse = "; "))
+}
+
+build_plant_reactome_sets <- function(org, lookup, raw_dir, sets_dir) {
+  pr <- org$plant_reactome
+  if (is.null(pr) || is.null(pr$species) || !nzchar(as.character(pr$species))) return(NULL)
+  sp <- as.character(pr$species)
+  url <- if (!is.null(pr$url) && nzchar(as.character(pr$url))) as.character(pr$url) else
+    "https://plantreactome.gramene.org/download/current/Ensembl2PlantReactome.txt"
+  max_sec <- if (!is.null(pr$max_seconds)) as.numeric(pr$max_seconds) else 900
+  to <- if (!is.null(pr$timeout)) as.numeric(pr$timeout) else 3600
+  rt <- if (!is.null(pr$retries)) as.integer(pr$retries) else 2L
+  path <- download_cached(url, file.path(raw_dir, "Ensembl2PlantReactome.txt"),
+                          min_bytes = 1000, timeout = to, retries = rt,
+                          probe_max_seconds = max_sec)
+  dt <- tryCatch(data.table::fread(path, sep = "\t", header = FALSE, quote = "",
+                                    showProgress = FALSE, data.table = TRUE, fill = TRUE,
+                                    nrows = 5000000L),
+                 error = function(e) NULL)
+  if (is.null(dt) || nrow(dt) < 3 || ncol(dt) < 6) {
+    return(list(status = "skipped (cannot parse Plant Reactome file)", n_terms = 0L, n_genes = 0L))
+  }
+  data.table::setnames(dt, 1:6, c("gene_raw", "term_id", "url", "term_name", "evidence", "species"))
+  dt <- dt[tolower(trimws(as.character(species))) == tolower(sp)]
+  if (!nrow(dt)) return(list(status = sprintf("skipped (species '%s' not found in Plant Reactome)", sp), n_terms = 0L, n_genes = 0L))
+  genes_raw <- trimws(as.character(dt$gene_raw))
+  gids <- lookup_ids(lookup, genes_raw)
+  if (anyNA(gids)) {
+    stripped <- sub("_[A-Za-z0-9]+$", "", genes_raw)
+    miss <- is.na(gids)
+    gids[miss] <- lookup_ids(lookup, stripped[miss])
+  }
+  if (anyNA(gids)) {
+    stripped <- sub("\\.[0-9]+$", "", sub("_[A-Za-z0-9]+$", "", genes_raw))
+    miss <- is.na(gids)
+    gids[miss] <- lookup_ids(lookup, stripped[miss])
+  }
+  ok <- !is.na(gids) & nzchar(as.character(dt$term_id))
+  if (!any(ok)) return(list(status = "skipped (0 genes matched Plant Reactome IDs)", n_terms = 0L, n_genes = 0L))
+  df <- data.frame(term_id = trimws(as.character(dt$term_id[ok])),
+                   term_name = trimws(as.character(dt$term_name[ok])),
+                   namespace = "plant_reactome", gene_id = gids[ok], stringsAsFactors = FALSE)
+  df$term_name[!nzchar(df$term_name)] <- df$term_id[!nzchar(df$term_name)]
+  st <- write_sets_tsv(df, file.path(sets_dir, "plant_reactome.tsv.gz"))
+  list(status = "ok (Plant Reactome)", n_terms = st$n_terms, n_genes = st$n_genes, source_url = url)
+}
+
+# ---------------------------------------------------------------------------
+# PLAZA GO / MapMan
+# ---------------------------------------------------------------------------
+fetch_plaza_sources <- function(org, lookup, raw_dir, sets_dir) {
+  last_go <- NULL
+  last_mapman <- NULL
+  pz <- org$plaza
+  if (is.null(pz) || is.null(pz$species) || !nzchar(as.character(pz$species))) return(list(go = NULL, mapman = NULL))
+  sp <- as.character(pz$species)
+  base <- if (!is.null(pz$base_url) && nzchar(as.character(pz$base_url))) sub("/+$", "", as.character(pz$base_url)) else
+    "https://ftp.psb.ugent.be/pub/plaza/plaza_public_dicots_05"
+  gs <- as.character(unlist(org$gene_sets))
+  # --- PLAZA GO (only when no faster/species-specific GO source is configured) ---
+  no_other_go <- is.null(org$go_quickgo_taxid) && is.null(org$go_gaf) && is.null(org$go_tsv) &&
+    !identical(tolower(as.character(org$functional_source$type)), "amaranth_gdb_v3")
+  if (no_other_go || isTRUE(pz$use_go)) {
+    url <- sprintf("%s/GO/go.%s.csv.gz", base, sp)
+    ok <- tryCatch({
+      path <- download_cached(url, file.path(raw_dir, sprintf("plaza_go_%s.csv.gz", sp)), min_bytes = 100, timeout = 600L)
+      cmd <- sprintf("gzip -dc %s | grep -v '^#' | cut -f1,3,8", shQuote(path))
+      dt <- data.table::fread(cmd = cmd, sep = "\t", header = FALSE, quote = "", fill = TRUE,
+                              showProgress = FALSE, data.table = FALSE,
+                              col.names = c("gene_raw", "go_id", "term_name"))
+      TRUE
+    }, error = function(e) { warning("PLAZA GO failed: ", conditionMessage(e)); FALSE })
+    if (ok && nrow(dt)) {
+      ugenes <- unique(as.character(dt$gene_raw))
+      mapped <- lookup_ids(lookup, ugenes)
+      map_dt <- data.table::data.table(gene_raw = ugenes, gene_id = mapped)
+      dt <- merge(data.table::as.data.table(dt), map_dt, by = "gene_raw", all.x = TRUE, sort = FALSE)
+      dt <- dt[!is.na(gene_id)]
+      if (nrow(dt)) {
+        last_go <- as.data.frame(unique(dt[, .(gene_id, go_id = toupper(trimws(as.character(go_id))),
+                                              aspect = NA_character_,
+                                              term_name = trimws(as.character(term_name)))]))
+        annotation_log(sprintf("PLAZA GO %s: %d annotations mapped to %d genes", sp, nrow(last_go), length(unique(last_go$gene_id))))
+      }
+    }
+  }
+  # --- PLAZA MapMan ---
+  if ("mapman" %in% gs) {
+    url <- sprintf("%s/MapMan/mapman.%s.csv.gz", base, sp)
+    ok <- tryCatch({
+      path <- download_cached(url, file.path(raw_dir, sprintf("plaza_mapman_%s.csv.gz", sp)), min_bytes = 100, timeout = 300L)
+      cmd <- sprintf("gzip -dc %s | grep -v '^#'", shQuote(path))
+      raw <- data.table::fread(cmd = cmd, sep = "\t", header = FALSE, quote = "", fill = TRUE,
+                               showProgress = FALSE, data.table = FALSE, colClasses = "character")
+      if (nrow(raw) && any(grepl("gene_id", as.character(unlist(raw[1, ]))))) raw <- raw[-1, , drop = FALSE]
+      if (ncol(raw) < 5) stop("unexpected MapMan column count")
+      raw <- raw[, 1:5]
+      names(raw) <- c("id", "sp", "gene_raw", "mapman_id", "mapman_description")
+      TRUE
+    }, error = function(e) { warning("PLAZA MapMan failed: ", conditionMessage(e)); FALSE })
+    if (ok && exists("raw") && nrow(raw)) {
+      ugenes <- unique(trimws(raw$gene_raw))
+      mapped <- lookup_ids(lookup, ugenes)
+      map_dt <- data.table::data.table(gene_raw = ugenes, gene_id = mapped)
+      rdt <- merge(data.table::as.data.table(raw), map_dt, by = "gene_raw", all.x = TRUE, sort = FALSE)
+      rdt <- rdt[!is.na(gene_id) & nzchar(trimws(mapman_id))]
+      if (nrow(rdt)) {
+        map_terms <- rdt[, .(term_id = paste0("MapMan:", trimws(mapman_id)),
+                             term_name = ifelse(nzchar(trimws(mapman_description)),
+                                                trimws(mapman_description), trimws(mapman_id)))]
+        last_mapman <- data.frame(term_id = map_terms$term_id, term_name = map_terms$term_name,
+                                  namespace = "mapman", gene_id = rdt$gene_id, stringsAsFactors = FALSE)
+        last_mapman <- unique(last_mapman)
+        annotation_log(sprintf("PLAZA MapMan %s: %d pairs mapped to %d genes", sp, nrow(last_mapman), length(unique(last_mapman$gene_id))))
+      }
+    }
+  }
+  list(go = last_go, mapman = last_mapman)
+}
+
+# ---------------------------------------------------------------------------
+# WikiPathways GMT -> TERM2GENE
+# ---------------------------------------------------------------------------
+build_wikipathways_sets <- function(org, lookup, gmt_path, sets_dir) {
+  if (!("wikipathways" %in% as.character(unlist(org$gene_sets)))) return(NULL)
+  if (is.null(gmt_path) || !nzchar(gmt_path) || !file.exists(gmt_path)) {
+    return(list(status = "skipped (WikiPathways GMT not available)", n_terms = 0L, n_genes = 0L))
+  }
+  lines <- readLines(gmt_path, warn = FALSE, encoding = "UTF-8")
+  lines <- lines[nzchar(trimws(lines))]
+  if (!length(lines)) return(list(status = "skipped (WikiPathways GMT is empty for species)", n_terms = 0L, n_genes = 0L))
+  recs <- list()
+  for (ln in lines) {
+    parts <- strsplit(ln, "\t", fixed = TRUE)[[1]]
+    if (length(parts) < 3) next
+    meta <- parts[1]
+    if (grepl("%", meta, fixed = TRUE)) {
+      mf <- strsplit(meta, "%", fixed = TRUE)[[1]]
+      term_name <- mf[1]
+      wp <- mf[grepl("^WP[0-9]+$", mf)]
+      term_id <- if (length(wp)) wp[1] else mf[1]
+      genes <- parts[-(1:2)]
+    } else {
+      term_id <- meta
+      term_name <- parts[2]
+      genes <- if (length(parts) > 2) parts[-(1:2)] else character()
+    }
+    genes <- trimws(genes)
+    genes <- genes[nzchar(genes)]
+    if (!length(genes)) next
+    recs[[length(recs) + 1L]] <- data.frame(term_id = term_id, term_name = term_name,
+                                            namespace = "wikipathways", gene_raw = genes,
+                                            stringsAsFactors = FALSE)
+  }
+  if (!length(recs)) return(list(status = "skipped (no WikiPathways records)", n_terms = 0L, n_genes = 0L))
+  dt <- data.table::rbindlist(recs, fill = TRUE)
+  ugenes <- unique(dt$gene_raw)
+  mapped <- lookup_ids(lookup, ugenes)
+  map_dt <- data.table::data.table(gene_raw = ugenes, gene_id = mapped)
+  dt <- merge(dt, map_dt, by = "gene_raw", all.x = TRUE, sort = FALSE)
+  dt <- dt[!is.na(gene_id)]
+  if (!nrow(dt)) return(list(status = "skipped (0 genes matched WikiPathways IDs)", n_terms = 0L, n_genes = 0L))
+  st <- write_sets_tsv(as.data.frame(dt[, .(term_id, term_name, namespace, gene_id)]),
+                       file.path(sets_dir, "wikipathways.tsv.gz"))
+  list(status = "ok", n_terms = st$n_terms, n_genes = st$n_genes)
+}
+
+# ---------------------------------------------------------------------------
+# AmaranthusGDB v3 archive: GTF + readable functional CSV (DESCRIPTION/GO),
+# eggNOG-mapper TSV (KEGG pathways) and Mercator4 TSV (MapMan bins).
+# ---------------------------------------------------------------------------
+functional_archive_path <- function(org, raw_dir) {
+  ens <- org$ensembl
+  fname <- if (!is.null(ens$filename) && nzchar(as.character(ens$filename))) {
+    as.character(ens$filename)
+  } else if (!is.null(ens$url)) {
+    sanitize_filename(ens$url, "functional_archive.tar.gz")
+  } else "functional_archive.tar.gz"
+  file.path(raw_dir, fname)
+}
+
+extract_archive_members <- function(archive, raw_dir, members) {
+  members <- unique(as.character(members)[!is.na(members) & nzchar(as.character(members))])
+  if (!length(members)) return(character())
+  if (!file.exists(archive)) stop("Archive not found: ", archive)
+  exdir <- file.path(raw_dir, paste0("extracted_", as.character(tools::md5sum(archive))[1]))
+  dir.create(exdir, recursive = TRUE, showWarnings = FALSE)
+  listing <- tryCatch(system(sprintf("tar -tzf %s", shQuote(archive)), intern = TRUE),
+                      error = function(e) character())
+  if (!length(listing)) stop("Cannot list archive: ", archive)
+  resolved <- character(length(members))
+  names(resolved) <- members
+  for (i in seq_along(members)) {
+    m <- members[i]
+    hit <- listing[listing == m]
+    if (!length(hit)) hit <- listing[grepl(m, listing, fixed = TRUE)]
+    if (!length(hit)) hit <- listing[grepl(basename(m), listing, fixed = TRUE)]
+    resolved[i] <- if (length(hit)) hit[1] else NA_character_
+  }
+  ok <- !is.na(resolved)
+  todo <- unique(resolved[ok])
+  if (length(todo)) {
+    dst <- file.path(exdir, todo)
+    need <- !file.exists(dst) | file.info(dst)$size < 50
+    if (any(need)) {
+      system(sprintf("tar -xzf %s -C %s %s", shQuote(archive), shQuote(exdir),
+                     paste(shQuote(todo[need]), collapse = " ")))
+    }
+  }
+  out <- ifelse(ok, file.path(exdir, resolved), NA_character_)
+  names(out) <- members
+  out
+}
+
+fill_functional_annotation <- function(ann, org, raw_dir) {
+  fs <- org$functional_source
+  if (is.null(fs) || !identical(tolower(as.character(fs$type)), "amaranth_gdb_v3")) return(ann)
+  member <- if (!is.null(fs$readable_csv)) as.character(fs$readable_csv) else
+    "Ahypochondriacus_v3/functional_annotation/hypochondriacus_gene_annotation_readable.csv"
+  paths <- tryCatch(extract_archive_members(functional_archive_path(org, raw_dir), raw_dir, member),
+                    error = function(e) { warning("Functional archive extraction failed: ", conditionMessage(e)); character() })
+  p <- if (length(paths)) unname(paths[[member]]) else NA_character_
+  if (!length(p) || is.na(p) || !file.exists(p)) return(ann)
+  rd <- tryCatch(data.table::fread(p, sep = ",", header = TRUE, data.table = FALSE,
+                                   showProgress = FALSE, check.names = FALSE),
+                 error = function(e) NULL)
+  if (is.null(rd) || !nrow(rd) || !all(c("gene_id", "Description") %in% names(rd))) return(ann)
+  rd <- rd[!duplicated(rd$gene_id), , drop = FALSE]
+  idx <- match(ann$gene_id, rd$gene_id)
+  desc <- as.character(rd$Description[idx])
+  desc[is.na(desc) | desc %in% c("", "NA")] <- NA_character_
+  empty <- is.na(ann$description) | !nzchar(ann$description)
+  ann$description[empty] <- desc[empty]
+  if ("Preferred_name" %in% names(rd)) {
+    sym <- as.character(rd$Preferred_name[idx])
+    sym[is.na(sym) | sym %in% c("", "NA")] <- NA_character_
+    empty <- is.na(ann$symbol) | !nzchar(ann$symbol)
+    ann$symbol[empty] <- sym[empty]
+  }
+  ann
+}
+
+load_amaranth_functional_sources <- function(org, ann, lookup, raw_dir, sets_dir) {
+  res <- list(go = NULL, mapman_status = NULL, kegg_status = NULL)
+  fs <- org$functional_source
+  if (is.null(fs) || !identical(tolower(as.character(fs$type)), "amaranth_gdb_v3")) return(res)
+  archive <- functional_archive_path(org, raw_dir)
+  member_readable <- if (!is.null(fs$readable_csv)) as.character(fs$readable_csv) else
+    "Ahypochondriacus_v3/functional_annotation/hypochondriacus_gene_annotation_readable.csv"
+  member_eggnog <- if (!is.null(fs$eggnog_tsv)) as.character(fs$eggnog_tsv) else
+    "Ahypochondriacus_v3/functional_annotation/eggnog_mapper/MM_yhvn4wzw.emapper.annotations.tsv"
+  member_mercator <- if (!is.null(fs$mercator_tsv)) as.character(fs$mercator_tsv) else
+    "Ahypochondriacus_v3/functional_annotation/mercator4_v7/ahyp_v3_mercator4_v7.results.correct_ids.txt"
+  paths <- tryCatch(extract_archive_members(archive, raw_dir,
+                                            c(member_readable, member_eggnog, member_mercator)),
+                    error = function(e) { warning("Amaranth archive extraction failed: ", conditionMessage(e)); character() })
+  if (!length(paths)) return(res)
+
+  # --- GO from readable CSV ---
+  rd_path <- unname(paths[[member_readable]])
+  if (!is.na(rd_path) && file.exists(rd_path)) {
+    rd <- tryCatch(data.table::fread(rd_path, sep = ",", header = TRUE, select = c("gene_id", "GOs"),
+                                     data.table = TRUE, showProgress = FALSE),
+                   error = function(e) NULL)
+    if (!is.null(rd) && nrow(rd) && all(c("gene_id", "GOs") %in% names(rd))) {
+      rd <- rd[!is.na(gene_id) & !is.na(GOs) & nzchar(trimws(as.character(GOs)))]
+      if (nrow(rd)) {
+        rd <- unique(data.table::data.table(gene_id = as.character(rd$gene_id),
+                                            GOs = as.character(rd$GOs)))
+        sp <- strsplit(rd$GOs, ",", fixed = TRUE)
+        go_dt <- data.table::data.table(
+          gene_id = rep(rd$gene_id, lengths(sp)),
+          go_id = toupper(trimws(unlist(sp, use.names = FALSE)))
+        )
+        go_dt <- go_dt[grepl("^GO:[0-9]+", go_id)]
+        go_dt[, gene_id := lookup_ids(lookup, gene_id)]
+        go_dt <- go_dt[!is.na(gene_id)]
+        if (nrow(go_dt)) {
+          res$go <- unique(as.data.frame(go_dt[, .(gene_id, go_id, aspect = NA_character_,
+                                                  term_name = NA_character_)]))
+          annotation_log(sprintf("AmaranthGDB readable CSV GO: %d annotations mapped to %d genes",
+                                 nrow(res$go), length(unique(res$go$gene_id))))
+        }
+      }
+    }
+  }
+
+  # --- MapMan from Mercator4 result table ---
+  mm_path <- unname(paths[[member_mercator]])
+  if (!is.na(mm_path) && file.exists(mm_path)) {
+    mm <- tryCatch(data.table::fread(mm_path, sep = "\t", header = TRUE, quote = "'",
+                                     data.table = TRUE, showProgress = FALSE, colClasses = "character"),
+                   error = function(e) NULL)
+    if (is.null(mm) || !all(c("BINCODE", "NAME", "IDENTIFIER") %in% names(mm))) {
+      mm <- tryCatch(data.table::fread(mm_path, sep = "\t", header = TRUE, quote = "",
+                                       data.table = TRUE, showProgress = FALSE, colClasses = "character"),
+                     error = function(e) NULL)
+    }
+    if (!is.null(mm) && nrow(mm) && all(c("BINCODE", "NAME", "IDENTIFIER") %in% names(mm))) {
+      for (cn in c("BINCODE", "NAME", "IDENTIFIER")) {
+        mm[[cn]] <- gsub("^'|'$", "", trimws(as.character(mm[[cn]])))
+      }
+      mm <- mm[!is.na(IDENTIFIER) & nzchar(IDENTIFIER) & !is.na(BINCODE) & nzchar(BINCODE)]
+      gids <- lookup_ids(lookup, sub("\\.[0-9]+$", "", mm$IDENTIFIER))
+      keep <- !is.na(gids)
+      if (any(keep)) {
+        full_name <- mm$NAME[keep]
+        last_name <- trimws(sub("^.*\\.", "", full_name))
+        last_name[!nzchar(last_name)] <- full_name[!nzchar(last_name)]
+        df <- data.frame(term_id = paste0("MapMan:", mm$BINCODE[keep]),
+                         term_name = last_name, namespace = "mapman",
+                         gene_id = gids[keep], stringsAsFactors = FALSE)
+        st <- write_sets_tsv(df, file.path(sets_dir, "mapman.tsv.gz"))
+        res$mapman_status <- list(
+          status = if (st$n_terms > 0) "ok (AmaranthusGDB Mercator4)" else "skipped (no MapMan terms)",
+          n_terms = st$n_terms, n_genes = st$n_genes,
+          source_url = "AmaranthusGDB v3 Mercator4")
+        annotation_log(sprintf("AmaranthGDB Mercator4: %d MapMan pairs mapped to %d genes",
+                               nrow(unique(df)), length(unique(df$gene_id))))
+      } else {
+        res$mapman_status <- list(status = "skipped (0 genes matched Mercator IDs)", n_terms = 0L, n_genes = 0L)
+      }
+    }
+  }
+
+  # --- KEGG pathways from eggNOG-mapper KEGG_Pathway (map IDs) ---
+  eg_path <- unname(paths[[member_eggnog]])
+  if (!is.na(eg_path) && file.exists(eg_path)) {
+    cmd <- sprintf("grep -v '^##' %s | sed 's/^#query/query/'", shQuote(eg_path))
+    eg <- tryCatch(data.table::fread(cmd = cmd, sep = "\t", header = TRUE, quote = "", fill = TRUE,
+                                     data.table = TRUE, showProgress = FALSE, colClasses = "character"),
+                   error = function(e) NULL)
+    if (!is.null(eg) && nrow(eg) && all(c("query", "KEGG_Pathway") %in% names(eg))) {
+      eg <- eg[!is.na(KEGG_Pathway) & nzchar(trimws(KEGG_Pathway)) & trimws(KEGG_Pathway) != "-"]
+      if (nrow(eg)) {
+        gids <- lookup_ids(lookup, sub("\\.[0-9]+$", "", trimws(eg$query)))
+        keep <- !is.na(gids)
+        if (any(keep)) {
+          pw_list <- strsplit(trimws(eg$KEGG_Pathway[keep]), ",", fixed = TRUE)
+          gene_exp <- rep(gids[keep], lengths(pw_list))
+          raw_pw <- trimws(unlist(pw_list, use.names = FALSE))
+          ok <- grepl("^(map|ko)[0-9]+$", raw_pw)
+          gene_exp <- gene_exp[ok]
+          raw_pw <- ifelse(startsWith(raw_pw[ok], "ko"), sub("^ko", "map", raw_pw[ok]), raw_pw[ok])
+          pw_dt <- unique(data.table::data.table(gene_id = gene_exp, term_id = raw_pw))
+          if (nrow(pw_dt)) {
+            map_names <- character()
+            tryCatch({
+              lf <- download_cached("https://rest.kegg.jp/list/pathway/map",
+                                    file.path(raw_dir, "kegg_list_pathway_map.tsv"),
+                                    min_bytes = 20, timeout = 120L)
+              lt <- data.table::fread(lf, sep = "\t", header = FALSE, quote = "",
+                                      showProgress = FALSE, data.table = FALSE, fill = TRUE)
+              if (nrow(lt) && ncol(lt) >= 2) {
+                ids <- sub("^path:", "", as.character(lt[[1]]))
+                ids <- sub("^map", "map", ids)
+                map_names <- setNames(clean_kegg_pathway_name(lt[[2]]), ids)
+              }
+            }, error = function(e) warning("KEGG map pathway names failed: ", conditionMessage(e)))
+            tname <- unname(map_names[pw_dt$term_id])
+            tname[is.na(tname) | !nzchar(tname)] <- pw_dt$term_id[is.na(tname) | !nzchar(tname)]
+            df <- data.frame(term_id = pw_dt$term_id, term_name = tname, namespace = "kegg",
+                             gene_id = pw_dt$gene_id, stringsAsFactors = FALSE)
+            st <- write_sets_tsv(df, file.path(sets_dir, "kegg.tsv.gz"))
+            res$kegg_status <- list(
+              status = if (st$n_terms > 0) "ok (AmaranthusGDB eggNOG KEGG pathways)" else "skipped (no KEGG pathways)",
+              n_terms = st$n_terms, n_genes = st$n_genes,
+              source_url = "AmaranthusGDB v3 eggNOG-mapper")
+            annotation_log(sprintf("AmaranthGDB eggNOG: %d KEGG pairs mapped to %d genes",
+                                   st$n_terms, st$n_genes))
+          }
+        } else {
+          res$kegg_status <- list(status = "skipped (0 genes matched eggNOG query IDs)", n_terms = 0L, n_genes = 0L)
+        }
+      }
+    }
+  }
+  res
+}
+
+# ---------------------------------------------------------------------------
+# Top-level builder
+# ---------------------------------------------------------------------------
+build_annotation_resources <- function(root, org, gmt_path = NULL, force = FALSE) {
+  root <- normalizePath(root, winslash = "/", mustWork = TRUE)
+  cache_dir <- organism_cache_dir(root, org)
+  raw_dir <- raw_cache_dir(root)
+  sets_dir <- file.path(cache_dir, "sets")
+  dir.create(cache_dir, recursive = TRUE, showWarnings = FALSE)
+  dir.create(sets_dir, recursive = TRUE, showWarnings = FALSE)
+  annotation_log(sprintf("Organism profile '%s' (code=%s, kingdom=%s, legacy=%s)",
+                         if (is.null(org$profile_key)) org$code else org$profile_key,
+                         org$code, if (is.null(org$kingdom)) "unknown" else org$kingdom,
+                         if (isTRUE(org$legacy)) "true" else "false"))
+
+  ann <- build_generic_annotation(root, org, raw_dir, cache_dir, force = force)
+  lookup <- build_id_lookup(ann)
+  gs <- as.character(unlist(org$gene_sets))
+  collection_status <- list()
+
+  func_res <- tryCatch(load_amaranth_functional_sources(org, ann, lookup, raw_dir, sets_dir),
+                       error = function(e) {
+                         warning("Functional annotation block failed: ", conditionMessage(e))
+                         list(go = NULL, mapman_status = NULL, kegg_status = NULL)
+                       })
+
+  # ---- GO sources ------------------------------------------------------------
+  go_sources <- list()
+  go_labels <- character()
+  # EBI QuickGO download by NCBI taxid (fast mirror-friendly GAF 2.2)
+  quickgo_tid <- org$go_quickgo_taxid
+  if (!is.null(quickgo_tid) && nzchar(as.character(quickgo_tid))) {
+    qurl <- sprintf("https://www.ebi.ac.uk/QuickGO/services/annotation/downloadSearch?taxonId=%s&format=gaf",
+                    as.character(quickgo_tid))
+    qfname <- sprintf("quickgo_%s.gaf", as.character(quickgo_tid))
+    qpath <- tryCatch(download_cached(qurl, file.path(raw_dir, qfname), min_bytes = 100,
+                                      timeout = 300L, accept = "text/gaf"),
+                      error = function(e) { warning(sprintf("QuickGO download failed (%s): %s", qurl, conditionMessage(e))); NULL })
+    if (!is.null(qpath)) {
+      rec <- tryCatch(parse_gaf_go(qpath, lookup, label = qfname), error = function(e) { warning("QuickGO GAF parse failed: ", conditionMessage(e)); NULL })
+      if (!is.null(rec) && nrow(rec)) { go_sources[[length(go_sources) + 1L]] <- rec; go_labels <- c(go_labels, paste0("QuickGO taxid:", quickgo_tid)) }
+    }
+  }
+  go_gafs <- as.character(unlist(org$go_gaf))
+  if (length(go_gafs)) {
+    for (u in go_gafs[nzchar(go_gafs)]) {
+      fname <- sanitize_filename(u, "annotations.gaf.gz")
+      path <- tryCatch(download_cached(u, file.path(raw_dir, fname), min_bytes = 100, timeout = 1800L),
+                       error = function(e) { warning(sprintf("GO GAF download failed (%s): %s", u, conditionMessage(e))); NULL })
+      if (!is.null(path)) {
+        rec <- tryCatch(parse_gaf_go(path, lookup, label = fname), error = function(e) { warning("GAF parse failed: ", conditionMessage(e)); NULL })
+        if (!is.null(rec) && nrow(rec)) { go_sources[[length(go_sources) + 1L]] <- rec; go_labels <- c(go_labels, fname) }
+      }
+    }
+  }
+  go_tsvs <- org$go_tsv
+  if (!is.null(go_tsvs) && length(go_tsvs)) {
+    if (is.list(go_tsvs) && !is.null(go_tsvs$url)) go_tsvs <- list(go_tsvs)
+    for (ent in go_tsvs) {
+      u <- as.character(ent$url)
+      fname <- if (!is.null(ent$filename) && nzchar(as.character(ent$filename))) as.character(ent$filename) else sanitize_filename(u, "go_table.tsv")
+      path <- tryCatch(download_cached(u, file.path(raw_dir, fname), min_bytes = 100, timeout = 1800L),
+                       error = function(e) { warning(sprintf("GO TSV download failed (%s): %s", u, conditionMessage(e))); NULL })
+      if (is.null(path)) next
+      fmt <- if (!is.null(ent$format)) as.character(ent$format) else "linum_go"
+      rec <- tryCatch(if (identical(fmt, "linum_go")) parse_go_tsv_linum(path, lookup) else parse_go_tsv_linum(path, lookup),
+                      error = function(e) { warning("GO TSV parse failed: ", conditionMessage(e)); NULL })
+      if (!is.null(rec) && nrow(rec)) { go_sources[[length(go_sources) + 1L]] <- rec; go_labels <- c(go_labels, fname) }
+    }
+  }
+  if (!is.null(func_res$go) && nrow(func_res$go)) {
+    go_sources[[length(go_sources) + 1L]] <- func_res$go
+    go_labels <- c(go_labels, "AmaranthusGDB readable GO")
+  }
+  # PLAZA GO (also gives MapMan)
+  plaza_res <- tryCatch(fetch_plaza_sources(org, lookup, raw_dir, sets_dir), error = function(e) { warning("PLAZA block failed: ", conditionMessage(e)); list(go = NULL, mapman = NULL) })
+  if (!is.null(plaza_res$go) && nrow(plaza_res$go)) {
+    go_sources[[length(go_sources) + 1L]] <- plaza_res$go
+    go_labels <- c(go_labels, "PLAZA GO")
+  }
+  # OrgDb GO (GOALL) is combined with explicit sources when the package is
+  # installed; set go_orgdb: false in the profile to disable it.
+  if (!identical(org$go_orgdb, FALSE)) {
+    rec <- tryCatch(orgdb_go_records(org, ann), error = function(e) { warning("OrgDb GO failed: ", conditionMessage(e)); NULL })
+    if (!is.null(rec) && nrow(rec)) {
+      go_sources[[length(go_sources) + 1L]] <- rec
+      go_labels <- c(go_labels, paste0(org$orgdb$package, " GOALL"))
+    }
+  }
+  if (length(go_sources)) {
+    go_all <- data.table::rbindlist(lapply(go_sources, function(x) data.table::as.data.table(x)), fill = TRUE)
+    for (cn in c("aspect", "term_name")) {
+      if (!(cn %in% names(go_all))) go_all[, (cn) := NA_character_]
+    }
+    go_all <- unique(go_all[, .(gene_id, go_id, aspect, term_name)])
+    # term_name per GO: prefer non-NA names
+    use_cols <- c("gene_id", "go_id", "aspect", "term_name")
+    go_out <- as.data.frame(go_all[, ..use_cols])
+    st_go <- write_go_collections(go_out, sets_dir, source_label = paste(go_labels, collapse = "; "))
+    # Remove aggregate keys, keep individual go_bp/go_cc/go_mf entries plus summary status
+    for (k in c("go_bp", "go_cc", "go_mf")) collection_status[[k]] <- st_go[[k]]
+    collection_status$go <- list(status = st_go$status, n_terms = st_go$n_terms,
+                                 n_genes = st_go$n_genes, sources = go_labels)
+  } else {
+    # write empty/absent collections statuses
+    st_go <- list(status = "skipped (no GO source configured/available)", n_terms = 0L, n_genes = 0L)
+    for (k in c("go_bp", "go_cc", "go_mf")) {
+      collection_status[[k]] <- list(status = st_go$status, n_terms = 0L, n_genes = 0L)
+      f <- file.path(sets_dir, paste0(k, ".tsv.gz")); if (file.exists(f)) unlink(f)
+    }
+    collection_status$go <- st_go
+  }
+
+  # ---- KEGG ------------------------------------------------------------------
+  if (!is.null(func_res$kegg_status)) {
+    st_kegg <- func_res$kegg_status
+  } else if (length(org$ko_tsv)) {
+    st_kegg <- tryCatch(parse_ko_tsv_sets(org, lookup, raw_dir, sets_dir),
+                        error = function(e) { warning("KO table block failed: ", conditionMessage(e)); list(status = paste0("failed (", conditionMessage(e), ")"), n_terms = 0L, n_genes = 0L) })
+    if (is.null(st_kegg)) st_kegg <- list(status = "skipped (empty KO table)", n_terms = 0L, n_genes = 0L)
+  } else {
+    mode <- tolower(as.character(if (is.null(org$kegg$mode)) "rest" else org$kegg$mode))
+    if (identical(mode, "none")) {
+      st_kegg <- list(status = "skipped (no KEGG source for organism)", n_terms = 0L, n_genes = 0L)
+    } else if (identical(mode, "ko")) {
+      st_kegg <- list(status = "skipped (no KO table/annotation for organism)", n_terms = 0L, n_genes = 0L)
+    } else {
+      st_kegg <- tryCatch(build_kegg_rest_sets(org, ann, lookup, raw_dir, sets_dir),
+                          error = function(e) { warning("KEGG REST block failed: ", conditionMessage(e)); list(status = paste0("failed (", conditionMessage(e), ")"), n_terms = 0L, n_genes = 0L) })
+    }
+  }
+  collection_status$kegg <- st_kegg
+  f_kegg <- file.path(sets_dir, "kegg.tsv.gz")
+  if (is.list(st_kegg) && is.numeric(st_kegg$n_terms) && st_kegg$n_terms == 0) {
+    if (file.exists(f_kegg)) unlink(f_kegg)
+  }
+
+  # ---- Plant Reactome --------------------------------------------------------
+  if (!is.null(org$plant_reactome)) {
+    st_pr <- tryCatch(build_plant_reactome_sets(org, lookup, raw_dir, sets_dir),
+                      error = function(e) { warning("Plant Reactome failed: ", conditionMessage(e)); list(status = paste0("failed (", conditionMessage(e), ")"), n_terms = 0L, n_genes = 0L) })
+    if (is.null(st_pr)) st_pr <- list(status = "skipped (not configured)", n_terms = 0L, n_genes = 0L)
+    collection_status$plant_reactome <- st_pr
+  } else {
+    collection_status$plant_reactome <- list(status = "skipped (not applicable for organism)", n_terms = 0L, n_genes = 0L)
+  }
+
+  # ---- MapMan (from PLAZA or AmaranthusGDB Mercator4) --------------------------
+  if (!is.null(func_res$mapman_status)) {
+    collection_status$mapman <- func_res$mapman_status
+  } else if (!is.null(plaza_res$mapman)) {
+    st_mm <- write_sets_tsv(plaza_res$mapman, file.path(sets_dir, "mapman.tsv.gz"))
+    collection_status$mapman <- list(status = "ok (PLAZA MapMan)", n_terms = st_mm$n_terms, n_genes = st_mm$n_genes)
+  } else if ("mapman" %in% gs) {
+    collection_status$mapman <- list(status = "skipped (no MapMan source for organism)", n_terms = 0L, n_genes = 0L)
+  }
+
+  # ---- WikiPathways ------------------------------------------------------------
+  st_wp <- tryCatch(build_wikipathways_sets(org, lookup, gmt_path, sets_dir),
+                    error = function(e) { warning("WikiPathways sets failed: ", conditionMessage(e)); list(status = paste0("failed (", conditionMessage(e), ")"), n_terms = 0L, n_genes = 0L) })
+  if (is.null(st_wp)) st_wp <- list(status = "skipped (not applicable for organism)", n_terms = 0L, n_genes = 0L)
+  collection_status$wikipathways <- st_wp
+
+  # ---- manifest ----------------------------------------------------------------
+  manifest <- list(
+    step = "annotation_resources",
+    organism = if (is.null(org$profile_key)) org$code else org$profile_key,
+    code = org$code,
+    name = if (is.null(org$name)) "" else org$name,
+    taxid = if (is.null(org$taxid)) NULL else org$taxid,
+    kingdom = if (is.null(org$kingdom)) NULL else org$kingdom,
+    legacy = isTRUE(org$legacy),
+    created = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"),
+    n_genes = nrow(ann),
+    n_genes_with_symbol = sum(!is.na(ann$symbol) & nzchar(ann$symbol)),
+    n_genes_with_entrez = sum(!is.na(ann$entrez) & nzchar(ann$entrez)),
+    gene_sets = as.list(gs),
+    collections = collection_status
+  )
+  write_json_file(manifest, file.path(cache_dir, "annotation.manifest.json"))
+  annotation_log(sprintf("Done: %d genes; collections: %s", nrow(ann),
+                         paste(vapply(names(collection_status), function(k) {
+                           st <- collection_status[[k]]
+                           sprintf("%s=%s", k, if (is.list(st) && !is.null(st$status)) st$status else "n/a")
+                         }, character(1)), collapse = "; ")))
+  invisible(manifest)
+}

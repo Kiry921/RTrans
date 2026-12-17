@@ -175,6 +175,10 @@ def main():
     ap.add_argument("xlsx", type=Path, help="RTrans.parameters.xlsx workbook")
     ap.add_argument("--out-dir", type=Path, default=Path("config"))
     ap.add_argument("--species", default=None, help="Override species")
+    ap.add_argument("--organism", default=None,
+                    help="Organism profile key/alias from workflow/organisms.yaml "
+                         "(defaults to the species value; e.g. human, mouse, arabidopsis, "
+                         "medicago, linum, amaranthus, aspergillus, yeast)")
     ap.add_argument("--counts-dir", default=None, help="Override counts dir")
     ap.add_argument("--results-dir", default=None, help="Override results dir")
     ap.add_argument("--rel-paths", action="store_true",
@@ -303,6 +307,7 @@ def main():
 
     config = {
         "species": species,
+        "organism": args.organism or species,
         "results_dir": results_dir,
         "parameters_file": str(args.xlsx).replace("\\", "/"),
         "counts": {

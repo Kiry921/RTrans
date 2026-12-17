@@ -9,7 +9,17 @@ format:
 params:
   root: "."
   results_dir: "results"
+  models_b64: ""
 ---
+
+```{=html}
+<style>
+.table-wrap { overflow-x: auto; max-width: 100%; margin-bottom: 1rem; }
+.table-wrap table { margin-bottom: 0; }
+details { margin: 0.5rem 0 1rem 0; }
+details > summary { cursor: pointer; font-weight: 600; }
+</style>
+```
 
 ```{r setup, echo=FALSE, message=FALSE, warning=FALSE}
 knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE,
@@ -19,35 +29,62 @@ options(stringsAsFactors = FALSE)
 root <- normalizePath(params$root, winslash = "/", mustWork = TRUE)
 results_dir <- params$results_dir
 res <- if (grepl("^(/|[A-Za-z]:)", results_dir)) results_dir else file.path(root, results_dir)
-cfg <- yaml::read_yaml(file.path(root, "config", "config.yaml"))
-models <- cfg$models
+models <- NULL
+if (!is.null(params$models_b64) && nzchar(params$models_b64) &&
+    requireNamespace("base64enc", quietly = TRUE)) {
+  models <- tryCatch(
+    jsonlite::fromJSON(rawToChar(base64enc::base64decode(params$models_b64)),
+                       simplifyVector = FALSE),
+    error = function(e) NULL)
+}
+if (is.null(models)) {
+  cfg <- yaml::read_yaml(file.path(root, "config", "config.yaml"))
+  models <- cfg$models
+}
 read_tsv_safe <- function(path) {
   if (!file.exists(path)) return(NULL)
   tryCatch(data.table::fread(path, data.table = FALSE, check.names = FALSE),
            error = function(e) NULL)
 }
+show_table <- function(df, caption = NULL) {
+  k <- knitr::kable(df, format = "html", row.names = FALSE, caption = caption,
+                    escape = TRUE)
+  cat(sprintf('<div class="table-wrap">%s</div>\n\n', as.character(k)))
+}
+fmt_p <- function(x, digits = 2) formatC(x, format = "e", digits = digits)
+role <- function(text) {
+  text <- as.character(text)
+  translit <- c("а"="a","б"="b","в"="v","г"="g","д"="d","е"="e","ё"="e","ж"="zh","з"="z",
+                "и"="i","й"="y","к"="k","л"="l","м"="m","н"="n","о"="o","п"="p","р"="r",
+                "с"="s","т"="t","у"="u","ф"="f","х"="h","ц"="ts","ч"="ch","ш"="sh","щ"="sch",
+                "ъ"="","ы"="y","ь"="","э"="e","ю"="yu","я"="ya")
+  vapply(text, function(s) {
+    s <- tolower(s)
+    chars <- strsplit(s, "", fixed = TRUE)[[1]]
+    paste(vapply(chars, function(ch) if (ch %in% names(translit)) unname(translit[[ch]]) else ch, character(1)),
+          collapse = "")
+  }, character(1))
+}
 ```
 
 ## Сводка по моделям
 
-```{r summary-table}
+```{r summary-table, results='asis'}
 rows <- list()
 sig_sets <- list()
 for (m in models) {
   slug <- m$slug
   mdir <- file.path(res, "models", slug)
-  # Modern DESeq2
   d <- read_tsv_safe(file.path(mdir, "modern", "de_deseq2_apeglm.tsv"))
   if (!is.null(d) && nrow(d)) {
     sig <- d$gene_id[!is.na(d$padj) & d$padj < 0.05 & abs(d$log2FoldChange) >= 1]
-    sig_sets[[paste0(m$name, " (DESeq2)")]] <- sig
+    sig_sets[[m$name]] <- sig
     rows[[length(rows) + 1]] <- data.frame(
       Модель = m$name, Метод = "DESeq2 + apeglm", Генов = nrow(d),
       `FDR<0.05` = sum(d$padj < 0.05, na.rm = TRUE),
       `FDR<0.05, |log2FC|>=1` = length(sig),
       check.names = FALSE)
   }
-  # Modern limma-voom
   v <- read_tsv_safe(file.path(mdir, "modern", "de_limma_voom.tsv"))
   if (!is.null(v) && nrow(v)) {
     rows[[length(rows) + 1]] <- data.frame(
@@ -56,7 +93,6 @@ for (m in models) {
       `FDR<0.05, |log2FC|>=1` = sum(v$padj < 0.05 & abs(v$logFC) >= 1, na.rm = TRUE),
       check.names = FALSE)
   }
-  # Legacy DE
   lg <- read_tsv_safe(file.path(mdir, "de", "de_results.tsv"))
   if (!is.null(lg) && nrow(lg)) {
     fdr_col <- grep("^FDR", names(lg), value = TRUE)[1]
@@ -69,7 +105,7 @@ for (m in models) {
   }
 }
 if (length(rows)) {
-  knitr::kable(do.call(rbind, rows), row.names = FALSE)
+  show_table(do.call(rbind, rows), caption = "Сводка дифференциальной экспрессии")
 } else {
   cat("Результаты DE пока отсутствуют.\n")
 }
@@ -77,9 +113,11 @@ if (length(rows)) {
 
 ## Пересечение значимых генов (UpSet)
 
-```{r upset}
+```{r upset, fig.width=11, fig.height=6.5}
 sig_sets <- sig_sets[lengths(sig_sets) > 0]
 if (length(sig_sets) >= 2) {
+  names(sig_sets) <- vapply(names(sig_sets), function(s) paste(strwrap(s, width = 16), collapse = "\n"),
+                            character(1))
   all_genes <- unique(unlist(sig_sets))
   membership <- lapply(all_genes, function(g) names(sig_sets)[vapply(sig_sets, function(s) g %in% s, logical(1))])
   df <- data.frame(gene = all_genes, stringsAsFactors = FALSE)
@@ -92,67 +130,118 @@ if (length(sig_sets) >= 2) {
       ggplot2::labs(x = "Комбинации моделей", y = "Число генов",
                     title = "Пересечение генов: DESeq2 FDR<0.05 и |log2FC|>=1") +
       ggplot2::theme_bw(base_size = 10) +
-      ggplot2::theme(axis.text.x = ggplot2::element_text(angle = 0))
+      ggplot2::theme(axis.text.x = ggplot2::element_text(angle = 0, size = 8),
+                     plot.margin = ggplot2::margin(8, 16, 8, 8))
     print(p)
   } else {
-    print(knitr::kable(data.frame(gene = all_genes, sets = vapply(membership, paste, character(1), collapse = ";"))))
+    print(knitr::kable(data.frame(gene = all_genes,
+                                  sets = vapply(membership, paste, character(1), collapse = ";"))))
   }
 } else {
   cat("Недостаточно моделей со значимыми генами DESeq2 для построения UpSet-диаграммы.\n")
 }
 ```
 
-## fgsea (MSigDB Hallmark): топ-пути по моделям
+## fgsea: топ-пути по моделям
 
-```{r fgsea}
-fg_list <- list()
+```{r fgsea-find, echo=FALSE}
+fg_collection <- NULL
+cand <- character()
 for (m in models) {
-  f <- file.path(res, "models", m$slug, "modern", "fgsea_H.tsv")
-  if (file.exists(f)) {
-    d <- read_tsv_safe(f)
-    if (!is.null(d) && nrow(d)) fg_list[[m$name]] <- d
-  }
+  fs <- list.files(file.path(res, "models", m$slug, "modern"), pattern = "^fgsea_.*\\.tsv$")
+  if (length(fs)) cand <- c(cand, sub("^fgsea_(.*)\\.tsv$", "\\1", fs))
 }
-if (length(fg_list)) {
-  all_pw <- unique(unlist(lapply(fg_list, function(d) d$pathway)))
-  padj_mat <- sapply(fg_list, function(d) {
-    v <- setNames(d$padj, d$pathway)[all_pw]; unname(v)
-  })
-  nes_mat <- sapply(fg_list, function(d) {
-    v <- setNames(d$NES, d$pathway)[all_pw]; unname(v)
-  })
-  rownames(padj_mat) <- all_pw; rownames(nes_mat) <- all_pw
-  padj_mat[is.na(padj_mat)] <- 1
-  ord <- order(apply(padj_mat, 1, min))
-  top <- head(ord, 15)
-  show <- data.frame(pathway = all_pw[top], round(padj_mat[top, , drop = FALSE], 4),
-                     check.names = FALSE)
-  knitr::kable(show, row.names = FALSE, caption = "padj fgsea (15 наборов с минимальным padj)")
+cand <- unique(cand)
+if (length(cand)) {
+  fg_collection <- if ("H" %in% cand) "H" else sort(cand)[1]
+  if (length(cand) > 1) cat(sprintf("Показана коллекция `%s` (доступны: %s).\n", fg_collection, paste(cand, collapse = ", ")))
+}
+```
 
-  if (requireNamespace("pheatmap", quietly = TRUE) && ncol(nes_mat) >= 1) {
-    m_nes <- nes_mat[top, , drop = FALSE]
-    rownames(m_nes) <- gsub("_", " ", sub("^HALLMARK_", "", rownames(m_nes)))
-    pheatmap::pheatmap(m_nes, cluster_cols = ncol(m_nes) > 1, cluster_rows = FALSE,
-                       main = "NES fgsea (Hallmark), топ-15 наборов",
-                       color = colorRampPalette(c("#2166ac", "white", "#b2182b"))(101),
-                       breaks = seq(-3, 3, length.out = 102),
-                       silent = FALSE)
+```{r fgsea, results='asis'}
+if (!is.null(fg_collection)) {
+  fg_list <- list()
+  for (m in models) {
+    f <- file.path(res, "models", m$slug, "modern", sprintf("fgsea_%s.tsv", fg_collection))
+    if (file.exists(f)) {
+      d <- read_tsv_safe(f)
+      if (!is.null(d) && nrow(d)) fg_list[[m$name]] <- d
+    }
+  }
+  if (length(fg_list)) {
+    all_pw <- unique(unlist(lapply(fg_list, function(d) d$pathway)))
+    pw_name <- setNames(rep(NA_character_, length(all_pw)), all_pw)
+    for (d in fg_list) {
+      if ("pathway_name" %in% names(d)) {
+        ok <- !is.na(d$pathway_name) & nzchar(as.character(d$pathway_name))
+        pw_name[as.character(d$pathway[ok])] <- as.character(d$pathway_name[ok])
+      }
+    }
+    padj_mat <- sapply(fg_list, function(d) {
+      v <- setNames(d$padj, d$pathway)[all_pw]; unname(v)
+    })
+    nes_mat <- sapply(fg_list, function(d) {
+      v <- setNames(d$NES, d$pathway)[all_pw]; unname(v)
+    })
+    padj_mat <- matrix(padj_mat, nrow = length(all_pw), dimnames = list(all_pw, names(fg_list)))
+    nes_mat <- matrix(nes_mat, nrow = length(all_pw), dimnames = list(all_pw, names(fg_list)))
+    padj_mat[is.na(padj_mat)] <- 1
+    ord <- order(apply(padj_mat, 1, min))
+    top <- head(ord, 15)
+    lbl <- ifelse(!is.na(pw_name[all_pw[top]]) & nzchar(pw_name[all_pw[top]]),
+                  pw_name[all_pw[top]], all_pw[top])
+    show_df <- data.frame(pathway = all_pw[top], pathway_name = lbl, check.names = FALSE)
+    for (cn in colnames(padj_mat)) {
+      show_df[[cn]] <- formatC(padj_mat[top, cn], format = "e", digits = 2)
+    }
+    show_table(show_df, caption = sprintf("padj fgsea (%s): 15 наборов с минимальным padj", fg_collection))
+
+    if (requireNamespace("pheatmap", quietly = TRUE) && ncol(nes_mat) >= 1) {
+      m_nes <- nes_mat[top, , drop = FALSE]
+      rn <- ifelse(!is.na(pw_name[rownames(m_nes)]) & nzchar(pw_name[rownames(m_nes)]),
+                   pw_name[rownames(m_nes)], rownames(m_nes))
+      rn <- gsub("_", " ", rn)
+      rn <- vapply(rn, function(s) paste(strwrap(s, width = 44), collapse = "\n"), character(1))
+      rownames(m_nes) <- rn
+      pheatmap::pheatmap(
+        m_nes, cluster_cols = ncol(m_nes) > 1, cluster_rows = FALSE,
+        main = sprintf("NES fgsea (%s), топ-15 наборов", fg_collection),
+        color = colorRampPalette(c("#2166ac", "white", "#b2182b"))(101),
+        breaks = seq(-3, 3, length.out = 102),
+        border_color = "grey85",
+        cellwidth = if (ncol(m_nes) > 6) 26 else 42,
+        cellheight = 22,
+        fontsize_row = 8, fontsize_col = 8,
+        silent = FALSE)
+    }
+  } else {
+    cat("Результаты fgsea отсутствуют.\n")
   }
 } else {
   cat("Результаты fgsea отсутствуют.\n")
 }
 ```
 
-## Доступные legacy-шаги по моделям
+## Доступные шаги по моделям
 
-```{r legacy-steps}
+```{r steps, results='asis'}
 tab <- list()
 for (m in models) {
   mdir <- file.path(res, "models", m$slug)
   steps <- if (dir.exists(mdir)) basename(list.dirs(mdir, recursive = FALSE)) else character()
-  steps <- steps[steps != "modern"]
+  steps <- steps[steps != "report"]
+  real_counts <- vapply(steps, function(s) {
+    d <- file.path(mdir, s)
+    fs <- list.files(d, recursive = TRUE)
+    length(fs[!grepl("\\.manifest\\.json$", fs)])
+  }, integer(1))
+  show_steps <- if (length(steps)) {
+    keep <- real_counts > 0 | steps %in% c("modern", "enrichplot", "de")
+    paste(sprintf("%s (%d)", steps[keep], real_counts[keep]), collapse = ", ")
+  } else "—"
   tab[[m$slug]] <- data.frame(Модель = m$name,
-                              Шаги = if (length(steps)) paste(sort(steps), collapse = ", ") else "—")
+                              Шаги = if (nzchar(show_steps)) show_steps else "—",
+                              check.names = FALSE)
 }
-if (length(tab)) knitr::kable(do.call(rbind, tab), row.names = FALSE)
+if (length(tab)) show_table(do.call(rbind, tab), caption = "Шаги и число реальных файлов (без манифестов)")
 ```

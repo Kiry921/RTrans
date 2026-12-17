@@ -1,0 +1,305 @@
+# Built-in organism profiles for RTrans (Snakemake edition).
+#
+# A profile is selected by `organism` (or by `species` if `organism` is not
+# set) in config/config.yaml.  `organism` can be:
+#   * a profile key or alias from this file, e.g. `organism: arabidopsis`;
+#   * a mapping with `profile: <key>` plus overrides, e.g.
+#       organism:
+#         profile: medicago
+#         ensembl: {source: plants, dir: medicago_truncatula}
+#         gene_sets: [go_bp, go_cc, go_mf, kegg]
+#     Overrides are deep-merged into the profile.
+#
+# `legacy: true` profiles keep the original human/mouse RTrans steps
+# (Prepare/DE/legacy enrichment/summaries).  `legacy: false` profiles use the
+# modern organism-independent stack only: cached annotation -> modern DE ->
+# ORA/GSEA (enricher/GSEA + TERM2GENE) -> enrichplot -> Quarto reports.
+#
+# Supported annotation sources:
+#   ensembl.source: ensembl | plants | fungi | custom | none
+#   orgdb:          {package, keytype} - Bioconductor OrgDb for annotation
+#   go_gaf:         list of GO GAF 2.x URLs (fallback/primary for plants/fungi)
+#   go_tsv:         list of {url, format} custom GO tables (linum_go)
+#   ko_tsv:         list of {url, format} custom KO/pathway tables (linum_ko)
+#   kegg:           {code, mode: rest|ko|none}
+#   plant_reactome: {species}
+#   plaza:          {species, base_url}
+#   wikipathways:   WikiPathways species file suffix or null
+#   gene_sets:      collections used for ORA and (if msigdb=false) fgsea/GSVA
+
+version: 1
+
+profiles:
+  # ------------------------------------------------------------------ animals
+  human:
+    code: hsa
+    aliases: [human, hsa, hsapiens, "homo sapiens"]
+    name: Homo sapiens
+    taxid: 9606
+    kingdom: animal
+    legacy: true
+    msigdb: true
+    msigdb_species: human
+    wikipathways: Homo_sapiens
+    ensembl: {source: ensembl, dir: homo_sapiens}
+    orgdb: {package: org.Hs.eg.db, keytype: ENSEMBL}
+    kegg: {code: hsa, mode: rest}
+    reactome: {mode: reactomepa, organism: human}
+    dose: true
+    gene_sets: [go_bp, kegg]
+    special_sets: [reactome, dgn, ncg, do, hallmark]
+
+  mouse:
+    code: mmu
+    aliases: [mouse, mmu, mmusculus, "mus musculus"]
+    name: Mus musculus
+    taxid: 10090
+    kingdom: animal
+    legacy: true
+    msigdb: true
+    msigdb_species: mouse
+    wikipathways: Mus_musculus
+    ensembl: {source: ensembl, dir: mus_musculus}
+    orgdb: {package: org.Mm.eg.db, keytype: ENSEMBL}
+    kegg: {code: mmu, mode: rest}
+    reactome: {mode: reactomepa, organism: mouse}
+    dose: true
+    gene_sets: [go_bp, kegg]
+    special_sets: [reactome, dgn, ncg, do, hallmark]
+
+  rat:
+    code: rno
+    aliases: [rat, rno, rattus, "rattus norvegicus"]
+    name: Rattus norvegicus
+    taxid: 10116
+    kingdom: animal
+    legacy: true
+    msigdb: true
+    msigdb_species: rat
+    wikipathways: Rattus_norvegicus
+    ensembl: {source: ensembl, dir: rattus_norvegicus}
+    orgdb: {package: org.Rn.eg.db, keytype: ENSEMBL}
+    kegg: {code: rno, mode: rest}
+    reactome: {mode: reactomepa, organism: rat}
+    dose: true
+    gene_sets: [go_bp, kegg]
+    special_sets: [reactome, dgn, ncg, do, hallmark]
+
+  fly:
+    code: dme
+    aliases: [fly, fruitfly, dme, dmel, "drosophila melanogaster", "d. melanogaster"]
+    name: Drosophila melanogaster
+    taxid: 7227
+    kingdom: animal
+    legacy: true
+    msigdb: true
+    msigdb_species: fly
+    wikipathways: Drosophila_melanogaster
+    ensembl: {source: ensembl, dir: drosophila_melanogaster}
+    orgdb: {package: org.Dm.eg.db, keytype: ENSEMBL}
+    kegg: {code: dme, mode: rest}
+    reactome: {mode: reactomepa, organism: fly}
+    dose: true
+    gene_sets: [go_bp, kegg]
+    special_sets: [reactome, dgn, ncg, do, hallmark]
+
+  chimp:
+    code: ptr
+    aliases: [chimp, ptr, "pan troglodytes", "p. troglodytes"]
+    name: Pan troglodytes
+    taxid: 9598
+    kingdom: animal
+    legacy: true
+    msigdb: true
+    msigdb_species: human
+    wikipathways: Pan_troglodytes
+    ensembl: {source: ensembl, dir: pan_troglodytes}
+    orgdb: {package: org.Pt.eg.db, keytype: ENSEMBL}
+    kegg: {code: ptr, mode: rest}
+    reactome: {mode: reactomepa, organism: human}
+    dose: true
+    gene_sets: [go_bp, kegg]
+    special_sets: [reactome, dgn, ncg, do, hallmark]
+
+  zebrafish:
+    code: dre
+    aliases: [zebrafish, dre, "danio rerio", "d. rerio"]
+    name: Danio rerio
+    taxid: 7955
+    kingdom: animal
+    legacy: true
+    msigdb: true
+    msigdb_species: zebrafish
+    wikipathways: Danio_rerio
+    ensembl: {source: ensembl, dir: danio_rerio}
+    orgdb: {package: org.Dr.eg.db, keytype: ENSEMBL}
+    kegg: {code: dre, mode: rest}
+    reactome: {mode: reactomepa, organism: zebrafish}
+    dose: false
+    gene_sets: [go_bp, kegg]
+    special_sets: [reactome, hallmark]
+
+  worm:
+    code: cel
+    aliases: [worm, cel, "caenorhabditis elegans", "c. elegans"]
+    name: Caenorhabditis elegans
+    taxid: 6239
+    kingdom: animal
+    legacy: true
+    msigdb: true
+    msigdb_species: worm
+    wikipathways: Caenorhabditis_elegans
+    ensembl: {source: ensembl, dir: caenorhabditis_elegans}
+    orgdb: {package: org.Ce.eg.db, keytype: ENSEMBL}
+    kegg: {code: cel, mode: rest}
+    reactome: {mode: reactomepa, organism: celegans}
+    dose: false
+    gene_sets: [go_bp, kegg]
+    special_sets: [reactome, hallmark]
+
+  # ------------------------------------------------------------------- plants
+  arabidopsis:
+    code: ath
+    aliases: [ath, arabidopsis, "arabidopsis thaliana", "a. thaliana", tair]
+    name: Arabidopsis thaliana
+    taxid: 3702
+    kingdom: plant
+    legacy: false
+    msigdb: false
+    wikipathways: Arabidopsis_thaliana
+    ensembl: {source: plants, dir: arabidopsis_thaliana}
+    orgdb: {package: org.At.tair.db, keytype: TAIR}
+    go_quickgo_taxid: 3702
+    kegg: {code: ath, mode: rest}
+    plant_reactome: {species: Arabidopsis thaliana, max_seconds: 600}
+    plaza: {species: ath, base_url: "https://ftp.psb.ugent.be/pub/plaza/plaza_public_dicots_05"}
+    gene_sets: [go_bp, go_cc, go_mf, kegg, plant_reactome, mapman, wikipathways]
+
+  medicago:
+    code: mtr
+    aliases: [mtr, medicago, "medicago truncatula", "m. truncatula", "barrel medic"]
+    name: Medicago truncatula
+    taxid: 3880
+    kingdom: plant
+    legacy: false
+    msigdb: false
+    wikipathways: null
+    ensembl: {source: plants, dir: medicago_truncatula}
+    go_quickgo_taxid: 3880
+    kegg: {code: mtr, mode: rest}
+    plant_reactome: {species: Medicago truncatula, max_seconds: 600}
+    plaza: {species: mtr, base_url: "https://ftp.psb.ugent.be/pub/plaza/plaza_public_dicots_05"}
+    gene_sets: [go_bp, go_cc, go_mf, kegg, plant_reactome, mapman]
+
+  linum:
+    code: lus
+    aliases: [lus, linum, flax, "linum usitatissimum", "l. usitatissimum"]
+    name: Linum usitatissimum
+    taxid: 4006
+    kingdom: plant
+    legacy: false
+    msigdb: false
+    wikipathways: null
+    ensembl:
+      source: custom
+      url: "https://zenodo.org/records/4872894/files/lus.final.gtf.gz?download=1"
+      filename: lus.final.gtf.gz
+      strip_version: false
+      lenient_gtf: true
+    go_tsv:
+      - url: "https://zenodo.org/records/4872894/files/GOannotation.gene.tsv?download=1"
+        filename: GOannotation.gene.tsv
+        format: linum_go
+    ko_tsv:
+      - url: "https://zenodo.org/records/4872894/files/KOannotation.gene.tsv?download=1"
+        filename: KOannotation.gene.tsv
+        format: linum_ko
+    kegg: {code: null, mode: ko}
+    gene_sets: [go_bp, go_cc, go_mf, kegg]
+
+  amaranthus:
+    code: amahy
+    aliases: [amahy, amaranthus, amaranth, "amaranthus hypochondriacus", "a. hypochondriacus"]
+    name: Amaranthus hypochondriacus
+    taxid: 28502
+    kingdom: plant
+    legacy: false
+    msigdb: false
+    wikipathways: null
+    # AmaranthusGDB v3 public archive (GTF + eggNOG-mapper + Mercator4 +
+    # readable functional table).  Override ensembl.url / functional_source in
+    # config if your counts use another assembly (e.g. Phytozome AHYPO IDs).
+    ensembl:
+      source: custom
+      url: "https://amaranthgdb.org/download_data/Ahypochondriacus_v3.tar.gz"
+      filename: Ahypochondriacus_v3.tar.gz
+      referer: "https://amaranthgdb.org/downloads.html"
+      archive_gtf: true
+      archive_member: "Ahypochondriacus_v3/annotation/Ahypochondriacus_v3.gtf"
+      strip_version: true
+      lenient_gtf: true
+    functional_source:
+      type: amaranth_gdb_v3
+      readable_csv: "Ahypochondriacus_v3/functional_annotation/hypochondriacus_gene_annotation_readable.csv"
+      eggnog_tsv: "Ahypochondriacus_v3/functional_annotation/eggnog_mapper/MM_yhvn4wzw.emapper.annotations.tsv"
+      mercator_tsv: "Ahypochondriacus_v3/functional_annotation/mercator4_v7/ahyp_v3_mercator4_v7.results.correct_ids.txt"
+    kegg: {code: null, mode: ko}
+    gene_sets: [go_bp, go_cc, go_mf, kegg, mapman]
+
+  # -------------------------------------------------------------------- fungi
+  aspergillus:
+    code: afm
+    aliases: [afm, aspergillus, "aspergillus fumigatus", "a. fumigatus"]
+    name: Aspergillus fumigatus
+    taxid: 330879
+    kingdom: fungus
+    legacy: false
+    msigdb: false
+    wikipathways: null
+    ensembl: {source: fungi, dir: aspergillus_fumigatus}
+    go_quickgo_taxid: 330879
+    kegg: {code: afm, mode: rest}
+    gene_sets: [go_bp, go_cc, go_mf, kegg]
+
+  neurospora:
+    code: ncr
+    aliases: [ncr, neurospora, "neurospora crassa", "n. crassa"]
+    name: Neurospora crassa
+    taxid: 5141
+    kingdom: fungus
+    legacy: false
+    msigdb: false
+    wikipathways: null
+    ensembl: {source: fungi, dir: neurospora_crassa}
+    go_quickgo_taxid: 367110
+    kegg: {code: ncr, mode: rest}
+    gene_sets: [go_bp, go_cc, go_mf, kegg]
+
+  candida:
+    code: cal
+    aliases: [cal, candida, "candida albicans", "c. albicans"]
+    name: Candida albicans
+    taxid: 237561
+    kingdom: fungus
+    legacy: false
+    msigdb: false
+    wikipathways: null
+    ensembl: {source: fungi, dir: candida_albicans}
+    go_quickgo_taxid: 237561
+    kegg: {code: cal, mode: rest}
+    gene_sets: [go_bp, go_cc, go_mf, kegg]
+
+  yeast:
+    code: sce
+    aliases: [sce, yeast, saccharomyces, "saccharomyces cerevisiae", "s. cerevisiae", sgd]
+    name: Saccharomyces cerevisiae
+    taxid: 4932
+    kingdom: fungus
+    legacy: false
+    msigdb: false
+    wikipathways: Saccharomyces_cerevisiae
+    ensembl: {source: ensembl, dir: saccharomyces_cerevisiae}
+    orgdb: {package: org.Sc.sgd.db, keytype: ORF}
+    go_quickgo_taxid: 559292
+    kegg: {code: sce, mode: rest}
+    gene_sets: [go_bp, go_cc, go_mf, kegg, wikipathways]

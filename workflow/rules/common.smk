@@ -3,6 +3,8 @@
 import os
 import re
 import json
+import base64
+import yaml
 
 import pandas as pd
 
@@ -16,6 +18,79 @@ MODELS = config.get("models", [])
 MODEL_NAMES = [m["name"] for m in MODELS]
 SLUG_TO_MODEL = {m["slug"]: m["name"] for m in MODELS}
 MODEL_TO_SLUG = {m["name"]: m["slug"] for m in MODELS}
+
+
+def _deep_merge(base, override):
+    if override is None:
+        return base
+    if base is None:
+        return override
+    if isinstance(base, dict) and isinstance(override, dict):
+        out = dict(base)
+        for k, v in override.items():
+            out[k] = _deep_merge(base.get(k), v) if k in base else v
+        return out
+    return override
+
+
+def _find_profile_key(profiles, key):
+    if not key:
+        return None
+    k = str(key).strip().lower()
+    if k in profiles:
+        return k
+    for name, prof in profiles.items():
+        aliases = [name] + list(prof.get("aliases", []) or [])
+        if k in [str(a).strip().lower() for a in aliases]:
+            return name
+    for name, prof in profiles.items():
+        if str(prof.get("code", "")).lower() == k:
+            return name
+    return None
+
+
+def resolve_organism_profile(cfg, root):
+    profiles_file = os.path.join(root, "workflow", "organisms.yaml")
+    custom_file = os.path.join(root, "config", "organisms.yaml")
+    if os.path.exists(custom_file):
+        profiles_file = custom_file
+    with open(profiles_file, "r", encoding="utf-8") as fh:
+        data = yaml.safe_load(fh) or {}
+    profiles = data.get("profiles", data)
+    org_cfg = cfg.get("organism")
+    key = None
+    override = {}
+    if isinstance(org_cfg, str):
+        key = org_cfg
+    elif isinstance(org_cfg, dict):
+        override = dict(org_cfg)
+        key = override.get("profile") or override.get("extends") or override.get("code")
+    matched = _find_profile_key(profiles, key) or _find_profile_key(profiles, cfg.get("species"))
+    if not matched:
+        raise ValueError(
+            "Cannot resolve organism profile for organism={!r}, species={!r}. "
+            "Known profiles: {}. Set `organism:` in config/config.yaml or add a profile "
+            "to workflow/organisms.yaml.".format(org_cfg, cfg.get("species"), ", ".join(sorted(profiles)))
+        )
+    prof = dict(profiles[matched])
+    prof = _deep_merge(prof, {k: v for k, v in override.items() if k not in ("profile", "extends")})
+    prof["profile_key"] = matched
+    if not prof.get("code"):
+        prof["code"] = matched
+    prof["code"] = str(prof["code"]).lower()
+    return prof
+
+
+ORGANISM = resolve_organism_profile(config, ROOT)
+ORGANISM_KEY = ORGANISM.get("profile_key", ORGANISM.get("code"))
+ORGANISM_CODE = ORGANISM.get("code")
+LEGACY_ENABLED = bool(ORGANISM.get("legacy", True))
+ORGANISM_B64 = base64.b64encode(
+    json.dumps(ORGANISM, ensure_ascii=False, default=str).encode("utf-8")
+).decode("ascii")
+
+ANNOTATION_CDIR = os.path.join(ROOT, "resources", "annotation_cache", ORGANISM_CODE)
+ANNOTATION_MANIFEST = os.path.join(ANNOTATION_CDIR, "annotation.manifest.json")
 
 wildcard_constraints:
     model = "|".join(re.escape(m["slug"]) for m in MODELS) if MODELS else r"[A-Za-z0-9_]+",
@@ -46,6 +121,9 @@ def manifest_path(slug, step_key):
 
 
 def enabled_models(step_path, default=True):
+    # Legacy steps are not applicable to non-legacy organisms (plants/fungi/etc.)
+    if not LEGACY_ENABLED:
+        return []
     if not step_enabled(step_path, default):
         return []
     return [m["slug"] for m in MODELS]
@@ -56,7 +134,7 @@ PROFILE_DBS = ["go", "kegg", "reactome", "topgo", "topgo_enriched"]
 
 
 def enrichment_targets(include_topgo=True):
-    if not step_enabled("de", True):
+    if not LEGACY_ENABLED or not step_enabled("de", True):
         return []
     targets = []
     for m in MODELS:
@@ -70,7 +148,7 @@ def enrichment_targets(include_topgo=True):
 
 
 def profile_targets():
-    if not step_enabled("de", True):
+    if not LEGACY_ENABLED or not step_enabled("de", True):
         return []
     targets = []
     for m in MODELS:
@@ -81,9 +159,32 @@ def profile_targets():
 
 
 def per_model_targets(step_key, flag_path):
-    if not step_enabled(flag_path, True):
+    if not LEGACY_ENABLED or not step_enabled(flag_path, True):
         return []
     return [manifest_path(m["slug"], step_key) for m in MODELS]
+
+
+def legacy_de_manifests():
+    return [manifest_path(slug, "de") for slug in enabled_models("de", True)]
+
+
+def legacy_prepare_targets():
+    if LEGACY_ENABLED and step_enabled("prepare", True):
+        return [os.path.join(RESULTS, "prepare.manifest.json")]
+    return []
+
+
+def legacy_step_targets():
+    """All enabled per-model legacy step manifests (used by summaries rule)."""
+    if not LEGACY_ENABLED:
+        return []
+    targets = []
+    targets += per_model_targets("heatmaps", "heatmaps")
+    targets += per_model_targets("indetails", "indetails")
+    targets += enrichment_targets()
+    targets += per_model_targets("kegg_viz", "kegg_viz")
+    targets += profile_targets()
+    return targets
 
 
 MODERN_FEATURES = ["deseq2", "limma_voom", "limma_trend", "fgsea", "gsva", "ssgsea", "plots"]
@@ -98,11 +199,15 @@ def modern_de_features():
 
 
 def modern_de_targets():
+    if not step_enabled("modern_de", True):
+        return []
     return [os.path.join(RESULTS, "models", m["slug"], "modern", "modern_de.manifest.json")
-            for m in MODELS] if step_enabled("modern_de", True) else []
+            for m in MODELS]
 
 
 def wgcna_targets():
+    if not LEGACY_ENABLED:
+        return []
     if step_enabled("wgcna", False) and config.get("wgcna_groups"):
         return [os.path.join(RESULTS, "wgcna", "wgcna.manifest.json")]
     return []
@@ -128,7 +233,44 @@ def modern_gene_sets():
     gs = cfg.get("gene_sets", ["H"])
     if isinstance(gs, str):
         gs = [g.strip() for g in gs.split(",") if g.strip()]
+    gs = list(gs or [])
+    if not bool(ORGANISM.get("msigdb", False)):
+        # MSigDB is only applicable to animal model organisms; for plants,
+        # fungi and yeast use the profile's cached collections (GO, KEGG, ...).
+        if gs and not set(gs).issubset({"H"}):
+            return gs
+        prof_gs = ORGANISM.get("gene_sets", []) or []
+        return [str(g) for g in prof_gs]
     return gs
+
+
+def annotation_rule_inputs(wildcards=None):
+    inputs = {
+        "config": os.path.join(ROOT, "config", "config.yaml"),
+        "organisms": os.path.join(ROOT, "workflow", "organisms.yaml"),
+    }
+    gs = [str(g) for g in (ORGANISM.get("gene_sets", []) or [])]
+    if "wikipathways" in gs:
+        inputs["wp_gmt"] = WIKIPATHWAYS_GMT
+    return inputs
+
+
+def modern_de_inputs(wildcards):
+    inputs = {
+        "samples": os.path.join(ROOT, config["samples"]),
+        "annotation": ANNOTATION_MANIFEST,
+    }
+    if LEGACY_ENABLED:
+        inputs["startup"] = os.path.join(RESULTS, "Startup.Data.rds")
+        inputs["cpm"] = os.path.join(RESULTS, "CPMs.tsv")
+    return inputs
+
+
+def wikipathways_species():
+    wp = ORGANISM.get("wikipathways")
+    if wp:
+        return str(wp)
+    return config.get("species", "")
 
 
 def sample_names():

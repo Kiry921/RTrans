@@ -1,11 +1,15 @@
 #!/usr/bin/env Rscript
-# Rule: enrichplot_viz -- modern enrichment visualization layer (enrichplot 4.x).
+# Rule: enrichplot_viz -- organism-independent modern enrichment visualization.
 #
-# Runs up-to-date over-representation analyses with current Bioconductor/web data
-# (GO via OrgDb, KEGG via KEGG REST, Reactome via ReactomePA/reactome.db,
-# DisGeNET/NCG/Disease Ontology via current DOSE, MSigDB Hallmark via msigdbr)
-# on significant genes from modern_de, then renders enrichplot graphics:
-#   dotplot, cnetplot, emapplot (pairwise_termsim), heatplot, gseaplot2.
+# ORA engine:
+#   * profile gene_sets (GO BP/CC/MF, KEGG REST/KO, Plant Reactome, MapMan,
+#     WikiPathways, ...) are run with clusterProfiler::enricher() using cached
+#     TERM2GENE/TERM2NAME collections for the organism;
+#   * animal-model-only databases (ReactomePA, DisGeNET/NCG/Disease Ontology
+#     via DOSE, MSigDB Hallmark) are run only when the organism profile enables
+#     them and are otherwise recorded as `skipped (not applicable for organism)`;
+#   * plots: dotplot, cnetplot, emapplot, heatplot and running-ES GSEA panels
+#     with wrapped labels and canvas sizes derived from the number of terms.
 #
 # Outputs: results/models/<slug>/enrichplot/
 #   ora_<db>.tsv, ora_summary.tsv, plots/<db>_{dotplot,cnetplot,emapplot,heatplot}.{png,pdf},
@@ -17,6 +21,7 @@ if (!length(.root_idx) || .root_idx == length(.argv)) stop("--root argument is r
 root <- normalizePath(.argv[.root_idx + 1L], winslash = "/", mustWork = TRUE)
 source(file.path(root, "workflow", "scripts", "common.R"))
 source(file.path(root, "workflow", "scripts", "annotation.R"))
+source(file.path(root, "workflow", "scripts", "plot_utils.R"))
 args <- parse_cli(.argv)
 
 results_dir <- args[["results-dir"]]
@@ -27,24 +32,24 @@ slug <- args[["slug"]]
 padj_cut <- if (is.null(args[["padj-cut"]])) 0.05 else as.numeric(args[["padj-cut"]])
 lfc_cut <- if (is.null(args[["lfc-cut"]])) 1 else as.numeric(args[["lfc-cut"]])
 if (any(vapply(list(model, slug), is.null, logical(1)))) stop("--model and --slug are required")
+org <- organism_from_cli(args, root, species)
 
 out_dir <- file.path(results_abs, "models", slug, "enrichplot")
 plots_dir <- file.path(out_dir, "plots")
 dir.create(plots_dir, recursive = TRUE, showWarnings = FALSE)
 produced <- character()
 out_file <- function(name) {
-  rel <- if (identical(dirname(name), ".")) name else name
-  produced <<- c(produced, rel)
-  file.path(out_dir, rel)
+  produced <<- c(produced, name)
+  file.path(out_dir, name)
 }
 
-need <- c("clusterProfiler", "enrichplot", "ReactomePA", "DOSE", "msigdbr", "ggplot2", "data.table", "stringr")
+need <- c("clusterProfiler", "enrichplot", "ggplot2", "data.table", "stringr")
 for (p in need) if (!requireNamespace(p, quietly = TRUE)) stop("Package required but not installed: ", p)
 suppressPackageStartupMessages({
-  library(clusterProfiler); library(enrichplot); library(ReactomePA); library(DOSE)
-  library(msigdbr); library(ggplot2); library(data.table); library(stringr)
+  library(clusterProfiler); library(enrichplot); library(ggplot2)
+  library(data.table); library(stringr)
 })
-log_msg("enrichplot_viz", sprintf("Model '%s' (slug=%s)", model, slug))
+log_msg("enrichplot_viz", sprintf("Model '%s' (slug=%s), organism=%s", model, slug, org$code))
 
 # ---- load DE results ---------------------------------------------------------
 modern_dir <- file.path(results_abs, "models", slug, "modern")
@@ -62,17 +67,23 @@ de <- de[!is.na(de$gene_id), , drop = FALSE]
 if (is.null(de$symbol)) de$symbol <- NA_character_
 log_msg("enrichplot_viz", sprintf("DE source: %s (%s), %d genes", basename(de_file), method_used, nrow(de)))
 
-# ---- annotation (Entrez IDs) --------------------------------------------------
-ann <- build_species_annotation(species, root)
-ens_to_entrez <- setNames(as.character(ann$entrezgene_id), ann$ensembl_gene_id)
-ens_to_symbol <- setNames(as.character(ann$external_gene_name), ann$ensembl_gene_id)
-sp_code <- species_to_code(species)
-
-de$entrez <- unname(ens_to_entrez[de$gene_id])
-de$symbol_ann <- unname(ens_to_symbol[de$gene_id])
+# ---- annotation and identifiers ------------------------------------------------
+ann <- tryCatch(load_modern_annotation(root, org), error = function(e) {
+  warning("Annotation cache unavailable: ", conditionMessage(e)); NULL
+})
+if (is.null(ann)) {
+  ann <- data.frame(gene_id = de$gene_id, symbol = de$symbol, entrez = NA_character_,
+                    stringsAsFactors = FALSE)
+}
+ann$symbol <- as.character(ann$symbol)
+ann$entrez <- if ("entrez" %in% names(ann)) as.character(ann$entrez) else NA_character_
+id_to_symbol <- setNames(ann$symbol, ann$gene_id)
+id_to_entrez <- setNames(ann$entrez, ann$gene_id)
+de$symbol_ann <- unname(id_to_symbol[de$gene_id])
+de$entrez <- unname(id_to_entrez[de$gene_id])
 de$symbol[is.na(de$symbol) | !nzchar(de$symbol)] <- de$symbol_ann[is.na(de$symbol) | !nzchar(de$symbol)]
-de$entrez[!nzchar(de$entrez)] <- NA_character_
 de$symbol[!nzchar(de$symbol)] <- NA_character_
+de$entrez[!nzchar(de$entrez)] <- NA_character_
 
 sig_mask <- !is.na(de$padj) & de$padj < padj_cut & abs(de[[lfc_col]]) >= lfc_cut
 n_sig_strict <- sum(sig_mask)
@@ -92,117 +103,162 @@ if (sum(sig_mask) < min_ora_genes) {
                                     sum(sig_mask), padj_cut, lfc_cut))
 }
 sig <- de[sig_mask, , drop = FALSE]
-log_msg("enrichplot_viz", sprintf("ORA input genes: %d (strict FDR+LFC significant: %d)", nrow(sig), n_sig_strict))
-
+sig_genes <- unique(as.character(stats::na.omit(sig$gene_id)))
+univ_genes <- unique(as.character(stats::na.omit(de$gene_id)))
 entrez_sig <- unique(as.character(stats::na.omit(sig$entrez)))
 entrez_univ <- unique(as.character(stats::na.omit(de$entrez)))
 sym_sig <- unique(as.character(stats::na.omit(sig$symbol)))
 sym_univ <- unique(as.character(stats::na.omit(de$symbol)))
-log_msg("enrichplot_viz", sprintf("Mapped IDs: %d sig / %d universe Entrez; %d sig / %d universe symbols",
-                                  length(entrez_sig), length(entrez_univ), length(sym_sig), length(sym_univ)))
+log_msg("enrichplot_viz", sprintf("ORA input genes: %d (strict FDR+LFC: %d); mapped: %d symbols, %d Entrez",
+                                  length(sig_genes), n_sig_strict, length(sym_sig), length(entrez_sig)))
 
-# ---- ORA helper ---------------------------------------------------------------
+# ---- ORA helpers ---------------------------------------------------------------
 status_rows <- list()
-save_res <- function(res, db, status) {
+empty_ora_df <- function() {
+  data.frame(ID = character(), Description = character(), GeneRatio = character(),
+             BgRatio = character(), pvalue = numeric(), p.adjust = numeric(),
+             qvalue = numeric(), geneID = character(), Count = integer(),
+             stringsAsFactors = FALSE)
+}
+save_res <- function(res, db, status, n_sig = length(sig_genes), n_univ = length(univ_genes)) {
   df <- NULL
-  if (!is.null(res)) {
-    df <- tryCatch(as.data.frame(res), error = function(e) NULL)
-  }
-  if (is.null(df) || !nrow(df)) {
-    df <- data.frame(ID = character(), Description = character(), GeneRatio = character(),
-                     BgRatio = character(), pvalue = numeric(), p.adjust = numeric(),
-                     qvalue = numeric(), geneID = character(), Count = integer(),
-                     stringsAsFactors = FALSE)
-  }
+  if (!is.null(res)) df <- tryCatch(as.data.frame(res), error = function(e) NULL)
+  if (is.null(df) || !nrow(df)) df <- empty_ora_df()
   fwrite(df, out_file(sprintf("ora_%s.tsv", db)), sep = "\t")
   status_rows[[length(status_rows) + 1L]] <<- data.frame(
-    database = db, n_sig_input = length(entrez_sig), n_universe = length(entrez_univ),
+    database = db, n_sig_input = as.integer(n_sig), n_universe = as.integer(n_univ),
     n_terms = nrow(df), status = status, stringsAsFactors = FALSE)
   res
 }
 
-run_ora <- function(db, expr) {
+run_ora <- function(db, expr, n_sig = length(sig_genes), n_univ = length(univ_genes)) {
   log_msg("enrichplot_viz", sprintf("ORA: %s ...", db))
+  empty_sets <- FALSE
   res <- tryCatch(expr, error = function(e) {
-    warning(sprintf("ORA %s failed: %s", db, conditionMessage(e)))
-    log_msg("enrichplot_viz", sprintf("ORA %s FAILED: %s", db, conditionMessage(e)))
+    msg <- conditionMessage(e)
+    if (grepl("No gene sets have size", msg, fixed = FALSE)) {
+      empty_sets <<- TRUE
+      log_msg("enrichplot_viz", sprintf("ORA %s: no gene sets of suitable size among input genes", db))
+      return(NULL)
+    }
+    warning(sprintf("ORA %s failed: %s", db, msg))
+    log_msg("enrichplot_viz", sprintf("ORA %s FAILED: %s", db, msg))
     NULL
   })
-  status <- if (is.null(res)) "failed" else sprintf("ok (%d terms)", nrow(as.data.frame(res)))
-  save_res(res, db, status)
+  status <- if (empty_sets) "ok (0 terms; no gene sets of suitable size in input)" else
+    if (is.null(res)) "failed" else sprintf("ok (%d terms)", nrow(as.data.frame(res)))
+  save_res(res, db, status, n_sig, n_univ)
 }
 
-org_db_name <- org_db_for_species(sp_code)
-org_obj <- NULL
-if (requireNamespace(org_db_name, quietly = TRUE)) org_obj <- getExportedValue(org_db_name, org_db_name)
-reactome_org <- c(hsa = "human", mmu = "mouse", rno = "rat", dme = "fly", ptr = "human")[[sp_code]]
-if (is.null(reactome_org)) reactome_org <- "human"
+# Generic TERM2GENE collection ORA (enricher + cached sets)
+run_collection_ora <- function(db, genes, universe) {
+  coll <- load_gene_set_collection(root, org, db)
+  if (is.null(coll)) {
+    log_msg("enrichplot_viz", sprintf("ORA %s: collection not available for organism, skipped", db))
+    return(save_res(NULL, db, "skipped (not available for organism)", length(genes), length(universe)))
+  }
+  t2g <- as.data.frame(coll$term2gene, stringsAsFactors = FALSE)
+  names(t2g) <- c("term", "gene")
+  t2n <- as.data.frame(coll$term2name, stringsAsFactors = FALSE)
+  names(t2n) <- c("term", "name")
+  min_sz <- if (startsWith(db, "go")) 10L else 5L
+  term_counts <- table(t2g$term[t2g$gene %in% genes])
+  if (!length(term_counts) || max(as.integer(term_counts)) < min_sz) {
+    msg <- if (!any(genes %in% t2g$gene)) "ok (0 terms; no input genes in collection)" else
+      sprintf("ok (0 terms; no gene sets >= %d input genes)", min_sz)
+    log_msg("enrichplot_viz", sprintf("ORA %s: %s", db, msg))
+    return(save_res(NULL, db, msg, length(genes), length(universe)))
+  }
+  log_msg("enrichplot_viz", sprintf("ORA %s: enricher with %d terms, %d pairs", db, coll$n_terms, coll$n_pairs))
+  run_ora(db, clusterProfiler::enricher(
+    gene = genes, universe = universe, TERM2GENE = t2g, TERM2NAME = t2n,
+    pvalueCutoff = 0.05, pAdjustMethod = "BH", qvalueCutoff = 1,
+    minGSSize = min_sz, maxGSSize = 500), length(genes), length(universe))
+}
 
+# ---- ORA: profile collections + model-only databases ----------------------------
 ORA <- list()
-if (!is.null(org_obj) && length(entrez_sig)) {
-  ORA$go_bp <- run_ora("go_bp", enrichGO(
-    gene = entrez_sig, universe = entrez_univ, OrgDb = org_obj, keyType = "ENTREZID",
-    ont = "BP", pvalueCutoff = 0.05, pAdjustMethod = "BH", qvalueCutoff = 1,
-    minGSSize = 10, maxGSSize = 500, readable = TRUE))
-} else {
-  ORA$go_bp <- save_res(NULL, "go_bp", "skipped (no Entrez IDs)")
-}
-if (length(entrez_sig)) {
-  ORA$kegg <- run_ora("kegg", enrichKEGG(
-    gene = entrez_sig, universe = entrez_univ, organism = sp_code, keyType = "ncbi-geneid",
-    pvalueCutoff = 0.05, pAdjustMethod = "BH", qvalueCutoff = 1))
-  ORA$reactome <- run_ora("reactome", enrichPathway(
-    gene = entrez_sig, universe = entrez_univ, organism = reactome_org,
-    pvalueCutoff = 0.05, pAdjustMethod = "BH", qvalueCutoff = 1, readable = TRUE))
-  ORA$dgn <- run_ora("dgn", DOSE::enrichDGN(
-    gene = entrez_sig, universe = entrez_univ, pvalueCutoff = 0.05, pAdjustMethod = "BH",
-    qvalueCutoff = 1, readable = TRUE))
-  ORA$ncg <- run_ora("ncg", DOSE::enrichNCG(
-    gene = entrez_sig, universe = entrez_univ, pvalueCutoff = 0.05, pAdjustMethod = "BH",
-    qvalueCutoff = 1, readable = TRUE))
-  ORA$do <- run_ora("do", DOSE::enrichDO(
-    gene = entrez_sig, universe = entrez_univ, ont = "HDO", organism = sp_code,
-    pvalueCutoff = 0.05, pAdjustMethod = "BH", qvalueCutoff = 1, readable = TRUE))
-} else {
-  for (db in c("kegg", "reactome", "dgn", "ncg", "do")) ORA[[db]] <- save_res(NULL, db, "skipped (no Entrez IDs)")
+gene_sets <- as.character(unlist(org$gene_sets))
+if (!length(gene_sets)) gene_sets <- character()
+for (db in gene_sets) {
+  ORA[[db]] <- run_collection_ora(db, sig_genes, univ_genes)
 }
 
-# MSigDB Hallmark ORA (symbols)
-msig_species <- c(human = "human", hsa = "human", mouse = "mouse", mmu = "mouse",
-                  rat = "rat", rno = "rat", fly = "fly", dme = "fly")[[tolower(species)]]
-if (is.null(msig_species)) msig_species <- "human"
-ORA$hallmark <- run_ora("hallmark", {
-  hm <- as.data.frame(msigdbr::msigdbr(species = msig_species, collection = "H"))
-  enricher(gene = sym_sig, universe = sym_univ,
-           TERM2GENE = data.frame(term = hm$gs_name, gene = hm$gene_symbol),
-           pvalueCutoff = 0.05, pAdjustMethod = "BH", qvalueCutoff = 1,
-           minGSSize = 10, maxGSSize = 500)
-})
+special <- as.character(unlist(org$special_sets))
+special_skip <- "skipped (not applicable for organism)"
+
+# Reactome (animal, ReactomePA)
+if ("reactome" %in% special && !is.null(org$reactome) && identical(tolower(as.character(org$reactome$mode)), "reactomepa")) {
+  if (length(entrez_sig) && requireNamespace("ReactomePA", quietly = TRUE)) {
+    reactome_org <- if (!is.null(org$reactome$organism)) as.character(org$reactome$organism) else "human"
+    ORA$reactome <- run_ora("reactome", ReactomePA::enrichPathway(
+      gene = entrez_sig, universe = entrez_univ, organism = reactome_org,
+      pvalueCutoff = 0.05, pAdjustMethod = "BH", qvalueCutoff = 1, readable = TRUE),
+      length(entrez_sig), length(entrez_univ))
+  } else if (!requireNamespace("ReactomePA", quietly = TRUE)) {
+    ORA$reactome <- save_res(NULL, "reactome", "skipped (ReactomePA not installed)", length(entrez_sig), length(entrez_univ))
+  } else {
+    ORA$reactome <- save_res(NULL, "reactome", "skipped (no Entrez IDs)", 0, 0)
+  }
+} else {
+  ORA$reactome <- save_res(NULL, "reactome", special_skip, 0, 0)
+}
+
+# DOSE databases (DisGeNET / NCG / Disease Ontology)
+dose_dbs <- c(dgn = "enrichDGN", ncg = "enrichNCG", do = "enrichDO")
+for (db in names(dose_dbs)) {
+  if (db %in% special && isTRUE(org$dose)) {
+    if (length(entrez_sig) && requireNamespace("DOSE", quietly = TRUE)) {
+      ORA[[db]] <- run_ora(db, {
+        if (db == "dgn") DOSE::enrichDGN(gene = entrez_sig, universe = entrez_univ,
+                                         pvalueCutoff = 0.05, pAdjustMethod = "BH", qvalueCutoff = 1, readable = TRUE)
+        else if (db == "ncg") DOSE::enrichNCG(gene = entrez_sig, universe = entrez_univ,
+                                              pvalueCutoff = 0.05, pAdjustMethod = "BH", qvalueCutoff = 1, readable = TRUE)
+        else DOSE::enrichDO(gene = entrez_sig, universe = entrez_univ, ont = "HDO", organism = org$code,
+                            pvalueCutoff = 0.05, pAdjustMethod = "BH", qvalueCutoff = 1, readable = TRUE)
+      }, length(entrez_sig), length(entrez_univ))
+    } else if (!requireNamespace("DOSE", quietly = TRUE)) {
+      ORA[[db]] <- save_res(NULL, db, "skipped (DOSE not installed)", length(entrez_sig), length(entrez_univ))
+    } else {
+      ORA[[db]] <- save_res(NULL, db, "skipped (no Entrez IDs)", 0, 0)
+    }
+  } else {
+    ORA[[db]] <- save_res(NULL, db, special_skip, 0, 0)
+  }
+}
+
+# MSigDB Hallmark (animal model organisms only)
+if ("hallmark" %in% special && isTRUE(org$msigdb)) {
+  msig_species_ora <- c(human = "human", hsa = "human", mouse = "mouse", mmu = "mouse",
+                        rat = "rat", rno = "rat", fly = "fly", dme = "fly")[tolower(species)]
+  if (is.null(msig_species_ora) || is.na(msig_species_ora)) {
+    msig_species_ora <- if (!is.null(org$msigdb_species)) as.character(org$msigdb_species) else "human"
+  } else {
+    msig_species_ora <- unname(msig_species_ora)
+  }
+  ORA$hallmark <- run_ora("hallmark", {
+    if (!requireNamespace("msigdbr", quietly = TRUE)) stop("msigdbr package is not installed")
+    hm <- as.data.frame(msigdbr::msigdbr(species = msig_species_ora, collection = "H"))
+    clusterProfiler::enricher(
+      gene = sym_sig, universe = sym_univ,
+      TERM2GENE = data.frame(term = hm$gs_name, gene = hm$gene_symbol),
+      pvalueCutoff = 0.05, pAdjustMethod = "BH", qvalueCutoff = 1,
+      minGSSize = 10, maxGSSize = 500)
+  }, length(sym_sig), length(sym_univ))
+} else {
+  ORA$hallmark <- save_res(NULL, "hallmark", special_skip, 0, 0)
+}
 
 ora_summary <- if (length(status_rows)) do.call(rbind, status_rows) else data.frame()
 fwrite(ora_summary, out_file("ora_summary.tsv"), sep = "\t")
 log_msg("enrichplot_viz", "ORA summary: ", paste(sprintf("%s=%s", ora_summary$database, ora_summary$status), collapse = "; "))
 
-# ---- enrichplot plots ---------------------------------------------------------
-plot_specs <- list(
-  go_bp = list(width = 9, height = 7, cnet = 5, heat = 12),
-  kegg = list(width = 9, height = 6.5, cnet = 5, heat = 10),
-  reactome = list(width = 9, height = 6.5, cnet = 5, heat = 10),
-  hallmark = list(width = 9, height = 6.5, cnet = 5, heat = 10),
-  dgn = list(width = 9, height = 6.5, cnet = 5, heat = 10),
-  ncg = list(width = 9, height = 6.5, cnet = 5, heat = 10),
-  do = list(width = 9, height = 6.5, cnet = 5, heat = 10)
-)
-
-save_ggplot <- function(p, rel_base, width, height) {
-  ok <- FALSE
-  tryCatch({
-    ggsave(out_file(paste0(rel_base, ".png")), p, width = width, height = height, dpi = 150, limitsize = FALSE)
-    ggsave(out_file(paste0(rel_base, ".pdf")), p, width = width, height = height, limitsize = FALSE)
-    ok <- TRUE
-  }, error = function(e) {
-    warning(sprintf("Failed to save %s: %s", rel_base, conditionMessage(e)))
-  })
+# ---- enrichplot panels -----------------------------------------------------------
+save_ggplot <- function(p, rel_base, width, height, dpi = 150) {
+  if (is.null(p)) return(FALSE)
+  ok <- save_plot_pair(p, out_file(paste0(rel_base, ".png")),
+                       out_file(paste0(rel_base, ".pdf")),
+                       width = width, height = height, dpi = dpi)
   ok
 }
 
@@ -211,37 +267,69 @@ for (db in names(ORA)) {
   if (is.null(res)) next
   df <- tryCatch(as.data.frame(res), error = function(e) NULL)
   if (is.null(df) || !nrow(df)) next
-  spec <- plot_specs[[db]]
-  if (is.null(spec)) spec <- list(width = 9, height = 6.5, cnet = 5, heat = 10)
   log_msg("enrichplot_viz", sprintf("Plots for %s (%d terms) ...", db, nrow(df)))
+  lbl <- collection_label(db)
 
-  p <- tryCatch(dotplot(res, showCategory = min(20, nrow(df))) + ggplot2::ggtitle(sprintf("%s: %s ORA", model, db)),
-                error = function(e) { warning(sprintf("dotplot %s: %s", db, conditionMessage(e))); NULL })
-  if (!is.null(p)) save_ggplot(p, file.path("plots", paste0(db, "_dotplot")), spec$width, spec$height)
+  # dotplot: up to 20 wrapped terms, canvas height from number of categories
+  p <- tryCatch({
+    show <- min(20L, nrow(df))
+    res_w <- wrap_enrich_descriptions(res, width = 36, max_lines = 2)
+    dims <- plot_size("dotplot", show)
+    pp <- dotplot(res_w, showCategory = show, label_format = 100)
+    pp <- polish_enrich_plot(pp, base_size = 10, title = sprintf("%s: %s ORA", model, lbl))
+    save_ggplot(pp, file.path("plots", paste0(db, "_dotplot")), dims$width, dims$height)
+    pp
+  }, error = function(e) { warning(sprintf("dotplot %s: %s", db, conditionMessage(e))); NULL })
 
-  p <- tryCatch(cnetplot(res, showCategory = min(spec$cnet, nrow(df))),
-                error = function(e) { warning(sprintf("cnetplot %s: %s", db, conditionMessage(e))); NULL })
-  if (!is.null(p)) save_ggplot(p, file.path("plots", paste0(db, "_cnetplot")), 10, 8)
+  # cnetplot: at most 4 categories, wrapped labels, smaller node labels
+  p <- tryCatch({
+    show <- min(4L, nrow(df))
+    res_w <- wrap_enrich_descriptions(res, width = 28, max_lines = 2)
+    pp <- cnetplot(res_w, showCategory = show, node_label_size = 2.5)
+    pp <- polish_enrich_plot(pp, base_size = 10, title = sprintf("%s: %s ORA (gene-concept network)", model, lbl))
+    dims <- plot_size("cnetplot", show)
+    save_ggplot(pp, file.path("plots", paste0(db, "_cnetplot")), dims$width, dims$height)
+    pp
+  }, error = function(e) { warning(sprintf("cnetplot %s: %s", db, conditionMessage(e))); NULL })
 
+  # emapplot: needs >=3 terms; at most 12 labels with reduced text sizes
   if (nrow(df) >= 3) {
     p <- tryCatch({
-      res_ts <- tryCatch(pairwise_termsim(res), error = function(e) res)
-      emapplot(res_ts, showCategory = min(20, nrow(df)))
+      show <- min(12L, nrow(df))
+      res_w <- wrap_enrich_descriptions(res, width = 26, max_lines = 2)
+      res_ts <- tryCatch(pairwise_termsim(res_w), error = function(e) res_w)
+      pp <- tryCatch(
+        emapplot(res_ts, showCategory = show, cex_label_category = 0.7, cex_label_gene = 0.45),
+        error = function(e) emapplot(res_ts, showCategory = show)
+      )
+      pp <- polish_enrich_plot(pp, base_size = 10, title = sprintf("%s: %s ORA (enrichment map)", model, lbl))
+      dims <- plot_size("emapplot", show)
+      save_ggplot(pp, file.path("plots", paste0(db, "_emapplot")), dims$width, dims$height)
+      pp
     }, error = function(e) { warning(sprintf("emapplot %s: %s", db, conditionMessage(e))); NULL })
-    if (!is.null(p)) save_ggplot(p, file.path("plots", paste0(db, "_emapplot")), 10, 8)
   }
 
-  p <- tryCatch(heatplot(res, showCategory = min(spec$heat, nrow(df))),
-                error = function(e) { warning(sprintf("heatplot %s: %s", db, conditionMessage(e))); NULL })
-  if (!is.null(p)) save_ggplot(p, file.path("plots", paste0(db, "_heatplot")), 11, 7)
+  # heatplot: up to 12 terms
+  p <- tryCatch({
+    show <- min(12L, nrow(df))
+    res_w <- wrap_enrich_descriptions(res, width = 30, max_lines = 2)
+    pp <- tryCatch(heatplot(res_w, showCategory = show, label_format = 100),
+                   error = function(e) heatplot(res_w, showCategory = show))
+    pp <- polish_enrich_plot(pp, base_size = 10, title = sprintf("%s: %s ORA (heatplot)", model, lbl))
+    dims <- plot_size("heatplot", show)
+    save_ggplot(pp, file.path("plots", paste0(db, "_heatplot")), dims$width, dims$height)
+    pp
+  }, error = function(e) { warning(sprintf("heatplot %s: %s", db, conditionMessage(e))); NULL })
 }
 
-# ---- GSEA plots (top fgsea Hallmark pathways) ----------------------------------
-fg_file <- file.path(modern_dir, "fgsea_H.tsv")
-if (file.exists(fg_file)) {
-  log_msg("enrichplot_viz", "GSEA plots (gseaplot2) for top fgsea Hallmark pathways ...")
+# ---- GSEA plots (top fgsea pathways across available collections) ---------------
+fgsea_plot_files <- if (dir.exists(modern_dir)) {
+  fs <- list.files(modern_dir, pattern = "^fgsea_.*\\.tsv$", full.names = TRUE)
+  if (length(fs)) c(fs[basename(fs) == "fgsea_H.tsv"], sort(fs[basename(fs) != "fgsea_H.tsv"])) else character()
+} else character()
+if (length(fgsea_plot_files)) {
+  log_msg("enrichplot_viz", "GSEA plots (running enrichment) ...")
   tryCatch({
-    fg <- data.table::fread(fg_file, data.table = FALSE)
     voom_file <- file.path(modern_dir, "de_limma_voom.tsv")
     deseq_file <- file.path(modern_dir, "de_deseq2_apeglm.tsv")
     stats <- NULL
@@ -256,53 +344,90 @@ if (file.exists(fg_file)) {
     stats <- stats[order(-abs(stats))]
     stats <- stats[!duplicated(names(stats))]
     stats <- sort(stats, decreasing = TRUE)
-    if (length(stats) > 100 && nrow(fg)) {
-      hm <- as.data.frame(msigdbr::msigdbr(species = msig_species, collection = "H"))
-      sets <- split(hm$ensembl_gene, hm$gs_name)
-      sets <- lapply(sets, function(x) intersect(unique(x), names(stats)))
-      sets <- sets[lengths(sets) >= 15 & lengths(sets) <= 500]
-      fg_ok <- fg[fg$pathway %in% names(sets), , drop = FALSE]
-      fg_ok <- head(fg_ok[order(fg_ok$padj), , drop = FALSE], 3)
-      # enrichplot::gseaplot2 in enrichplot 1.30 expects the removed S4
-      # fgseaResult class (fgsea >= 1.36 returns data.table), so draw the
-      # classic running-enrichment panel directly with ggplot2.
-      custom_gsea_plot <- function(stats, set_genes, title, subtitle = "") {
-        N <- length(stats)
-        hit <- names(stats) %in% set_genes
-        Nh <- sum(hit)
-        if (Nh < 1 || Nh >= N) return(NULL)
-        w <- abs(stats) * hit
-        rw <- cumsum(w) / sum(w)
-        nrw <- cumsum(!hit) / (N - Nh)
-        running <- rw - nrw
-        es <- running[which.max(abs(running))]
-        df <- data.frame(rank = seq_len(N), running = running, hit = hit)
-        hit_df <- df[df$hit, , drop = FALSE]
-        ggplot2::ggplot(df, ggplot2::aes(x = rank, y = running)) +
-          ggplot2::geom_hline(yintercept = 0, colour = "grey50", linewidth = 0.3) +
-          ggplot2::geom_vline(xintercept = hit_df$rank, colour = "forestgreen", alpha = 0.25, linewidth = 0.2) +
-          ggplot2::geom_line(colour = "forestgreen", linewidth = 0.8) +
-          ggplot2::labs(x = "Gene rank", y = "Running enrichment score",
-                        title = title, subtitle = sprintf("%s (ES = %.2f, hits = %d)", subtitle, es, Nh)) +
-          ggplot2::theme_bw(base_size = 11)
+
+    custom_gsea_plot <- function(stats, set_genes, title, subtitle = "") {
+      N <- length(stats)
+      hit <- names(stats) %in% set_genes
+      Nh <- sum(hit)
+      if (Nh < 1 || Nh >= N) return(NULL)
+      w <- abs(stats) * hit
+      rw <- cumsum(w) / sum(w)
+      nrw <- cumsum(!hit) / (N - Nh)
+      running <- rw - nrw
+      es <- running[which.max(abs(running))]
+      df <- data.frame(rank = seq_len(N), running = running, hit = hit)
+      hit_df <- df[df$hit, , drop = FALSE]
+      title_wrapped <- paste(strwrap(title, width = 55), collapse = "\n")
+      ggplot2::ggplot(df, ggplot2::aes(x = rank, y = running)) +
+        ggplot2::geom_hline(yintercept = 0, colour = "grey50", linewidth = 0.3) +
+        ggplot2::geom_vline(xintercept = hit_df$rank, colour = "forestgreen", alpha = 0.25, linewidth = 0.2) +
+        ggplot2::geom_line(colour = "forestgreen", linewidth = 0.8) +
+        ggplot2::labs(x = "Gene rank", y = "Running enrichment score",
+                      title = title_wrapped,
+                      subtitle = sprintf("%s (ES = %.2f, hits = %d)", subtitle, es, Nh)) +
+        ggplot2::theme_bw(base_size = 11)
+    }
+
+    if (length(stats) > 100) {
+      cand <- list()
+      set_cache <- list()
+      for (fg_file in fgsea_plot_files) {
+        coll <- sub("^fgsea_(.*)\\.tsv$", "\\1", basename(fg_file))
+        fg <- tryCatch(data.table::fread(fg_file, data.table = FALSE, showProgress = FALSE),
+                       error = function(e) NULL)
+        if (is.null(fg) || !nrow(fg)) next
+        if (!("pathway" %in% names(fg))) next
+        fg$pathway <- as.character(fg$pathway)
+        fg$pathway_name <- if ("pathway_name" %in% names(fg)) as.character(fg$pathway_name) else NA_character_
+        # gene sets for this collection
+        coll_obj <- tryCatch(load_gene_set_collection(root, org, coll), error = function(e) NULL)
+        if (!is.null(coll_obj)) {
+          sets <- lapply(coll_obj$terms, function(x) unique(as.character(x)))
+        } else if (isTRUE(org$msigdb) && requireNamespace("msigdbr", quietly = TRUE)) {
+          msig_sp <- c(human = "human", hsa = "human", mouse = "mouse", mmu = "mouse",
+                       rat = "rat", rno = "rat", fly = "fly", dme = "fly")[tolower(species)]
+          if (is.null(msig_sp) || is.na(msig_sp)) msig_sp <- if (!is.null(org$msigdb_species)) as.character(org$msigdb_species) else "human"
+          hm <- as.data.frame(msigdbr::msigdbr(species = unname(msig_sp), collection = coll))
+          sets <- split(hm$ensembl_gene, hm$gs_name)
+        } else {
+          sets <- list()
+        }
+        set_cache[[coll]] <- sets
+        top_fg <- head(fg[order(fg$padj, fg$pval), , drop = FALSE], 8)
+        if (nrow(top_fg)) {
+          top_fg$collection <- coll
+          cand[[length(cand) + 1L]] <- top_fg[, c("pathway", "pathway_name", "padj", "NES", "collection"), drop = FALSE]
+        }
       }
-      for (i in seq_len(nrow(fg_ok))) {
-        pw <- fg_ok$pathway[i]
-        p <- tryCatch({
-          custom_gsea_plot(stats, sets[[pw]], title = pw,
-                           subtitle = sprintf("%s | NES=%.2f, padj=%.2g", model,
-                                              fg_ok$NES[i], fg_ok$padj[i]))
-        }, error = function(e) { warning(sprintf("GSEA plot %s: %s", pw, conditionMessage(e))); NULL })
-        if (!is.null(p)) {
-          fn <- paste0("gsea_", gsub("[^A-Za-z0-9]+", "_", pw))
-          save_ggplot(p, file.path("plots", fn), 9, 5.5)
+      if (length(cand)) {
+        cand_df <- do.call(rbind, cand)
+        cand_df <- cand_df[order(cand_df$padj), , drop = FALSE]
+        cand_df <- head(cand_df[!duplicated(cand_df$pathway), , drop = FALSE], 3)
+        for (i in seq_len(nrow(cand_df))) {
+          pw <- cand_df$pathway[i]
+          coll <- cand_df$collection[i]
+          sets <- set_cache[[coll]]
+          set_genes <- if (!is.null(sets) && pw %in% names(sets)) sets[[pw]] else character()
+          set_genes <- intersect(set_genes, names(stats))
+          if (length(set_genes) < 5) next
+          pname <- cand_df$pathway_name[i]
+          if (is.na(pname) || !nzchar(pname)) pname <- pw
+          p <- tryCatch(custom_gsea_plot(
+            stats, set_genes, title = pname,
+            subtitle = sprintf("%s | %s | NES=%.2f, padj=%s", model, coll,
+                               cand_df$NES[i], formatC(cand_df$padj[i], format = "e", digits = 2))
+          ), error = function(e) { warning(sprintf("GSEA plot %s: %s", pw, conditionMessage(e))); NULL })
+          if (!is.null(p)) {
+            fn <- paste0("gsea_", gsub("[^A-Za-z0-9]+", "_", pw))
+            save_ggplot(p, file.path("plots", fn), width = 9, height = 5.5)
+          }
         }
       }
     }
   }, error = function(e) warning(sprintf("GSEA plotting block skipped: %s", conditionMessage(e))))
 }
 
-# ---- manifest -----------------------------------------------------------------
+# ---- manifest -------------------------------------------------------------------
 write_manifest(
   file.path(out_dir, "enrichplot.manifest.json"),
   step = "enrichplot_viz",
@@ -310,6 +435,8 @@ write_manifest(
   files = as.list(produced),
   extra = list(
     slug = slug,
+    organism = org$code,
+    organism_name = if (is.null(org$name)) "" else as.character(org$name),
     de_source = de_file,
     de_method = method_used,
     padj_cutoff = padj_cut,
@@ -318,6 +445,7 @@ write_manifest(
     n_ora_input = nrow(sig),
     min_ora_genes = min_ora_genes,
     ora_top_n = ora_top_n,
+    gene_sets = as.list(gene_sets),
     ora = as.list(status_rows)
   )
 )

@@ -41,15 +41,25 @@ export PATH=/local/klimovKA/envs/rtrans/bin:$PATH
 snakemake -n --cores 1
 
 # 4. Шаги по отдельности
-snakemake prepare --cores 1                 # Prepare(): Startup.Data.rds, CPMs.tsv
+snakemake annotations_all --cores 1         # скачать/обновить кэш аннотаций и TERM2GENE-наборов для организма
+snakemake prepare --cores 1                 # legacy Prepare(): Startup.Data.rds, CPMs.tsv (только legacy-организмы)
 snakemake de_all --cores 4                  # legacy DE (edgeR/DESeq2) для всех моделей
-snakemake modern_de_all --cores 4           # DESeq2+apeglm, limma-voom/trend, fgsea, GSVA/ssGSEA, графики
+snakemake modern_de_all --cores 4           # DESeq2+apeglm, limma-voom/trend, fgsea, GSVA/ssGSEA, графики (любой организм)
 snakemake enrichplot_all --cores 4          # современный слой ORA + enrichplot (dotplot/cnetplot/emapplot/heatplot, GSEA-графики)
 snakemake enrichment_all --cores 8          # legacy-обогащение (все БД и виды classic/trends; WikiPathways GMT скачивается автоматически)
 snakemake all --cores 8 --until reports_all               # всё до отчётов включительно
 snakemake reports_all --cores 4             # Quarto HTML-отчёты по моделям и сводный (UpSet, fgsea)
 snakemake all --cores 8                     # всё, что включено в config.yaml
+
+# Проверка, что канонические папки шагов содержат реальные файлы, а не только manifest.json
+python bin/check_results.py --results results
 ```
+
+Для не-модельных организмов (растения, грибы, дрожжи) legacy-шаги (`prepare`,
+`de`, `enrichment`, `heatmaps`, `kegg_viz`, `profile`, `summaries`) не
+запускаются: профиль организма имеет `legacy: false`, а `snakemake all`
+собирает только modern-стек (`annotations → modern_de → enrichplot_viz →
+reports`).
 
 Актуальный WikiPathways GMT (вместо файлов 2019 года) загружается правилом
 `wikipathways_gmt` в `resources/wikipathways/wikipathways-current.gmt` с
@@ -60,21 +70,34 @@ snakemake all --cores 8                     # всё, что включено в
 
 `config/config.yaml` — единственная точка управления DAG:
 
-- `species` — организм (`human`/`hsa`, `mouse`/`mmu`, ...);
-- `counts.dir` + `counts.suffix` или `counts.table` — матрица counts;
+- `species` — организм (`human`/`hsa`, `mouse`/`mmu`, `arabidopsis`/`ath`,
+  `medicago`/`mtr`, `linum`/`lus`, `amaranthus`/`amahy`, `aspergillus`/`afm`,
+  `neurospora`/`ncr`, `candida`/`cal`, `yeast`/`sce`);
+- `organism` — профиль организма из `workflow/organisms.yaml`: строка
+  (ключ/алиас) или mapping с `profile: <key>` и переопределениями
+  (например, свой `ensembl.url`, `kegg.code`, `gene_sets`). Если не задан —
+  определяется по `species`;
+- `counts.dir` + `counts.suffix` или `counts.table` — матрица counts
+  (`counts.table` — TSV с заголовком: первый столбец gene_id, остальные —
+  имена образцов из `samples`);
 - `samples` — таблица образцов (из листа «Sample setup»);
 - `models` — список моделей `{name, slug}` для правил `de`/`enrichment`/…;
 - `steps` — какие шаги включать (DE, heatmaps, inDetails, обогащение по БД и
   видам classic/trends, expression profiles, KEGG-визуализация, сводные отчёты,
   WGCNA, modern_de, reports);
 - `modern_de` — набор современных анализов (`features`: `deseq2`, `limma_voom`,
-  `limma_trend`, `fgsea`, `ssgsea`, `gsva`, `plots`) и коллекции MSigDB
-  (`gene_sets: [H]`);
+  `limma_trend`, `fgsea`, `ssgsea`, `gsva`, `plots`) и коллекции генных
+  наборов (`gene_sets`). Для животных с `msigdb: true` используется MSigDB
+  (`[H]`); для растений/грибов/дрожжей значение `[H]` автоматически заменяется
+  на коллекции из профиля организма (GO BP/CC/MF, KEGG, Plant Reactome,
+  MapMan, WikiPathways и т. п.), либо можно указать свой поднабор коллекций;
 - `wikipathways.gmt_file` — путь для автоматически скачиваемого текущего GMT
   WikiPathways (`resources/wikipathways/wikipathways-current.gmt`);
 - `steps.enrichplot_viz` — отдельный слой современных ORA-визуализаций
-  (GO BP, KEGG, Reactome, DisGeNET/NCG/DO через DOSE, MSigDB Hallmark;
-  dotplot/cnetplot/emapplot/heatplot + running-ES GSEA-графики);
+  (TERM2GENE-коллекции профиля через `enricher()`/`GSEA()`, а для животных —
+  также ReactomePA/DOSE/MSigDB Hallmark; dotplot/cnetplot/emapplot/heatplot +
+  running-ES GSEA-графики); неприменимые для организма базы попадают в
+  `ora_summary.tsv` со статусом `skipped (not applicable for organism)`;
 - `wgcna_groups` + `wgcna` — таблица признаков и параметры WGCNA (при наличии
   листа «WGCNA groups» в книге параметров включается конвертером);
 - `parameters_file` — Excel-книга исходного формата: на время гибридной
@@ -85,7 +108,63 @@ snakemake all --cores 8                     # всё, что включено в
 
 ```bash
 python bin/rtrans-params-to-yaml.py path/to/RTrans.parameters.xlsx --out-dir config
+# необязательно: явно выбрать профиль организма (по умолчанию — species)
+python bin/rtrans-params-to-yaml.py params.xlsx --out-dir config --species arabidopsis --organism arabidopsis
 ```
+
+### Поддержка организмов (растения, грибы, дрожжи)
+
+Профили организмов описаны в `workflow/organisms.yaml`:
+
+| Профиль | Код кэша | Kingdom | Legacy | Источники аннотаций (modern) |
+|---|---|---|---|---|
+| `human`, `mouse`, `rat`, `fly`, `chimp`, `zebrafish`, `worm` | `hsa`, `mmu`, ... | animal | да | Ensembl GTF + OrgDb (GO), KEGG REST, ReactomePA/DOSE/MSigDB |
+| `arabidopsis` | `ath` | plant | нет | Ensembl Plants GTF, org.At.tair.db, QuickGO (taxid 3702), KEGG REST (`ath`), Plant Reactome, PLAZA MapMan, WikiPathways |
+| `medicago` | `mtr` | plant | нет | Ensembl Plants GTF, QuickGO (3880), Plant Reactome (Medicago), PLAZA MapMan, KEGG REST (`mtr` — при совпадении ID) |
+| `linum` (YY5) | `lus` | plant | нет | Zenodo 4872894: GTF `lus.final.gtf.gz` (lenient-парсер), `GOannotation.gene.tsv` (GO BP/CC/MF), `KOannotation.gene.tsv` (KO→KEGG pathways) |
+| `amaranthus` (v3) | `amahy` | plant | нет | AmaranthGDB v3: GTF, readable CSV (GO), eggNOG-mapper (KEGG pathways), Mercator4 (MapMan) |
+| `aspergillus`, `neurospora`, `candida` | `afm`, `ncr`, `cal` | fungus | нет | Ensembl Fungi GTF, QuickGO по taxid, KEGG REST |
+| `yeast` | `sce` | fungus | нет | Ensembl GTF, org.Sc.sgd.db, QuickGO (559292), KEGG REST (`sce`), WikiPathways |
+
+Что делает правило `annotation_resources` (артефакт
+`resources/annotation_cache/<code>/annotation.manifest.json`):
+
+- строит `annotation.tsv` (`gene_id, symbol, description, biotype, entrez`) из
+  GTF и OrgDb/функциональных таблиц;
+- скачивает публичные источники в кэш `_raw/` (с retry, IPv4, защитой от
+  скачивания >20 ГБ и быстрым пропуском заведомо медленных зеркал);
+- собирает `sets/<collection>.tsv.gz` (`term_id, term_name, namespace, gene_id`)
+  — готовые TERM2GENE/TERM2NAME коллекции для `enricher()`, `GSEA()`, fgsea,
+  GSVA/ssGSEA;
+- пишет статус каждой коллекции (`ok`, `skipped (...)`).
+
+Не-модельные организмы используют современный стек без legacy-шагов:
+`modern_de` сам считает CPM по raw counts (`filterByExpr`), запускает
+DESeq2/limma/fgsea/GSVA/ssGSEA по коллекциям профиля, `enrichplot_viz` строит
+ORA-термы и графики по этим же наборам, а отчёты Quarto — organism-aware.
+
+Если ваш набор counts использует другую сборку/пространство ID, переопределите
+источник в `config/config.yaml`, например:
+
+```yaml
+organism:
+  profile: medicago
+  ensembl:
+    source: custom
+    url: "https://example.org/my_species.gtf.gz"
+    filename: my_species.gtf.gz
+    strip_version: true
+    lenient_gtf: true
+  gene_sets: [go_bp, go_cc, go_mf]
+```
+
+Медленные зеркала: при недоступности/низкой скорости источник пропускается со
+статусом `skipped (...)`; файл можно положить вручную в
+`resources/annotation_cache/_raw/` (например, `Ensembl2PlantReactome.txt`,
+`quickgo_<taxid>.gaf`) или увеличить лимит в профиле
+(`plant_reactome.max_seconds`). OrgDb-пакеты `org.At.tair.db` и
+`org.Sc.sgd.db` включены в `workflow/envs/rtrans.yaml`; при медленном
+bioconductor.org помогает `BIOCONDUCTOR_MIRROR=https://bioconductor.posit.co`.
 
 ## Пошаговые запуски и повторные прогоны
 
@@ -94,24 +173,34 @@ python bin/rtrans-params-to-yaml.py path/to/RTrans.parameters.xlsx --out-dir con
 
 ```
 results/
-  Startup.Data.rds, CPMs.tsv, prepare.manifest.json     # prepare
+  Startup.Data.rds, CPMs.tsv, prepare.manifest.json     # prepare (legacy-организмы)
   models/<slug>/de/de_results.tsv, de_results.rds, ...   # de
-  models/<slug>/heatmaps/...                             # heatmaps
+  models/<slug>/heatmaps/...                             # heatmaps (реальные файлы шага)
   models/<slug>/indetails/...                            # indetails
   models/<slug>/enrichment_<db>_<kind>/...               # enrichment
   models/<slug>/kegg_viz/...                             # kegg_viz
   models/<slug>/profile_<db>/...                         # profile
-  models/<slug>/modern/...                               # modern_de (DE, fgsea, GSVA, plots)
+  models/<slug>/modern/...                               # modern_de (DE, fgsea, GSVA, plots, cpm_matrix.tsv)
   models/<slug>/enrichplot/ora_*.tsv, plots/...          # enrichplot_viz (ORA + графики)
   models/<slug>/report/model_report.html                 # Quarto-отчёт по модели
   reports/summary_report.html                            # сводный отчёт (UpSet, fgsea)
+  reports/... (для не-модельных тестов — в results_dir)
+  summaries/summaries.manifest.json, ...                 # legacy summaries (Essential results и т. п.)
   wgcna/...                                              # WGCNA (если включена)
-  summaries.manifest.json                                # summaries
-  ~ <Model>, results/                                    # рабочие каталоги legacy-шагов
+  .legacy/~ <Model>, results/                            # скрытый scratch legacy-шагов
+  .legacy/.locks/                                        # блокировки сериализации legacy-шагов
 resources/
   wikipathways/wikipathways-current.gmt (+ .meta.json)   # актуальный WikiPathways GMT
-  annotation_cache/                                      # Ensembl/OrgDb аннотация и кэш
+  annotation_cache/<code>/annotation.tsv, sets/*.tsv.gz, annotation.manifest.json
+  annotation_cache/_raw/                                 # кэш скачанных источников
 ```
+
+Legacy-шаги пишут в скрытый `results/.legacy/` (там же остаются промежуточные
+`analysis data.rds`, `DE.results.rds` и т. п. для downstream-шагов), а все
+реальные файлы шага (включая подпапки) жёстко линкуются/копируются в
+каноническую папку `results/models/<slug>/<step_key>/`. В манифестах теперь
+относительные пути от канонической папки шага; `bin/check_results.py` проверяет,
+что в каждой папке есть реальные файлы и все записи манифеста существуют.
 
 Типовые сценарии:
 
@@ -179,6 +268,30 @@ docs/architecture.md           аудит, архитектура, журнал 
       10 ядрах; 1 транзиентный таймаут KEGG успешно перезапущен; для сетевых
       правил добавлены `retries`). Итог: 23–25 манифестов на модель,
       enrichplot — 44/44/52/26 графиков.
+- [x] Трек A: `workflow/scripts/plot_utils.R` + исправления `enrichplot_viz`
+      (перенос/усечение подписей, динамические размеры холста, ограничение
+      категорий для dotplot/cnetplot/emapplot/heatplot; emapplot считается после
+      переноса подписей); обёртки legacy enrichplot-функций и `png.mod`;
+      переписаны Quarto-отчёты (HTML-таблицы, компактная GSVA-сводка + heatmap,
+      `formatC` для p-value, `<details>`, base64-панели);
+      legacy-выходы раскладываются из скрытого `.legacy/` в канонические папки,
+      `summaries` → `results/summaries/`, добавлен `bin/check_results.py`.
+- [x] Трек B: organism-профили (`workflow/organisms.yaml`), кэш аннотаций
+      `annotation_resources` (Ensembl Plants/Fungi/custom GTF, OrgDb, EBI
+      QuickGO, Zenodo Linum YY5 GO/KO, AmaranthGDB v3 GO/KEGG/MapMan, PLAZA
+      MapMan, Plant Reactome, KEGG REST/KO→pathway, WikiPathways GMT),
+      organism-независимые `modern_de`/`enrichplot_viz`/отчёты; статусы
+      `skipped (not applicable for organism)` для человеко-специфичных баз.
+- [x] Проверено на синтетических тестовых данных (6 организмов, полный `all`:
+      `annotations → modern_de → enrichplot_viz → model_report + summary_report`):
+      Arabidopsis (GO BP 5458 терминов, KEGG 164, Plant Reactome 232, MapMan
+      4754, WikiPathways 25; ORA top-300 дал 113 GO BP терминов и др.),
+      Medicago (Plant Reactome 236 путей, 1428 генов; ORA 2 термина),
+      Linum (GO 7974 BP, KO KEGG 137; ORA 173 GO BP терминов), Amaranthus
+      (GO 6717 BP, KEGG 396, MapMan 6298; ORA 63 GO BP), Aspergillus (GO 2179
+      терминов/1289 генов, KEGG 159; ORA 9 KEGG), S. cerevisiae (GO 8176
+      терминов/6164 гена, KEGG 144, WikiPathways 100; ORA 53 GO BP). Тестовые
+      наборы и конфиги: `/local/klimovKA/rtrans_tests/<organism>/` (на сервере).
 - [ ] Сверка с эталонным прогоном старой версии (R 3.6 / Bioc ~3.10): solve
       старого окружения не собрался; проверки — функциональные на современном
       стеке.

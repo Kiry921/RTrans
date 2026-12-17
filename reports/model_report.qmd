@@ -11,11 +11,23 @@ params:
   results_dir: "results"
   slug: "m1c_vs_m1b"
   model: "M1c vs M1b"
+  organism: ""
 ---
+
+```{=html}
+<style>
+.table-wrap { overflow-x: auto; max-width: 100%; margin-bottom: 1rem; }
+.table-wrap table { margin-bottom: 0; }
+details { margin: 0.5rem 0 1rem 0; }
+details > summary { cursor: pointer; font-weight: 600; }
+pre.file-list { max-height: 22rem; overflow: auto; white-space: pre-wrap; font-size: 0.8rem; }
+img.rtrans-fig { max-width: 100%; height: auto; border: 1px solid #e5e5e5; margin: 0.25rem 0 0.75rem 0; }
+</style>
+```
 
 ```{r setup, echo=FALSE, message=FALSE, warning=FALSE}
 knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE,
-                      fig.width = 8, fig.height = 5, dpi = 120)
+                      fig.width = 9, fig.height = 6, dpi = 120)
 options(stringsAsFactors = FALSE)
 
 root <- normalizePath(params$root, winslash = "/", mustWork = TRUE)
@@ -27,42 +39,138 @@ model_dir <- file.path(res, "models", slug)
 modern_dir <- file.path(model_dir, "modern")
 plots_dir <- file.path(modern_dir, "plots")
 
+cfg_path <- file.path(root, "config", "config.yaml")
+cfg <- if (file.exists(cfg_path)) tryCatch(yaml::read_yaml(cfg_path), error = function(e) list()) else list()
+organism_cfg <- if (!is.null(params$organism) && nzchar(params$organism)) as.character(params$organism) else
+  (if (!is.null(cfg$species)) as.character(cfg$species) else "")
+
 read_tsv_safe <- function(path) {
   if (!file.exists(path)) return(NULL)
   tryCatch(data.table::fread(path, data.table = FALSE, check.names = FALSE),
            error = function(e) NULL)
 }
-fmt_table <- function(df, cols = names(df), n = 15, digits = 4) {
-  if (is.null(df) || !nrow(df)) return(knitr::kable(data.frame(message = "Нет данных")))
-  cols <- intersect(cols, names(df))
-  d <- utils::head(df[, cols, drop = FALSE], n)
-  for (cn in names(d)) if (is.numeric(d[[cn]])) d[[cn]] <- signif(d[[cn]], digits)
-  knitr::kable(d, row.names = FALSE)
+read_manifest <- function(path) {
+  if (!file.exists(path)) return(NULL)
+  tryCatch(jsonlite::fromJSON(path, simplifyVector = FALSE), error = function(e) NULL)
 }
-img_if_exists <- function(path, width = "100%") {
-  if (file.exists(path)) knitr::include_graphics(path, auto_pdf = TRUE) else invisible(NULL)
+is_p_column <- function(name) {
+  grepl("^(p|padj|pval|pvalue|p\\.adjust|qvalue|FDR|fdr|p_value|FDR\\.|padj\\.)", name,
+        ignore.case = TRUE) && !grepl("^FDR\\s*<", name)
+}
+format_cell_column <- function(x, name, digits = 4) {
+  if (is.numeric(x)) {
+    if (is_p_column(name)) {
+      out <- formatC(x, format = "e", digits = 2)
+      out[is.na(x)] <- "NA"
+      return(out)
+    }
+    return(format(signif(x, digits), trim = TRUE, scientific = FALSE))
+  }
+  as.character(x)
+}
+prep_table <- function(df, cols = names(df), n = 15, digits = 4) {
+  if (is.null(df) || !nrow(df)) {
+    return(data.frame(Сообщение = "Нет данных", check.names = FALSE))
+  }
+  cols <- intersect(cols, names(df))
+  if (!length(cols)) cols <- names(df)[seq_len(min(6, ncol(df)))]
+  d <- utils::head(df[, cols, drop = FALSE], n)
+  for (cn in names(d)) d[[cn]] <- format_cell_column(d[[cn]], cn, digits = digits)
+  d
+}
+show_table <- function(df, cols = names(df), n = 15, digits = 4, caption = NULL) {
+  d <- prep_table(df, cols = cols, n = n, digits = digits)
+  k <- knitr::kable(d, format = "html", row.names = FALSE, caption = caption,
+                    escape = TRUE)
+  cat(sprintf('<div class="table-wrap">%s</div>\n', as.character(k)))
+}
+fmt_small <- function(x, digits = 2) {
+  formatC(x, format = "e", digits = digits)
+}
+img_b64_tag <- function(path, max_width = "100%") {
+  if (!file.exists(path)) return("")
+  if (requireNamespace("base64enc", quietly = TRUE)) {
+    b64 <- base64enc::base64encode(path)
+    sprintf('<img class="rtrans-fig" src="data:image/png;base64,%s" style="max-width:%s" />\n', b64, max_width)
+  } else {
+    sprintf('![](%s)\n', path)
+  }
+}
+embed_plot <- function(p, width = 9, height = 6, dpi = 120) {
+  if (is.null(p)) return(invisible(NULL))
+  tmp <- tempfile(fileext = ".png")
+  ok <- tryCatch({
+    ggplot2::ggsave(tmp, p, width = width, height = height, dpi = dpi,
+                    bg = "white", limitsize = FALSE)
+    TRUE
+  }, error = function(e) FALSE)
+  if (ok && file.exists(tmp)) {
+    cat(img_b64_tag(tmp), "\n")
+    unlink(tmp)
+  } else {
+    print(p)
+  }
+}
+show_img <- function(title, path) {
+  if (!file.exists(path)) return(invisible(FALSE))
+  cat(sprintf("\n### %s\n\n", title))
+  cat(img_b64_tag(path), "\n")
+  invisible(TRUE)
+}
+db_label <- function(key) {
+  labels <- c(
+    go = "GO", go_bp = "GO BP", go_cc = "GO CC", go_mf = "GO MF",
+    kegg = "KEGG", ko_pathway = "KEGG (KO)", kegg_ko = "KEGG (KO)",
+    reactome = "Reactome", plant_reactome = "Plant Reactome",
+    mapman = "MapMan", plaza = "PLAZA", interpro = "InterPro",
+    fungifun = "FungiFun3", fungidb = "FungiDB", wikipathways = "WikiPathways",
+    hallmark = "MSigDB Hallmark", dgn = "DisGeNET (DOSE)", ncg = "NCG (DOSE)",
+    do = "Disease Ontology (DOSE)"
+  )
+  if (key %in% names(labels)) unname(labels[[key]]) else key
+}
+# Real files inside a canonical step directory (manifests are not counted).
+canonical_files <- function(dir_path) {
+  if (!dir.exists(dir_path)) return(character())
+  fs <- list.files(dir_path, recursive = TRUE, full.names = FALSE)
+  fs[!grepl("\\.manifest\\.json$", fs)]
 }
 ```
 
 ## Модель: `r model`
 
-```{r availability, echo=FALSE}
+```{r availability, results='asis'}
 files_modern <- if (dir.exists(modern_dir)) list.files(modern_dir, recursive = TRUE) else character()
-files_legacy <- if (file.exists(file.path(model_dir, "de", "de.manifest.json"))) {
-  m <- jsonlite::fromJSON(file.path(model_dir, "de", "de.manifest.json"))
-  unlist(m$files)
+de_legacy_manifest <- file.path(model_dir, "de", "de.manifest.json")
+de_legacy_files <- if (file.exists(de_legacy_manifest)) {
+  m <- read_manifest(de_legacy_manifest)
+  f <- unlist(m$files)
+  f[file.exists(file.path(model_dir, "de", f))]
 } else character()
-data.frame(
-  Компонент = c("Legacy DE (edgeR/DESeq2)", "Modern DE (DESeq2/limma)", "plots"),
-  Доступно = c(length(files_legacy) > 0, length(files_modern) > 0, dir.exists(plots_dir)),
-  Файлов = c(length(files_legacy), length(files_modern),
-             if (dir.exists(plots_dir)) length(list.files(plots_dir)) else 0)
-) |> knitr::kable()
+step_dirs <- if (dir.exists(model_dir)) {
+  sort(list.dirs(model_dir, recursive = FALSE, full.names = TRUE))
+} else character()
+step_dirs <- step_dirs[basename(step_dirs) != "report"]
+avail <- data.frame(
+  Компонент = c("Legacy DE (edgeR/DESeq2)", "Modern DE (DESeq2/limma)",
+                "enrichplot_viz", "Legacy-шаги (канонические файлы)"),
+  Доступно = c(length(de_legacy_files) > 0, length(files_modern) > 0,
+               dir.exists(file.path(model_dir, "enrichplot")),
+               any(vapply(step_dirs, function(d) length(canonical_files(d)) > 0, logical(1)))),
+  Файлов = c(length(de_legacy_files), length(files_modern),
+             length(canonical_files(file.path(model_dir, "enrichplot"))),
+             sum(vapply(step_dirs, function(d) length(canonical_files(d)), integer(1)))),
+  check.names = FALSE
+)
+if (nzchar(organism_cfg)) {
+  cat(sprintf("Организм: `%s`.\n\n", organism_cfg))
+}
+show_table(avail, caption = "Доступные результаты")
 ```
 
 ## Современный дифференциальный анализ (modern_de)
 
-```{r modern-de}
+```{r modern-de, results='asis'}
 de_deseq <- read_tsv_safe(file.path(modern_dir, "de_deseq2_apeglm.tsv"))
 de_voom  <- read_tsv_safe(file.path(modern_dir, "de_limma_voom.tsv"))
 de_trend <- read_tsv_safe(file.path(modern_dir, "de_limma_trend.tsv"))
@@ -93,27 +201,27 @@ if (!is.null(de_trend)) {
     check.names = FALSE)
 }
 if (length(summary_rows)) {
-  knitr::kable(do.call(rbind, summary_rows), row.names = FALSE)
+  show_table(do.call(rbind, summary_rows), caption = "Сводка modern_de")
 } else {
   cat("Результаты modern_de для этой модели ещё не рассчитаны.\n")
 }
-```
-
-```{r deseq-table, results='asis'}
 if (!is.null(de_deseq)) {
   cat("\n### Топ-15 генов (DESeq2 + apeglm)\n\n")
-  print(fmt_table(de_deseq, c("gene_id", "symbol", "baseMean", "log2FoldChange", "lfcSE", "pvalue", "padj")))
+  show_table(de_deseq, c("gene_id", "symbol", "baseMean", "log2FoldChange", "lfcSE", "pvalue", "padj"), n = 15)
 }
 ```
 
-```{r volcano}
+```{r volcano, results='asis'}
 if (file.exists(file.path(plots_dir, "volcano_deseq2.png"))) {
-  knitr::include_graphics(file.path(plots_dir, "volcano_deseq2.png"))
-  if (file.exists(file.path(plots_dir, "ma_deseq2.png"))) knitr::include_graphics(file.path(plots_dir, "ma_deseq2.png"))
+  cat("\n### Volcano и MA (DESeq2)\n\n")
+  cat(img_b64_tag(file.path(plots_dir, "volcano_deseq2.png")), "\n")
+  if (file.exists(file.path(plots_dir, "ma_deseq2.png"))) {
+    cat(img_b64_tag(file.path(plots_dir, "ma_deseq2.png")), "\n")
+  }
 }
 ```
 
-## Генный набор MSigDB (fgsea)
+## Генные наборы (fgsea)
 
 ```{r fgsea, results='asis'}
 fg_files <- if (dir.exists(modern_dir)) list.files(modern_dir, pattern = "^fgsea_.*\\.tsv$", full.names = TRUE) else character()
@@ -121,50 +229,106 @@ if (length(fg_files)) {
   for (f in fg_files) {
     fg <- read_tsv_safe(f)
     if (is.null(fg) || !nrow(fg)) next
-    cat(sprintf("\n### %s\n\n", sub("^fgsea_(.*)\\.tsv$", "\\1", basename(f))))
+    coll <- sub("^fgsea_(.*)\\.tsv$", "\\1", basename(f))
+    cat(sprintf("\n### Коллекция %s\n\n", coll))
     cat(sprintf("Наборов проверено: %d; FDR < 0.25: %d; FDR < 0.05: %d.\n\n",
                 nrow(fg), sum(fg$padj < 0.25, na.rm = TRUE), sum(fg$padj < 0.05, na.rm = TRUE)))
-    top <- utils::head(fg[order(fg$padj), c("pathway", "pval", "padj", "ES", "NES", "size")], 15)
-    for (cn in c("pval", "padj", "ES", "NES")) top[[cn]] <- signif(top[[cn]], 3)
-    print(knitr::kable(top, row.names = FALSE))
+    top <- utils::head(fg[order(fg$padj), , drop = FALSE], 15)
+    cols <- intersect(c("pathway", "pathway_name", "pval", "padj", "ES", "NES", "size"), names(top))
+    show_table(top, cols, n = 15, caption = "Топ-15 наборов по padj")
 
     if (requireNamespace("ggplot2", quietly = TRUE) && nrow(fg) > 0) {
-      tp <- utils::head(fg[order(fg$padj), ], 20)
-      tp$label <- gsub("_", " ", sub("^[A-Z0-9]+_", "", tp$pathway))
+      tp <- utils::head(fg[order(fg$padj), , drop = FALSE], 20)
+      lbl <- if ("pathway_name" %in% names(tp) && !all(is.na(tp$pathway_name))) {
+        ifelse(!is.na(tp$pathway_name) & nzchar(as.character(tp$pathway_name)),
+               as.character(tp$pathway_name), as.character(tp$pathway))
+      } else {
+        sub("^[A-Z0-9]+_", "", as.character(tp$pathway))
+      }
+      tp$label <- gsub("_", " ", lbl)
+      tp$label <- vapply(tp$label, function(s) paste(strwrap(s, width = 42), collapse = "\n"), character(1))
       tp$neglog10 <- -log10(pmax(tp$padj, .Machine$double.xmin))
       p <- ggplot2::ggplot(tp, ggplot2::aes(x = stats::reorder(label, NES), y = NES,
                                             fill = NES > 0)) +
-        ggplot2::geom_col() +
-        ggplot2::scale_fill_manual(values = c(`TRUE` = "#d62728", `FALSE` = "#1f77b4")) +
+        ggplot2::geom_col(width = 0.7) +
+        ggplot2::scale_fill_manual(values = c(`TRUE` = "#d62728", `FALSE` = "#1f77b4"),
+                                   labels = c(`TRUE` = "положительный NES", `FALSE` = "отрицательный NES")) +
         ggplot2::coord_flip() +
         ggplot2::labs(x = NULL, y = "NES", fill = "Направление",
-                      title = sprintf("Топ-20 наборов fgsea (%s)", sub("^fgsea_(.*)\\.tsv$", "\\1", basename(f)))) +
-        ggplot2::theme_bw(base_size = 10) +
-        ggplot2::theme(legend.position = "none")
-      print(p)
+                      title = sprintf("Топ-20 наборов fgsea (%s)", coll)) +
+        ggplot2::theme_bw(base_size = 9) +
+        ggplot2::theme(legend.position = "bottom",
+                       axis.text.y = ggplot2::element_text(size = 7.5),
+                       plot.margin = ggplot2::margin(8, 12, 8, 8))
+      embed_plot(p, width = 9, height = max(5, 1.2 + 0.36 * nrow(tp)))
     }
   }
 } else {
-  cat("Результаты fgsea отсутствуют.\n")
+  cat("Результаты fgsea отсутствуют (для данного организма используются коллекции из кэша аннотаций).\n")
 }
 ```
 
 ## GSVA / ssGSEA
 
 ```{r gsva, results='asis'}
-gs_files <- if (dir.exists(modern_dir)) list.files(modern_dir, pattern = "^(gsva|ssgsea)_.*\\.tsv$", full.names = TRUE) else character()
+gs_files <- if (dir.exists(modern_dir)) {
+  sort(list.files(modern_dir, pattern = "^(gsva|ssgsea)_.*\\.tsv$", full.names = TRUE))
+} else character()
 if (length(gs_files)) {
   for (f in gs_files) {
     g <- read_tsv_safe(f)
     if (is.null(g) || !nrow(g)) next
+    gene_set_col <- names(g)[1]
     mat <- as.matrix(g[, -1, drop = FALSE])
+    storage.mode(mat) <- "double"
+    rownames(mat) <- as.character(g[[gene_set_col]])
     rng <- apply(mat, 1, function(x) diff(range(x, na.rm = TRUE)))
-    cat(sprintf("\n### %s\n\nНаборов: %d; образцов: %d. Показаны 10 наборов с наибольшим разбросом оценок по образцам.\n\n",
-                basename(f), nrow(mat), ncol(mat)))
-    top <- g[order(-rng), , drop = FALSE][seq_len(min(10, nrow(g))), ]
-    d <- utils::head(top, 10)
-    for (cn in names(d)[-1]) d[[cn]] <- signif(d[[cn]], 3)
-    print(knitr::kable(d, row.names = FALSE))
+    summ <- data.frame(
+      gene_set = rownames(mat),
+      mean = rowMeans(mat, na.rm = TRUE),
+      median = apply(mat, 1, stats::median, na.rm = TRUE),
+      min = apply(mat, 1, min, na.rm = TRUE),
+      max = apply(mat, 1, max, na.rm = TRUE),
+      range = rng,
+      check.names = FALSE, stringsAsFactors = FALSE
+    )
+    summ <- summ[order(-summ$range), , drop = FALSE]
+    top_n <- min(15, nrow(mat))
+    cat(sprintf("\n### %s\n\n", basename(f)))
+    cat(sprintf(paste0("Наборов: %d; образцов: %d. Показаны %d наборов с наибольшим разбросом ",
+                       "оценок; полная таблица: [`../modern/%s`](../modern/%s).\n\n"),
+                nrow(mat), ncol(mat), top_n, basename(f), basename(f)))
+    show_table(summ, c("gene_set", "mean", "median", "min", "max", "range"),
+               n = top_n, digits = 3, caption = "Сводка по наборам (топ-15 по range)")
+
+    if (requireNamespace("ggplot2", quietly = TRUE) && nrow(mat) > 0 && ncol(mat) > 0) {
+      top_sets <- rownames(summ)[seq_len(top_n)]
+      sub_mat <- mat[top_sets, , drop = FALSE]
+      z <- t(scale(t(sub_mat)))
+      z[!is.finite(z)] <- 0
+      long <- data.frame(
+        gene_set = rep(rownames(z), times = ncol(z)),
+        sample = rep(colnames(z), each = nrow(z)),
+        z = as.vector(z),
+        stringsAsFactors = FALSE
+      )
+      long$gene_set <- factor(vapply(long$gene_set, function(s) paste(strwrap(s, width = 38), collapse = "\n"), character(1)),
+                               levels = rev(vapply(top_sets, function(s) paste(strwrap(s, width = 38), collapse = "\n"), character(1))))
+      long$sample <- factor(long$sample, levels = colnames(z))
+      lim <- max(1, max(abs(long$z), na.rm = TRUE))
+      p <- ggplot2::ggplot(long, ggplot2::aes(x = sample, y = gene_set, fill = z)) +
+        ggplot2::geom_tile(colour = "white", linewidth = 0.15) +
+        ggplot2::scale_fill_gradient2(low = "#2166ac", mid = "white", high = "#b2182b",
+                                      midpoint = 0, limits = c(-lim, lim), name = "z-score") +
+        ggplot2::labs(x = NULL, y = NULL,
+                      title = sprintf("Топ-%d наборов по разбросу (%s)", top_n, basename(f))) +
+        ggplot2::theme_bw(base_size = 9) +
+        ggplot2::theme(axis.text.x = ggplot2::element_text(angle = 90, hjust = 1, vjust = 0.5,
+                                                           size = if (ncol(z) > 24) 5.5 else 7),
+                       axis.text.y = ggplot2::element_text(size = 7.5),
+                       panel.grid = ggplot2::element_blank())
+      embed_plot(p, width = 10, height = max(4.2, 1.4 + 0.34 * top_n))
+    }
   }
 } else {
   cat("Результаты GSVA/ssGSEA отсутствуют.\n")
@@ -173,8 +337,8 @@ if (length(gs_files)) {
 
 ## Legacy-анализ: edgeR и обогащение
 
-```{r legacy}
-de_legacy_path <- file.path(res, "models", slug, "de", "de_results.tsv")
+```{r legacy, results='asis'}
+de_legacy_path <- file.path(model_dir, "de", "de_results.tsv")
 de_legacy <- read_tsv_safe(de_legacy_path)
 if (!is.null(de_legacy)) {
   fdr_col <- grep("^FDR", names(de_legacy), value = TRUE)[1]
@@ -186,32 +350,45 @@ if (!is.null(de_legacy)) {
               sum(de_legacy[[fdr_col]] < 0.05 & abs(de_legacy[[lfc_col]]) >= 1, na.rm = TRUE)))
   cols <- intersect(c("Symbol", "Biotype", "Score", "LogFC", "LogCPM", fdr_col), names(de_legacy))
   ord <- if (!is.na(score_col)) order(-de_legacy[[score_col]]) else order(de_legacy[[fdr_col]])
-  print(fmt_table(de_legacy[ord, , drop = FALSE], cols, n = 10))
-}
-```
-
-```{r enrich-imgs, results='asis'}
-# Показать до двух legacy-графиков обогащения, если они есть
-enrich_dirs <- if (dir.exists(model_dir)) list.dirs(model_dir, recursive = TRUE) else character()
-enrich_dirs <- enrich_dirs[grepl("enrichment_", enrich_dirs)]
-if (length(enrich_dirs)) {
-  cat("\n### Доступные legacy-шаги обогащения\n\n")
-  cat(paste0("- `", basename(enrich_dirs), "`"), sep = "\n")
-  cat("\n")
+  show_table(de_legacy[ord, , drop = FALSE], cols, n = 10, caption = "Топ-10 генов legacy DE")
+} else {
+  cat("Legacy DE не выполнялся для этой модели (не применимо для организма или шаг отключён).\n")
 }
 
-# Найти barplot GO (если считался GO classic) и показать один график
-go_manifest <- file.path(model_dir, "enrichment_go_classic", "enrichment_go_classic.manifest.json")
-if (file.exists(go_manifest)) {
-  m <- jsonlite::fromJSON(go_manifest)
-  bp <- unlist(m$files)
-  bp <- bp[grepl("\\[barplot\\].*top-250 upreg.*\\.png$", bp)]
+legacy_step_dirs <- if (dir.exists(model_dir)) {
+  d <- sort(list.dirs(model_dir, recursive = FALSE, full.names = TRUE))
+  d[grepl("^(enrichment_|profile_)", basename(d)) |
+      basename(d) %in% c("heatmaps", "indetails", "kegg_viz")]
+} else character()
+legacy_rows <- list()
+for (d in legacy_step_dirs) {
+  mf <- list.files(d, pattern = "\\.manifest\\.json$", full.names = TRUE)
+  m <- if (length(mf)) read_manifest(mf[1]) else NULL
+  fs_manifest <- if (!is.null(m) && !is.null(m$files)) unlist(m$files) else list.files(d, recursive = TRUE)
+  real <- fs_manifest[file.exists(file.path(d, fs_manifest))]
+  legacy_rows[[length(legacy_rows) + 1]] <- data.frame(
+    Шаг = basename(d),
+    Файлов_в_манифесте = length(fs_manifest),
+    Реальных_файлов = length(real),
+    Статус = if (!is.null(m$status)) as.character(m$status) else if (length(real)) "ok" else "empty",
+    check.names = FALSE, stringsAsFactors = FALSE)
+}
+if (length(legacy_rows)) {
+  cat("\n### Доступные legacy-шаги\n\n")
+  show_table(do.call(rbind, legacy_rows), caption = "Канонические папки legacy-шагов")
+}
+
+go_dir <- file.path(model_dir, "enrichment_go_classic")
+go_manifest <- read_manifest(file.path(go_dir, "enrichment_go_classic.manifest.json"))
+if (!is.null(go_manifest) && length(go_manifest$files)) {
+  files_go <- unlist(go_manifest$files)
+  bp <- files_go[grepl("\\[barplot\\].*top-250 upreg.*\\.png$", files_go)]
+  if (!length(bp)) bp <- files_go[grepl("\\[barplot\\].*\\.png$", files_go)]
   if (length(bp)) {
-    legacy_dir <- m$legacy_dir
-    p <- file.path(legacy_dir, bp[1])
+    p <- file.path(go_dir, bp[1])
     if (file.exists(p)) {
-      cat("\n#### GO (BP), classic enrichment, топ-250 upreg-генов\n\n")
-      knitr::include_graphics(p)
+      cat("\n### GO (BP), classic enrichment, barplot\n\n")
+      cat(img_b64_tag(p), "\n")
     }
   }
 }
@@ -224,39 +401,52 @@ ep_dir <- file.path(model_dir, "enrichplot")
 ep_plots <- file.path(ep_dir, "plots")
 ep_summary <- read_tsv_safe(file.path(ep_dir, "ora_summary.tsv"))
 if (!is.null(ep_summary) && nrow(ep_summary)) {
-  print(knitr::kable(ep_summary, row.names = FALSE))
-  show_ep <- function(fname, title) {
-    p <- file.path(ep_plots, fname)
-    if (file.exists(p)) {
-      cat(sprintf("\n### %s\n\n", title))
-      if (requireNamespace("base64enc", quietly = TRUE)) {
-        # embed PNG explicitly: knitr::include_graphics() inside a helper
-        # function is not auto-printed by knitr
-        b64 <- base64enc::base64encode(p)
-        cat(sprintf('<img src="data:image/png;base64,%s" style="max-width:100%%" />\n\n', b64))
-      } else {
-        cat(sprintf("![](%s)\n\n", p))
+  ep_show <- ep_summary
+  ep_show$database_label <- vapply(as.character(ep_show$database), db_label, character(1))
+  ep_show <- ep_show[, intersect(c("database", "database_label", "n_sig_input", "n_universe",
+                                   "n_terms", "status"), names(ep_show)), drop = FALSE]
+  show_table(ep_show, caption = "Статус ORA по базам (включая пропущенные)")
+
+  ep_pngs <- if (dir.exists(ep_plots)) sort(list.files(ep_plots, pattern = "\\.png$", full.names = FALSE)) else character()
+  non_gsea <- ep_pngs[!grepl("^gsea_", ep_pngs)]
+  db_keys <- unique(as.character(ep_summary$database))
+  db_keys <- db_keys[order(-nchar(db_keys))]
+  plot_db <- rep(NA_character_, length(non_gsea))
+  plot_kind <- rep(NA_character_, length(non_gsea))
+  for (i in seq_along(non_gsea)) {
+    fn <- non_gsea[i]
+    for (k in db_keys) {
+      pref <- paste0(k, "_")
+      if (startsWith(fn, pref)) {
+        plot_db[i] <- k
+        plot_kind[i] <- sub("^.*_([^_]+)\\.png$", "\\1", fn)
+        break
       }
     }
   }
-  show_ep("go_bp_dotplot.png", "GO BP: dotplot")
-  show_ep("go_bp_emapplot.png", "GO BP: emapplot")
-  show_ep("go_bp_cnetplot.png", "GO BP: cnetplot")
-  show_ep("go_bp_heatplot.png", "GO BP: heatplot")
-  show_ep("kegg_dotplot.png", "KEGG: dotplot")
-  show_ep("reactome_dotplot.png", "Reactome: dotplot")
-  show_ep("hallmark_dotplot.png", "MSigDB Hallmark: dotplot")
-  show_ep("dgn_dotplot.png", "DisGeNET (DOSE): dotplot")
-  show_ep("ncg_dotplot.png", "NCG (DOSE): dotplot")
-  show_ep("do_dotplot.png", "Disease Ontology (DOSE): dotplot")
-  gsea_pngs <- sort(list.files(ep_plots, pattern = "^gsea_.*\\.png$", full.names = TRUE))
-  for (gp in utils::head(gsea_pngs, 3)) {
-    cat(sprintf("\n### fgsea: %s\n\n", sub("^gsea_(.*)\\.png$", "\\1", basename(gp))))
-    if (requireNamespace("base64enc", quietly = TRUE)) {
-      b64 <- base64enc::base64encode(gp)
-      cat(sprintf('<img src="data:image/png;base64,%s" style="max-width:100%%" />\n\n', b64))
-    } else {
-      cat(sprintf("![](%s)\n\n", gp))
+  order_keys <- unique(c(as.character(ep_summary$database), plot_db[!is.na(plot_db)]))
+  for (k in order_keys) {
+    idx <- which(plot_db == k)
+    if (!length(idx)) next
+    lbl <- db_label(k)
+    cat(sprintf("\n### %s\n\n", lbl))
+    dot_i <- idx[plot_kind[idx] %in% c("dotplot", "barplot")]
+    if (!length(dot_i)) dot_i <- idx[1]
+    show_img(sprintf("%s: dotplot", lbl), file.path(ep_plots, non_gsea[dot_i[1]]))
+    extra_i <- setdiff(idx, dot_i[1])
+    if (length(extra_i)) {
+      cat("<details><summary>Дополнительные графики</summary>\n\n")
+      for (j in extra_i) {
+        show_img(sprintf("%s: %s", lbl, plot_kind[j]), file.path(ep_plots, non_gsea[j]))
+      }
+      cat("\n</details>\n\n")
+    }
+  }
+  gsea_pngs <- ep_pngs[grepl("^gsea_", ep_pngs)]
+  if (length(gsea_pngs)) {
+    cat("\n### GSEA (running enrichment)\n\n")
+    for (gp in utils::head(gsea_pngs, 6)) {
+      show_img(sub("^gsea_(.*)\\.png$", "\\1", gp), file.path(ep_plots, gp))
     }
   }
 } else {
@@ -267,9 +457,27 @@ if (!is.null(ep_summary) && nrow(ep_summary)) {
 ## Файлы
 
 ```{r files, results='asis'}
-if (length(files_modern)) {
-  cat("Результаты в `results/models/", slug, "/modern/`:\n\n", sep = "")
-  cat(paste0("- `", files_modern, "`"), sep = "\n")
-  cat("\n")
+if (dir.exists(model_dir)) {
+  dirs <- sort(list.dirs(model_dir, recursive = FALSE, full.names = TRUE))
+  if (length(dirs)) {
+    cat("\n\n```\n")
+    for (d in dirs) {
+      cat(sprintf("%-28s %d файлов\n", paste0(basename(d), "/"),
+                  length(canonical_files(d))))
+    }
+    cat("```\n\n")
+    cat("<details><summary>Полный список файлов по шагам</summary>\n\n")
+    for (d in dirs) {
+      fs <- list.files(d, recursive = TRUE, full.names = FALSE)
+      if (!length(fs)) next
+      cat(sprintf("\n**%s/** (%d файлов)\n\n", basename(d), length(fs)))
+      show_fs <- utils::head(fs, 300)
+      cat("<pre class=\"file-list\">", paste(show_fs, collapse = "\n"), "</pre>\n")
+      if (length(fs) > length(show_fs)) {
+        cat(sprintf("\n... и ещё %d файлов (см. папку `results/models/%s/%s/`).\n", length(fs) - length(show_fs), slug, basename(d)))
+      }
+    }
+    cat("\n</details>\n")
+  }
 }
 ```

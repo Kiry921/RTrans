@@ -278,3 +278,95 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
 - [ ] Этап 5 (после новых тестовых данных): полный прогон `all` на новых данных,
       эталонная сверка со старой версией R/Bioc (солвер старого окружения не
       собрался; проверки — функциональные на современном стеке).
+
+## 6. Трек A (визуал/отчёты/раскладка) и Трек B (организмы)
+
+### 6.1. Визуальные исправления
+- Новый `workflow/scripts/plot_utils.R`: `wrap_labels`/`truncate_labels`
+  (перенос длинных `Description` в 2–3 строки с `...`), `plot_size()` —
+  динамические размеры холста от числа терминов, `wrap_enrich_descriptions()`
+  для S4-объектов `enrichResult`/`gseaResult`/`compareClusterResult`,
+  `polish_enrich_plot()`, `save_plot_pair()` (PNG+PDF).
+- `step_enrichplot_viz.R`: dotplot top-20 с переносом, cnetplot top-4
+  (`node_label_size=2.5`), emapplot top-12 (метки уменьшены; `pairwise_termsim`
+  пересчитывается после переноса `Description`, иначе ошибка индексации),
+  heatplot top-12, running-ES GSEA-графики с переносом заголовка; пустые
+  коллекции (`No gene sets have size...`) дают статус `ok (0 terms; ...)`, а не
+  `failed`.
+- `common.R`: `install_legacy_plot_wrappers()` перехватывает legacy-вызовы
+  `barplot/dotplot/cnetplot/emapplot/heatplot/ridgeplot` (обёртка описаний,
+  ограничение `showCategory`, уменьшение шрифтов/подписей) и `png.mod`
+  (увеличенные холсты для `[barplot]/[dotplot]/[cneplot]/[heatplot]/
+  [ridgeplot]/[enrichMap]/[MS dotplot]`).
+
+### 6.2. Quarto-отчёты
+- `reports/model_report.qmd`: таблицы выводятся как HTML (`knitr::kable
+  format="html"`) в контейнере с `overflow-x:auto`; p-value/padj — научная
+  нотация `formatC(..., "e", digits=2)`; вместо широкой GSVA/ssGSEA-таблицы —
+  сводка топ-15 наборов по range + z-score heatmap (ggplot2) + ссылка на
+  полный TSV; legacy-секция читает канонические манифесты; enrichplot-панели
+  показываются динамически по доступным PNG (dotplot + `<details>` с
+  дополнительными), base64-встроены; списки файлов свёрнуты в `<details>`.
+- `reports/summary_report.qmd`: HTML-таблицы, `formatC` для padj, обёрнутые
+  подписи строк pheatmap, корректные размеры UpSet, organism-aware список
+  шагов и реальных файлов; список моделей передаётся из Snakemake (base64
+  JSON), чтобы отчёты работали и с `--configfile`.
+
+### 6.3. Раскладка результатов (legacy)
+- `read_startup()` перенаправляет `Pars$results.dir` в скрытый
+  `results/.legacy/`; туда же перенесены старые каталоги `~ <Model>, results`.
+- `step_legacy.R`: per-model directory-lock (с проверкой PID владельца —
+  зависшие блокировки после kill снимаются), после шага все новые/изменённые
+  файлы и подпапки хардлинкуются/копируются в
+  `results/models/<slug>/<step_key>/`; манифест содержит относительные пути,
+  `n_files`, `status`, `legacy_dir_rel`.
+- `step_summaries.R`: результаты раскладываются в `results/summaries/`
+  (`summaries.manifest.json`), правило `summaries` зависит от всех включённых
+  legacy-шагов (нет гонки с их записью в scratch).
+- `bin/check_results.py` проверяет наличие реальных файлов (не только
+  `*.manifest.json`) и существование всех записей манифеста.
+
+### 6.4. Профили организмов и аннотации
+- `workflow/organisms.yaml`: профили animal (`human`, `mouse`, `rat`, `fly`,
+  `chimp`, `zebrafish`, `worm`, `legacy: true`) и plant/fungi/yeast
+  (`arabidopsis`, `medicago`, `linum`, `amaranthus`, `aspergillus`,
+  `neurospora`, `candida`, `yeast`, `legacy: false`); `organism` в
+  конфиге — строка или mapping `{profile: ..., ...overrides}` с глубоким
+  слиянием. Резолвер есть в `common.smk` (Python) и `common.R`; Snakemake
+  передаёт разрешённый профиль в R как base64-JSON (`--organism-profile-b64`).
+- `step_annotation.R` + `annotation_resources.R` строят
+  `resources/annotation_cache/<code>/`:
+  `annotation.tsv` (`gene_id, symbol, description, biotype, entrez`) и
+  `sets/<collection>.tsv.gz` (`term_id, term_name, namespace, gene_id`).
+  Скачивание — системным `curl -4` с retry/таймаутами, лимитом 20 ГБ и
+  probe-проверкой скорости для больших файлов (Plant Reactome); кэш `_raw/`.
+- Источники: Ensembl/Plants/Fungi GTF (плюс custom/lenient GTF и архивы),
+  OrgDb (`org.At.tair.db`, `org.Sc.sgd.db` установлены через
+  `bioconductor.posit.co`; env yaml обновлён), EBI QuickGO
+  `downloadSearch?taxonId=...&format=gaf` (быстрый GAF по taxid),
+  Zenodo 4872894 (Linum YY5: GTF, GO, KO→pathway), AmaranthGDB v3
+  (GTF + readable CSV GO + eggNOG KEGG + Mercator4 MapMan), PLAZA 5.0
+  MapMan, Plant Reactome `Ensembl2PlantReactome.txt`, KEGG REST
+  (`link/pathway/<code>`, `list/pathway/<code>`), WikiPathways GMT
+  (расширенная карта видов; пустой GMT + `not_available` для видов без файла).
+- `modern_de`: для legacy-организмов читает `CPMs.tsv`/`Startup.Data.rds`;
+  для остальных считает CPM по raw counts (`edgeR::filterByExpr`, пишет
+  `modern/cpm_matrix.tsv`); fgsea/GSVA/ssGSEA берут коллекции из кэша
+  (MSigDB только при `msigdb: true`); размер наборов: 15–500 для GO/MSigDB,
+  5–500 для pathway-коллекций; статусы коллекций пишутся в манифест.
+- `enrichplot_viz`: `enricher()` по коллекциям профиля; ReactomePA/DOSE/
+  MSigDB Hallmark — только если включены в `special_sets` профиля; иначе
+  строки `skipped (not applicable for organism)`; GSEA-графики строятся по
+  топ-3 путям из всех `fgsea_*.tsv`.
+- Проверка: на сервере в `/local/klimovKA/rtrans_tests/<organism>/` созданы
+  синтетические наборы (6 образцов, 1300 генов, up/down-термины из реальных
+  коллекций) и конфиги; полный `all` прошёл для Arabidopsis, Medicago, Linum,
+  Amaranthus, Aspergillus fumigatus и S. cerevisiae, отчёты отрендерены.
+- Ограничения: Ensembl Plants Medicago release 63 использует ID `geneNNNNN`,
+  поэтому QuickGO/PLAZA MapMan/KEGG `mtr` по таким ID почти не маппятся;
+  Medicago работает через Plant Reactome (236 путей/1428 генов). Amaranthus
+  профиль привязан к AmaranthGDB v3 (`AHq...`); для Phytozome AHYPO ID нужно
+  переопределить `ensembl`/`functional_source` в конфиге. Сервер медленно
+  отдаёт `plantreactome.gramene.org` и `current.geneontology.org` — файл
+  Plant Reactome закэширован в `_raw/`, GO для растений/грибов/дрожжей идёт
+  через QuickGO/OrgDb/PLAZA/Zenodo/AmaranthGDB.

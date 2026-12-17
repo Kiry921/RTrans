@@ -78,6 +78,8 @@ dependencies:
   - bioconductor-org.pt.eg.db
   - bioconductor-org.dm.eg.db
   - bioconductor-org.rn.eg.db
+  - bioconductor-org.at.tair.db
+  - bioconductor-org.sc.sgd.db
   - bioconductor-annotationhub
   - bioconductor-biomart
   - bioconductor-keggrest
