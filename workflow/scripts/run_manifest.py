@@ -954,6 +954,36 @@ def collect_warnings_and_fallbacks(root, config: dict, plan: dict,
                 severity="warning",
             )
 
+    # Time-course metadata/analysis warnings (explicit issues/diagnostics).
+    time_course_manifest = _read_json_if_exists(
+        results_abs / "time_course" / "time_course.manifest.json"
+    )
+    if isinstance(time_course_manifest, dict):
+        for item in time_course_manifest.get("warnings") or []:
+            if isinstance(item, dict):
+                code = str(item.get("code") or "time_course_warning")
+                msg = str(item.get("message") or "")
+                sev = str(item.get("severity") or "warning")
+            else:
+                code, msg, sev = "time_course_warning", str(item), "warning"
+            _add_warning(warnings, code, "time_course", msg or code, severity=sev)
+        tsum = time_course_manifest.get("metadata_summary")
+        if isinstance(tsum, dict):
+            if int(tsum.get("n_missing_timepoints") or 0) > 0:
+                _add_warning(
+                    warnings, "time_course_missing_timepoints", "time_course",
+                    "requested timepoint(s) have no valid samples: "
+                    f"{tsum.get('missing_timepoints')}",
+                    severity="warning",
+                )
+            if int(tsum.get("n_sparse_timepoints") or 0) > 0:
+                _add_warning(
+                    warnings, "time_course_sparse_timepoints", "time_course",
+                    "sparse timepoint(s) below min_samples_per_timepoint: "
+                    f"{tsum.get('sparse_timepoints')}",
+                    severity="warning",
+                )
+
     # Annotation resource manifest statuses.
     ann = ((plan.get("resources") or {}).get("annotation") or {})
     ann_manifest = ann.get("manifest") if isinstance(ann.get("manifest"), dict) else None

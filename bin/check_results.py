@@ -431,6 +431,11 @@ def main() -> int:
                 dash_html = step_dir / "dashboard.html"
                 if dash_html.exists():
                     probs = probs + check_html(dash_html)
+            if label == "(time_course)":
+                for tc_html_name in ("time_course_trajectories.html", "time_course.html"):
+                    tc_html = step_dir / tc_html_name
+                    if tc_html.exists():
+                        probs = probs + check_html(tc_html)
             total_problems += len(probs)
             rows.append((label, step_dir.name, n_real, n_listed, probs))
         for label, rel in reports:
@@ -547,6 +552,15 @@ def main() -> int:
                 probs = probs + check_html(sv_html)
             total_problems += len(probs)
             rows.append(("(survival)", "survival", n_real, n_listed, probs))
+        tc_dir = res / "time_course"
+        if tc_dir.exists():
+            n_real, n_listed, probs, _ = check_step_dir(tc_dir, args.allow_empty)
+            for tc_html_name in ("time_course_trajectories.html", "time_course.html"):
+                tc_html = tc_dir / tc_html_name
+                if tc_html.exists():
+                    probs = probs + check_html(tc_html)
+            total_problems += len(probs)
+            rows.append(("(time_course)", "time_course", n_real, n_listed, probs))
 
     width = max([len("model")] + [len(str(r[0])) for r in rows]) if rows else 10
     print(f"{'model':<{width}}  {'step':<38} {'real':>5} {'manifest':>8}  status")

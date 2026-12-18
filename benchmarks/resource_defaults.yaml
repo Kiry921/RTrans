@@ -161,6 +161,11 @@ defaults:
     rule: dashboard
     threads: {default: 1}
     mem_mb: {config_key: resources.dashboard_mem_mb, default: 2000}
+  time_course:
+    rule_file: workflow/rules/time_course.smk
+    rule: time_course
+    threads: {default: 1}
+    mem_mb: {config_key: resources.time_course_mem_mb, default: 8000}
   run_manifest:
     rule_file: workflow/rules/run_manifest.smk
     rule: run_manifest

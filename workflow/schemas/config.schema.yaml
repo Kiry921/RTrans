@@ -221,6 +221,7 @@ properties:
       annotation_coverage: {type: boolean}
       qc: {type: boolean}
       survival: {type: boolean}
+      time_course: {type: boolean}
       run_manifest: {type: boolean}
       reports: {type: boolean}
       publication: {type: boolean}
@@ -578,6 +579,145 @@ properties:
         minimum: 1
         default: 20
         description: Number of top genes reported/diagnosed (multiplicity uses all tested genes)
+
+  time_course:
+    type: object
+    additionalProperties: false
+    description: >-
+      Opt-in explicit time-course / longitudinal configuration (issue #23,
+      step steps.time_course / target time_course_all). time_column and
+      time_unit are mandatory and never inferred; units are not converted
+      implicitly. Supported hypotheses (configurable via `hypotheses`):
+      time_effect (overall trend or spline effect), group_by_time
+      (group-specific trend differences vs an explicit reference group),
+      within_subject_time_effect (time effect controlling for subject fixed
+      effects; coordinates with paired.subject_column from issue #22, no
+      random/mixed models) and timepoint_contrasts (explicit contrasts of
+      later timepoints vs the first ordered observed timepoint). Without a
+      `time_course:` block the step is skipped with skip reason
+      `not_configured`.
+    required: [time_column, time_unit]
+    properties:
+      time_column:
+        type: string
+        minLength: 1
+        description: Sample-table column with finite numeric time values (never inferred).
+      time_unit:
+        type: string
+        enum: [hours, days, weeks, months, years]
+        description: Explicit time unit of time_column; units are never silently converted.
+      timepoint_order:
+        type: [array, "null"]
+        minItems: 1
+        uniqueItems: true
+        items: {type: number}
+        description: >-
+          Optional explicit strictly increasing list of numeric time values.
+          All observed time values must be listed; listed values absent from
+          samples are flagged as missing_timepoint. If omitted, observed
+          finite time values are ordered numerically.
+      subject_column:
+        type: [string, "null"]
+        minLength: 1
+        description: >-
+          Optional subject ID column for repeated observations / within-subject
+          fixed effects. When omitted, paired.subject_column (issue #22) is
+          used explicitly and recorded; conflicting explicit values are errors.
+      subject_effect:
+        type: string
+        enum: [fixed]
+        default: fixed
+        description: Only fixed subject effects are implemented (no random/mixed models).
+      group_column:
+        type: [string, "null"]
+        minLength: 1
+        description: >-
+          Optional group column enabling group-specific trajectories and the
+          group_by_time hypothesis (group x time interaction vs reference group).
+      covariates:
+        type: array
+        uniqueItems: true
+        items: {type: string, minLength: 1}
+        description: >-
+          Optional adjustment covariates. Numeric columns are continuous per
+          1 unit; categorical columns require an explicit reference_levels entry.
+          Missing/non-numeric covariate values exclude records explicitly.
+      reference_levels:
+        type: object
+        additionalProperties: {type: string, minLength: 1}
+        description: >-
+          Explicit reference level per categorical covariate or group_column
+          (mapping column -> level); presence forces categorical coding.
+      hypotheses:
+        type: array
+        minItems: 1
+        uniqueItems: true
+        items:
+          type: string
+          enum: [time_effect, group_by_time, within_subject_time_effect, timepoint_contrasts]
+        default: [time_effect, group_by_time, within_subject_time_effect, timepoint_contrasts]
+        description: >-
+          Supported hypotheses to evaluate. Defaults to all; hypotheses whose
+          metadata prerequisites are absent are reported explicitly as
+          not_applicable. Explicitly requesting group_by_time without
+          group_column or within_subject_time_effect without a subject column
+          is a configuration error.
+      trend_model:
+        type: string
+        enum: [linear, spline]
+        default: linear
+        description: >-
+          Explicit trend model: linear on actual numeric time values (irregular
+          schedules respected, no equal-spacing assumption) or natural cubic
+          spline (splines::ns, trend parameter `spline_df`).
+      spline_df:
+        type: integer
+        minimum: 2
+        default: 3
+        description: Degrees of freedom for trend_model=spline (requires enough distinct timepoints).
+      padj_threshold:
+        type: number
+        exclusiveMinimum: 0
+        maximum: 1
+        default: 0.05
+      lfc_threshold:
+        type: number
+        minimum: 0
+        default: 1.0
+        description: Absolute log2 effect threshold used for lfc_significant decisions.
+      ci_level:
+        type: number
+        exclusiveMinimum: 0
+        maximum: 1
+        default: 0.95
+        description: Confidence level for trajectory mean confidence intervals (t distribution).
+      padj_method:
+        type: string
+        enum: [BH]
+        default: BH
+      min_samples:
+        type: integer
+        minimum: 2
+        default: 4
+      min_samples_per_timepoint:
+        type: integer
+        minimum: 1
+        default: 2
+        description: Timepoints with fewer valid samples are flagged sparse_timepoint.
+      min_replicates:
+        type: integer
+        minimum: 1
+        default: 2
+        description: Group x timepoint cells with fewer valid samples are flagged sparse_timepoint_group.
+      min_timepoints:
+        type: integer
+        minimum: 2
+        default: 2
+      top_genes:
+        type: integer
+        minimum: 1
+        default: 20
+        description: Number of top genes shown in the HTML report (full TSV tables are not truncated).
 
   run_manifest:
     type: object

@@ -71,6 +71,10 @@ def summary_report_inputs(wildcards=None):
         inputs["survival_manifest"] = os.path.join(
             RESULTS, "survival", "survival.manifest.json"
         )
+    if (plan_step_state("time_course") or {}).get("enabled"):
+        inputs["time_course_manifest"] = os.path.join(
+            RESULTS, "time_course", "time_course.manifest.json"
+        )
     return inputs
 
 

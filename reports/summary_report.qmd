@@ -615,3 +615,46 @@ if (file.exists(sv_manifest_path) && file.exists(sv_html_path)) {
   cat("\nМанифест/HTML `survival/survival.manifest.json` / `survival/survival.html` отсутствует (шаг не запускался, не сконфигурирован блок `survival:` или отключён `steps.survival`).\n")
 }
 ```
+
+## Анализ временных рядов / time-course с явными метаданными времени (`time_course`)
+
+```{r time_course, results='asis'}
+tc_manifest_path <- file.path(res, "time_course", "time_course.manifest.json")
+tc_html_path <- file.path(res, "time_course", "time_course.html")
+tc_traj_html_path <- file.path(res, "time_course", "time_course_trajectories.html")
+if (file.exists(tc_manifest_path) && (file.exists(tc_html_path) || file.exists(tc_traj_html_path))) {
+  tc <- tryCatch(jsonlite::fromJSON(tc_manifest_path, simplifyVector = FALSE),
+                 error = function(e) NULL)
+  if (!is.null(tc)) {
+    tc_link_file <- if (file.exists(tc_traj_html_path)) "time_course_trajectories.html" else "time_course.html"
+    cat(sprintf("\nОтдельный отчёт time-course/траекторий: [time_course/%s](../time_course/%s). Статус: **%s**. Колонка времени: `%s`; единицы: `%s`; модель тренда: `%s` (spline_df=%s); гипотезы: %s. Валидных для моделей записей: %s из %s; наблюдаемых точек времени: %s; упорядоченных: %s; пропущенных: %s; разреженных: %s; повторных субъектов: %s; групп: %s. Проблемы метаданных/расписания: %s.\n\n",
+                tc_link_file, tc_link_file,
+                if (!is.null(tc$status)) as.character(tc$status) else "?",
+                if (!is.null(tc$config$time_column)) as.character(tc$config$time_column) else "?",
+                if (!is.null(tc$time_unit)) as.character(tc$time_unit) else "?",
+                if (!is.null(tc$trend_model)) as.character(tc$trend_model) else "?",
+                if (!is.null(tc$config$spline_df)) as.character(tc$config$spline_df) else "?",
+                paste(as.character(unlist(tc$hypotheses)), collapse = ", "),
+                if (!is.null(tc$metadata_summary$n_model_valid)) as.character(tc$metadata_summary$n_model_valid) else "?",
+                if (!is.null(tc$metadata_summary$n_rows)) as.character(tc$metadata_summary$n_rows) else "?",
+                if (!is.null(tc$metadata_summary$n_observed_timepoints)) as.character(tc$metadata_summary$n_observed_timepoints) else "?",
+                if (!is.null(tc$metadata_summary$n_ordered_timepoints)) as.character(tc$metadata_summary$n_ordered_timepoints) else "?",
+                if (!is.null(tc$metadata_summary$n_missing_timepoints)) as.character(tc$metadata_summary$n_missing_timepoints) else "?",
+                if (!is.null(tc$metadata_summary$n_sparse_timepoints)) as.character(tc$metadata_summary$n_sparse_timepoints) else "?",
+                if (!is.null(tc$metadata_summary$n_repeated_subjects)) as.character(tc$metadata_summary$n_repeated_subjects) else "?",
+                if (!is.null(tc$metadata_summary$n_groups)) as.character(tc$metadata_summary$n_groups) else "?",
+                if (!is.null(tc$metadata_summary$n_issues)) as.character(tc$metadata_summary$n_issues) else "?"))
+    cat("\nГипотезы: общий тренд `time_effect` (линейный по фактическим числовым значениям времени или natural spline), `group_by_time` (различие трендов групп относительно явной reference-группы), `within_subject_time_effect` (тренд с fixed subject effects; согласовано с `paired.subject_column` из issue #22, без random/mixed моделей), `timepoint_contrasts` (последующие точки против первой упорядоченной наблюдаемой). Экспрессия: log2(CPM+1); OLS с явными design matrix, partial t/F тестами и BH FDR внутри семейства гипотезы (включая gene x contrast); постоянные/неоценимые гены имеют явные статусы и NA p-value. Траектории показывают средние/медианы с t-based CI и явно помечают sparse/missing timepoints; пропуски не импутируются, приглаженные/нерегулярные расписания используют фактические значения времени. Ограничения и допущения описаны в `time_course/time_course_methods.tsv`, `time_course/time_course.html` и манифесте.\n\n")
+    if (length(tc$warnings)) {
+      twdf <- do.call(rbind, lapply(tc$warnings, function(w) data.frame(
+        `Код` = if (!is.null(w$code)) as.character(w$code) else "",
+        `Уровень` = if (!is.null(w$severity)) as.character(w$severity) else "",
+        `Сообщение` = if (!is.null(w$message)) as.character(w$message) else "",
+        check.names = FALSE)))
+      show_table(twdf, caption = "Предупреждения и ограничения time-course анализа")
+    }
+  }
+} else {
+  cat("\nМанифест/HTML `time_course/time_course.manifest.json` / `time_course/time_course.html` отсутствует (шаг не запускался, не сконфигурирован блок `time_course:` или отключён `steps.time_course`).\n")
+}
+```

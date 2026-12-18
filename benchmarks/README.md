@@ -263,6 +263,7 @@ in `benchmarks/resource_defaults.yaml`.  Summary of rule defaults:
 | `annotation_resources` | 1 | `resources.annotation_mem_mb` = 16000 |
 | `annotation_coverage` | 1 | `resources.annotation_coverage_mem_mb` = 4000 |
 | `qc` | 1 | `resources.qc_mem_mb` = 4000 |
+| `time_course` (opt-in trajectories) | 1 | `resources.time_course_mem_mb` = 8000 |
 | `cross_model` | 1 | `resources.cross_model_mem_mb` = 8000 |
 | `wgcna` | `resources.wgcna_threads` = 4 | `resources.wgcna_mem_mb` = 32000 |
 | `report`, `summary_report` (Quarto) | 1 | `resources.report_mem_mb` = 8000 |

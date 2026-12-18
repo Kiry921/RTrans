@@ -1682,6 +1682,29 @@
         "detail": "no `survival:` configuration block; time-to-event analysis is opt-in and never inferred from follow-up columns"
       }
     },
+    "time_course": {
+      "id": "time_course",
+      "kind": "analysis",
+      "scope": "global",
+      "applicable": true,
+      "enabled": false,
+      "flag": "time_course",
+      "flag_value": false,
+      "flag_source": "default",
+      "manifest_key": null,
+      "depends_on": [],
+      "inputs": [
+        "config/samples.tsv",
+        "config/config.yaml",
+        "counts_data/*.txt"
+      ],
+      "outputs": [],
+      "results_outputs": [],
+      "skip_reason": {
+        "code": "not_configured",
+        "detail": "no `time_course:` configuration block; longitudinal analysis is opt-in and never inferred from sample columns or paired metadata"
+      }
+    },
     "reports": {
       "id": "reports",
       "kind": "reports",
@@ -2339,6 +2362,7 @@
       "prepare"
     ],
     "survival": [],
+    "time_course": [],
     "reports": [
       "de",
       "heatmaps",
@@ -2480,6 +2504,10 @@
     "survival": {
       "code": "not_configured",
       "detail": "no `survival:` configuration block; time-to-event analysis is opt-in and never inferred from follow-up columns"
+    },
+    "time_course": {
+      "code": "not_configured",
+      "detail": "no `time_course:` configuration block; longitudinal analysis is opt-in and never inferred from sample columns or paired metadata"
     }
   },
   "inputs": {
@@ -2535,7 +2563,8 @@
       "max_genes": null,
       "max_models": null
     },
-    "survival": {}
+    "survival": {},
+    "time_course": {}
   },
   "expected_outputs": {
     "model_manifests": {
