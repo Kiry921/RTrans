@@ -6,9 +6,11 @@
 def wgcna_inputs(wildcards):
     inputs = {
         "groups": os.path.join(ROOT, config["wgcna_groups"]),
-        "scripts": script_list("step_wgcna.R", "common.R", "annotation.R", "count_io.R"),
+        "scripts": script_list("step_wgcna.R", "common.R", "annotation.R",
+                               "count_io.R", "analysis_plan.py"),
     }
-    if LEGACY_ENABLED:
+    deps = ANALYSIS_PLAN.get("dependencies", {}).get("wgcna", [])
+    if "prepare" in deps:
         inputs["cpm"] = os.path.join(RESULTS, "CPMs.tsv")
         inputs["startup"] = os.path.join(RESULTS, "Startup.Data.rds")
     else:

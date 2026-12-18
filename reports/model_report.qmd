@@ -74,6 +74,11 @@ read_model_report_params <- function(path) {
     }
     out$manifests[[k]] <- v
   }
+  plan_summary <- payload$analysis_plan
+  if (!is.null(plan_summary)) {
+    if (!is.list(plan_summary)) stop("Report parameter file ", path, ": analysis_plan must be an object")
+    out$analysis_plan <- plan_summary
+  }
   out
 }
 
@@ -269,6 +274,24 @@ avail <- data.frame(
 )
 if (nzchar(organism_cfg)) {
   cat(sprintf("Организм: `%s`.\n\n", organism_cfg))
+}
+if (!is.null(report_params) && !is.null(report_params$analysis_plan)) {
+  pl <- report_params$analysis_plan
+  en <- unlist(pl$enabled_steps, use.names = FALSE)
+  if (is.null(en)) en <- character()
+  sk <- pl$skipped_steps
+  cat(sprintf("\nПлан анализа (`analysis_plan`, schema v%s): включено шагов — %d; пропущено — %d. Включённые шаги: %s.\n\n",
+              if (!is.null(pl$schema_version)) as.character(pl$schema_version) else "?",
+              length(en), if (is.null(sk)) 0L else length(sk),
+              if (length(en)) paste(en, collapse = ", ") else "-"))
+  if (!is.null(sk) && length(sk)) {
+    ptab <- do.call(rbind, lapply(sk, function(x) data.frame(
+      `Шаг` = if (!is.null(x$step)) as.character(x$step) else "",
+      `Причина` = if (!is.null(x$code)) as.character(x$code) else "",
+      `Детали` = if (!is.null(x$detail)) as.character(x$detail) else "",
+      check.names = FALSE)))
+    show_table(ptab, caption = "Шаги, пропущенные планом анализа (skip reasons)")
+  }
 }
 show_table(avail, caption = "Доступные результаты (только шаги текущей конфигурации; файлы из манифестов)")
 

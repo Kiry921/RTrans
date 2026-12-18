@@ -22,6 +22,13 @@ import json
 import sys
 from pathlib import Path
 
+REPO_ROOT = Path(__file__).resolve().parent.parent
+_SCRIPTS_DIR = REPO_ROOT / "workflow" / "scripts"
+if str(_SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS_DIR))
+
+from analysis_plan import build_analysis_plan  # noqa: E402
+
 ENRICHMENT_DBS = ["go", "kegg", "reactome", "disease_ontology", "wikipathways", "disgenet", "ncg"]
 PROFILE_DBS = ["go", "kegg", "reactome", "topgo", "topgo_enriched"]
 
@@ -133,62 +140,35 @@ def _step_flag(steps, path, default=True):
     return bool(node)
 
 
-def expected_from_config(cfg):
+def expected_from_plan(plan):
+    """Return (models_steps, top_manifests, reports) from an analysis plan."""
+    eo = plan.get("expected_outputs", {}) or {}
+    model_steps = eo.get("model_manifests", {}) or {}
+    top_manifests = [
+        (item.get("label"), item.get("path"))
+        for item in (eo.get("top_manifests", []) or [])
+    ]
+    reports = [
+        (item.get("label"), item.get("path"))
+        for item in (eo.get("reports", []) or [])
+    ]
+    return model_steps, top_manifests, reports
+
+
+def expected_from_config(cfg, root=None):
     """Return (models_steps, top_manifests, reports) expected from cfg.
 
-    models_steps: {slug: {step_key: manifest_path_relative_to_results}}
-    top_manifests: [(label, rel_path)]
-    reports: [(label, rel_path)]
+    Uses the shared organism-aware analysis plan, so legacy steps are not
+    expected for legacy=false organisms (arabidopsis/custom/...) even when
+    their flags are omitted, enrichplot requires modern_de and WGCNA is
+    expected for any organism when steps.wgcna and wgcna_groups are set.
     """
-    steps = cfg.get("steps", {}) or {}
-    models = cfg.get("models", []) or []
-
-    modern_enabled = _step_flag(steps, "modern_de", True)
-    enrichplot_enabled = _step_flag(steps, "enrichplot_viz", True)
-    reports_enabled = _step_flag(steps, "reports", True)
-
-    model_steps = {}
-    for m in models:
-        slug = m["slug"]
-        mp = {}
-        if modern_enabled:
-            mp["modern"] = f"models/{slug}/modern/modern_de.manifest.json"
-        # enrichplot_viz reads inputs only from the active modern_de manifest,
-        # so it is expected only when modern_de is also enabled.
-        if modern_enabled and enrichplot_enabled:
-            mp["enrichplot"] = f"models/{slug}/enrichplot/enrichplot.manifest.json"
-        if _step_flag(steps, "de", True):
-            mp["de"] = f"models/{slug}/de/de.manifest.json"
-        for key in ("heatmaps", "indetails", "kegg_viz"):
-            if _step_flag(steps, key, True):
-                mp[key] = f"models/{slug}/{key}/{key}.manifest.json"
-        for db in ENRICHMENT_DBS:
-            for kind in ("classic", "trends"):
-                if _step_flag(steps, f"enrichment.{db}_{kind}", False):
-                    key = f"enrichment_{db}_{kind}"
-                    mp[key] = f"models/{slug}/{key}/{key}.manifest.json"
-        if _step_flag(steps, "enrichment.topgo", False):
-            mp["enrichment_topgo"] = f"models/{slug}/enrichment_topgo/enrichment_topgo.manifest.json"
-        for db in PROFILE_DBS:
-            if _step_flag(steps, f"expression_profiles.{db}", False):
-                key = f"profile_{db}"
-                mp[key] = f"models/{slug}/{key}/{key}.manifest.json"
-        model_steps[slug] = mp
-
-    top_manifests = []
-    if _step_flag(steps, "prepare", True):
-        top_manifests.append(("(prepare)", "prepare.manifest.json"))
-    if _step_flag(steps, "summaries", True):
-        top_manifests.append(("(summaries)", "summaries/summaries.manifest.json"))
-    if _step_flag(steps, "wgcna", False) and cfg.get("wgcna_groups"):
-        top_manifests.append(("(wgcna)", "wgcna/wgcna.manifest.json"))
-
-    reports = []
-    if reports_enabled:
-        for m in models:
-            reports.append((m["slug"], f"models/{m['slug']}/report/model_report.html"))
-        reports.append(("(summary)", "reports/summary_report.html"))
-    return model_steps, top_manifests, reports
+    plan = build_analysis_plan(
+        cfg,
+        Path(root) if root is not None else REPO_ROOT,
+        allow_unresolved_organism=True,
+    )
+    return expected_from_plan(plan)
 
 
 def main() -> int:
@@ -201,11 +181,20 @@ def main() -> int:
     args = ap.parse_args()
 
     cfg = None
+    plan_root = REPO_ROOT
     if args.config is not None:
         if not args.config.exists():
             print(f"error: config not found: {args.config}", file=sys.stderr)
             return 1
         cfg = _read_config(args.config)
+        # Use the project root containing the config's profile definitions
+        # when the config belongs to a copied/trial project tree.
+        cfg_abs = args.config.resolve()
+        for candidate in (cfg_abs.parent.parent, cfg_abs.parent):
+            if ((candidate / "workflow" / "organisms.yaml").exists()
+                    or (candidate / "config" / "organisms.yaml").exists()):
+                plan_root = candidate
+                break
 
     res = args.results
     if res is None:
@@ -225,7 +214,11 @@ def main() -> int:
     expected_dirs = set()
 
     if cfg is not None:
-        model_steps, top_manifests, reports = expected_from_config(cfg)
+        try:
+            model_steps, top_manifests, reports = expected_from_config(cfg, root=plan_root)
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
         expected_report_paths = set()
         for slug, steps_map in model_steps.items():
             for step_key, rel in steps_map.items():

@@ -1,0 +1,1197 @@
+"""One organism-aware analysis plan shared by Snakemake, reports and checks.
+
+The plan resolves the effective organism profile, models, enabled/skipped
+steps, step dependencies, inputs, resource versions and expected outputs for
+an effective configuration.  It is intentionally independent of Snakemake so
+the same logic is used by:
+
+* ``workflow/rules/common.smk`` (DAG construction and target rules),
+* ``workflow/rules/reports.smk`` / ``workflow/scripts/report_params.py``,
+* ``bin/check_results.py --config`` (expected manifests/reports),
+* ``bin/rtrans-params-to-yaml.py`` (configuration conversion), and
+* the standalone CLI exported by this module.
+
+Runtime export: rule ``analysis_plan`` writes
+``<results_dir>/analysis_plan.json`` (schema_version: 1).  The converter also
+writes a conversion snapshot ``<out_dir>/analysis_plan.json`` next to
+``config.yaml``.  All paths inside ``expected_outputs`` are relative to
+``results_dir``; step ``inputs``/``outputs`` are root-relative when possible
+(absolute if configured outside the project root).
+
+Skip reason codes:
+  * ``not_applicable_for_organism`` - legacy step for ``legacy: false`` profile;
+  * ``disabled_by_config``          - explicit/default step flag is false;
+  * ``missing_prerequisite``        - enabled flag requires another step/input;
+  * ``not_required``                - resource rule not needed by enabled steps.
+"""
+from __future__ import annotations
+
+import argparse
+import copy
+import hashlib
+import json
+import os
+import sys
+from pathlib import Path
+
+import yaml
+
+PLAN_SCHEMA_VERSION = 1
+PLAN_FILENAME = "analysis_plan.json"
+
+ENRICHMENT_DBS = [
+    "go", "kegg", "reactome", "disease_ontology", "wikipathways",
+    "disgenet", "ncg",
+]
+PROFILE_DBS = ["go", "kegg", "reactome", "topgo", "topgo_enriched"]
+MODERN_FEATURES = [
+    "deseq2", "limma_voom", "limma_trend", "fgsea", "gsva", "ssgsea", "plots",
+]
+
+LEGACY_MODEL_STEPS = ("de", "heatmaps", "indetails", "kegg_viz")
+LEGACY_GLOBAL_STEPS = ("prepare", "summaries")
+
+_SKIP_NOT_APPLICABLE = "not_applicable_for_organism"
+_SKIP_DISABLED = "disabled_by_config"
+_SKIP_PREREQ = "missing_prerequisite"
+_SKIP_NOT_REQUIRED = "not_required"
+
+
+# ---------------------------------------------------------------------------
+# Basic helpers
+# ---------------------------------------------------------------------------
+def _default_root(root=None):
+    if root is None:
+        return Path(__file__).resolve().parents[2]
+    return Path(root)
+
+
+def deep_merge(base, override):
+    """Recursively merge two mappings (override wins)."""
+    if override is None:
+        return base
+    if base is None:
+        return override
+    if isinstance(base, dict) and isinstance(override, dict):
+        out = dict(base)
+        for key, value in override.items():
+            out[key] = deep_merge(base.get(key), value) if key in base else value
+        return out
+    return override
+
+
+def _display_path(path, root):
+    """Display an input/output path relative to root when possible."""
+    if path is None:
+        return None
+    p = Path(str(path))
+    root = Path(root)
+    try:
+        if not p.is_absolute():
+            p = root / p
+        rel = p.resolve().relative_to(root.resolve())
+        return rel.as_posix()
+    except Exception:
+        try:
+            return p.resolve().as_posix()
+        except Exception:
+            return p.as_posix().replace("\\", "/")
+
+
+def _join_posix(base, rel):
+    if base is None:
+        return rel
+    base = str(base).replace("\\", "/").rstrip("/")
+    rel = str(rel).replace("\\", "/").lstrip("/")
+    if not base:
+        return rel
+    if base == ".":
+        return rel
+    return f"{base}/{rel}"
+
+
+def _file_sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+# ---------------------------------------------------------------------------
+# Organism profiles
+# ---------------------------------------------------------------------------
+def organism_profiles_path(root):
+    """Return the active profile file (config/organisms.yaml wins if present)."""
+    root = Path(root)
+    custom = root / "config" / "organisms.yaml"
+    if custom.exists():
+        return custom
+    return root / "workflow" / "organisms.yaml"
+
+
+def load_organism_profiles(root):
+    """Load the profiles mapping from the active organisms YAML file."""
+    path = organism_profiles_path(root)
+    if not path.exists():
+        raise ValueError(
+            f"Organism profiles file not found: {path} "
+            "(expected workflow/organisms.yaml or config/organisms.yaml)"
+        )
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    if not isinstance(data, dict):
+        raise ValueError(f"Organism profiles file {path} must contain a YAML mapping")
+    profiles = data.get("profiles", data)
+    if not isinstance(profiles, dict):
+        raise ValueError(f"Organism profiles in {path} must be a mapping")
+    return profiles
+
+
+def find_profile_key(profiles, key):
+    """Resolve profile key by direct name, alias or organism code."""
+    if not key:
+        return None
+    k = str(key).strip().lower()
+    if k in profiles:
+        return k
+    for name, prof in profiles.items():
+        if not isinstance(prof, dict):
+            continue
+        aliases = [name] + [str(a) for a in (prof.get("aliases") or [])]
+        if k in [a.strip().lower() for a in aliases]:
+            return name
+    for name, prof in profiles.items():
+        if isinstance(prof, dict) and str(prof.get("code", "")).strip().lower() == k:
+            return name
+    return None
+
+
+def resolve_organism_profile(cfg, root, allow_unresolved=False):
+    """Resolve the effective organism profile for cfg.
+
+    Explicit organism profiles/aliases/codes must exist; no silent fallback to
+    species.  With allow_unresolved=True (used only by standalone checks on
+    partial configs without organism/species) a clear unresolved placeholder
+    profile is returned instead of raising.
+    """
+    cfg = cfg if isinstance(cfg, dict) else {}
+    profiles = load_organism_profiles(root)
+    known = ", ".join(sorted(profiles))
+    org_cfg = cfg.get("organism")
+    key = None
+    override = {}
+    if isinstance(org_cfg, str):
+        key = org_cfg.strip() or None
+    elif isinstance(org_cfg, dict):
+        override = dict(org_cfg)
+        raw_key = override.get("profile") or override.get("extends") or override.get("code")
+        key = str(raw_key).strip() if raw_key is not None else None
+        if not key:
+            raise ValueError(
+                "`organism` mapping must define `profile` (or `extends`); got keys: {}".format(
+                    ", ".join(sorted(override))
+                )
+            )
+    elif org_cfg is not None:
+        raise ValueError("`organism` must be a profile name or a mapping with `profile`")
+
+    if key:
+        matched = find_profile_key(profiles, key)
+        if not matched:
+            raise ValueError(
+                f"Explicit organism profile {key!r} is not defined in "
+                f"workflow/organisms.yaml. Known profiles: {known}."
+            )
+    else:
+        species = cfg.get("species")
+        species_key = str(species).strip() if species is not None else ""
+        if not species_key:
+            if allow_unresolved:
+                return {
+                    "profile_key": None,
+                    "code": None,
+                    "name": "",
+                    "kingdom": None,
+                    "legacy": True,
+                    "unresolved": True,
+                }
+            raise ValueError(
+                "Cannot resolve organism profile: neither `organism` nor `species` is set. "
+                f"Known profiles: {known}."
+            )
+        matched = find_profile_key(profiles, species_key)
+        if not matched:
+            raise ValueError(
+                f"Cannot resolve organism profile for species={species!r}. "
+                f"Known profiles: {known}. Set `organism:` in config/config.yaml or add a "
+                "profile to workflow/organisms.yaml."
+            )
+
+    prof = copy.deepcopy(profiles.get(matched) or {})
+    if override:
+        prof = deep_merge(
+            prof,
+            {k: v for k, v in override.items() if k not in ("profile", "extends")},
+        )
+    prof["profile_key"] = matched
+    if not prof.get("code"):
+        prof["code"] = matched
+    prof["code"] = str(prof["code"]).lower()
+    return prof
+
+
+def resolve_modern_features(cfg):
+    md = cfg.get("modern_de", {}) if isinstance(cfg.get("modern_de"), dict) else {}
+    feats = md.get("features", MODERN_FEATURES)
+    if isinstance(feats, str):
+        feats = [f.strip() for f in feats.split(",") if f.strip()]
+    feats = list(feats or [])
+    return [f for f in MODERN_FEATURES if f in feats]
+
+
+def resolve_modern_gene_sets(cfg, profile):
+    """Effective gene set collections for modern DE (organism-aware)."""
+    md = cfg.get("modern_de", {}) if isinstance(cfg.get("modern_de"), dict) else {}
+    gs = md.get("gene_sets", ["H"])
+    if isinstance(gs, str):
+        gs = [g.strip() for g in gs.split(",") if g.strip()]
+    gs = list(gs or [])
+    if not bool(profile.get("msigdb", False)):
+        # MSigDB is only applicable to animal model organisms; plants/fungi/
+        # yeast/custom use the profile's cached collections.
+        if gs and not set(gs).issubset({"H"}):
+            return [str(g) for g in gs]
+        prof_gs = profile.get("gene_sets", []) or []
+        return [str(g) for g in prof_gs]
+    return [str(g) for g in gs]
+
+
+def resolve_models(cfg):
+    models = []
+    for m in cfg.get("models", []) or []:
+        if not isinstance(m, dict):
+            continue
+        entry = {"name": str(m.get("name", "")), "slug": str(m.get("slug", ""))}
+        for key in ("formula", "coefficient", "contrast", "reference_levels"):
+            if key in m and m[key] is not None:
+                entry[key] = copy.deepcopy(m[key])
+        models.append(entry)
+    return models
+
+
+# ---------------------------------------------------------------------------
+# Step flags
+# ---------------------------------------------------------------------------
+def _lookup_step_flag(cfg, path, default):
+    node = cfg.get("steps", {}) or {}
+    for key in str(path).split("."):
+        if not isinstance(node, dict) or key not in node:
+            return bool(default), "default"
+        node = node[key]
+    if node is None:
+        return bool(default), "default"
+    return bool(node), "config"
+
+
+def _flag_mapping(cfg):
+    flags = {}
+    for sid, flag, default in [
+        ("prepare", "prepare", True),
+        ("de", "de", True),
+        ("heatmaps", "heatmaps", True),
+        ("indetails", "indetails", True),
+        ("kegg_viz", "kegg_viz", True),
+        ("summaries", "summaries", True),
+        ("modern_de", "modern_de", True),
+        ("enrichplot_viz", "enrichplot_viz", True),
+        ("reports", "reports", True),
+        ("wgcna", "wgcna", False),
+    ]:
+        flags[sid] = (flag, *_lookup_step_flag(cfg, flag, default))
+    for db in ENRICHMENT_DBS:
+        for kind in ("classic", "trends"):
+            sid = f"enrichment_{db}_{kind}"
+            flag = f"enrichment.{db}_{kind}"
+            flags[sid] = (flag, *_lookup_step_flag(cfg, flag, False))
+    flags["enrichment_topgo"] = (
+        "enrichment.topgo", *_lookup_step_flag(cfg, "enrichment.topgo", False)
+    )
+    for db in PROFILE_DBS:
+        sid = f"profile_{db}"
+        flag = f"expression_profiles.{db}"
+        flags[sid] = (flag, *_lookup_step_flag(cfg, flag, False))
+    return flags
+
+
+def _profile_source_info(root, resolved):
+    path = organism_profiles_path(root)
+    info = {
+        "path": _display_path(path, root),
+        "sha256": _file_sha256(path) if path.exists() else None,
+        "resolved": bool(resolved),
+    }
+    return info
+
+
+def _annotation_resource_info(cfg, root, profile):
+    code = profile.get("code")
+    rel = _join_posix("resources/annotation_cache", f"{code}/annotation.manifest.json") if code else None
+    path = Path(root) / rel if rel else None
+    info = {
+        "step": "annotation_resources",
+        "path": rel,
+        "exists": bool(path and path.exists()),
+        "sha256": None,
+        "manifest": None,
+    }
+    if path and path.exists():
+        try:
+            info["sha256"] = _file_sha256(path)
+            info["manifest"] = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            info["sha256"] = None
+    source_fields = [
+        "ensembl", "orgdb", "go_gaf", "go_tsv", "ko_tsv", "kegg",
+        "plant_reactome", "plaza", "functional_source", "wikipathways",
+        "gene_sets", "special_sets", "msigdb", "msigdb_species",
+        "taxid", "go_quickgo_taxid",
+    ]
+    info["expected_profile_sources"] = {
+        k: copy.deepcopy(profile[k]) for k in source_fields if k in profile
+    }
+    return info
+
+
+def _wikipathways_gmt_path(cfg, root):
+    wp = cfg.get("wikipathways", {}) if isinstance(cfg.get("wikipathways"), dict) else {}
+    gmt = wp.get("gmt_file", "resources/wikipathways/wikipathways-current.gmt")
+    p = Path(str(gmt))
+    if not p.is_absolute():
+        p = Path(root) / p
+    return p
+
+
+def _wikipathways_resource_info(cfg, root):
+    gmt = _wikipathways_gmt_path(cfg, root)
+    meta = Path(str(gmt) + ".meta.json")
+    info = {
+        "gmt_file": _display_path(gmt, root),
+        "exists": gmt.exists(),
+        "sha256": _file_sha256(gmt) if gmt.exists() and gmt.is_file() else None,
+        "meta_file": _display_path(meta, root),
+        "meta_exists": meta.exists(),
+        "meta": None,
+    }
+    if meta.exists():
+        try:
+            info["meta"] = json.loads(meta.read_text(encoding="utf-8"))
+        except Exception:
+            info["meta"] = None
+    return info
+
+
+def _consistency_info(cfg):
+    cons = cfg.get("consistency")
+    if not isinstance(cons, dict):
+        return {"source": "config.consistency", "present": False}
+    out = copy.deepcopy(cons)
+    out["source"] = "config.consistency"
+    out["present"] = True
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Plan construction
+# ---------------------------------------------------------------------------
+def _skip(code, detail):
+    return {"code": code, "detail": detail}
+
+
+def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=False):
+    """Build the shared organism-aware analysis plan for an effective config."""
+    root = _default_root(root)
+    cfg = cfg if isinstance(cfg, dict) else {}
+    if profile is None:
+        profile = resolve_organism_profile(
+            cfg, root, allow_unresolved=allow_unresolved_organism
+        )
+    else:
+        profile = copy.deepcopy(profile)
+
+    legacy_applicable = bool(profile.get("legacy", True))
+    profile_key = profile.get("profile_key")
+    profile_label = profile_key or profile.get("code") or "?"
+    models = resolve_models(cfg)
+    slugs = [m["slug"] for m in models]
+    results_dir = str(cfg.get("results_dir", "results") or "results")
+    log_dir = str(cfg.get("log_dir", "logs") or "logs")
+
+    flags = _flag_mapping(cfg)
+    enabled = {}
+    skip_reasons = {}
+
+    legacy_step_ids = list(LEGACY_GLOBAL_STEPS) + list(LEGACY_MODEL_STEPS)
+    for db in ENRICHMENT_DBS:
+        for kind in ("classic", "trends"):
+            legacy_step_ids.append(f"enrichment_{db}_{kind}")
+    legacy_step_ids.append("enrichment_topgo")
+    for db in PROFILE_DBS:
+        legacy_step_ids.append(f"profile_{db}")
+
+    for sid in legacy_step_ids:
+        flag_path, flag_val, flag_src = flags[sid]
+        if not legacy_applicable:
+            enabled[sid] = False
+            detail = (
+                f"not applicable for organism '{profile_label}' "
+                f"(code={profile.get('code')!r}, legacy=false)"
+            )
+            if flag_src == "config" and flag_val:
+                detail += f"; explicit {flag_path}=true is ignored"
+            skip_reasons[sid] = _skip(_SKIP_NOT_APPLICABLE, detail)
+        elif not flag_val:
+            enabled[sid] = False
+            skip_reasons[sid] = _skip(
+                _SKIP_DISABLED, f"{flag_path}=false ({flag_src})"
+            )
+        else:
+            enabled[sid] = True
+
+    # Steps that read the legacy DE manifest require an enabled `de` step.
+    for sid in legacy_step_ids:
+        if sid in ("prepare", "de"):
+            continue
+        if enabled.get(sid) and not enabled.get("de"):
+            enabled[sid] = False
+            skip_reasons[sid] = _skip(
+                _SKIP_PREREQ, "requires enabled step `de` (steps.de=false)"
+            )
+
+    # modern_de
+    flag_path, flag_val, flag_src = flags["modern_de"]
+    if flag_val:
+        enabled["modern_de"] = True
+    else:
+        enabled["modern_de"] = False
+        skip_reasons["modern_de"] = _skip(
+            _SKIP_DISABLED, f"{flag_path}=false ({flag_src})"
+        )
+
+    # enrichplot_viz depends on modern_de (inputs come from its manifest only)
+    flag_path, flag_val, flag_src = flags["enrichplot_viz"]
+    if not flag_val:
+        enabled["enrichplot_viz"] = False
+        skip_reasons["enrichplot_viz"] = _skip(
+            _SKIP_DISABLED, f"{flag_path}=false ({flag_src})"
+        )
+    elif not enabled["modern_de"]:
+        enabled["enrichplot_viz"] = False
+        skip_reasons["enrichplot_viz"] = _skip(
+            _SKIP_PREREQ,
+            "requires enabled step `modern_de` (steps.modern_de=false)",
+        )
+    else:
+        enabled["enrichplot_viz"] = True
+
+    # reports
+    flag_path, flag_val, flag_src = flags["reports"]
+    if flag_val:
+        enabled["reports"] = True
+    else:
+        enabled["reports"] = False
+        skip_reasons["reports"] = _skip(
+            _SKIP_DISABLED, f"{flag_path}=false ({flag_src})"
+        )
+
+    # wgcna (organism-independent; requires wgcna_groups)
+    flag_path, flag_val, flag_src = flags["wgcna"]
+    wgcna_groups_cfg = cfg.get("wgcna_groups")
+    has_wgcna_groups = isinstance(wgcna_groups_cfg, str) and bool(wgcna_groups_cfg.strip())
+    if not flag_val:
+        enabled["wgcna"] = False
+        skip_reasons["wgcna"] = _skip(
+            _SKIP_DISABLED, f"{flag_path}=false ({flag_src})"
+        )
+    elif not has_wgcna_groups:
+        enabled["wgcna"] = False
+        skip_reasons["wgcna"] = _skip(
+            _SKIP_PREREQ,
+            "steps.wgcna=true requires a non-empty `wgcna_groups` table",
+        )
+    else:
+        enabled["wgcna"] = True
+
+    # resource steps
+    annotation_needed = bool(
+        enabled["modern_de"]
+        or enabled["enrichplot_viz"]
+        or (enabled["wgcna"] and not legacy_applicable)
+    )
+    enabled["annotation_resources"] = annotation_needed
+    if not annotation_needed:
+        skip_reasons["annotation_resources"] = _skip(
+            _SKIP_NOT_REQUIRED, "no enabled step requires the annotation cache"
+        )
+    gene_sets_profile = [str(g) for g in (profile.get("gene_sets", []) or [])]
+    legacy_wp = any(
+        enabled.get(f"enrichment_wikipathways_{kind}", False)
+        for kind in ("classic", "trends")
+    )
+    wp_needed = bool(
+        legacy_wp
+        or (annotation_needed and "wikipathways" in gene_sets_profile)
+    )
+    enabled["wikipathways_gmt"] = wp_needed
+    if not wp_needed:
+        skip_reasons["wikipathways_gmt"] = _skip(
+            _SKIP_NOT_REQUIRED, "no enabled step requires the WikiPathways GMT"
+        )
+
+    # ---- path helpers ----------------------------------------------------
+    def cfg_input(path):
+        if path is None:
+            return None
+        p = Path(str(path))
+        if not p.is_absolute():
+            p = root / p
+        return _display_path(p, root)
+
+    def result_root(rel):
+        p = Path(str(results_dir)) / str(rel)
+        if not p.is_absolute():
+            p = root / p
+        return _display_path(p, root)
+
+    samples_in = cfg_input(cfg.get("samples"))
+    params_in = cfg_input(cfg.get("parameters_file"))
+    wgcna_groups_in = cfg_input(wgcna_groups_cfg) if has_wgcna_groups else None
+    counts = cfg.get("counts") if isinstance(cfg.get("counts"), dict) else {}
+
+    def counts_inputs_list():
+        if counts.get("table"):
+            return [cfg_input(counts.get("table"))]
+        cdir = cfg_input(counts.get("dir", "counts_data")) or "counts_data"
+        suffix = str(counts.get("suffix", ".txt"))
+        return [f"{str(cdir).rstrip('/')}/*{suffix}"]
+
+    counts_inputs = counts_inputs_list()
+    annotation_manifest_path = (
+        _join_posix("resources/annotation_cache", f"{profile.get('code')}/annotation.manifest.json")
+        if profile.get("code") else None
+    )
+    annotation_manifest_in = annotation_manifest_path
+    wp_gmt = _wikipathways_gmt_path(cfg, root)
+    wp_gmt_in = _display_path(wp_gmt, root)
+    wp_meta_in = _display_path(Path(str(wp_gmt) + ".meta.json"), root)
+    profile_file_path = _display_path(organism_profiles_path(root), root)
+
+    # ---- per-step definitions -------------------------------------------
+    step_defs = {}
+
+    def add_step(
+        sid,
+        *,
+        kind,
+        scope,
+        applicable,
+        flag=None,
+        depends_on=(),
+        inputs=(),
+        outputs_results_rel=(),
+        outputs_root=(),
+        manifest_key=None,
+    ):
+        is_enabled = bool(enabled.get(sid, False))
+        flag_val = flags[sid][1] if sid in flags else None
+        flag_src = flags[sid][2] if sid in flags else None
+        flag_path = flags[sid][0] if sid in flags else None
+        if not is_enabled:
+            outputs_results_rel = ()
+            outputs_root = ()
+        step_defs[sid] = {
+            "id": sid,
+            "kind": kind,
+            "scope": scope,
+            "applicable": bool(applicable),
+            "enabled": is_enabled,
+            "flag": flag_path or flag,
+            "flag_value": flag_val,
+            "flag_source": flag_src,
+            "manifest_key": manifest_key,
+            "depends_on": list(depends_on),
+            "inputs": [p for p in inputs if p],
+            "outputs": [p for p in outputs_root if p],
+            "results_outputs": [p for p in outputs_results_rel if p],
+            "skip_reason": skip_reasons.get(sid) if not is_enabled else None,
+        }
+
+    # prepare
+    add_step(
+        "prepare",
+        kind="legacy",
+        scope="global",
+        applicable=legacy_applicable,
+        inputs=[params_in, samples_in, *counts_inputs],
+        outputs_results_rel=["Startup.Data.rds", "CPMs.tsv", "prepare.manifest.json"],
+        outputs_root=[
+            result_root("Startup.Data.rds"),
+            result_root("CPMs.tsv"),
+            result_root("prepare.manifest.json"),
+        ],
+    )
+    # per-model legacy core steps
+    for sid, extra_rels in (
+        ("de", ("de_results.tsv", "de_results.rds")),
+        ("heatmaps", ()),
+        ("indetails", ()),
+        ("kegg_viz", ()),
+    ):
+        rels = []
+        outs = []
+        for slug in slugs:
+            for fn in list(extra_rels) + [f"{sid}.manifest.json"]:
+                rel = f"models/{slug}/{sid}/{fn}"
+                rels.append(rel)
+                outs.append(result_root(rel))
+        deps = ["prepare"] if sid == "de" else ["de", "prepare"]
+        inputs = (
+            [result_root("Startup.Data.rds"), params_in, samples_in]
+            if sid == "de"
+            else [
+                result_root(f"models/{slug}/de/de.manifest.json") for slug in slugs
+            ] + [result_root("Startup.Data.rds")]
+        )
+        add_step(
+            sid,
+            kind="legacy",
+            scope="per_model",
+            applicable=legacy_applicable,
+            depends_on=deps,
+            inputs=inputs,
+            outputs_results_rel=rels,
+            outputs_root=outs,
+            manifest_key=sid,
+        )
+
+    # legacy enrichment
+    for db in ENRICHMENT_DBS:
+        for kind in ("classic", "trends"):
+            sid = f"enrichment_{db}_{kind}"
+            rels = [f"models/{slug}/{sid}/{sid}.manifest.json" for slug in slugs]
+            outs = [result_root(r) for r in rels]
+            inputs = [
+                result_root(f"models/{slug}/de/de.manifest.json") for slug in slugs
+            ] + [result_root("Startup.Data.rds")]
+            if db == "wikipathways":
+                inputs.append(wp_gmt_in)
+            add_step(
+                sid,
+                kind="legacy",
+                scope="per_model",
+                applicable=legacy_applicable,
+                depends_on=["de", "prepare"] + (["wikipathways_gmt"] if db == "wikipathways" else []),
+                inputs=inputs,
+                outputs_results_rel=rels,
+                outputs_root=outs,
+                manifest_key=sid,
+            )
+    # legacy topgo
+    rels = [
+        f"models/{slug}/enrichment_topgo/enrichment_topgo.manifest.json"
+        for slug in slugs
+    ]
+    add_step(
+        "enrichment_topgo",
+        kind="legacy",
+        scope="per_model",
+        applicable=legacy_applicable,
+        depends_on=["de", "prepare"],
+        inputs=[result_root(f"models/{slug}/de/de.manifest.json") for slug in slugs]
+        + [result_root("Startup.Data.rds")],
+        outputs_results_rel=rels,
+        outputs_root=[result_root(r) for r in rels],
+        manifest_key="enrichment_topgo",
+    )
+    # legacy expression profiles
+    for db in PROFILE_DBS:
+        sid = f"profile_{db}"
+        rels = [f"models/{slug}/{sid}/{sid}.manifest.json" for slug in slugs]
+        add_step(
+            sid,
+            kind="legacy",
+            scope="per_model",
+            applicable=legacy_applicable,
+            depends_on=["de", "prepare"],
+            inputs=[result_root(f"models/{slug}/de/de.manifest.json") for slug in slugs]
+            + [result_root("Startup.Data.rds")],
+            outputs_results_rel=rels,
+            outputs_root=[result_root(r) for r in rels],
+            manifest_key=sid,
+        )
+
+    # summaries
+    summaries_inputs = [result_root("Startup.Data.rds")]
+    for sid in legacy_step_ids:
+        if sid in ("prepare", "summaries"):
+            continue
+        if enabled.get(sid):
+            if sid in ("de", "heatmaps", "indetails", "kegg_viz"):
+                for slug in slugs:
+                    summaries_inputs.append(
+                        result_root(f"models/{slug}/{sid}/{sid}.manifest.json")
+                    )
+            elif sid.startswith("enrichment_") or sid.startswith("profile_"):
+                for slug in slugs:
+                    summaries_inputs.append(
+                        result_root(f"models/{slug}/{sid}/{sid}.manifest.json")
+                    )
+    summaries_deps = ["prepare"] + [
+        sid for sid in legacy_step_ids
+        if sid not in ("prepare", "summaries") and enabled.get(sid)
+    ]
+    add_step(
+        "summaries",
+        kind="legacy",
+        scope="global",
+        applicable=legacy_applicable,
+        depends_on=summaries_deps,
+        inputs=summaries_inputs,
+        outputs_results_rel=["summaries/summaries.manifest.json"],
+        outputs_root=[result_root("summaries/summaries.manifest.json")],
+    )
+
+    # annotation_resources
+    ann_inputs = [profile_file_path, "config/config.yaml"]
+    if "wikipathways" in gene_sets_profile:
+        ann_inputs.append(wp_gmt_in)
+    add_step(
+        "annotation_resources",
+        kind="resource",
+        scope="global",
+        applicable=True,
+        inputs=ann_inputs,
+        outputs_root=[annotation_manifest_in] if enabled["annotation_resources"] else [],
+    )
+
+    # wikipathways_gmt
+    add_step(
+        "wikipathways_gmt",
+        kind="resource",
+        scope="global",
+        applicable=True,
+        inputs=[profile_file_path, "config/config.yaml"],
+        outputs_root=[wp_gmt_in, wp_meta_in] if enabled["wikipathways_gmt"] else [],
+    )
+
+    # modern_de
+    rels = [
+        f"models/{slug}/modern/modern_de.manifest.json" for slug in slugs
+    ]
+    modern_inputs = [samples_in, *counts_inputs, annotation_manifest_in]
+    if legacy_applicable:
+        modern_inputs += [
+            result_root("Startup.Data.rds"),
+            result_root("CPMs.tsv"),
+        ]
+    add_step(
+        "modern_de",
+        kind="modern",
+        scope="per_model",
+        applicable=True,
+        depends_on=["annotation_resources"] + (["prepare"] if legacy_applicable else []),
+        inputs=modern_inputs,
+        outputs_results_rel=rels,
+        outputs_root=[result_root(r) for r in rels],
+        manifest_key="modern",
+    )
+
+    # enrichplot_viz
+    rels = [
+        f"models/{slug}/enrichplot/enrichplot.manifest.json" for slug in slugs
+    ]
+    enrichplot_inputs = []
+    for slug in slugs:
+        enrichplot_inputs.append(
+            result_root(f"models/{slug}/modern/modern_de.manifest.json")
+        )
+    enrichplot_inputs.append(annotation_manifest_in)
+    if legacy_applicable and enabled.get("de"):
+        for slug in slugs:
+            enrichplot_inputs.append(
+                result_root(f"models/{slug}/de/de.manifest.json")
+            )
+    enrichplot_deps = ["modern_de", "annotation_resources"]
+    if legacy_applicable and enabled.get("de"):
+        enrichplot_deps.append("de")
+    add_step(
+        "enrichplot_viz",
+        kind="modern",
+        scope="per_model",
+        applicable=True,
+        depends_on=enrichplot_deps,
+        inputs=enrichplot_inputs,
+        outputs_results_rel=rels,
+        outputs_root=[result_root(r) for r in rels],
+        manifest_key="enrichplot",
+    )
+
+    # wgcna
+    wgcna_inputs = [wgcna_groups_in]
+    if legacy_applicable:
+        wgcna_inputs += [
+            result_root("CPMs.tsv"),
+            result_root("Startup.Data.rds"),
+        ]
+    else:
+        wgcna_inputs += [annotation_manifest_in, samples_in, *counts_inputs]
+    add_step(
+        "wgcna",
+        kind="wgcna",
+        scope="global",
+        applicable=True,
+        depends_on=["prepare"] if legacy_applicable else ["annotation_resources"],
+        inputs=wgcna_inputs,
+        outputs_results_rel=["wgcna/wgcna.manifest.json"],
+        outputs_root=[result_root("wgcna/wgcna.manifest.json")],
+    )
+
+    # reports
+    reports_inputs = [
+        "config/config.yaml",
+        "reports/model_report.qmd",
+        "reports/summary_report.qmd",
+    ]
+    for sid in (
+        "modern_de",
+        "de",
+        "heatmaps",
+        "indetails",
+        "kegg_viz",
+    ):
+        if enabled.get(sid):
+            reports_inputs.extend(
+                p for p in step_defs.get(sid, {}).get("inputs", [])
+                if p and p.endswith(".manifest.json")
+            )
+    if enabled.get("modern_de") or enabled.get("enrichplot_viz"):
+        reports_inputs.append(annotation_manifest_in)
+    report_ids = []
+    for sid in legacy_step_ids:
+        sd = step_defs.get(sid)
+        if sd and sd["manifest_key"] and enabled.get(sid):
+            report_ids.append(sid)
+    if enabled.get("modern_de"):
+        report_ids.append("modern_de")
+    if enabled.get("enrichplot_viz"):
+        report_ids.append("enrichplot_viz")
+    model_report_rels = [
+        f"models/{slug}/report/model_report.html" for slug in slugs
+    ]
+    report_rels = model_report_rels + ["reports/summary_report.html"]
+    report_outs = [result_root(r) for r in report_rels]
+    add_step(
+        "reports",
+        kind="reports",
+        scope="global",
+        applicable=True,
+        depends_on=report_ids,
+        inputs=reports_inputs,
+        outputs_results_rel=report_rels,
+        outputs_root=report_outs,
+    )
+
+    step_order = [
+        "prepare", "de", "heatmaps", "indetails", "kegg_viz",
+    ]
+    step_order += [
+        f"enrichment_{db}_{kind}"
+        for db in ENRICHMENT_DBS for kind in ("classic", "trends")
+    ]
+    step_order += ["enrichment_topgo"]
+    step_order += [f"profile_{db}" for db in PROFILE_DBS]
+    step_order += [
+        "summaries", "annotation_resources", "wikipathways_gmt",
+        "modern_de", "enrichplot_viz", "wgcna", "reports",
+    ]
+    steps = {sid: step_defs[sid] for sid in step_order if sid in step_defs}
+
+    # ---- expected outputs (same ordering as historical check_results) ----
+    model_manifests = {slug: {} for slug in slugs}
+    for slug in slugs:
+        mp = model_manifests[slug]
+        if enabled.get("modern_de"):
+            mp["modern"] = f"models/{slug}/modern/modern_de.manifest.json"
+        if enabled.get("enrichplot_viz"):
+            mp["enrichplot"] = f"models/{slug}/enrichplot/enrichplot.manifest.json"
+        if enabled.get("de"):
+            mp["de"] = f"models/{slug}/de/de.manifest.json"
+        for key in ("heatmaps", "indetails", "kegg_viz"):
+            if enabled.get(key):
+                mp[key] = f"models/{slug}/{key}/{key}.manifest.json"
+        for db in ENRICHMENT_DBS:
+            for kind in ("classic", "trends"):
+                sid = f"enrichment_{db}_{kind}"
+                if enabled.get(sid):
+                    mp[sid] = f"models/{slug}/{sid}/{sid}.manifest.json"
+        if enabled.get("enrichment_topgo"):
+            mp["enrichment_topgo"] = (
+                f"models/{slug}/enrichment_topgo/enrichment_topgo.manifest.json"
+            )
+        for db in PROFILE_DBS:
+            sid = f"profile_{db}"
+            if enabled.get(sid):
+                mp[sid] = f"models/{slug}/{sid}/{sid}.manifest.json"
+
+    top_manifests = []
+    if enabled.get("prepare"):
+        top_manifests.append({
+            "label": "(prepare)", "step": "prepare",
+            "path": "prepare.manifest.json",
+        })
+    if enabled.get("summaries"):
+        top_manifests.append({
+            "label": "(summaries)", "step": "summaries",
+            "path": "summaries/summaries.manifest.json",
+        })
+    if enabled.get("wgcna"):
+        top_manifests.append({
+            "label": "(wgcna)", "step": "wgcna",
+            "path": "wgcna/wgcna.manifest.json",
+        })
+
+    expected_reports = []
+    if enabled.get("reports"):
+        for slug in slugs:
+            expected_reports.append({
+                "label": slug, "step": "reports", "slug": slug,
+                "path": f"models/{slug}/report/model_report.html",
+            })
+        expected_reports.append({
+            "label": "(summary)", "step": "reports", "slug": None,
+            "path": "reports/summary_report.html",
+        })
+
+    resource_outputs = []
+    if enabled.get("annotation_resources") and annotation_manifest_in:
+        resource_outputs.append({
+            "step": "annotation_resources",
+            "path": annotation_manifest_in,
+        })
+    if enabled.get("wikipathways_gmt"):
+        resource_outputs.append({
+            "step": "wikipathways_gmt",
+            "path": wp_gmt_in,
+        })
+
+    # ---- top-level plan --------------------------------------------------
+    profile_meta = _profile_source_info(root, profile.get("profile_key") is not None)
+    profile_meta["warning"] = (
+        "organism/species missing: profile unresolved, legacy defaults assumed"
+        if profile.get("unresolved") else None
+    )
+    plan = {
+        "schema_version": PLAN_SCHEMA_VERSION,
+        "species": cfg.get("species"),
+        "results_dir": results_dir,
+        "log_dir": log_dir,
+        "organism": copy.deepcopy(profile),
+        "profile_source": profile_meta,
+        "models": models,
+        "model_slugs": slugs,
+        "steps": steps,
+        "enabled_steps": [sid for sid in step_order if enabled.get(sid)],
+        "dependencies": {
+            sid: list(steps[sid]["depends_on"]) for sid in step_order if sid in steps
+        },
+        "skip_reasons": {
+            sid: skip_reasons[sid] for sid in step_order if sid in skip_reasons
+        },
+        "inputs": {
+            "samples": samples_in,
+            "parameters_file": params_in,
+            "annotations": cfg_input(cfg.get("annotations")),
+            "analyses_groups": cfg_input(cfg.get("analyses_groups")),
+            "wgcna_groups": wgcna_groups_in,
+            "counts": {
+                "dir": counts.get("dir", "counts_data"),
+                "suffix": counts.get("suffix", ".txt"),
+                "table": counts.get("table"),
+                "fractional_policy": counts.get("fractional_policy", "reject"),
+                "merge_samples_separator": cfg.get("merge_samples_separator", ","),
+                "resolved_inputs": counts_inputs,
+            },
+            "modern_de": {
+                "features": resolve_modern_features(cfg),
+                "gene_sets": resolve_modern_gene_sets(cfg, profile),
+            },
+        },
+        "expected_outputs": {
+            "model_manifests": model_manifests,
+            "top_manifests": top_manifests,
+            "reports": expected_reports,
+            "resources": resource_outputs,
+            "all_results_outputs": [
+                rel
+                for sid in step_order
+                if sid in steps
+                for rel in steps[sid].get("results_outputs", [])
+            ],
+        },
+        "resources": {
+            "organism_profiles": {
+                "file": profile_meta["path"],
+                "sha256": profile_meta["sha256"],
+                "profile_key": profile.get("profile_key"),
+                "code": profile.get("code"),
+                "name": profile.get("name"),
+                "kingdom": profile.get("kingdom"),
+                "legacy": legacy_applicable,
+            },
+            "annotation": _annotation_resource_info(cfg, root, profile),
+            "wikipathways": _wikipathways_resource_info(cfg, root),
+            "consistency": _consistency_info(cfg),
+        },
+    }
+    return plan
+
+
+def validate_analysis_plan(plan):
+    """Minimal structural validation of an exported analysis plan."""
+    if not isinstance(plan, dict):
+        raise ValueError("Analysis plan must be a JSON object")
+    version = plan.get("schema_version")
+    if isinstance(version, bool) or not isinstance(version, int) or version != PLAN_SCHEMA_VERSION:
+        raise ValueError(f"Analysis plan schema_version must be integer {PLAN_SCHEMA_VERSION}")
+    for key in (
+        "organism", "models", "steps", "enabled_steps", "dependencies",
+        "inputs", "expected_outputs", "resources", "skip_reasons",
+    ):
+        if key not in plan:
+            raise ValueError(f"Analysis plan is missing required field {key!r}")
+    if not isinstance(plan["steps"], dict):
+        raise ValueError("Analysis plan `steps` must be an object")
+    return plan
+
+
+def plan_report_summary(plan, slug=None):
+    """Compact plan summary embedded into Quarto report parameter files."""
+    plan = validate_analysis_plan(plan)
+    enabled = []
+    skipped = []
+    for sid, step in plan["steps"].items():
+        if step.get("enabled"):
+            enabled.append(sid)
+        else:
+            reason = step.get("skip_reason") or {}
+            skipped.append({
+                "step": sid,
+                "code": reason.get("code"),
+                "detail": reason.get("detail"),
+            })
+    organism = plan.get("organism", {}) or {}
+    out = {
+        "schema_version": plan.get("schema_version"),
+        "organism": {
+            "profile_key": organism.get("profile_key"),
+            "code": organism.get("code"),
+            "name": organism.get("name"),
+            "legacy": bool(organism.get("legacy", True)),
+        },
+        "enabled_steps": enabled,
+        "skipped_steps": skipped,
+    }
+    if slug is not None:
+        out["model_steps"] = list(
+            (plan.get("expected_outputs", {}).get("model_manifests", {}) or {}).get(slug, {}).keys()
+        )
+    return out
+
+
+def write_analysis_plan(path, plan):
+    """Atomically write analysis_plan.json."""
+    validate_analysis_plan(plan)
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + f".tmp.{os.getpid()}")
+    try:
+        with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+            json.dump(plan, fh, ensure_ascii=False, indent=2, sort_keys=False, default=str)
+            fh.write("\n")
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+    return str(path)
+
+
+def default_plan_path(cfg, root=None):
+    root = _default_root(root)
+    results_dir = Path(str(cfg.get("results_dir", "results") or "results"))
+    base = results_dir if results_dir.is_absolute() else root / results_dir
+    return base / PLAN_FILENAME
+
+
+def export_analysis_plan(cfg, root=None, out_path=None, **kwargs):
+    """Build and write the analysis plan; returns (plan, written_path)."""
+    root = _default_root(root)
+    plan = build_analysis_plan(cfg, root, **kwargs)
+    out = Path(out_path) if out_path is not None else default_plan_path(cfg, root)
+    write_analysis_plan(out, plan)
+    return plan, out
+
+
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
+def main(argv=None):
+    ap = argparse.ArgumentParser(
+        description="Build/export the shared organism-aware analysis_plan.json"
+    )
+    ap.add_argument("--root", default=None, help="Project root (default: repository root)")
+    ap.add_argument("--config", default=None, help="Config YAML (default: <root>/config/config.yaml)")
+    ap.add_argument("--configfile", action="append", default=[],
+                    help="Override YAML merged over --config (repeatable)")
+    ap.add_argument("--out", default=None,
+                    help="Output JSON path (default: <root>/<results_dir>/analysis_plan.json)")
+    args = ap.parse_args(argv)
+
+    root = Path(args.root).resolve() if args.root else _default_root()
+    config_path = Path(args.config) if args.config else root / "config" / "config.yaml"
+    if not config_path.is_absolute():
+        config_path = Path.cwd() / config_path
+    if not config_path.exists():
+        print(f"error: config not found: {config_path}", file=sys.stderr)
+        return 1
+    try:
+        cfg = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
+        if not isinstance(cfg, dict):
+            raise ValueError("config file must contain a YAML mapping")
+        if args.configfile:
+            scripts_dir = root / "workflow" / "scripts"
+            if str(scripts_dir) not in sys.path:
+                sys.path.insert(0, str(scripts_dir))
+            from config_validation import merge_config_dicts
+            for raw in args.configfile:
+                op = Path(raw)
+                if not op.is_absolute():
+                    op = Path.cwd() / op
+                if not op.exists():
+                    raise ValueError(f"override config not found: {op}")
+                override = yaml.safe_load(op.read_text(encoding="utf-8")) or {}
+                if not isinstance(override, dict):
+                    raise ValueError(f"override config {op} must contain a YAML mapping")
+                cfg = merge_config_dicts(cfg, override)
+        plan = build_analysis_plan(cfg, root)
+        out = Path(args.out) if args.out else default_plan_path(cfg, root)
+        write_analysis_plan(out, plan)
+    except Exception as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(f"Wrote {out} (analysis_plan schema v{PLAN_SCHEMA_VERSION}, "
+          f"{len(plan['enabled_steps'])} enabled steps, "
+          f"{len(plan['skip_reasons'])} skipped)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

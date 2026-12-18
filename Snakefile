@@ -27,6 +27,37 @@ include: os.path.join(ROOT, "workflow", "rules", "wgcna.smk")
 include: os.path.join(ROOT, "workflow", "rules", "reports.smk")
 
 
+ANALYSIS_PLAN_TARGET = os.path.join(RESULTS, "analysis_plan.json")
+
+
+def analysis_plan_rule_inputs(wildcards=None):
+    profile_file = (ANALYSIS_PLAN.get("profile_source") or {}).get("path") or os.path.join(
+        "workflow", "organisms.yaml"
+    )
+    if not os.path.isabs(profile_file):
+        profile_file = os.path.join(ROOT, profile_file)
+    return {
+        "config": os.path.join(ROOT, "config", "config.yaml"),
+        "organisms": profile_file,
+        "script": os.path.join(SCRIPTS_DIR, "analysis_plan.py"),
+    }
+
+
+rule analysis_plan:
+    input:
+        unpack(analysis_plan_rule_inputs),
+    output:
+        plan = ANALYSIS_PLAN_TARGET,
+    params:
+        root = ROOT,
+    threads: 1
+    resources:
+        mem_mb = 200,
+    run:
+        from analysis_plan import write_analysis_plan
+        write_analysis_plan(output.plan, ANALYSIS_PLAN)
+
+
 rule annotations_all:
     input:
         ANNOTATION_MANIFEST
@@ -86,6 +117,7 @@ rule reports_all:
 rule all:
     default_target: True
     input:
+        ANALYSIS_PLAN_TARGET,
         legacy_prepare_targets(),
         legacy_de_manifests(),
         per_model_targets("heatmaps", "heatmaps"),
@@ -94,7 +126,7 @@ rule all:
         per_model_targets("kegg_viz", "kegg_viz"),
         profile_targets(),
         ([os.path.join(RESULTS, "summaries", "summaries.manifest.json")]
-         if LEGACY_ENABLED and step_enabled("summaries", True) else []),
+         if (plan_step_state("summaries") or {}).get("enabled") else []),
         modern_de_targets(),
         enrichplot_targets(),
         wgcna_targets(),

@@ -15,6 +15,14 @@ SCRIPTS_DIR = os.path.join(WORKFLOW_DIR, "scripts")
 if SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, SCRIPTS_DIR)
 from config_validation import format_validation_report, validate_workflow_config
+from analysis_plan import (
+    ENRICHMENT_DBS as PLAN_ENRICHMENT_DBS,
+    MODERN_FEATURES as PLAN_MODERN_FEATURES,
+    PROFILE_DBS as PLAN_PROFILE_DBS,
+    build_analysis_plan,
+    resolve_modern_features as _plan_modern_features,
+    resolve_modern_gene_sets as _plan_modern_gene_sets,
+)
 
 try:
     from snakemake.exceptions import WorkflowError
@@ -70,87 +78,32 @@ def script_list(*names):
 
 
 def _deep_merge(base, override):
-    if override is None:
-        return base
-    if base is None:
-        return override
-    if isinstance(base, dict) and isinstance(override, dict):
-        out = dict(base)
-        for k, v in override.items():
-            out[k] = _deep_merge(base.get(k), v) if k in base else v
-        return out
-    return override
+    """Compatibility wrapper around the shared analysis_plan.deep_merge."""
+    from analysis_plan import deep_merge as _shared_deep_merge
+    return _shared_deep_merge(base, override)
 
 
 def _find_profile_key(profiles, key):
-    if not key:
-        return None
-    k = str(key).strip().lower()
-    if k in profiles:
-        return k
-    for name, prof in profiles.items():
-        aliases = [name] + list(prof.get("aliases", []) or [])
-        if k in [str(a).strip().lower() for a in aliases]:
-            return name
-    for name, prof in profiles.items():
-        if str(prof.get("code", "")).lower() == k:
-            return name
-    return None
+    """Compatibility wrapper around the shared analysis_plan resolver."""
+    from analysis_plan import find_profile_key as _shared_find_profile_key
+    return _shared_find_profile_key(profiles, key)
 
 
 def resolve_organism_profile(cfg, root):
-    profiles_file = os.path.join(root, "workflow", "organisms.yaml")
-    custom_file = os.path.join(root, "config", "organisms.yaml")
-    if os.path.exists(custom_file):
-        profiles_file = custom_file
-    with open(profiles_file, "r", encoding="utf-8") as fh:
-        data = yaml.safe_load(fh) or {}
-    profiles = data.get("profiles", data)
-    org_cfg = cfg.get("organism")
-    key = None
-    override = {}
-    if isinstance(org_cfg, str):
-        key = org_cfg.strip() or None
-    elif isinstance(org_cfg, dict):
-        override = dict(org_cfg)
-        key = override.get("profile") or override.get("extends") or override.get("code")
-        key = str(key).strip() if key is not None else None
-        if not key:
-            raise ValueError(
-                "`organism` mapping must define `profile` (or `extends`); got keys: {}".format(
-                    ", ".join(sorted(override))
-                )
-            )
-    if key:
-        # An explicitly requested profile must resolve; never silently fall back
-        # to `species` (that could run a different organism than requested).
-        matched = _find_profile_key(profiles, key)
-        if not matched:
-            raise ValueError(
-                "Explicit organism profile {!r} is not defined in workflow/organisms.yaml. "
-                "Known profiles: {}.".format(key, ", ".join(sorted(profiles)))
-            )
-    else:
-        matched = _find_profile_key(profiles, cfg.get("species"))
-        if not matched:
-            raise ValueError(
-                "Cannot resolve organism profile for species={!r}. "
-                "Known profiles: {}. Set `organism:` in config/config.yaml or add a profile "
-                "to workflow/organisms.yaml.".format(cfg.get("species"), ", ".join(sorted(profiles)))
-            )
-    prof = dict(profiles[matched])
-    prof = _deep_merge(prof, {k: v for k, v in override.items() if k not in ("profile", "extends")})
-    prof["profile_key"] = matched
-    if not prof.get("code"):
-        prof["code"] = matched
-    prof["code"] = str(prof["code"]).lower()
-    return prof
+    """Resolve profile via shared analysis_plan logic (single source of truth)."""
+    import sys as _sys
+    scripts_dir = os.path.join(root, "workflow", "scripts")
+    if scripts_dir not in _sys.path:
+        _sys.path.insert(0, scripts_dir)
+    from analysis_plan import resolve_organism_profile as _shared_resolve
+    return _shared_resolve(cfg, root)
 
 
 ORGANISM = resolve_organism_profile(config, ROOT)
 ORGANISM_KEY = ORGANISM.get("profile_key", ORGANISM.get("code"))
 ORGANISM_CODE = ORGANISM.get("code")
 LEGACY_ENABLED = bool(ORGANISM.get("legacy", True))
+ANALYSIS_PLAN = build_analysis_plan(config, ROOT, profile=ORGANISM)
 ORGANISM_B64 = base64.b64encode(
     json.dumps(ORGANISM, ensure_ascii=False, default=str).encode("utf-8")
 ).decode("ascii")
@@ -186,136 +139,147 @@ def manifest_path(slug, step_key):
     return os.path.join(RESULTS, "models", slug, step_key, f"{step_key}.manifest.json")
 
 
+def plan_step_state(step_id):
+    """Resolved plan entry for a step (shared by DAG/reports/checks)."""
+    return ANALYSIS_PLAN["steps"].get(step_id)
+
+
+def plan_model_manifests(slug):
+    """Enabled per-model manifest paths (results-relative) for one slug."""
+    return ANALYSIS_PLAN["expected_outputs"]["model_manifests"].get(slug, {})
+
+
+def _plan_manifest_targets(manifest_key):
+    targets = []
+    for m in MODELS:
+        rel = plan_model_manifests(m["slug"]).get(manifest_key)
+        if rel:
+            targets.append(os.path.join(RESULTS, rel))
+    return targets
+
+
 def enabled_models(step_path, default=True):
-    # Legacy steps are not applicable to non-legacy organisms (plants/fungi/etc.)
-    if not LEGACY_ENABLED:
-        return []
-    if not step_enabled(step_path, default):
+    """Model slugs for a plan-enabled per-model step (legacy/modern)."""
+    state = plan_step_state(step_path)
+    if state is not None:
+        if not state.get("enabled"):
+            return []
+        return [m["slug"] for m in MODELS]
+    if not LEGACY_ENABLED or not step_enabled(step_path, default):
         return []
     return [m["slug"] for m in MODELS]
 
 
-ENRICHMENT_DBS = ["go", "kegg", "reactome", "disease_ontology", "wikipathways", "disgenet", "ncg"]
-PROFILE_DBS = ["go", "kegg", "reactome", "topgo", "topgo_enriched"]
+ENRICHMENT_DBS = PLAN_ENRICHMENT_DBS
+PROFILE_DBS = PLAN_PROFILE_DBS
 
 
 def enrichment_targets(include_topgo=True):
-    if not LEGACY_ENABLED or not step_enabled("de", True):
-        return []
     targets = []
     for m in MODELS:
+        mp = plan_model_manifests(m["slug"])
         for db in ENRICHMENT_DBS:
             for kind in ("classic", "trends"):
-                if step_enabled(f"enrichment.{db}_{kind}", False):
-                    targets.append(manifest_path(m["slug"], f"enrichment_{db}_{kind}"))
-        if include_topgo and step_enabled("enrichment.topgo", False):
-            targets.append(manifest_path(m["slug"], "enrichment_topgo"))
+                key = f"enrichment_{db}_{kind}"
+                if key in mp:
+                    targets.append(os.path.join(RESULTS, mp[key]))
+        if include_topgo and "enrichment_topgo" in mp:
+            targets.append(os.path.join(RESULTS, mp["enrichment_topgo"]))
     return targets
 
 
 def profile_targets():
-    if not LEGACY_ENABLED or not step_enabled("de", True):
-        return []
     targets = []
     for m in MODELS:
+        mp = plan_model_manifests(m["slug"])
         for db in PROFILE_DBS:
-            if step_enabled(f"expression_profiles.{db}", False):
-                targets.append(manifest_path(m["slug"], f"profile_{db}"))
+            key = f"profile_{db}"
+            if key in mp:
+                targets.append(os.path.join(RESULTS, mp[key]))
     return targets
 
 
-def per_model_targets(step_key, flag_path):
-    if not LEGACY_ENABLED or not step_enabled(flag_path, True):
+def per_model_targets(step_key, flag_path=None):
+    state = plan_step_state(step_key)
+    if state is not None and not state.get("enabled"):
         return []
-    return [manifest_path(m["slug"], step_key) for m in MODELS]
+    targets = []
+    for m in MODELS:
+        rel = plan_model_manifests(m["slug"]).get(step_key)
+        if rel:
+            targets.append(os.path.join(RESULTS, rel))
+    return targets
 
 
 def legacy_de_manifests():
-    return [manifest_path(slug, "de") for slug in enabled_models("de", True)]
+    return _plan_manifest_targets("de")
 
 
 def legacy_prepare_targets():
-    if LEGACY_ENABLED and step_enabled("prepare", True):
+    state = plan_step_state("prepare")
+    if state is not None and state.get("enabled"):
         return [os.path.join(RESULTS, "prepare.manifest.json")]
     return []
 
 
 def legacy_step_targets():
     """All enabled per-model legacy step manifests (used by summaries rule)."""
-    if not LEGACY_ENABLED:
-        return []
     targets = []
-    targets += per_model_targets("heatmaps", "heatmaps")
-    targets += per_model_targets("indetails", "indetails")
-    targets += enrichment_targets()
-    targets += per_model_targets("kegg_viz", "kegg_viz")
-    targets += profile_targets()
+    for m in MODELS:
+        for key, rel in plan_model_manifests(m["slug"]).items():
+            if key in ("modern", "enrichplot"):
+                continue
+            targets.append(os.path.join(RESULTS, rel))
     return targets
 
 
-MODERN_FEATURES = ["deseq2", "limma_voom", "limma_trend", "fgsea", "gsva", "ssgsea", "plots"]
+MODERN_FEATURES = PLAN_MODERN_FEATURES
 
 
 def modern_de_features():
-    cfg = config.get("modern_de", {})
-    feats = cfg.get("features", MODERN_FEATURES)
-    if isinstance(feats, str):
-        feats = [f.strip() for f in feats.split(",") if f.strip()]
-    return [f for f in MODERN_FEATURES if f in feats]
+    return _plan_modern_features(config)
 
 
 def modern_de_targets():
-    if not step_enabled("modern_de", True):
-        return []
-    return [os.path.join(RESULTS, "models", m["slug"], "modern", "modern_de.manifest.json")
-            for m in MODELS]
+    return _plan_manifest_targets("modern")
 
 
 def wgcna_targets():
-    if step_enabled("wgcna", False) and config.get("wgcna_groups"):
+    state = plan_step_state("wgcna")
+    if state is not None and state.get("enabled"):
         return [os.path.join(RESULTS, "wgcna", "wgcna.manifest.json")]
     return []
 
 
 def report_targets():
-    if not step_enabled("reports", True):
+    state = plan_step_state("reports")
+    if state is None or not state.get("enabled"):
         return []
-    targets = [os.path.join(RESULTS, "models", m["slug"], "report", "model_report.html") for m in MODELS]
-    targets.append(os.path.join(RESULTS, "reports", "summary_report.html"))
-    return targets
+    return [
+        os.path.join(RESULTS, item["path"])
+        for item in ANALYSIS_PLAN["expected_outputs"].get("reports", [])
+    ]
 
 
 def enrichplot_targets():
-    # enrichplot reads DE/fgsea exclusively from the active modern_de manifest;
-    # without modern_de there is no valid input source, so do not schedule it
-    # (incompatible configuration: enrichplot_viz requires modern_de).
-    if not step_enabled("modern_de", True) or not step_enabled("enrichplot_viz", True):
-        return []
-    return [os.path.join(RESULTS, "models", m["slug"], "enrichplot", "enrichplot.manifest.json")
-            for m in MODELS]
+    return _plan_manifest_targets("enrichplot")
 
 
 def modern_gene_sets():
-    cfg = config.get("modern_de", {})
-    gs = cfg.get("gene_sets", ["H"])
-    if isinstance(gs, str):
-        gs = [g.strip() for g in gs.split(",") if g.strip()]
-    gs = list(gs or [])
-    if not bool(ORGANISM.get("msigdb", False)):
-        # MSigDB is only applicable to animal model organisms; for plants,
-        # fungi and yeast use the profile's cached collections (GO, KEGG, ...).
-        if gs and not set(gs).issubset({"H"}):
-            return gs
-        prof_gs = ORGANISM.get("gene_sets", []) or []
-        return [str(g) for g in prof_gs]
-    return gs
+    return _plan_modern_gene_sets(config, ORGANISM)
 
 
 def annotation_rule_inputs(wildcards=None):
+    profile_file = (ANALYSIS_PLAN.get("profile_source") or {}).get("path") or os.path.join(
+        "workflow", "organisms.yaml"
+    )
+    if not os.path.isabs(profile_file):
+        profile_file = os.path.join(ROOT, profile_file)
     inputs = {
         "config": os.path.join(ROOT, "config", "config.yaml"),
-        "organisms": os.path.join(ROOT, "workflow", "organisms.yaml"),
-        "scripts": script_list("step_annotation.R", "annotation.R", "annotation_resources.R", "common.R"),
+        "organisms": profile_file,
+        "scripts": script_list("step_annotation.R", "annotation.R", "annotation_resources.R",
+                               "common.R", "analysis_plan.py"),
     }
     gs = [str(g) for g in (ORGANISM.get("gene_sets", []) or [])]
     if "wikipathways" in gs:
@@ -327,9 +291,11 @@ def modern_de_inputs(wildcards):
     inputs = {
         "samples": os.path.join(ROOT, config["samples"]),
         "annotation": ANNOTATION_MANIFEST,
-        "scripts": script_list("step_modern_de.R", "common.R", "annotation.R", "count_io.R"),
+        "scripts": script_list("step_modern_de.R", "common.R", "annotation.R",
+                               "count_io.R", "analysis_plan.py"),
     }
-    if LEGACY_ENABLED:
+    deps = ANALYSIS_PLAN.get("dependencies", {}).get("modern_de", [])
+    if "prepare" in deps:
         inputs["startup"] = os.path.join(RESULTS, "Startup.Data.rds")
         inputs["cpm"] = os.path.join(RESULTS, "CPMs.tsv")
     return inputs

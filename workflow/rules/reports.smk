@@ -7,6 +7,7 @@
 # large studies do not exceed OS command-line argument limits.
 
 from report_params import write_model_report_params, write_summary_report_params
+from analysis_plan import plan_report_summary
 
 
 def _abs_log(path):
@@ -21,39 +22,10 @@ def summary_params_path():
     return os.path.join(RESULTS, "reports", "summary_report_params.json")
 
 
-def _legacy_manifest_map(slug):
-    out = {}
-    if not LEGACY_ENABLED:
-        return out
-    if step_enabled("de", True):
-        out["de"] = manifest_path(slug, "de")
-    for step_key in ("heatmaps", "indetails", "kegg_viz"):
-        if step_enabled(step_key, True):
-            out[step_key] = manifest_path(slug, step_key)
-    for db in ENRICHMENT_DBS:
-        for kind in ("classic", "trends"):
-            if step_enabled(f"enrichment.{db}_{kind}", False):
-                key = f"enrichment_{db}_{kind}"
-                out[key] = manifest_path(slug, key)
-    if step_enabled("enrichment.topgo", False):
-        out["enrichment_topgo"] = manifest_path(slug, "enrichment_topgo")
-    for db in PROFILE_DBS:
-        if step_enabled(f"expression_profiles.{db}", False):
-            key = f"profile_{db}"
-            out[key] = manifest_path(slug, key)
-    return out
-
-
 def model_manifests_map(slug):
-    """Manifest paths for every step enabled for this model in the current config."""
-    out = {}
-    modern_enabled = step_enabled("modern_de", True)
-    if modern_enabled:
-        out["modern"] = os.path.join(RESULTS, "models", slug, "modern", "modern_de.manifest.json")
-    if modern_enabled and step_enabled("enrichplot_viz", True):
-        out["enrichplot"] = manifest_path(slug, "enrichplot")
-    out.update(_legacy_manifest_map(slug))
-    return out
+    """Manifest paths for every step enabled by the analysis plan for this model."""
+    manifests = plan_model_manifests(slug)
+    return {key: os.path.join(RESULTS, rel) for key, rel in manifests.items()}
 
 
 def report_inputs(wildcards):
@@ -76,6 +48,7 @@ def summary_report_inputs(wildcards=None):
         "config": os.path.join(ROOT, "config", "config.yaml"),
         "template": os.path.join(ROOT, "reports", "summary_report.qmd"),
         "params_file": summary_params_path(),
+        "scripts": script_list("analysis_plan.py", "report_params.py"),
     }
     for m in MODELS:
         for key, path in model_manifests_map(m["slug"]).items():
@@ -87,6 +60,7 @@ rule report_params:
     input:
         config = os.path.join(ROOT, "config", "config.yaml"),
         script = os.path.join(SCRIPTS_DIR, "report_params.py"),
+        plan_script = os.path.join(SCRIPTS_DIR, "analysis_plan.py"),
     output:
         params_file = os.path.join(RESULTS, "models", "{model}", "report", "report_params.json"),
     params:
@@ -107,6 +81,7 @@ rule report_params:
             model=params.model_name,
             organism=params.organism_label,
             manifests=params.manifests,
+            analysis_plan=plan_report_summary(ANALYSIS_PLAN, slug=wildcards.model),
         )
 
 
@@ -146,6 +121,7 @@ rule summary_report_params:
     input:
         config = os.path.join(ROOT, "config", "config.yaml"),
         script = os.path.join(SCRIPTS_DIR, "report_params.py"),
+        plan_script = os.path.join(SCRIPTS_DIR, "analysis_plan.py"),
     output:
         params_file = os.path.join(RESULTS, "reports", "summary_report_params.json"),
     params:
@@ -163,6 +139,7 @@ rule summary_report_params:
             results_dir=params.results_dir,
             models=params.models,
             manifests=params.manifests,
+            analysis_plan=plan_report_summary(ANALYSIS_PLAN),
         )
 
 

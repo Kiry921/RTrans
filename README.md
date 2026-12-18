@@ -129,6 +129,70 @@ reports`).
   миграции `Prepare()` читает из неё расширенные и кастомные листы;
 - `resources` — потоки/память по умолчанию.
 
+### Единый organism-aware план анализа (`analysis_plan.json`)
+
+Резолвинг профиля организма, моделей, включённых шагов, зависимостей между
+ними, входов, версий/источников ресурсов, ожидаемых выходов и причин пропуска
+вынесен в общий модуль `workflow/scripts/analysis_plan.py`
+(`build_analysis_plan`, `write_analysis_plan`, CLI). Один и тот же план
+используется:
+
+- конвертером `bin/rtrans-params-to-yaml.py` (профиль, `modern_de.gene_sets`,
+  шаги и проверка плана; рядом с `config.yaml` пишется снимок
+  `<out-dir>/analysis_plan.json`);
+- Snakemake DAG (`workflow/rules/common.smk`, `reports.smk`, `enrichplot.smk`,
+  `wgcna.smk`, `Snakefile`): цели `*_all`, `all`, карты манифестов отчётов и
+  входы правил строятся по плану; правило `analysis_plan` включено в `all`;
+- отчётами Quarto: `report_params.json` / `summary_report_params.json`
+  содержат необязательный компактный блок `analysis_plan` (включённые шаги,
+  пропущенные шаги с причинами), который выводится в HTML-отчётах;
+- `bin/check_results.py --config`: ожидаемые манифесты/отчёты берутся из
+  `expected_outputs` плана.
+
+Контракт и пути:
+
+- **Версия схемы:** `schema_version: 1`.
+- **Runtime-файл (канонический):** `<results_dir>/analysis_plan.json` — его
+  пишет правило `analysis_plan` (цель `snakemake analysis_plan`) из
+  эффективной конфигурации, включая merged `--configfile` override.
+- **Снимок конвертера:** `<out-dir>/analysis_plan.json` рядом с
+  `config.yaml` (для справки; при ручной правке конфигурации актуален
+  runtime-файл).
+- **CLI:**
+  `python workflow/scripts/analysis_plan.py [--root .] [--config config/config.yaml] [--configfile override.yaml ...] [--out path]`
+  (по умолчанию пишет `<root>/<results_dir>/analysis_plan.json`).
+
+Основные поля плана: `organism` (разрешённый профиль: `profile_key`, `code`,
+`name`, `legacy`, ...) и `profile_source` (файл
+`workflow/organisms.yaml`/`config/organisms.yaml` + SHA-256), `models`,
+`steps` (для каждого шага: `enabled`, `applicable`, `flag`,
+`flag_value`/`flag_source`, `depends_on`, `inputs`, `outputs`,
+`results_outputs`, `skip_reason`), `enabled_steps`, `dependencies`,
+`skip_reasons`, `inputs` (эффективные `modern_de.features`/`gene_sets`,
+таблицы/счётчики), `expected_outputs` (`model_manifests`, `top_manifests`,
+`reports`, `resources`, `all_results_outputs`; пути относительно
+`results_dir`), `resources` (`organism_profiles`, `annotation` с версией/
+содержимым `annotation.manifest.json` и ожидаемыми источниками профиля,
+`wikipathways` с метаданными GMT, `consistency` из конфигурации).
+
+Правила разрешения шагов:
+
+- для профиля `legacy: false` (Arabidopsis и другие растения/грибы/дрожжи/
+  `custom`) legacy-шаги (`prepare`, `de`, `heatmaps`, `indetails`, `kegg_viz`,
+  `summaries`, `enrichment_*`, `profile_*`) не включаются даже при
+  отсутствующих или явно `true` флагах `steps` — причина
+  `not_applicable_for_organism`;
+- явные `false`/`true` в `steps` учитываются для применимых шагов
+  (`disabled_by_config`); `enrichplot_viz` требует `modern_de`, шаги,
+  читающие legacy DE, требуют `de`, WGCNA требует `steps.wgcna: true` и
+  непустой `wgcna_groups` (`missing_prerequisite`);
+- WGCNA доступна для любого организма (включая `legacy: false` и `custom`):
+  входы legacy-организмов — `CPMs.tsv`/`Startup.Data.rds`, остальных —
+  аннотация + raw counts по `samples`;
+- коды причин пропуска: `not_applicable_for_organism`, `disabled_by_config`,
+  `missing_prerequisite`, `not_required` (ресурсные правила, не нужные
+  включённым шагам).
+
 Пересоздать `config/` из другой книги параметров:
 
 ```bash
@@ -467,7 +531,8 @@ snakemake all --until enrichment_all --cores 8
 
 Цели (target-правила): `all`, `prepare`, `de_all`, `heatmaps_all`,
 `indetails_all`, `enrichment_all`, `kegg_viz_all`, `profiles_all`,
-`modern_de_all`, `enrichplot_all`, `wgcna_all`, `reports_all`.
+`modern_de_all`, `enrichplot_all`, `wgcna_all`, `reports_all`,
+`analysis_plan`.
 
 Параметры Quarto-отчётов передаются не через длинные Base64-аргументы, а через
 отслеживаемые JSON-файлы (правила `report_params` и
@@ -494,7 +559,10 @@ JSON-параметров; при ручном рендере без Snakemake �
   дубликаты slug, дрейф `consistency`, явный профиль организма),
   `check_results.py` (размеры файлов, stale-файлы, ожидаемые манифесты/отчёты,
   WGCNA), JSON-параметры отчётов (схема, 300 моделей, длинные пути,
-  пробелы/Unicode, отклонение некорректных данных);
+  пробелы/Unicode, отклонение некорректных данных), единый план анализа
+  (`tests/test_analysis_plan.py`: профили human/Arabidopsis/custom, default/
+  overridden-флаги, `legacy: false`, WGCNA, `enrichplot_viz`/`modern_de`,
+  экспорт `analysis_plan.json`, конвертер и `check_results --config`);
 - **R-интеграционные тесты** (`tests/test_modern_de.R`): запуск
   `step_modern_de.R` на синтетических данных без Bioconductor-пакетов —
   простая модель, контраст/референс, ошибка неоднозначного эффекта, явный
@@ -528,6 +596,7 @@ config/                        сконвертированная конфигу
 bin/rtrans-params-to-yaml.py   конвертер Excel → config/
 bin/check_config.py            проверка config.yaml (схема, модели, consistency; --configfile/--json)
 bin/check_results.py           проверка манифестов/файлов/отчётов (--config)
+workflow/scripts/analysis_plan.py  единый organism-aware план анализа (analysis_plan.json)
 workflow/scripts/config_validation.py  валидация конфигурации для Snakefile/CLI
 workflow/scripts/count_io.R    валидация/чтение counts (modern_de, WGCNA)
 tests/                         Python unit-тесты и R-интеграционные тесты

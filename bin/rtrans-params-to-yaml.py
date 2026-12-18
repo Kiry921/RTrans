@@ -27,7 +27,17 @@ import yaml
 _SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "workflow" / "scripts"
 if str(_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_DIR))
-from config_validation import file_sha256, model_list_signature
+from analysis_plan import (  # noqa: E402
+    PLAN_FILENAME,
+    PLAN_SCHEMA_VERSION,
+    build_analysis_plan,
+    find_profile_key,
+    load_organism_profiles,
+    resolve_modern_gene_sets,
+    resolve_organism_profile,
+    write_analysis_plan,
+)
+from config_validation import file_sha256, model_list_signature  # noqa: E402
 
 TRUE_VALUES = {"true", "yes", "1", "y", "t"}
 FALSE_VALUES = {"false", "no", "0", "n", "f"}
@@ -208,41 +218,8 @@ def nest_dotted_keys(flat):
     return out
 
 
-def deep_merge_dict(base, override):
-    if override is None:
-        return base
-    if base is None:
-        return override
-    if isinstance(base, dict) and isinstance(override, dict):
-        out = dict(base)
-        for k, v in override.items():
-            out[k] = deep_merge_dict(out.get(k), v) if k in out else v
-        return out
-    return override
-
-
-def load_organism_profiles():
-    pf = Path(__file__).resolve().parent.parent / "workflow" / "organisms.yaml"
-    if not pf.exists():
-        return {}
-    data = yaml.safe_load(pf.read_text(encoding="utf-8")) or {}
-    return data.get("profiles", data)
-
-
-def find_profile_key(profiles, key):
-    if not key:
-        return None
-    k = str(key).strip().lower()
-    if k in profiles:
-        return k
-    for name, prof in profiles.items():
-        aliases = [name] + [str(a) for a in (prof.get("aliases") or [])]
-        if k in [a.strip().lower() for a in aliases]:
-            return name
-    for name, prof in profiles.items():
-        if str(prof.get("code", "")).strip().lower() == k:
-            return name
-    return None
+# Organism profile helpers are provided by workflow/scripts/analysis_plan.py
+# (single source of truth shared with Snakemake, reports and check_results).
 
 
 DESIGN_HEADER_ALIASES = {
@@ -527,7 +504,8 @@ def main():
             out / "analyses_groups.tsv", sep="\t", index=False)
 
     # --- resolve organism profile (new organisms / custom genomes) -----------
-    profiles = load_organism_profiles()
+    repo_root = Path(__file__).resolve().parent.parent
+    profiles = load_organism_profiles(repo_root)
     organism_top, organism_overrides = read_organism_sheet(wb)
     explicit_profile = args.organism or organism_top.get("profile") or organism_top.get("extends")
     if explicit_profile is not None:
@@ -543,13 +521,19 @@ def main():
                  f"Pass --organism <profile> or add an 'Organism' sheet with `profile` "
                  f"(for a new genome: profile=custom + annotation overrides). Known profiles: {known}")
     profile_key = matched_key
-    profile = deep_merge_dict(profiles.get(matched_key, {}), organism_overrides)
     if organism_overrides:
         organism_config = {"profile": profile_key}
         organism_config.update(organism_overrides)
     else:
         organism_config = profile_key
-    legacy_enabled = bool(profile.get("legacy", True)) if profile else True
+    try:
+        profile = resolve_organism_profile(
+            {"species": species, "organism": organism_config}, repo_root
+        )
+    except ValueError as exc:
+        sys.exit(f"error: {exc}")
+    profile_key = profile.get("profile_key") or profile_key
+    legacy_enabled = bool(profile.get("legacy", True))
 
     # --- resolve model list -------------------------------------------------
     predictors = [c for c in samples.columns if c not in ("Sample names", "File names", "")]
@@ -646,7 +630,8 @@ def main():
         }
     else:
         # New organism profiles (plants/fungi/yeast/custom) use only the modern
-        # Snakemake stack; legacy RTrans steps are not applicable.
+        # Snakemake stack; legacy RTrans steps are not applicable.  WGCNA works
+        # for any organism when the workbook has a "WGCNA groups" sheet.
         steps = {
             "prepare": False,
             "de": False,
@@ -656,21 +641,24 @@ def main():
             "enrichment": {},
             "expression_profiles": {},
             "summaries": False,
-            "wgcna": False,
+            "wgcna": not wgcna_df.empty,
             "modern_de": True,
             "enrichplot_viz": True,
             "reports": True,
         }
 
-    # Gene set collections: MSigDB Hallmark for legacy animal profiles,
-    # organism profile collections for plants/fungi/yeast/custom profiles.
+    # Gene set collections via the shared analysis_plan resolver: MSigDB
+    # Hallmark for legacy animal profiles, profile collections otherwise.
     if legacy_enabled and bool(profile.get("msigdb", True)):
-        gene_sets = ["H"]
+        requested_gene_sets = ["H"]
     else:
         raw_gs = profile.get("gene_sets", []) or []
         if isinstance(raw_gs, str):
             raw_gs = [g.strip() for g in raw_gs.split(",") if g.strip()]
-        gene_sets = [str(g) for g in raw_gs]
+        requested_gene_sets = [str(g) for g in raw_gs]
+    gene_sets = resolve_modern_gene_sets(
+        {"modern_de": {"gene_sets": requested_gene_sets}}, profile
+    )
 
     if not legacy_enabled and profile_key == "custom":
         has_custom_source = bool(
@@ -714,7 +702,6 @@ def main():
         entry = {"name": n, "slug": s}
         entry.update(model_design.get(n, {}))
         model_entries.append(entry)
-    repo_root = Path(__file__).resolve().parent.parent
     try:
         xlsx_cfg_path = args.xlsx.resolve().relative_to(repo_root.resolve()).as_posix()
     except ValueError:
@@ -760,6 +747,15 @@ def main():
         "consistency": consistency,
     }
 
+    # Build the shared analysis plan for the generated config (single source
+    # of truth for flags/dependencies/expected outputs) and write a conversion
+    # snapshot next to config.yaml; Snakemake exports the effective runtime
+    # plan to <results_dir>/analysis_plan.json.
+    try:
+        analysis_plan = build_analysis_plan(config, repo_root)
+    except ValueError as exc:
+        sys.exit(f"error: {exc}")
+
     with open(out / "config.yaml", "w", encoding="utf-8") as fh:
         fh.write("# Generated by bin/rtrans-params-to-yaml.py from "
                  f"{args.xlsx.as_posix()}\n")
@@ -767,8 +763,10 @@ def main():
         fh.write("# workflow options may be edited here; if the Excel workbook or generated TSV\n")
         fh.write("# tables change, re-run the converter (see `consistency` below).\n")
         yaml.safe_dump(config, fh, sort_keys=False, allow_unicode=True)
+    write_analysis_plan(out / PLAN_FILENAME, analysis_plan)
 
     print(f"Wrote {out / 'config.yaml'} ({len(models)} models)")
+    print(f"Wrote {out / PLAN_FILENAME} (analysis_plan schema v{PLAN_SCHEMA_VERSION})")
     print(f"Wrote {out / 'params.tsv'} ({len(params_rows)} rows)")
     print(f"Wrote {out / 'samples.tsv'} ({len(samples)} samples)")
     if wgcna_groups_path:

@@ -55,6 +55,49 @@ def _validate_manifest_path(value, field):
     return value
 
 
+def _validate_analysis_plan_summary(obj, kind="model"):
+    """Validate optional compact analysis-plan summary embedded for reports."""
+    if obj is None:
+        return obj
+    if not isinstance(obj, dict):
+        raise ValueError("Report params: analysis_plan must be an object")
+    version = obj.get("schema_version")
+    if version is not None:
+        if isinstance(version, bool) or not isinstance(version, int) or version != 1:
+            raise ValueError("Report params: analysis_plan.schema_version must be integer 1")
+    enabled = obj.get("enabled_steps", [])
+    skipped = obj.get("skipped_steps", [])
+    if not isinstance(enabled, list) or not all(isinstance(x, str) and x for x in enabled):
+        raise ValueError("Report params: analysis_plan.enabled_steps must be a list of strings")
+    if not isinstance(skipped, list):
+        raise ValueError("Report params: analysis_plan.skipped_steps must be a list")
+    for i, item in enumerate(skipped):
+        if not isinstance(item, dict):
+            raise ValueError(f"Report params: analysis_plan.skipped_steps[{i}] must be an object")
+        step = item.get("step")
+        if not isinstance(step, str) or not step or _CONTROL_RE.search(step):
+            raise ValueError(f"Report params: analysis_plan.skipped_steps[{i}].step is invalid")
+        for key in ("code", "detail"):
+            val = item.get(key)
+            if val is not None and (not isinstance(val, str) or _CONTROL_RE.search(val)):
+                raise ValueError(
+                    f"Report params: analysis_plan.skipped_steps[{i}].{key} is invalid"
+                )
+    org = obj.get("organism")
+    if org is not None:
+        if not isinstance(org, dict):
+            raise ValueError("Report params: analysis_plan.organism must be an object")
+        for key in ("profile_key", "code", "name"):
+            val = org.get(key)
+            if val is not None and (not isinstance(val, str) or _CONTROL_RE.search(val)):
+                raise ValueError(f"Report params: analysis_plan.organism.{key} is invalid")
+    if "model_steps" in obj:
+        ms = obj.get("model_steps")
+        if not isinstance(ms, list) or not all(isinstance(x, str) and x for x in ms):
+            raise ValueError("Report params: analysis_plan.model_steps must be a list of strings")
+    return obj
+
+
 def validate_model_params(obj):
     if not isinstance(obj, dict):
         raise ValueError("Report params: model params must be a JSON object")
@@ -77,6 +120,7 @@ def validate_model_params(obj):
         if not isinstance(step, str) or not STEP_RE.match(step):
             raise ValueError(f"Report params: invalid manifest step key {step!r}")
         _validate_manifest_path(path, f"manifests.{step}")
+    _validate_analysis_plan_summary(obj.get("analysis_plan"), kind="model")
     return obj
 
 
@@ -120,6 +164,7 @@ def validate_summary_params(obj):
             if not isinstance(step, str) or not STEP_RE.match(step):
                 raise ValueError(f"Report params: manifests.{slug}: invalid step key {step!r}")
             _validate_manifest_path(path, f"manifests.{slug}.{step}")
+    _validate_analysis_plan_summary(obj.get("analysis_plan"), kind="summary")
     return obj
 
 
@@ -138,7 +183,8 @@ def _atomic_write_json(path, payload):
     return str(path)
 
 
-def write_model_report_params(path, *, root, results_dir, slug, model, organism, manifests):
+def write_model_report_params(path, *, root, results_dir, slug, model, organism, manifests,
+                              analysis_plan=None):
     payload = {
         "schema_version": SCHEMA_VERSION,
         "root": str(root),
@@ -148,11 +194,14 @@ def write_model_report_params(path, *, root, results_dir, slug, model, organism,
         "organism": str(organism),
         "manifests": {str(k): str(v) for k, v in dict(manifests).items()},
     }
+    if analysis_plan is not None:
+        payload["analysis_plan"] = analysis_plan
     validate_model_params(payload)
     return _atomic_write_json(path, payload)
 
 
-def write_summary_report_params(path, *, root, results_dir, models, manifests):
+def write_summary_report_params(path, *, root, results_dir, models, manifests,
+                                analysis_plan=None):
     model_entries = [{"name": str(m["name"]), "slug": str(m["slug"])} for m in models]
     manifest_map = {
         str(slug): {str(k): str(v) for k, v in dict(steps).items()}
@@ -165,6 +214,8 @@ def write_summary_report_params(path, *, root, results_dir, models, manifests):
         "models": model_entries,
         "manifests": manifest_map,
     }
+    if analysis_plan is not None:
+        payload["analysis_plan"] = analysis_plan
     validate_summary_params(payload)
     return _atomic_write_json(path, payload)
 

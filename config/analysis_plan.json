@@ -1,0 +1,1889 @@
+{
+  "schema_version": 1,
+  "species": "human",
+  "results_dir": "results",
+  "log_dir": "logs",
+  "organism": {
+    "code": "hsa",
+    "aliases": [
+      "human",
+      "hsa",
+      "hsapiens",
+      "homo sapiens"
+    ],
+    "name": "Homo sapiens",
+    "taxid": 9606,
+    "kingdom": "animal",
+    "legacy": true,
+    "msigdb": true,
+    "msigdb_species": "human",
+    "wikipathways": "Homo_sapiens",
+    "ensembl": {
+      "source": "ensembl",
+      "dir": "homo_sapiens"
+    },
+    "orgdb": {
+      "package": "org.Hs.eg.db",
+      "keytype": "ENSEMBL"
+    },
+    "kegg": {
+      "code": "hsa",
+      "mode": "rest"
+    },
+    "reactome": {
+      "mode": "reactomepa",
+      "organism": "human"
+    },
+    "dose": true,
+    "gene_sets": [
+      "go_bp",
+      "kegg"
+    ],
+    "special_sets": [
+      "reactome",
+      "dgn",
+      "ncg",
+      "do",
+      "hallmark"
+    ],
+    "profile_key": "human"
+  },
+  "profile_source": {
+    "path": "workflow/organisms.yaml",
+    "sha256": "0685ae2b96c6a4ae5c8569eb53bcda85bb9a921df7d264ea8f9c4c62a67c3c38",
+    "resolved": true,
+    "warning": null
+  },
+  "models": [
+    {
+      "name": "M1c vs M1b",
+      "slug": "m1c_vs_m1b"
+    },
+    {
+      "name": "days to last follow up",
+      "slug": "days_to_last_follow_up"
+    },
+    {
+      "name": "days to recurrence",
+      "slug": "days_to_recurrence"
+    },
+    {
+      "name": "Bone vs LN",
+      "slug": "bone_vs_ln"
+    }
+  ],
+  "model_slugs": [
+    "m1c_vs_m1b",
+    "days_to_last_follow_up",
+    "days_to_recurrence",
+    "bone_vs_ln"
+  ],
+  "steps": {
+    "prepare": {
+      "id": "prepare",
+      "kind": "legacy",
+      "scope": "global",
+      "applicable": true,
+      "enabled": true,
+      "flag": "prepare",
+      "flag_value": true,
+      "flag_source": "config",
+      "manifest_key": null,
+      "depends_on": [],
+      "inputs": [
+        "examples/RTrans.parameters.xlsx",
+        "config/samples.tsv",
+        "counts_data/*.txt"
+      ],
+      "outputs": [
+        "results/Startup.Data.rds",
+        "results/CPMs.tsv",
+        "results/prepare.manifest.json"
+      ],
+      "results_outputs": [
+        "Startup.Data.rds",
+        "CPMs.tsv",
+        "prepare.manifest.json"
+      ],
+      "skip_reason": null
+    },
+    "de": {
+      "id": "de",
+      "kind": "legacy",
+      "scope": "per_model",
+      "applicable": true,
+      "enabled": true,
+      "flag": "de",
+      "flag_value": true,
+      "flag_source": "config",
+      "manifest_key": "de",
+      "depends_on": [
+        "prepare"
+      ],
+      "inputs": [
+        "results/Startup.Data.rds",
+        "examples/RTrans.parameters.xlsx",
+        "config/samples.tsv"
+      ],
+      "outputs": [
+        "results/models/m1c_vs_m1b/de/de_results.tsv",
+        "results/models/m1c_vs_m1b/de/de_results.rds",
+        "results/models/m1c_vs_m1b/de/de.manifest.json",
+        "results/models/days_to_last_follow_up/de/de_results.tsv",
+        "results/models/days_to_last_follow_up/de/de_results.rds",
+        "results/models/days_to_last_follow_up/de/de.manifest.json",
+        "results/models/days_to_recurrence/de/de_results.tsv",
+        "results/models/days_to_recurrence/de/de_results.rds",
+        "results/models/days_to_recurrence/de/de.manifest.json",
+        "results/models/bone_vs_ln/de/de_results.tsv",
+        "results/models/bone_vs_ln/de/de_results.rds",
+        "results/models/bone_vs_ln/de/de.manifest.json"
+      ],
+      "results_outputs": [
+        "models/m1c_vs_m1b/de/de_results.tsv",
+        "models/m1c_vs_m1b/de/de_results.rds",
+        "models/m1c_vs_m1b/de/de.manifest.json",
+        "models/days_to_last_follow_up/de/de_results.tsv",
+        "models/days_to_last_follow_up/de/de_results.rds",
+        "models/days_to_last_follow_up/de/de.manifest.json",
+        "models/days_to_recurrence/de/de_results.tsv",
+        "models/days_to_recurrence/de/de_results.rds",
+        "models/days_to_recurrence/de/de.manifest.json",
+        "models/bone_vs_ln/de/de_results.tsv",
+        "models/bone_vs_ln/de/de_results.rds",
+        "models/bone_vs_ln/de/de.manifest.json"
+      ],
+      "skip_reason": null
+    },
+    "heatmaps": {
+      "id": "heatmaps",
+      "kind": "legacy",
+      "scope": "per_model",
+      "applicable": true,
+      "enabled": true,
+      "flag": "heatmaps",
+      "flag_value": true,
+      "flag_source": "config",
+      "manifest_key": "heatmaps",
+      "depends_on": [
+        "de",
+        "prepare"
+      ],
+      "inputs": [
+        "results/models/m1c_vs_m1b/de/de.manifest.json",
+        "results/models/days_to_last_follow_up/de/de.manifest.json",
+        "results/models/days_to_recurrence/de/de.manifest.json",
+        "results/models/bone_vs_ln/de/de.manifest.json",
+        "results/Startup.Data.rds"
+      ],
+      "outputs": [
+        "results/models/m1c_vs_m1b/heatmaps/heatmaps.manifest.json",
+        "results/models/days_to_last_follow_up/heatmaps/heatmaps.manifest.json",
+        "results/models/days_to_recurrence/heatmaps/heatmaps.manifest.json",
+        "results/models/bone_vs_ln/heatmaps/heatmaps.manifest.json"
+      ],
+      "results_outputs": [
+        "models/m1c_vs_m1b/heatmaps/heatmaps.manifest.json",
+        "models/days_to_last_follow_up/heatmaps/heatmaps.manifest.json",
+        "models/days_to_recurrence/heatmaps/heatmaps.manifest.json",
+        "models/bone_vs_ln/heatmaps/heatmaps.manifest.json"
+      ],
+      "skip_reason": null
+    },
+    "indetails": {
+      "id": "indetails",
+      "kind": "legacy",
+      "scope": "per_model",
+      "applicable": true,
+      "enabled": true,
+      "flag": "indetails",
+      "flag_value": true,
+      "flag_source": "config",
+      "manifest_key": "indetails",
+      "depends_on": [
+        "de",
+        "prepare"
+      ],
+      "inputs": [
+        "results/models/m1c_vs_m1b/de/de.manifest.json",
+        "results/models/days_to_last_follow_up/de/de.manifest.json",
+        "results/models/days_to_recurrence/de/de.manifest.json",
+        "results/models/bone_vs_ln/de/de.manifest.json",
+        "results/Startup.Data.rds"
+      ],
+      "outputs": [
+        "results/models/m1c_vs_m1b/indetails/indetails.manifest.json",
+        "results/models/days_to_last_follow_up/indetails/indetails.manifest.json",
+        "results/models/days_to_recurrence/indetails/indetails.manifest.json",
+        "results/models/bone_vs_ln/indetails/indetails.manifest.json"
+      ],
+      "results_outputs": [
+        "models/m1c_vs_m1b/indetails/indetails.manifest.json",
+        "models/days_to_last_follow_up/indetails/indetails.manifest.json",
+        "models/days_to_recurrence/indetails/indetails.manifest.json",
+        "models/bone_vs_ln/indetails/indetails.manifest.json"
+      ],
+      "skip_reason": null
+    },
+    "kegg_viz": {
+      "id": "kegg_viz",
+      "kind": "legacy",
+      "scope": "per_model",
+      "applicable": true,
+      "enabled": true,
+      "flag": "kegg_viz",
+      "flag_value": true,
+      "flag_source": "config",
+      "manifest_key": "kegg_viz",
+      "depends_on": [
+        "de",
+        "prepare"
+      ],
+      "inputs": [
+        "results/models/m1c_vs_m1b/de/de.manifest.json",
+        "results/models/days_to_last_follow_up/de/de.manifest.json",
+        "results/models/days_to_recurrence/de/de.manifest.json",
+        "results/models/bone_vs_ln/de/de.manifest.json",
+        "results/Startup.Data.rds"
+      ],
+      "outputs": [
+        "results/models/m1c_vs_m1b/kegg_viz/kegg_viz.manifest.json",
+        "results/models/days_to_last_follow_up/kegg_viz/kegg_viz.manifest.json",
+        "results/models/days_to_recurrence/kegg_viz/kegg_viz.manifest.json",
+        "results/models/bone_vs_ln/kegg_viz/kegg_viz.manifest.json"
+      ],
+      "results_outputs": [
+        "models/m1c_vs_m1b/kegg_viz/kegg_viz.manifest.json",
+        "models/days_to_last_follow_up/kegg_viz/kegg_viz.manifest.json",
+        "models/days_to_recurrence/kegg_viz/kegg_viz.manifest.json",
+        "models/bone_vs_ln/kegg_viz/kegg_viz.manifest.json"
+      ],
+      "skip_reason": null
+    },
+    "enrichment_go_classic": {
+      "id": "enrichment_go_classic",
+      "kind": "legacy",
+      "scope": "per_model",
+      "applicable": true,
+      "enabled": true,
+      "flag": "enrichment.go_classic",
+      "flag_value": true,
+      "flag_source": "config",
+      "manifest_key": "enrichment_go_classic",
+      "depends_on": [
+        "de",
+        "prepare"
+      ],
+      "inputs": [
+        "results/models/m1c_vs_m1b/de/de.manifest.json",
+        "results/models/days_to_last_follow_up/de/de.manifest.json",
+        "results/models/days_to_recurrence/de/de.manifest.json",
+        "results/models/bone_vs_ln/de/de.manifest.json",
+        "results/Startup.Data.rds"
+      ],
+      "outputs": [
+        "results/models/m1c_vs_m1b/enrichment_go_classic/enrichment_go_classic.manifest.json",
+        "results/models/days_to_last_follow_up/enrichment_go_classic/enrichment_go_classic.manifest.json",
+        "results/models/days_to_recurrence/enrichment_go_classic/enrichment_go_classic.manifest.json",
+        "results/models/bone_vs_ln/enrichment_go_classic/enrichment_go_classic.manifest.json"
+      ],
+      "results_outputs": [
+        "models/m1c_vs_m1b/enrichment_go_classic/enrichment_go_classic.manifest.json",
+        "models/days_to_last_follow_up/enrichment_go_classic/enrichment_go_classic.manifest.json",
+        "models/days_to_recurrence/enrichment_go_classic/enrichment_go_classic.manifest.json",
+        "models/bone_vs_ln/enrichment_go_classic/enrichment_go_classic.manifest.json"
+      ],
+      "skip_reason": null
+    },
+    "enrichment_go_trends": {
+      "id": "enrichment_go_trends",
+      "kind": "legacy",
+      "scope": "per_model",
+      "applicable": true,
+      "enabled": true,
+      "flag": "enrichment.go_trends",
+      "flag_value": true,
+      "flag_source": "config",
+      "manifest_key": "enrichment_go_trends",
+      "depends_on": [
+        "de",
+        "prepare"
+      ],
+      "inputs": [
+        "results/models/m1c_vs_m1b/de/de.manifest.json",
+        "results/models/days_to_last_follow_up/de/de.manifest.json",
+        "results/models/days_to_recurrence/de/de.manifest.json",
+        "results/models/bone_vs_ln/de/de.manifest.json",
+        "results/Startup.Data.rds"
+      ],
+      "outputs": [
+        "results/models/m1c_vs_m1b/enrichment_go_trends/enrichment_go_trends.manifest.json",
+        "results/models/days_to_last_follow_up/enrichment_go_trends/enrichment_go_trends.manifest.json",
+        "results/models/days_to_recurrence/enrichment_go_trends/enrichment_go_trends.manifest.json",
+        "results/models/bone_vs_ln/enrichment_go_trends/enrichment_go_trends.manifest.json"
+      ],
+      "results_outputs": [
+        "models/m1c_vs_m1b/enrichment_go_trends/enrichment_go_trends.manifest.json",
+        "models/days_to_last_follow_up/enrichment_go_trends/enrichment_go_trends.manifest.json",
+        "models/days_to_recurrence/enrichment_go_trends/enrichment_go_trends.manifest.json",
+        "models/bone_vs_ln/enrichment_go_trends/enrichment_go_trends.manifest.json"
+      ],
+      "skip_reason": null
+    },
+    "enrichment_kegg_classic": {
+      "id": "enrichment_kegg_classic",
+      "kind": "legacy",
+      "scope": "per_model",
+      "applicable": true,
+      "enabled": true,
+      "flag": "enrichment.kegg_classic",
+      "flag_value": true,
+      "flag_source": "config",
+      "manifest_key": "enrichment_kegg_classic",
+      "depends_on": [
+        "de",
+        "prepare"
+      ],
+      "inputs": [
+        "results/models/m1c_vs_m1b/de/de.manifest.json",
+        "results/models/days_to_last_follow_up/de/de.manifest.json",
+        "results/models/days_to_recurrence/de/de.manifest.json",
+        "results/models/bone_vs_ln/de/de.manifest.json",
+        "results/Startup.Data.rds"
+      ],
+      "outputs": [
+        "results/models/m1c_vs_m1b/enrichment_kegg_classic/enrichment_kegg_classic.manifest.json",
+        "results/models/days_to_last_follow_up/enrichment_kegg_classic/enrichment_kegg_classic.manifest.json",
+        "results/models/days_to_recurrence/enrichment_kegg_classic/enrichment_kegg_classic.manifest.json",
+        "results/models/bone_vs_ln/enrichment_kegg_classic/enrichment_kegg_classic.manifest.json"
+      ],
+      "results_outputs": [
+        "models/m1c_vs_m1b/enrichment_kegg_classic/enrichment_kegg_classic.manifest.json",
+        "models/days_to_last_follow_up/enrichment_kegg_classic/enrichment_kegg_classic.manifest.json",
+        "models/days_to_recurrence/enrichment_kegg_classic/enrichment_kegg_classic.manifest.json",
+        "models/bone_vs_ln/enrichment_kegg_classic/enrichment_kegg_classic.manifest.json"
+      ],
+      "skip_reason": null
+    },
+    "enrichment_kegg_trends": {
+      "id": "enrichment_kegg_trends",
+      "kind": "legacy",
+      "scope": "per_model",
+      "applicable": true,
+      "enabled": true,
+      "flag": "enrichment.kegg_trends",
+      "flag_value": true,
+      "flag_source": "config",
+      "manifest_key": "enrichment_kegg_trends",
+      "depends_on": [
+        "de",
+        "prepare"
+      ],
+      "inputs": [
+        "results/models/m1c_vs_m1b/de/de.manifest.json",
+        "results/models/days_to_last_follow_up/de/de.manifest.json",
+        "results/models/days_to_recurrence/de/de.manifest.json",
+        "results/models/bone_vs_ln/de/de.manifest.json",
+        "results/Startup.Data.rds"
+      ],
+      "outputs": [
+        "results/models/m1c_vs_m1b/enrichment_kegg_trends/enrichment_kegg_trends.manifest.json",
+        "results/models/days_to_last_follow_up/enrichment_kegg_trends/enrichment_kegg_trends.manifest.json",
+        "results/models/days_to_recurrence/enrichment_kegg_trends/enrichment_kegg_trends.manifest.json",
+        "results/models/bone_vs_ln/enrichment_kegg_trends/enrichment_kegg_trends.manifest.json"
+      ],
+      "results_outputs": [
+        "models/m1c_vs_m1b/enrichment_kegg_trends/enrichment_kegg_trends.manifest.json",
+        "models/days_to_last_follow_up/enrichment_kegg_trends/enrichment_kegg_trends.manifest.json",
+        "models/days_to_recurrence/enrichment_kegg_trends/enrichment_kegg_trends.manifest.json",
+        "models/bone_vs_ln/enrichment_kegg_trends/enrichment_kegg_trends.manifest.json"
+      ],
+      "skip_reason": null
+    },
+    "enrichment_reactome_classic": {
+      "id": "enrichment_reactome_classic",
+      "kind": "legacy",
+      "scope": "per_model",
+      "applicable": true,
+      "enabled": true,
+      "flag": "enrichment.reactome_classic",
+      "flag_value": true,
+      "flag_source": "config",
+      "manifest_key": "enrichment_reactome_classic",
+      "depends_on": [
+        "de",
+        "prepare"
+      ],
+      "inputs": [
+        "results/models/m1c_vs_m1b/de/de.manifest.json",
+        "results/models/days_to_last_follow_up/de/de.manifest.json",
+        "results/models/days_to_recurrence/de/de.manifest.json",
+        "results/models/bone_vs_ln/de/de.manifest.json",
+        "results/Startup.Data.rds"
+      ],
+      "outputs": [
+        "results/models/m1c_vs_m1b/enrichment_reactome_classic/enrichment_reactome_classic.manifest.json",
+        "results/models/days_to_last_follow_up/enrichment_reactome_classic/enrichment_reactome_classic.manifest.json",
+        "results/models/days_to_recurrence/enrichment_reactome_classic/enrichment_reactome_classic.manifest.json",
+        "results/models/bone_vs_ln/enrichment_reactome_classic/enrichment_reactome_classic.manifest.json"
+      ],
+      "results_outputs": [
+        "models/m1c_vs_m1b/enrichment_reactome_classic/enrichment_reactome_classic.manifest.json",
+        "models/days_to_last_follow_up/enrichment_reactome_classic/enrichment_reactome_classic.manifest.json",
+        "models/days_to_recurrence/enrichment_reactome_classic/enrichment_reactome_classic.manifest.json",
+        "models/bone_vs_ln/enrichment_reactome_classic/enrichment_reactome_classic.manifest.json"
+      ],
+      "skip_reason": null
+    },
+    "enrichment_reactome_trends": {
+      "id": "enrichment_reactome_trends",
+      "kind": "legacy",
+      "scope": "per_model",
+      "applicable": true,
+      "enabled": true,
+      "flag": "enrichment.reactome_trends",
+      "flag_value": true,
+      "flag_source": "config",
+      "manifest_key": "enrichment_reactome_trends",
+      "depends_on": [
+        "de",
+        "prepare"
+      ],
+      "inputs": [
+        "results/models/m1c_vs_m1b/de/de.manifest.json",
+        "results/models/days_to_last_follow_up/de/de.manifest.json",
+        "results/models/days_to_recurrence/de/de.manifest.json",
+        "results/models/bone_vs_ln/de/de.manifest.json",
+        "results/Startup.Data.rds"
+      ],
+      "outputs": [
+        "results/models/m1c_vs_m1b/enrichment_reactome_trends/enrichment_reactome_trends.manifest.json",
+        "results/models/days_to_last_follow_up/enrichment_reactome_trends/enrichment_reactome_trends.manifest.json",
+        "results/models/days_to_recurrence/enrichment_reactome_trends/enrichment_reactome_trends.manifest.json",
+        "results/models/bone_vs_ln/enrichment_reactome_trends/enrichment_reactome_trends.manifest.json"
+      ],
+      "results_outputs": [
+        "models/m1c_vs_m1b/enrichment_reactome_trends/enrichment_reactome_trends.manifest.json",
+        "models/days_to_last_follow_up/enrichment_reactome_trends/enrichment_reactome_trends.manifest.json",
+        "models/days_to_recurrence/enrichment_reactome_trends/enrichment_reactome_trends.manifest.json",
+        "models/bone_vs_ln/enrichment_reactome_trends/enrichment_reactome_trends.manifest.json"
+      ],
+      "skip_reason": null
+    },
+    "enrichment_disease_ontology_classic": {
+      "id": "enrichment_disease_ontology_classic",
+      "kind": "legacy",
+      "scope": "per_model",
+      "applicable": true,
+      "enabled": true,
+      "flag": "enrichment.disease_ontology_classic",
+      "flag_value": true,
+      "flag_source": "config",
+      "manifest_key": "enrichment_disease_ontology_classic",
+      "depends_on": [
+        "de",
+        "prepare"
+      ],
+      "inputs": [
+        "results/models/m1c_vs_m1b/de/de.manifest.json",
+        "results/models/days_to_last_follow_up/de/de.manifest.json",
+        "results/models/days_to_recurrence/de/de.manifest.json",
+        "results/models/bone_vs_ln/de/de.manifest.json",
+        "results/Startup.Data.rds"
+      ],
+      "outputs": [
+        "results/models/m1c_vs_m1b/enrichment_disease_ontology_classic/enrichment_disease_ontology_classic.manifest.json",
+        "results/models/days_to_last_follow_up/enrichment_disease_ontology_classic/enrichment_disease_ontology_classic.manifest.json",
+        "results/models/days_to_recurrence/enrichment_disease_ontology_classic/enrichment_disease_ontology_classic.manifest.json",
+        "results/models/bone_vs_ln/enrichment_disease_ontology_classic/enrichment_disease_ontology_classic.manifest.json"
+      ],
+      "results_outputs": [
+        "models/m1c_vs_m1b/enrichment_disease_ontology_classic/enrichment_disease_ontology_classic.manifest.json",
+        "models/days_to_last_follow_up/enrichment_disease_ontology_classic/enrichment_disease_ontology_classic.manifest.json",
+        "models/days_to_recurrence/enrichment_disease_ontology_classic/enrichment_disease_ontology_classic.manifest.json",
+        "models/bone_vs_ln/enrichment_disease_ontology_classic/enrichment_disease_ontology_classic.manifest.json"
+      ],
+      "skip_reason": null
+    },
+    "enrichment_disease_ontology_trends": {
+      "id": "enrichment_disease_ontology_trends",
+      "kind": "legacy",
+      "scope": "per_model",
+      "applicable": true,
+      "enabled": true,
+      "flag": "enrichment.disease_ontology_trends",
+      "flag_value": true,
+      "flag_source": "config",
+      "manifest_key": "enrichment_disease_ontology_trends",
+      "depends_on": [
+        "de",
+        "prepare"
+      ],
+      "inputs": [
+        "results/models/m1c_vs_m1b/de/de.manifest.json",
+        "results/models/days_to_last_follow_up/de/de.manifest.json",
+        "results/models/days_to_recurrence/de/de.manifest.json",
+        "results/models/bone_vs_ln/de/de.manifest.json",
+        "results/Startup.Data.rds"
+      ],
+      "outputs": [
+        "results/models/m1c_vs_m1b/enrichment_disease_ontology_trends/enrichment_disease_ontology_trends.manifest.json",
+        "results/models/days_to_last_follow_up/enrichment_disease_ontology_trends/enrichment_disease_ontology_trends.manifest.json",
+        "results/models/days_to_recurrence/enrichment_disease_ontology_trends/enrichment_disease_ontology_trends.manifest.json",
+        "results/models/bone_vs_ln/enrichment_disease_ontology_trends/enrichment_disease_ontology_trends.manifest.json"
+      ],
+      "results_outputs": [
+        "models/m1c_vs_m1b/enrichment_disease_ontology_trends/enrichment_disease_ontology_trends.manifest.json",
+        "models/days_to_last_follow_up/enrichment_disease_ontology_trends/enrichment_disease_ontology_trends.manifest.json",
+        "models/days_to_recurrence/enrichment_disease_ontology_trends/enrichment_disease_ontology_trends.manifest.json",
+        "models/bone_vs_ln/enrichment_disease_ontology_trends/enrichment_disease_ontology_trends.manifest.json"
+      ],
+      "skip_reason": null
+    },
+    "enrichment_wikipathways_classic": {
+      "id": "enrichment_wikipathways_classic",
+      "kind": "legacy",
+      "scope": "per_model",
+      "applicable": true,
+      "enabled": true,
+      "flag": "enrichment.wikipathways_classic",
+      "flag_value": true,
+      "flag_source": "config",
+      "manifest_key": "enrichment_wikipathways_classic",
+      "depends_on": [
+        "de",
+        "prepare",
+        "wikipathways_gmt"
+      ],
+      "inputs": [
+        "results/models/m1c_vs_m1b/de/de.manifest.json",
+        "results/models/days_to_last_follow_up/de/de.manifest.json",
+        "results/models/days_to_recurrence/de/de.manifest.json",
+        "results/models/bone_vs_ln/de/de.manifest.json",
+        "results/Startup.Data.rds",
+        "resources/wikipathways/wikipathways-current.gmt"
+      ],
+      "outputs": [
+        "results/models/m1c_vs_m1b/enrichment_wikipathways_classic/enrichment_wikipathways_classic.manifest.json",
+        "results/models/days_to_last_follow_up/enrichment_wikipathways_classic/enrichment_wikipathways_classic.manifest.json",
+        "results/models/days_to_recurrence/enrichment_wikipathways_classic/enrichment_wikipathways_classic.manifest.json",
+        "results/models/bone_vs_ln/enrichment_wikipathways_classic/enrichment_wikipathways_classic.manifest.json"
+      ],
+      "results_outputs": [
+        "models/m1c_vs_m1b/enrichment_wikipathways_classic/enrichment_wikipathways_classic.manifest.json",
+        "models/days_to_last_follow_up/enrichment_wikipathways_classic/enrichment_wikipathways_classic.manifest.json",
+        "models/days_to_recurrence/enrichment_wikipathways_classic/enrichment_wikipathways_classic.manifest.json",
+        "models/bone_vs_ln/enrichment_wikipathways_classic/enrichment_wikipathways_classic.manifest.json"
+      ],
+      "skip_reason": null
+    },
+    "enrichment_wikipathways_trends": {
+      "id": "enrichment_wikipathways_trends",
+      "kind": "legacy",
+      "scope": "per_model",
+      "applicable": true,
+      "enabled": false,
+      "flag": "enrichment.wikipathways_trends",
+      "flag_value": false,
+      "flag_source": "default",
+      "manifest_key": "enrichment_wikipathways_trends",
+      "depends_on": [
+        "de",
+        "prepare",
+        "wikipathways_gmt"
+      ],
+      "inputs": [
+        "results/models/m1c_vs_m1b/de/de.manifest.json",
+        "results/models/days_to_last_follow_up/de/de.manifest.json",
+        "results/models/days_to_recurrence/de/de.manifest.json",
+        "results/models/bone_vs_ln/de/de.manifest.json",
+        "results/Startup.Data.rds",
+        "resources/wikipathways/wikipathways-current.gmt"
+      ],
+      "outputs": [],
+      "results_outputs": [],
+      "skip_reason": {
+        "code": "disabled_by_config",
+        "detail": "enrichment.wikipathways_trends=false (default)"
+      }
+    },
+    "enrichment_disgenet_classic": {
+      "id": "enrichment_disgenet_classic",
+      "kind": "legacy",
+      "scope": "per_model",
+      "applicable": true,
+      "enabled": true,
+      "flag": "enrichment.disgenet_classic",
+      "flag_value": true,
+      "flag_source": "config",
+      "manifest_key": "enrichment_disgenet_classic",
+      "depends_on": [
+        "de",
+        "prepare"
+      ],
+      "inputs": [
+        "results/models/m1c_vs_m1b/de/de.manifest.json",
+        "results/models/days_to_last_follow_up/de/de.manifest.json",
+        "results/models/days_to_recurrence/de/de.manifest.json",
+        "results/models/bone_vs_ln/de/de.manifest.json",
+        "results/Startup.Data.rds"
+      ],
+      "outputs": [
+        "results/models/m1c_vs_m1b/enrichment_disgenet_classic/enrichment_disgenet_classic.manifest.json",
+        "results/models/days_to_last_follow_up/enrichment_disgenet_classic/enrichment_disgenet_classic.manifest.json",
+        "results/models/days_to_recurrence/enrichment_disgenet_classic/enrichment_disgenet_classic.manifest.json",
+        "results/models/bone_vs_ln/enrichment_disgenet_classic/enrichment_disgenet_classic.manifest.json"
+      ],
+      "results_outputs": [
+        "models/m1c_vs_m1b/enrichment_disgenet_classic/enrichment_disgenet_classic.manifest.json",
+        "models/days_to_last_follow_up/enrichment_disgenet_classic/enrichment_disgenet_classic.manifest.json",
+        "models/days_to_recurrence/enrichment_disgenet_classic/enrichment_disgenet_classic.manifest.json",
+        "models/bone_vs_ln/enrichment_disgenet_classic/enrichment_disgenet_classic.manifest.json"
+      ],
+      "skip_reason": null
+    },
+    "enrichment_disgenet_trends": {
+      "id": "enrichment_disgenet_trends",
+      "kind": "legacy",
+      "scope": "per_model",
+      "applicable": true,
+      "enabled": true,
+      "flag": "enrichment.disgenet_trends",
+      "flag_value": true,
+      "flag_source": "config",
+      "manifest_key": "enrichment_disgenet_trends",
+      "depends_on": [
+        "de",
+        "prepare"
+      ],
+      "inputs": [
+        "results/models/m1c_vs_m1b/de/de.manifest.json",
+        "results/models/days_to_last_follow_up/de/de.manifest.json",
+        "results/models/days_to_recurrence/de/de.manifest.json",
+        "results/models/bone_vs_ln/de/de.manifest.json",
+        "results/Startup.Data.rds"
+      ],
+      "outputs": [
+        "results/models/m1c_vs_m1b/enrichment_disgenet_trends/enrichment_disgenet_trends.manifest.json",
+        "results/models/days_to_last_follow_up/enrichment_disgenet_trends/enrichment_disgenet_trends.manifest.json",
+        "results/models/days_to_recurrence/enrichment_disgenet_trends/enrichment_disgenet_trends.manifest.json",
+        "results/models/bone_vs_ln/enrichment_disgenet_trends/enrichment_disgenet_trends.manifest.json"
+      ],
+      "results_outputs": [
+        "models/m1c_vs_m1b/enrichment_disgenet_trends/enrichment_disgenet_trends.manifest.json",
+        "models/days_to_last_follow_up/enrichment_disgenet_trends/enrichment_disgenet_trends.manifest.json",
+        "models/days_to_recurrence/enrichment_disgenet_trends/enrichment_disgenet_trends.manifest.json",
+        "models/bone_vs_ln/enrichment_disgenet_trends/enrichment_disgenet_trends.manifest.json"
+      ],
+      "skip_reason": null
+    },
+    "enrichment_ncg_classic": {
+      "id": "enrichment_ncg_classic",
+      "kind": "legacy",
+      "scope": "per_model",
+      "applicable": true,
+      "enabled": true,
+      "flag": "enrichment.ncg_classic",
+      "flag_value": true,
+      "flag_source": "config",
+      "manifest_key": "enrichment_ncg_classic",
+      "depends_on": [
+        "de",
+        "prepare"
+      ],
+      "inputs": [
+        "results/models/m1c_vs_m1b/de/de.manifest.json",
+        "results/models/days_to_last_follow_up/de/de.manifest.json",
+        "results/models/days_to_recurrence/de/de.manifest.json",
+        "results/models/bone_vs_ln/de/de.manifest.json",
+        "results/Startup.Data.rds"
+      ],
+      "outputs": [
+        "results/models/m1c_vs_m1b/enrichment_ncg_classic/enrichment_ncg_classic.manifest.json",
+        "results/models/days_to_last_follow_up/enrichment_ncg_classic/enrichment_ncg_classic.manifest.json",
+        "results/models/days_to_recurrence/enrichment_ncg_classic/enrichment_ncg_classic.manifest.json",
+        "results/models/bone_vs_ln/enrichment_ncg_classic/enrichment_ncg_classic.manifest.json"
+      ],
+      "results_outputs": [
+        "models/m1c_vs_m1b/enrichment_ncg_classic/enrichment_ncg_classic.manifest.json",
+        "models/days_to_last_follow_up/enrichment_ncg_classic/enrichment_ncg_classic.manifest.json",
+        "models/days_to_recurrence/enrichment_ncg_classic/enrichment_ncg_classic.manifest.json",
+        "models/bone_vs_ln/enrichment_ncg_classic/enrichment_ncg_classic.manifest.json"
+      ],
+      "skip_reason": null
+    },
+    "enrichment_ncg_trends": {
+      "id": "enrichment_ncg_trends",
+      "kind": "legacy",
+      "scope": "per_model",
+      "applicable": true,
+      "enabled": true,
+      "flag": "enrichment.ncg_trends",
+      "flag_value": true,
+      "flag_source": "config",
+      "manifest_key": "enrichment_ncg_trends",
+      "depends_on": [
+        "de",
+        "prepare"
+      ],
+      "inputs": [
+        "results/models/m1c_vs_m1b/de/de.manifest.json",
+        "results/models/days_to_last_follow_up/de/de.manifest.json",
+        "results/models/days_to_recurrence/de/de.manifest.json",
+        "results/models/bone_vs_ln/de/de.manifest.json",
+        "results/Startup.Data.rds"
+      ],
+      "outputs": [
+        "results/models/m1c_vs_m1b/enrichment_ncg_trends/enrichment_ncg_trends.manifest.json",
+        "results/models/days_to_last_follow_up/enrichment_ncg_trends/enrichment_ncg_trends.manifest.json",
+        "results/models/days_to_recurrence/enrichment_ncg_trends/enrichment_ncg_trends.manifest.json",
+        "results/models/bone_vs_ln/enrichment_ncg_trends/enrichment_ncg_trends.manifest.json"
+      ],
+      "results_outputs": [
+        "models/m1c_vs_m1b/enrichment_ncg_trends/enrichment_ncg_trends.manifest.json",
+        "models/days_to_last_follow_up/enrichment_ncg_trends/enrichment_ncg_trends.manifest.json",
+        "models/days_to_recurrence/enrichment_ncg_trends/enrichment_ncg_trends.manifest.json",
+        "models/bone_vs_ln/enrichment_ncg_trends/enrichment_ncg_trends.manifest.json"
+      ],
+      "skip_reason": null
+    },
+    "enrichment_topgo": {
+      "id": "enrichment_topgo",
+      "kind": "legacy",
+      "scope": "per_model",
+      "applicable": true,
+      "enabled": true,
+      "flag": "enrichment.topgo",
+      "flag_value": true,
+      "flag_source": "config",
+      "manifest_key": "enrichment_topgo",
+      "depends_on": [
+        "de",
+        "prepare"
+      ],
+      "inputs": [
+        "results/models/m1c_vs_m1b/de/de.manifest.json",
+        "results/models/days_to_last_follow_up/de/de.manifest.json",
+        "results/models/days_to_recurrence/de/de.manifest.json",
+        "results/models/bone_vs_ln/de/de.manifest.json",
+        "results/Startup.Data.rds"
+      ],
+      "outputs": [
+        "results/models/m1c_vs_m1b/enrichment_topgo/enrichment_topgo.manifest.json",
+        "results/models/days_to_last_follow_up/enrichment_topgo/enrichment_topgo.manifest.json",
+        "results/models/days_to_recurrence/enrichment_topgo/enrichment_topgo.manifest.json",
+        "results/models/bone_vs_ln/enrichment_topgo/enrichment_topgo.manifest.json"
+      ],
+      "results_outputs": [
+        "models/m1c_vs_m1b/enrichment_topgo/enrichment_topgo.manifest.json",
+        "models/days_to_last_follow_up/enrichment_topgo/enrichment_topgo.manifest.json",
+        "models/days_to_recurrence/enrichment_topgo/enrichment_topgo.manifest.json",
+        "models/bone_vs_ln/enrichment_topgo/enrichment_topgo.manifest.json"
+      ],
+      "skip_reason": null
+    },
+    "profile_go": {
+      "id": "profile_go",
+      "kind": "legacy",
+      "scope": "per_model",
+      "applicable": true,
+      "enabled": false,
+      "flag": "expression_profiles.go",
+      "flag_value": false,
+      "flag_source": "config",
+      "manifest_key": "profile_go",
+      "depends_on": [
+        "de",
+        "prepare"
+      ],
+      "inputs": [
+        "results/models/m1c_vs_m1b/de/de.manifest.json",
+        "results/models/days_to_last_follow_up/de/de.manifest.json",
+        "results/models/days_to_recurrence/de/de.manifest.json",
+        "results/models/bone_vs_ln/de/de.manifest.json",
+        "results/Startup.Data.rds"
+      ],
+      "outputs": [],
+      "results_outputs": [],
+      "skip_reason": {
+        "code": "disabled_by_config",
+        "detail": "expression_profiles.go=false (config)"
+      }
+    },
+    "profile_kegg": {
+      "id": "profile_kegg",
+      "kind": "legacy",
+      "scope": "per_model",
+      "applicable": true,
+      "enabled": true,
+      "flag": "expression_profiles.kegg",
+      "flag_value": true,
+      "flag_source": "config",
+      "manifest_key": "profile_kegg",
+      "depends_on": [
+        "de",
+        "prepare"
+      ],
+      "inputs": [
+        "results/models/m1c_vs_m1b/de/de.manifest.json",
+        "results/models/days_to_last_follow_up/de/de.manifest.json",
+        "results/models/days_to_recurrence/de/de.manifest.json",
+        "results/models/bone_vs_ln/de/de.manifest.json",
+        "results/Startup.Data.rds"
+      ],
+      "outputs": [
+        "results/models/m1c_vs_m1b/profile_kegg/profile_kegg.manifest.json",
+        "results/models/days_to_last_follow_up/profile_kegg/profile_kegg.manifest.json",
+        "results/models/days_to_recurrence/profile_kegg/profile_kegg.manifest.json",
+        "results/models/bone_vs_ln/profile_kegg/profile_kegg.manifest.json"
+      ],
+      "results_outputs": [
+        "models/m1c_vs_m1b/profile_kegg/profile_kegg.manifest.json",
+        "models/days_to_last_follow_up/profile_kegg/profile_kegg.manifest.json",
+        "models/days_to_recurrence/profile_kegg/profile_kegg.manifest.json",
+        "models/bone_vs_ln/profile_kegg/profile_kegg.manifest.json"
+      ],
+      "skip_reason": null
+    },
+    "profile_reactome": {
+      "id": "profile_reactome",
+      "kind": "legacy",
+      "scope": "per_model",
+      "applicable": true,
+      "enabled": true,
+      "flag": "expression_profiles.reactome",
+      "flag_value": true,
+      "flag_source": "config",
+      "manifest_key": "profile_reactome",
+      "depends_on": [
+        "de",
+        "prepare"
+      ],
+      "inputs": [
+        "results/models/m1c_vs_m1b/de/de.manifest.json",
+        "results/models/days_to_last_follow_up/de/de.manifest.json",
+        "results/models/days_to_recurrence/de/de.manifest.json",
+        "results/models/bone_vs_ln/de/de.manifest.json",
+        "results/Startup.Data.rds"
+      ],
+      "outputs": [
+        "results/models/m1c_vs_m1b/profile_reactome/profile_reactome.manifest.json",
+        "results/models/days_to_last_follow_up/profile_reactome/profile_reactome.manifest.json",
+        "results/models/days_to_recurrence/profile_reactome/profile_reactome.manifest.json",
+        "results/models/bone_vs_ln/profile_reactome/profile_reactome.manifest.json"
+      ],
+      "results_outputs": [
+        "models/m1c_vs_m1b/profile_reactome/profile_reactome.manifest.json",
+        "models/days_to_last_follow_up/profile_reactome/profile_reactome.manifest.json",
+        "models/days_to_recurrence/profile_reactome/profile_reactome.manifest.json",
+        "models/bone_vs_ln/profile_reactome/profile_reactome.manifest.json"
+      ],
+      "skip_reason": null
+    },
+    "profile_topgo": {
+      "id": "profile_topgo",
+      "kind": "legacy",
+      "scope": "per_model",
+      "applicable": true,
+      "enabled": true,
+      "flag": "expression_profiles.topgo",
+      "flag_value": true,
+      "flag_source": "config",
+      "manifest_key": "profile_topgo",
+      "depends_on": [
+        "de",
+        "prepare"
+      ],
+      "inputs": [
+        "results/models/m1c_vs_m1b/de/de.manifest.json",
+        "results/models/days_to_last_follow_up/de/de.manifest.json",
+        "results/models/days_to_recurrence/de/de.manifest.json",
+        "results/models/bone_vs_ln/de/de.manifest.json",
+        "results/Startup.Data.rds"
+      ],
+      "outputs": [
+        "results/models/m1c_vs_m1b/profile_topgo/profile_topgo.manifest.json",
+        "results/models/days_to_last_follow_up/profile_topgo/profile_topgo.manifest.json",
+        "results/models/days_to_recurrence/profile_topgo/profile_topgo.manifest.json",
+        "results/models/bone_vs_ln/profile_topgo/profile_topgo.manifest.json"
+      ],
+      "results_outputs": [
+        "models/m1c_vs_m1b/profile_topgo/profile_topgo.manifest.json",
+        "models/days_to_last_follow_up/profile_topgo/profile_topgo.manifest.json",
+        "models/days_to_recurrence/profile_topgo/profile_topgo.manifest.json",
+        "models/bone_vs_ln/profile_topgo/profile_topgo.manifest.json"
+      ],
+      "skip_reason": null
+    },
+    "profile_topgo_enriched": {
+      "id": "profile_topgo_enriched",
+      "kind": "legacy",
+      "scope": "per_model",
+      "applicable": true,
+      "enabled": false,
+      "flag": "expression_profiles.topgo_enriched",
+      "flag_value": false,
+      "flag_source": "config",
+      "manifest_key": "profile_topgo_enriched",
+      "depends_on": [
+        "de",
+        "prepare"
+      ],
+      "inputs": [
+        "results/models/m1c_vs_m1b/de/de.manifest.json",
+        "results/models/days_to_last_follow_up/de/de.manifest.json",
+        "results/models/days_to_recurrence/de/de.manifest.json",
+        "results/models/bone_vs_ln/de/de.manifest.json",
+        "results/Startup.Data.rds"
+      ],
+      "outputs": [],
+      "results_outputs": [],
+      "skip_reason": {
+        "code": "disabled_by_config",
+        "detail": "expression_profiles.topgo_enriched=false (config)"
+      }
+    },
+    "summaries": {
+      "id": "summaries",
+      "kind": "legacy",
+      "scope": "global",
+      "applicable": true,
+      "enabled": true,
+      "flag": "summaries",
+      "flag_value": true,
+      "flag_source": "config",
+      "manifest_key": null,
+      "depends_on": [
+        "prepare",
+        "de",
+        "heatmaps",
+        "indetails",
+        "kegg_viz",
+        "enrichment_go_classic",
+        "enrichment_go_trends",
+        "enrichment_kegg_classic",
+        "enrichment_kegg_trends",
+        "enrichment_reactome_classic",
+        "enrichment_reactome_trends",
+        "enrichment_disease_ontology_classic",
+        "enrichment_disease_ontology_trends",
+        "enrichment_wikipathways_classic",
+        "enrichment_disgenet_classic",
+        "enrichment_disgenet_trends",
+        "enrichment_ncg_classic",
+        "enrichment_ncg_trends",
+        "enrichment_topgo",
+        "profile_kegg",
+        "profile_reactome",
+        "profile_topgo"
+      ],
+      "inputs": [
+        "results/Startup.Data.rds",
+        "results/models/m1c_vs_m1b/de/de.manifest.json",
+        "results/models/days_to_last_follow_up/de/de.manifest.json",
+        "results/models/days_to_recurrence/de/de.manifest.json",
+        "results/models/bone_vs_ln/de/de.manifest.json",
+        "results/models/m1c_vs_m1b/heatmaps/heatmaps.manifest.json",
+        "results/models/days_to_last_follow_up/heatmaps/heatmaps.manifest.json",
+        "results/models/days_to_recurrence/heatmaps/heatmaps.manifest.json",
+        "results/models/bone_vs_ln/heatmaps/heatmaps.manifest.json",
+        "results/models/m1c_vs_m1b/indetails/indetails.manifest.json",
+        "results/models/days_to_last_follow_up/indetails/indetails.manifest.json",
+        "results/models/days_to_recurrence/indetails/indetails.manifest.json",
+        "results/models/bone_vs_ln/indetails/indetails.manifest.json",
+        "results/models/m1c_vs_m1b/kegg_viz/kegg_viz.manifest.json",
+        "results/models/days_to_last_follow_up/kegg_viz/kegg_viz.manifest.json",
+        "results/models/days_to_recurrence/kegg_viz/kegg_viz.manifest.json",
+        "results/models/bone_vs_ln/kegg_viz/kegg_viz.manifest.json",
+        "results/models/m1c_vs_m1b/enrichment_go_classic/enrichment_go_classic.manifest.json",
+        "results/models/days_to_last_follow_up/enrichment_go_classic/enrichment_go_classic.manifest.json",
+        "results/models/days_to_recurrence/enrichment_go_classic/enrichment_go_classic.manifest.json",
+        "results/models/bone_vs_ln/enrichment_go_classic/enrichment_go_classic.manifest.json",
+        "results/models/m1c_vs_m1b/enrichment_go_trends/enrichment_go_trends.manifest.json",
+        "results/models/days_to_last_follow_up/enrichment_go_trends/enrichment_go_trends.manifest.json",
+        "results/models/days_to_recurrence/enrichment_go_trends/enrichment_go_trends.manifest.json",
+        "results/models/bone_vs_ln/enrichment_go_trends/enrichment_go_trends.manifest.json",
+        "results/models/m1c_vs_m1b/enrichment_kegg_classic/enrichment_kegg_classic.manifest.json",
+        "results/models/days_to_last_follow_up/enrichment_kegg_classic/enrichment_kegg_classic.manifest.json",
+        "results/models/days_to_recurrence/enrichment_kegg_classic/enrichment_kegg_classic.manifest.json",
+        "results/models/bone_vs_ln/enrichment_kegg_classic/enrichment_kegg_classic.manifest.json",
+        "results/models/m1c_vs_m1b/enrichment_kegg_trends/enrichment_kegg_trends.manifest.json",
+        "results/models/days_to_last_follow_up/enrichment_kegg_trends/enrichment_kegg_trends.manifest.json",
+        "results/models/days_to_recurrence/enrichment_kegg_trends/enrichment_kegg_trends.manifest.json",
+        "results/models/bone_vs_ln/enrichment_kegg_trends/enrichment_kegg_trends.manifest.json",
+        "results/models/m1c_vs_m1b/enrichment_reactome_classic/enrichment_reactome_classic.manifest.json",
+        "results/models/days_to_last_follow_up/enrichment_reactome_classic/enrichment_reactome_classic.manifest.json",
+        "results/models/days_to_recurrence/enrichment_reactome_classic/enrichment_reactome_classic.manifest.json",
+        "results/models/bone_vs_ln/enrichment_reactome_classic/enrichment_reactome_classic.manifest.json",
+        "results/models/m1c_vs_m1b/enrichment_reactome_trends/enrichment_reactome_trends.manifest.json",
+        "results/models/days_to_last_follow_up/enrichment_reactome_trends/enrichment_reactome_trends.manifest.json",
+        "results/models/days_to_recurrence/enrichment_reactome_trends/enrichment_reactome_trends.manifest.json",
+        "results/models/bone_vs_ln/enrichment_reactome_trends/enrichment_reactome_trends.manifest.json",
+        "results/models/m1c_vs_m1b/enrichment_disease_ontology_classic/enrichment_disease_ontology_classic.manifest.json",
+        "results/models/days_to_last_follow_up/enrichment_disease_ontology_classic/enrichment_disease_ontology_classic.manifest.json",
+        "results/models/days_to_recurrence/enrichment_disease_ontology_classic/enrichment_disease_ontology_classic.manifest.json",
+        "results/models/bone_vs_ln/enrichment_disease_ontology_classic/enrichment_disease_ontology_classic.manifest.json",
+        "results/models/m1c_vs_m1b/enrichment_disease_ontology_trends/enrichment_disease_ontology_trends.manifest.json",
+        "results/models/days_to_last_follow_up/enrichment_disease_ontology_trends/enrichment_disease_ontology_trends.manifest.json",
+        "results/models/days_to_recurrence/enrichment_disease_ontology_trends/enrichment_disease_ontology_trends.manifest.json",
+        "results/models/bone_vs_ln/enrichment_disease_ontology_trends/enrichment_disease_ontology_trends.manifest.json",
+        "results/models/m1c_vs_m1b/enrichment_wikipathways_classic/enrichment_wikipathways_classic.manifest.json",
+        "results/models/days_to_last_follow_up/enrichment_wikipathways_classic/enrichment_wikipathways_classic.manifest.json",
+        "results/models/days_to_recurrence/enrichment_wikipathways_classic/enrichment_wikipathways_classic.manifest.json",
+        "results/models/bone_vs_ln/enrichment_wikipathways_classic/enrichment_wikipathways_classic.manifest.json",
+        "results/models/m1c_vs_m1b/enrichment_disgenet_classic/enrichment_disgenet_classic.manifest.json",
+        "results/models/days_to_last_follow_up/enrichment_disgenet_classic/enrichment_disgenet_classic.manifest.json",
+        "results/models/days_to_recurrence/enrichment_disgenet_classic/enrichment_disgenet_classic.manifest.json",
+        "results/models/bone_vs_ln/enrichment_disgenet_classic/enrichment_disgenet_classic.manifest.json",
+        "results/models/m1c_vs_m1b/enrichment_disgenet_trends/enrichment_disgenet_trends.manifest.json",
+        "results/models/days_to_last_follow_up/enrichment_disgenet_trends/enrichment_disgenet_trends.manifest.json",
+        "results/models/days_to_recurrence/enrichment_disgenet_trends/enrichment_disgenet_trends.manifest.json",
+        "results/models/bone_vs_ln/enrichment_disgenet_trends/enrichment_disgenet_trends.manifest.json",
+        "results/models/m1c_vs_m1b/enrichment_ncg_classic/enrichment_ncg_classic.manifest.json",
+        "results/models/days_to_last_follow_up/enrichment_ncg_classic/enrichment_ncg_classic.manifest.json",
+        "results/models/days_to_recurrence/enrichment_ncg_classic/enrichment_ncg_classic.manifest.json",
+        "results/models/bone_vs_ln/enrichment_ncg_classic/enrichment_ncg_classic.manifest.json",
+        "results/models/m1c_vs_m1b/enrichment_ncg_trends/enrichment_ncg_trends.manifest.json",
+        "results/models/days_to_last_follow_up/enrichment_ncg_trends/enrichment_ncg_trends.manifest.json",
+        "results/models/days_to_recurrence/enrichment_ncg_trends/enrichment_ncg_trends.manifest.json",
+        "results/models/bone_vs_ln/enrichment_ncg_trends/enrichment_ncg_trends.manifest.json",
+        "results/models/m1c_vs_m1b/enrichment_topgo/enrichment_topgo.manifest.json",
+        "results/models/days_to_last_follow_up/enrichment_topgo/enrichment_topgo.manifest.json",
+        "results/models/days_to_recurrence/enrichment_topgo/enrichment_topgo.manifest.json",
+        "results/models/bone_vs_ln/enrichment_topgo/enrichment_topgo.manifest.json",
+        "results/models/m1c_vs_m1b/profile_kegg/profile_kegg.manifest.json",
+        "results/models/days_to_last_follow_up/profile_kegg/profile_kegg.manifest.json",
+        "results/models/days_to_recurrence/profile_kegg/profile_kegg.manifest.json",
+        "results/models/bone_vs_ln/profile_kegg/profile_kegg.manifest.json",
+        "results/models/m1c_vs_m1b/profile_reactome/profile_reactome.manifest.json",
+        "results/models/days_to_last_follow_up/profile_reactome/profile_reactome.manifest.json",
+        "results/models/days_to_recurrence/profile_reactome/profile_reactome.manifest.json",
+        "results/models/bone_vs_ln/profile_reactome/profile_reactome.manifest.json",
+        "results/models/m1c_vs_m1b/profile_topgo/profile_topgo.manifest.json",
+        "results/models/days_to_last_follow_up/profile_topgo/profile_topgo.manifest.json",
+        "results/models/days_to_recurrence/profile_topgo/profile_topgo.manifest.json",
+        "results/models/bone_vs_ln/profile_topgo/profile_topgo.manifest.json"
+      ],
+      "outputs": [
+        "results/summaries/summaries.manifest.json"
+      ],
+      "results_outputs": [
+        "summaries/summaries.manifest.json"
+      ],
+      "skip_reason": null
+    },
+    "annotation_resources": {
+      "id": "annotation_resources",
+      "kind": "resource",
+      "scope": "global",
+      "applicable": true,
+      "enabled": true,
+      "flag": null,
+      "flag_value": null,
+      "flag_source": null,
+      "manifest_key": null,
+      "depends_on": [],
+      "inputs": [
+        "workflow/organisms.yaml",
+        "config/config.yaml"
+      ],
+      "outputs": [
+        "resources/annotation_cache/hsa/annotation.manifest.json"
+      ],
+      "results_outputs": [],
+      "skip_reason": null
+    },
+    "wikipathways_gmt": {
+      "id": "wikipathways_gmt",
+      "kind": "resource",
+      "scope": "global",
+      "applicable": true,
+      "enabled": true,
+      "flag": null,
+      "flag_value": null,
+      "flag_source": null,
+      "manifest_key": null,
+      "depends_on": [],
+      "inputs": [
+        "workflow/organisms.yaml",
+        "config/config.yaml"
+      ],
+      "outputs": [
+        "resources/wikipathways/wikipathways-current.gmt",
+        "resources/wikipathways/wikipathways-current.gmt.meta.json"
+      ],
+      "results_outputs": [],
+      "skip_reason": null
+    },
+    "modern_de": {
+      "id": "modern_de",
+      "kind": "modern",
+      "scope": "per_model",
+      "applicable": true,
+      "enabled": true,
+      "flag": "modern_de",
+      "flag_value": true,
+      "flag_source": "config",
+      "manifest_key": "modern",
+      "depends_on": [
+        "annotation_resources",
+        "prepare"
+      ],
+      "inputs": [
+        "config/samples.tsv",
+        "counts_data/*.txt",
+        "resources/annotation_cache/hsa/annotation.manifest.json",
+        "results/Startup.Data.rds",
+        "results/CPMs.tsv"
+      ],
+      "outputs": [
+        "results/models/m1c_vs_m1b/modern/modern_de.manifest.json",
+        "results/models/days_to_last_follow_up/modern/modern_de.manifest.json",
+        "results/models/days_to_recurrence/modern/modern_de.manifest.json",
+        "results/models/bone_vs_ln/modern/modern_de.manifest.json"
+      ],
+      "results_outputs": [
+        "models/m1c_vs_m1b/modern/modern_de.manifest.json",
+        "models/days_to_last_follow_up/modern/modern_de.manifest.json",
+        "models/days_to_recurrence/modern/modern_de.manifest.json",
+        "models/bone_vs_ln/modern/modern_de.manifest.json"
+      ],
+      "skip_reason": null
+    },
+    "enrichplot_viz": {
+      "id": "enrichplot_viz",
+      "kind": "modern",
+      "scope": "per_model",
+      "applicable": true,
+      "enabled": true,
+      "flag": "enrichplot_viz",
+      "flag_value": true,
+      "flag_source": "config",
+      "manifest_key": "enrichplot",
+      "depends_on": [
+        "modern_de",
+        "annotation_resources",
+        "de"
+      ],
+      "inputs": [
+        "results/models/m1c_vs_m1b/modern/modern_de.manifest.json",
+        "results/models/days_to_last_follow_up/modern/modern_de.manifest.json",
+        "results/models/days_to_recurrence/modern/modern_de.manifest.json",
+        "results/models/bone_vs_ln/modern/modern_de.manifest.json",
+        "resources/annotation_cache/hsa/annotation.manifest.json",
+        "results/models/m1c_vs_m1b/de/de.manifest.json",
+        "results/models/days_to_last_follow_up/de/de.manifest.json",
+        "results/models/days_to_recurrence/de/de.manifest.json",
+        "results/models/bone_vs_ln/de/de.manifest.json"
+      ],
+      "outputs": [
+        "results/models/m1c_vs_m1b/enrichplot/enrichplot.manifest.json",
+        "results/models/days_to_last_follow_up/enrichplot/enrichplot.manifest.json",
+        "results/models/days_to_recurrence/enrichplot/enrichplot.manifest.json",
+        "results/models/bone_vs_ln/enrichplot/enrichplot.manifest.json"
+      ],
+      "results_outputs": [
+        "models/m1c_vs_m1b/enrichplot/enrichplot.manifest.json",
+        "models/days_to_last_follow_up/enrichplot/enrichplot.manifest.json",
+        "models/days_to_recurrence/enrichplot/enrichplot.manifest.json",
+        "models/bone_vs_ln/enrichplot/enrichplot.manifest.json"
+      ],
+      "skip_reason": null
+    },
+    "wgcna": {
+      "id": "wgcna",
+      "kind": "wgcna",
+      "scope": "global",
+      "applicable": true,
+      "enabled": false,
+      "flag": "wgcna",
+      "flag_value": false,
+      "flag_source": "config",
+      "manifest_key": null,
+      "depends_on": [
+        "prepare"
+      ],
+      "inputs": [
+        "results/CPMs.tsv",
+        "results/Startup.Data.rds"
+      ],
+      "outputs": [],
+      "results_outputs": [],
+      "skip_reason": {
+        "code": "disabled_by_config",
+        "detail": "wgcna=false (config)"
+      }
+    },
+    "reports": {
+      "id": "reports",
+      "kind": "reports",
+      "scope": "global",
+      "applicable": true,
+      "enabled": true,
+      "flag": "reports",
+      "flag_value": true,
+      "flag_source": "config",
+      "manifest_key": null,
+      "depends_on": [
+        "de",
+        "heatmaps",
+        "indetails",
+        "kegg_viz",
+        "enrichment_go_classic",
+        "enrichment_go_trends",
+        "enrichment_kegg_classic",
+        "enrichment_kegg_trends",
+        "enrichment_reactome_classic",
+        "enrichment_reactome_trends",
+        "enrichment_disease_ontology_classic",
+        "enrichment_disease_ontology_trends",
+        "enrichment_wikipathways_classic",
+        "enrichment_disgenet_classic",
+        "enrichment_disgenet_trends",
+        "enrichment_ncg_classic",
+        "enrichment_ncg_trends",
+        "enrichment_topgo",
+        "profile_kegg",
+        "profile_reactome",
+        "profile_topgo",
+        "modern_de",
+        "enrichplot_viz"
+      ],
+      "inputs": [
+        "config/config.yaml",
+        "reports/model_report.qmd",
+        "reports/summary_report.qmd",
+        "resources/annotation_cache/hsa/annotation.manifest.json",
+        "results/models/m1c_vs_m1b/de/de.manifest.json",
+        "results/models/days_to_last_follow_up/de/de.manifest.json",
+        "results/models/days_to_recurrence/de/de.manifest.json",
+        "results/models/bone_vs_ln/de/de.manifest.json",
+        "results/models/m1c_vs_m1b/de/de.manifest.json",
+        "results/models/days_to_last_follow_up/de/de.manifest.json",
+        "results/models/days_to_recurrence/de/de.manifest.json",
+        "results/models/bone_vs_ln/de/de.manifest.json",
+        "results/models/m1c_vs_m1b/de/de.manifest.json",
+        "results/models/days_to_last_follow_up/de/de.manifest.json",
+        "results/models/days_to_recurrence/de/de.manifest.json",
+        "results/models/bone_vs_ln/de/de.manifest.json",
+        "resources/annotation_cache/hsa/annotation.manifest.json"
+      ],
+      "outputs": [
+        "results/models/m1c_vs_m1b/report/model_report.html",
+        "results/models/days_to_last_follow_up/report/model_report.html",
+        "results/models/days_to_recurrence/report/model_report.html",
+        "results/models/bone_vs_ln/report/model_report.html",
+        "results/reports/summary_report.html"
+      ],
+      "results_outputs": [
+        "models/m1c_vs_m1b/report/model_report.html",
+        "models/days_to_last_follow_up/report/model_report.html",
+        "models/days_to_recurrence/report/model_report.html",
+        "models/bone_vs_ln/report/model_report.html",
+        "reports/summary_report.html"
+      ],
+      "skip_reason": null
+    }
+  },
+  "enabled_steps": [
+    "prepare",
+    "de",
+    "heatmaps",
+    "indetails",
+    "kegg_viz",
+    "enrichment_go_classic",
+    "enrichment_go_trends",
+    "enrichment_kegg_classic",
+    "enrichment_kegg_trends",
+    "enrichment_reactome_classic",
+    "enrichment_reactome_trends",
+    "enrichment_disease_ontology_classic",
+    "enrichment_disease_ontology_trends",
+    "enrichment_wikipathways_classic",
+    "enrichment_disgenet_classic",
+    "enrichment_disgenet_trends",
+    "enrichment_ncg_classic",
+    "enrichment_ncg_trends",
+    "enrichment_topgo",
+    "profile_kegg",
+    "profile_reactome",
+    "profile_topgo",
+    "summaries",
+    "annotation_resources",
+    "wikipathways_gmt",
+    "modern_de",
+    "enrichplot_viz",
+    "reports"
+  ],
+  "dependencies": {
+    "prepare": [],
+    "de": [
+      "prepare"
+    ],
+    "heatmaps": [
+      "de",
+      "prepare"
+    ],
+    "indetails": [
+      "de",
+      "prepare"
+    ],
+    "kegg_viz": [
+      "de",
+      "prepare"
+    ],
+    "enrichment_go_classic": [
+      "de",
+      "prepare"
+    ],
+    "enrichment_go_trends": [
+      "de",
+      "prepare"
+    ],
+    "enrichment_kegg_classic": [
+      "de",
+      "prepare"
+    ],
+    "enrichment_kegg_trends": [
+      "de",
+      "prepare"
+    ],
+    "enrichment_reactome_classic": [
+      "de",
+      "prepare"
+    ],
+    "enrichment_reactome_trends": [
+      "de",
+      "prepare"
+    ],
+    "enrichment_disease_ontology_classic": [
+      "de",
+      "prepare"
+    ],
+    "enrichment_disease_ontology_trends": [
+      "de",
+      "prepare"
+    ],
+    "enrichment_wikipathways_classic": [
+      "de",
+      "prepare",
+      "wikipathways_gmt"
+    ],
+    "enrichment_wikipathways_trends": [
+      "de",
+      "prepare",
+      "wikipathways_gmt"
+    ],
+    "enrichment_disgenet_classic": [
+      "de",
+      "prepare"
+    ],
+    "enrichment_disgenet_trends": [
+      "de",
+      "prepare"
+    ],
+    "enrichment_ncg_classic": [
+      "de",
+      "prepare"
+    ],
+    "enrichment_ncg_trends": [
+      "de",
+      "prepare"
+    ],
+    "enrichment_topgo": [
+      "de",
+      "prepare"
+    ],
+    "profile_go": [
+      "de",
+      "prepare"
+    ],
+    "profile_kegg": [
+      "de",
+      "prepare"
+    ],
+    "profile_reactome": [
+      "de",
+      "prepare"
+    ],
+    "profile_topgo": [
+      "de",
+      "prepare"
+    ],
+    "profile_topgo_enriched": [
+      "de",
+      "prepare"
+    ],
+    "summaries": [
+      "prepare",
+      "de",
+      "heatmaps",
+      "indetails",
+      "kegg_viz",
+      "enrichment_go_classic",
+      "enrichment_go_trends",
+      "enrichment_kegg_classic",
+      "enrichment_kegg_trends",
+      "enrichment_reactome_classic",
+      "enrichment_reactome_trends",
+      "enrichment_disease_ontology_classic",
+      "enrichment_disease_ontology_trends",
+      "enrichment_wikipathways_classic",
+      "enrichment_disgenet_classic",
+      "enrichment_disgenet_trends",
+      "enrichment_ncg_classic",
+      "enrichment_ncg_trends",
+      "enrichment_topgo",
+      "profile_kegg",
+      "profile_reactome",
+      "profile_topgo"
+    ],
+    "annotation_resources": [],
+    "wikipathways_gmt": [],
+    "modern_de": [
+      "annotation_resources",
+      "prepare"
+    ],
+    "enrichplot_viz": [
+      "modern_de",
+      "annotation_resources",
+      "de"
+    ],
+    "wgcna": [
+      "prepare"
+    ],
+    "reports": [
+      "de",
+      "heatmaps",
+      "indetails",
+      "kegg_viz",
+      "enrichment_go_classic",
+      "enrichment_go_trends",
+      "enrichment_kegg_classic",
+      "enrichment_kegg_trends",
+      "enrichment_reactome_classic",
+      "enrichment_reactome_trends",
+      "enrichment_disease_ontology_classic",
+      "enrichment_disease_ontology_trends",
+      "enrichment_wikipathways_classic",
+      "enrichment_disgenet_classic",
+      "enrichment_disgenet_trends",
+      "enrichment_ncg_classic",
+      "enrichment_ncg_trends",
+      "enrichment_topgo",
+      "profile_kegg",
+      "profile_reactome",
+      "profile_topgo",
+      "modern_de",
+      "enrichplot_viz"
+    ]
+  },
+  "skip_reasons": {
+    "enrichment_wikipathways_trends": {
+      "code": "disabled_by_config",
+      "detail": "enrichment.wikipathways_trends=false (default)"
+    },
+    "profile_go": {
+      "code": "disabled_by_config",
+      "detail": "expression_profiles.go=false (config)"
+    },
+    "profile_topgo_enriched": {
+      "code": "disabled_by_config",
+      "detail": "expression_profiles.topgo_enriched=false (config)"
+    },
+    "wgcna": {
+      "code": "disabled_by_config",
+      "detail": "wgcna=false (config)"
+    }
+  },
+  "inputs": {
+    "samples": "config/samples.tsv",
+    "parameters_file": "examples/RTrans.parameters.xlsx",
+    "annotations": "config/annotations.tsv",
+    "analyses_groups": "config/analyses_groups.tsv",
+    "wgcna_groups": null,
+    "counts": {
+      "dir": "counts_data",
+      "suffix": ".txt",
+      "table": null,
+      "fractional_policy": "reject",
+      "merge_samples_separator": ",",
+      "resolved_inputs": [
+        "counts_data/*.txt"
+      ]
+    },
+    "modern_de": {
+      "features": [
+        "deseq2",
+        "limma_voom",
+        "limma_trend",
+        "fgsea",
+        "gsva",
+        "ssgsea",
+        "plots"
+      ],
+      "gene_sets": [
+        "H"
+      ]
+    }
+  },
+  "expected_outputs": {
+    "model_manifests": {
+      "m1c_vs_m1b": {
+        "modern": "models/m1c_vs_m1b/modern/modern_de.manifest.json",
+        "enrichplot": "models/m1c_vs_m1b/enrichplot/enrichplot.manifest.json",
+        "de": "models/m1c_vs_m1b/de/de.manifest.json",
+        "heatmaps": "models/m1c_vs_m1b/heatmaps/heatmaps.manifest.json",
+        "indetails": "models/m1c_vs_m1b/indetails/indetails.manifest.json",
+        "kegg_viz": "models/m1c_vs_m1b/kegg_viz/kegg_viz.manifest.json",
+        "enrichment_go_classic": "models/m1c_vs_m1b/enrichment_go_classic/enrichment_go_classic.manifest.json",
+        "enrichment_go_trends": "models/m1c_vs_m1b/enrichment_go_trends/enrichment_go_trends.manifest.json",
+        "enrichment_kegg_classic": "models/m1c_vs_m1b/enrichment_kegg_classic/enrichment_kegg_classic.manifest.json",
+        "enrichment_kegg_trends": "models/m1c_vs_m1b/enrichment_kegg_trends/enrichment_kegg_trends.manifest.json",
+        "enrichment_reactome_classic": "models/m1c_vs_m1b/enrichment_reactome_classic/enrichment_reactome_classic.manifest.json",
+        "enrichment_reactome_trends": "models/m1c_vs_m1b/enrichment_reactome_trends/enrichment_reactome_trends.manifest.json",
+        "enrichment_disease_ontology_classic": "models/m1c_vs_m1b/enrichment_disease_ontology_classic/enrichment_disease_ontology_classic.manifest.json",
+        "enrichment_disease_ontology_trends": "models/m1c_vs_m1b/enrichment_disease_ontology_trends/enrichment_disease_ontology_trends.manifest.json",
+        "enrichment_wikipathways_classic": "models/m1c_vs_m1b/enrichment_wikipathways_classic/enrichment_wikipathways_classic.manifest.json",
+        "enrichment_disgenet_classic": "models/m1c_vs_m1b/enrichment_disgenet_classic/enrichment_disgenet_classic.manifest.json",
+        "enrichment_disgenet_trends": "models/m1c_vs_m1b/enrichment_disgenet_trends/enrichment_disgenet_trends.manifest.json",
+        "enrichment_ncg_classic": "models/m1c_vs_m1b/enrichment_ncg_classic/enrichment_ncg_classic.manifest.json",
+        "enrichment_ncg_trends": "models/m1c_vs_m1b/enrichment_ncg_trends/enrichment_ncg_trends.manifest.json",
+        "enrichment_topgo": "models/m1c_vs_m1b/enrichment_topgo/enrichment_topgo.manifest.json",
+        "profile_kegg": "models/m1c_vs_m1b/profile_kegg/profile_kegg.manifest.json",
+        "profile_reactome": "models/m1c_vs_m1b/profile_reactome/profile_reactome.manifest.json",
+        "profile_topgo": "models/m1c_vs_m1b/profile_topgo/profile_topgo.manifest.json"
+      },
+      "days_to_last_follow_up": {
+        "modern": "models/days_to_last_follow_up/modern/modern_de.manifest.json",
+        "enrichplot": "models/days_to_last_follow_up/enrichplot/enrichplot.manifest.json",
+        "de": "models/days_to_last_follow_up/de/de.manifest.json",
+        "heatmaps": "models/days_to_last_follow_up/heatmaps/heatmaps.manifest.json",
+        "indetails": "models/days_to_last_follow_up/indetails/indetails.manifest.json",
+        "kegg_viz": "models/days_to_last_follow_up/kegg_viz/kegg_viz.manifest.json",
+        "enrichment_go_classic": "models/days_to_last_follow_up/enrichment_go_classic/enrichment_go_classic.manifest.json",
+        "enrichment_go_trends": "models/days_to_last_follow_up/enrichment_go_trends/enrichment_go_trends.manifest.json",
+        "enrichment_kegg_classic": "models/days_to_last_follow_up/enrichment_kegg_classic/enrichment_kegg_classic.manifest.json",
+        "enrichment_kegg_trends": "models/days_to_last_follow_up/enrichment_kegg_trends/enrichment_kegg_trends.manifest.json",
+        "enrichment_reactome_classic": "models/days_to_last_follow_up/enrichment_reactome_classic/enrichment_reactome_classic.manifest.json",
+        "enrichment_reactome_trends": "models/days_to_last_follow_up/enrichment_reactome_trends/enrichment_reactome_trends.manifest.json",
+        "enrichment_disease_ontology_classic": "models/days_to_last_follow_up/enrichment_disease_ontology_classic/enrichment_disease_ontology_classic.manifest.json",
+        "enrichment_disease_ontology_trends": "models/days_to_last_follow_up/enrichment_disease_ontology_trends/enrichment_disease_ontology_trends.manifest.json",
+        "enrichment_wikipathways_classic": "models/days_to_last_follow_up/enrichment_wikipathways_classic/enrichment_wikipathways_classic.manifest.json",
+        "enrichment_disgenet_classic": "models/days_to_last_follow_up/enrichment_disgenet_classic/enrichment_disgenet_classic.manifest.json",
+        "enrichment_disgenet_trends": "models/days_to_last_follow_up/enrichment_disgenet_trends/enrichment_disgenet_trends.manifest.json",
+        "enrichment_ncg_classic": "models/days_to_last_follow_up/enrichment_ncg_classic/enrichment_ncg_classic.manifest.json",
+        "enrichment_ncg_trends": "models/days_to_last_follow_up/enrichment_ncg_trends/enrichment_ncg_trends.manifest.json",
+        "enrichment_topgo": "models/days_to_last_follow_up/enrichment_topgo/enrichment_topgo.manifest.json",
+        "profile_kegg": "models/days_to_last_follow_up/profile_kegg/profile_kegg.manifest.json",
+        "profile_reactome": "models/days_to_last_follow_up/profile_reactome/profile_reactome.manifest.json",
+        "profile_topgo": "models/days_to_last_follow_up/profile_topgo/profile_topgo.manifest.json"
+      },
+      "days_to_recurrence": {
+        "modern": "models/days_to_recurrence/modern/modern_de.manifest.json",
+        "enrichplot": "models/days_to_recurrence/enrichplot/enrichplot.manifest.json",
+        "de": "models/days_to_recurrence/de/de.manifest.json",
+        "heatmaps": "models/days_to_recurrence/heatmaps/heatmaps.manifest.json",
+        "indetails": "models/days_to_recurrence/indetails/indetails.manifest.json",
+        "kegg_viz": "models/days_to_recurrence/kegg_viz/kegg_viz.manifest.json",
+        "enrichment_go_classic": "models/days_to_recurrence/enrichment_go_classic/enrichment_go_classic.manifest.json",
+        "enrichment_go_trends": "models/days_to_recurrence/enrichment_go_trends/enrichment_go_trends.manifest.json",
+        "enrichment_kegg_classic": "models/days_to_recurrence/enrichment_kegg_classic/enrichment_kegg_classic.manifest.json",
+        "enrichment_kegg_trends": "models/days_to_recurrence/enrichment_kegg_trends/enrichment_kegg_trends.manifest.json",
+        "enrichment_reactome_classic": "models/days_to_recurrence/enrichment_reactome_classic/enrichment_reactome_classic.manifest.json",
+        "enrichment_reactome_trends": "models/days_to_recurrence/enrichment_reactome_trends/enrichment_reactome_trends.manifest.json",
+        "enrichment_disease_ontology_classic": "models/days_to_recurrence/enrichment_disease_ontology_classic/enrichment_disease_ontology_classic.manifest.json",
+        "enrichment_disease_ontology_trends": "models/days_to_recurrence/enrichment_disease_ontology_trends/enrichment_disease_ontology_trends.manifest.json",
+        "enrichment_wikipathways_classic": "models/days_to_recurrence/enrichment_wikipathways_classic/enrichment_wikipathways_classic.manifest.json",
+        "enrichment_disgenet_classic": "models/days_to_recurrence/enrichment_disgenet_classic/enrichment_disgenet_classic.manifest.json",
+        "enrichment_disgenet_trends": "models/days_to_recurrence/enrichment_disgenet_trends/enrichment_disgenet_trends.manifest.json",
+        "enrichment_ncg_classic": "models/days_to_recurrence/enrichment_ncg_classic/enrichment_ncg_classic.manifest.json",
+        "enrichment_ncg_trends": "models/days_to_recurrence/enrichment_ncg_trends/enrichment_ncg_trends.manifest.json",
+        "enrichment_topgo": "models/days_to_recurrence/enrichment_topgo/enrichment_topgo.manifest.json",
+        "profile_kegg": "models/days_to_recurrence/profile_kegg/profile_kegg.manifest.json",
+        "profile_reactome": "models/days_to_recurrence/profile_reactome/profile_reactome.manifest.json",
+        "profile_topgo": "models/days_to_recurrence/profile_topgo/profile_topgo.manifest.json"
+      },
+      "bone_vs_ln": {
+        "modern": "models/bone_vs_ln/modern/modern_de.manifest.json",
+        "enrichplot": "models/bone_vs_ln/enrichplot/enrichplot.manifest.json",
+        "de": "models/bone_vs_ln/de/de.manifest.json",
+        "heatmaps": "models/bone_vs_ln/heatmaps/heatmaps.manifest.json",
+        "indetails": "models/bone_vs_ln/indetails/indetails.manifest.json",
+        "kegg_viz": "models/bone_vs_ln/kegg_viz/kegg_viz.manifest.json",
+        "enrichment_go_classic": "models/bone_vs_ln/enrichment_go_classic/enrichment_go_classic.manifest.json",
+        "enrichment_go_trends": "models/bone_vs_ln/enrichment_go_trends/enrichment_go_trends.manifest.json",
+        "enrichment_kegg_classic": "models/bone_vs_ln/enrichment_kegg_classic/enrichment_kegg_classic.manifest.json",
+        "enrichment_kegg_trends": "models/bone_vs_ln/enrichment_kegg_trends/enrichment_kegg_trends.manifest.json",
+        "enrichment_reactome_classic": "models/bone_vs_ln/enrichment_reactome_classic/enrichment_reactome_classic.manifest.json",
+        "enrichment_reactome_trends": "models/bone_vs_ln/enrichment_reactome_trends/enrichment_reactome_trends.manifest.json",
+        "enrichment_disease_ontology_classic": "models/bone_vs_ln/enrichment_disease_ontology_classic/enrichment_disease_ontology_classic.manifest.json",
+        "enrichment_disease_ontology_trends": "models/bone_vs_ln/enrichment_disease_ontology_trends/enrichment_disease_ontology_trends.manifest.json",
+        "enrichment_wikipathways_classic": "models/bone_vs_ln/enrichment_wikipathways_classic/enrichment_wikipathways_classic.manifest.json",
+        "enrichment_disgenet_classic": "models/bone_vs_ln/enrichment_disgenet_classic/enrichment_disgenet_classic.manifest.json",
+        "enrichment_disgenet_trends": "models/bone_vs_ln/enrichment_disgenet_trends/enrichment_disgenet_trends.manifest.json",
+        "enrichment_ncg_classic": "models/bone_vs_ln/enrichment_ncg_classic/enrichment_ncg_classic.manifest.json",
+        "enrichment_ncg_trends": "models/bone_vs_ln/enrichment_ncg_trends/enrichment_ncg_trends.manifest.json",
+        "enrichment_topgo": "models/bone_vs_ln/enrichment_topgo/enrichment_topgo.manifest.json",
+        "profile_kegg": "models/bone_vs_ln/profile_kegg/profile_kegg.manifest.json",
+        "profile_reactome": "models/bone_vs_ln/profile_reactome/profile_reactome.manifest.json",
+        "profile_topgo": "models/bone_vs_ln/profile_topgo/profile_topgo.manifest.json"
+      }
+    },
+    "top_manifests": [
+      {
+        "label": "(prepare)",
+        "step": "prepare",
+        "path": "prepare.manifest.json"
+      },
+      {
+        "label": "(summaries)",
+        "step": "summaries",
+        "path": "summaries/summaries.manifest.json"
+      }
+    ],
+    "reports": [
+      {
+        "label": "m1c_vs_m1b",
+        "step": "reports",
+        "slug": "m1c_vs_m1b",
+        "path": "models/m1c_vs_m1b/report/model_report.html"
+      },
+      {
+        "label": "days_to_last_follow_up",
+        "step": "reports",
+        "slug": "days_to_last_follow_up",
+        "path": "models/days_to_last_follow_up/report/model_report.html"
+      },
+      {
+        "label": "days_to_recurrence",
+        "step": "reports",
+        "slug": "days_to_recurrence",
+        "path": "models/days_to_recurrence/report/model_report.html"
+      },
+      {
+        "label": "bone_vs_ln",
+        "step": "reports",
+        "slug": "bone_vs_ln",
+        "path": "models/bone_vs_ln/report/model_report.html"
+      },
+      {
+        "label": "(summary)",
+        "step": "reports",
+        "slug": null,
+        "path": "reports/summary_report.html"
+      }
+    ],
+    "resources": [
+      {
+        "step": "annotation_resources",
+        "path": "resources/annotation_cache/hsa/annotation.manifest.json"
+      },
+      {
+        "step": "wikipathways_gmt",
+        "path": "resources/wikipathways/wikipathways-current.gmt"
+      }
+    ],
+    "all_results_outputs": [
+      "Startup.Data.rds",
+      "CPMs.tsv",
+      "prepare.manifest.json",
+      "models/m1c_vs_m1b/de/de_results.tsv",
+      "models/m1c_vs_m1b/de/de_results.rds",
+      "models/m1c_vs_m1b/de/de.manifest.json",
+      "models/days_to_last_follow_up/de/de_results.tsv",
+      "models/days_to_last_follow_up/de/de_results.rds",
+      "models/days_to_last_follow_up/de/de.manifest.json",
+      "models/days_to_recurrence/de/de_results.tsv",
+      "models/days_to_recurrence/de/de_results.rds",
+      "models/days_to_recurrence/de/de.manifest.json",
+      "models/bone_vs_ln/de/de_results.tsv",
+      "models/bone_vs_ln/de/de_results.rds",
+      "models/bone_vs_ln/de/de.manifest.json",
+      "models/m1c_vs_m1b/heatmaps/heatmaps.manifest.json",
+      "models/days_to_last_follow_up/heatmaps/heatmaps.manifest.json",
+      "models/days_to_recurrence/heatmaps/heatmaps.manifest.json",
+      "models/bone_vs_ln/heatmaps/heatmaps.manifest.json",
+      "models/m1c_vs_m1b/indetails/indetails.manifest.json",
+      "models/days_to_last_follow_up/indetails/indetails.manifest.json",
+      "models/days_to_recurrence/indetails/indetails.manifest.json",
+      "models/bone_vs_ln/indetails/indetails.manifest.json",
+      "models/m1c_vs_m1b/kegg_viz/kegg_viz.manifest.json",
+      "models/days_to_last_follow_up/kegg_viz/kegg_viz.manifest.json",
+      "models/days_to_recurrence/kegg_viz/kegg_viz.manifest.json",
+      "models/bone_vs_ln/kegg_viz/kegg_viz.manifest.json",
+      "models/m1c_vs_m1b/enrichment_go_classic/enrichment_go_classic.manifest.json",
+      "models/days_to_last_follow_up/enrichment_go_classic/enrichment_go_classic.manifest.json",
+      "models/days_to_recurrence/enrichment_go_classic/enrichment_go_classic.manifest.json",
+      "models/bone_vs_ln/enrichment_go_classic/enrichment_go_classic.manifest.json",
+      "models/m1c_vs_m1b/enrichment_go_trends/enrichment_go_trends.manifest.json",
+      "models/days_to_last_follow_up/enrichment_go_trends/enrichment_go_trends.manifest.json",
+      "models/days_to_recurrence/enrichment_go_trends/enrichment_go_trends.manifest.json",
+      "models/bone_vs_ln/enrichment_go_trends/enrichment_go_trends.manifest.json",
+      "models/m1c_vs_m1b/enrichment_kegg_classic/enrichment_kegg_classic.manifest.json",
+      "models/days_to_last_follow_up/enrichment_kegg_classic/enrichment_kegg_classic.manifest.json",
+      "models/days_to_recurrence/enrichment_kegg_classic/enrichment_kegg_classic.manifest.json",
+      "models/bone_vs_ln/enrichment_kegg_classic/enrichment_kegg_classic.manifest.json",
+      "models/m1c_vs_m1b/enrichment_kegg_trends/enrichment_kegg_trends.manifest.json",
+      "models/days_to_last_follow_up/enrichment_kegg_trends/enrichment_kegg_trends.manifest.json",
+      "models/days_to_recurrence/enrichment_kegg_trends/enrichment_kegg_trends.manifest.json",
+      "models/bone_vs_ln/enrichment_kegg_trends/enrichment_kegg_trends.manifest.json",
+      "models/m1c_vs_m1b/enrichment_reactome_classic/enrichment_reactome_classic.manifest.json",
+      "models/days_to_last_follow_up/enrichment_reactome_classic/enrichment_reactome_classic.manifest.json",
+      "models/days_to_recurrence/enrichment_reactome_classic/enrichment_reactome_classic.manifest.json",
+      "models/bone_vs_ln/enrichment_reactome_classic/enrichment_reactome_classic.manifest.json",
+      "models/m1c_vs_m1b/enrichment_reactome_trends/enrichment_reactome_trends.manifest.json",
+      "models/days_to_last_follow_up/enrichment_reactome_trends/enrichment_reactome_trends.manifest.json",
+      "models/days_to_recurrence/enrichment_reactome_trends/enrichment_reactome_trends.manifest.json",
+      "models/bone_vs_ln/enrichment_reactome_trends/enrichment_reactome_trends.manifest.json",
+      "models/m1c_vs_m1b/enrichment_disease_ontology_classic/enrichment_disease_ontology_classic.manifest.json",
+      "models/days_to_last_follow_up/enrichment_disease_ontology_classic/enrichment_disease_ontology_classic.manifest.json",
+      "models/days_to_recurrence/enrichment_disease_ontology_classic/enrichment_disease_ontology_classic.manifest.json",
+      "models/bone_vs_ln/enrichment_disease_ontology_classic/enrichment_disease_ontology_classic.manifest.json",
+      "models/m1c_vs_m1b/enrichment_disease_ontology_trends/enrichment_disease_ontology_trends.manifest.json",
+      "models/days_to_last_follow_up/enrichment_disease_ontology_trends/enrichment_disease_ontology_trends.manifest.json",
+      "models/days_to_recurrence/enrichment_disease_ontology_trends/enrichment_disease_ontology_trends.manifest.json",
+      "models/bone_vs_ln/enrichment_disease_ontology_trends/enrichment_disease_ontology_trends.manifest.json",
+      "models/m1c_vs_m1b/enrichment_wikipathways_classic/enrichment_wikipathways_classic.manifest.json",
+      "models/days_to_last_follow_up/enrichment_wikipathways_classic/enrichment_wikipathways_classic.manifest.json",
+      "models/days_to_recurrence/enrichment_wikipathways_classic/enrichment_wikipathways_classic.manifest.json",
+      "models/bone_vs_ln/enrichment_wikipathways_classic/enrichment_wikipathways_classic.manifest.json",
+      "models/m1c_vs_m1b/enrichment_disgenet_classic/enrichment_disgenet_classic.manifest.json",
+      "models/days_to_last_follow_up/enrichment_disgenet_classic/enrichment_disgenet_classic.manifest.json",
+      "models/days_to_recurrence/enrichment_disgenet_classic/enrichment_disgenet_classic.manifest.json",
+      "models/bone_vs_ln/enrichment_disgenet_classic/enrichment_disgenet_classic.manifest.json",
+      "models/m1c_vs_m1b/enrichment_disgenet_trends/enrichment_disgenet_trends.manifest.json",
+      "models/days_to_last_follow_up/enrichment_disgenet_trends/enrichment_disgenet_trends.manifest.json",
+      "models/days_to_recurrence/enrichment_disgenet_trends/enrichment_disgenet_trends.manifest.json",
+      "models/bone_vs_ln/enrichment_disgenet_trends/enrichment_disgenet_trends.manifest.json",
+      "models/m1c_vs_m1b/enrichment_ncg_classic/enrichment_ncg_classic.manifest.json",
+      "models/days_to_last_follow_up/enrichment_ncg_classic/enrichment_ncg_classic.manifest.json",
+      "models/days_to_recurrence/enrichment_ncg_classic/enrichment_ncg_classic.manifest.json",
+      "models/bone_vs_ln/enrichment_ncg_classic/enrichment_ncg_classic.manifest.json",
+      "models/m1c_vs_m1b/enrichment_ncg_trends/enrichment_ncg_trends.manifest.json",
+      "models/days_to_last_follow_up/enrichment_ncg_trends/enrichment_ncg_trends.manifest.json",
+      "models/days_to_recurrence/enrichment_ncg_trends/enrichment_ncg_trends.manifest.json",
+      "models/bone_vs_ln/enrichment_ncg_trends/enrichment_ncg_trends.manifest.json",
+      "models/m1c_vs_m1b/enrichment_topgo/enrichment_topgo.manifest.json",
+      "models/days_to_last_follow_up/enrichment_topgo/enrichment_topgo.manifest.json",
+      "models/days_to_recurrence/enrichment_topgo/enrichment_topgo.manifest.json",
+      "models/bone_vs_ln/enrichment_topgo/enrichment_topgo.manifest.json",
+      "models/m1c_vs_m1b/profile_kegg/profile_kegg.manifest.json",
+      "models/days_to_last_follow_up/profile_kegg/profile_kegg.manifest.json",
+      "models/days_to_recurrence/profile_kegg/profile_kegg.manifest.json",
+      "models/bone_vs_ln/profile_kegg/profile_kegg.manifest.json",
+      "models/m1c_vs_m1b/profile_reactome/profile_reactome.manifest.json",
+      "models/days_to_last_follow_up/profile_reactome/profile_reactome.manifest.json",
+      "models/days_to_recurrence/profile_reactome/profile_reactome.manifest.json",
+      "models/bone_vs_ln/profile_reactome/profile_reactome.manifest.json",
+      "models/m1c_vs_m1b/profile_topgo/profile_topgo.manifest.json",
+      "models/days_to_last_follow_up/profile_topgo/profile_topgo.manifest.json",
+      "models/days_to_recurrence/profile_topgo/profile_topgo.manifest.json",
+      "models/bone_vs_ln/profile_topgo/profile_topgo.manifest.json",
+      "summaries/summaries.manifest.json",
+      "models/m1c_vs_m1b/modern/modern_de.manifest.json",
+      "models/days_to_last_follow_up/modern/modern_de.manifest.json",
+      "models/days_to_recurrence/modern/modern_de.manifest.json",
+      "models/bone_vs_ln/modern/modern_de.manifest.json",
+      "models/m1c_vs_m1b/enrichplot/enrichplot.manifest.json",
+      "models/days_to_last_follow_up/enrichplot/enrichplot.manifest.json",
+      "models/days_to_recurrence/enrichplot/enrichplot.manifest.json",
+      "models/bone_vs_ln/enrichplot/enrichplot.manifest.json",
+      "models/m1c_vs_m1b/report/model_report.html",
+      "models/days_to_last_follow_up/report/model_report.html",
+      "models/days_to_recurrence/report/model_report.html",
+      "models/bone_vs_ln/report/model_report.html",
+      "reports/summary_report.html"
+    ]
+  },
+  "resources": {
+    "organism_profiles": {
+      "file": "workflow/organisms.yaml",
+      "sha256": "0685ae2b96c6a4ae5c8569eb53bcda85bb9a921df7d264ea8f9c4c62a67c3c38",
+      "profile_key": "human",
+      "code": "hsa",
+      "name": "Homo sapiens",
+      "kingdom": "animal",
+      "legacy": true
+    },
+    "annotation": {
+      "step": "annotation_resources",
+      "path": "resources/annotation_cache/hsa/annotation.manifest.json",
+      "exists": false,
+      "sha256": null,
+      "manifest": null,
+      "expected_profile_sources": {
+        "ensembl": {
+          "source": "ensembl",
+          "dir": "homo_sapiens"
+        },
+        "orgdb": {
+          "package": "org.Hs.eg.db",
+          "keytype": "ENSEMBL"
+        },
+        "kegg": {
+          "code": "hsa",
+          "mode": "rest"
+        },
+        "wikipathways": "Homo_sapiens",
+        "gene_sets": [
+          "go_bp",
+          "kegg"
+        ],
+        "special_sets": [
+          "reactome",
+          "dgn",
+          "ncg",
+          "do",
+          "hallmark"
+        ],
+        "msigdb": true,
+        "msigdb_species": "human",
+        "taxid": 9606
+      }
+    },
+    "wikipathways": {
+      "gmt_file": "resources/wikipathways/wikipathways-current.gmt",
+      "exists": false,
+      "sha256": null,
+      "meta_file": "resources/wikipathways/wikipathways-current.gmt.meta.json",
+      "meta_exists": false,
+      "meta": null
+    },
+    "consistency": {
+      "converter": "rtrans-params-to-yaml.py",
+      "parameters_file_sha256": "1804ea35a3614d216246f53bb9df7e1be44dd14ba81c4c0d9a5050efbd0b8f80",
+      "models_sha256": "ea3e00aeffa0dd7a586e1fbd4a4307ef2e808c672d0ca98efa4d65df6fc657c3",
+      "model_selection": {
+        "mode": "auto_all",
+        "selected": [
+          "M1c vs M1b",
+          "days to last follow up",
+          "days to recurrence",
+          "Bone vs LN"
+        ],
+        "excluded": []
+      },
+      "files": {
+        "samples": {
+          "path": "config/samples.tsv",
+          "sha256": "3a31b4f9b4bc314b781a103956957b4e39e2ba31923b986449a9e89ab98e04b5"
+        },
+        "params": {
+          "path": "config/params.tsv",
+          "sha256": "ede8ac431b5f75005687484aad51d880c7b419551c8e2de31a6d7a8c2ce4ba2e"
+        },
+        "annotations": {
+          "path": "config/annotations.tsv",
+          "sha256": "e8d13efba6ebea3d04367ae7ce52cd3b5edbebfb16346dc3a52be837ccdb15ff"
+        },
+        "analyses_groups": {
+          "path": "config/analyses_groups.tsv",
+          "sha256": "2100a6570a639879d6b971a187a26795cd42f8b0d4ce0beaa549024671e50d8e"
+        }
+      },
+      "source": "config.consistency",
+      "present": true
+    }
+  }
+}

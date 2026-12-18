@@ -605,3 +605,58 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   `tests/test_deseq2_shrinkage.R` — OK; merged smoke `all` (2 модели) — 12
   шагов, 59 с; манифесты содержат `counts_validation`, `deseq2_shrinkage`,
   `legacy_cpm_alignment` (где применимо).
+
+## 11. P1 issue #6: единый organism-aware план анализа и `analysis_plan.json`
+
+- Добавлен `workflow/scripts/analysis_plan.py` — единый источник логики для
+  разрешения профиля организма (`workflow/organisms.yaml` /
+  `config/organisms.yaml`, aliases/code, overrides с `profile`/`extends`),
+  списка моделей, флагов шагов, зависимостей, входов, версий/источников
+  ресурсов, ожидаемых выходов и причин пропуска. Модуль не зависит от
+  Snakemake; CLI:
+  `python workflow/scripts/analysis_plan.py [--root .] [--config ...] [--configfile ...] [--out ...]`.
+- Контракт плана (`schema_version: 1`): `organism`, `profile_source`
+  (файл+SHA-256), `models`, `steps` (флаги с `flag_source`
+  `config`/`default`, `depends_on`, `inputs`, `outputs`/`results_outputs`,
+  `skip_reason`), `enabled_steps`, `dependencies`, `skip_reasons`, `inputs`
+  (включая эффективные `modern_de.features`/`gene_sets`), `expected_outputs`
+  (`model_manifests`, `top_manifests`, `reports`, `resources`,
+  `all_results_outputs`; пути относительно `results_dir`), `resources`
+  (`organism_profiles`, `annotation` с `annotation.manifest.json` и
+  SHA-256/ожидаемыми источниками профиля, `wikipathways` с meta GMT,
+  `consistency`). Коды пропуска: `not_applicable_for_organism`,
+  `disabled_by_config`, `missing_prerequisite`, `not_required`.
+- Экспорт: runtime `<results_dir>/analysis_plan.json` пишет правило
+  `analysis_plan` (включено в `all`, использует эффективную конфигурацию,
+  включая merged `--configfile`); конвертер пишет снимок
+  `<out-dir>/analysis_plan.json` рядом с `config.yaml`.
+- Исправлен баг issue #6: для `organism: arabidopsis` (и любого профиля с
+  `legacy: false`, включая `custom`) при опущенных legacy-флагах
+  `prepare`/`de`/`heatmaps`/`indetails`/`kegg_viz`/`summaries`/legacy
+  enrichment/profile больше не запрашиваются ни DAG, ни отчётами, ни
+  `check_results.py --config`; явные `true` для legacy-шагов у такого профиля
+  также игнорируются с причиной `not_applicable_for_organism` (как и раньше в
+  `common.smk`), но явные `false`/`true` для применимых шагов учитываются.
+  `enrichplot_viz` без `modern_de` и legacy-шаги без `de` получают
+  `missing_prerequisite`; WGCNA работает для любого организма при
+  `steps.wgcna: true` + `wgcna_groups` (конвертер теперь включает WGCNA по
+  листу «WGCNA groups» и для не-legacy организмов).
+- Интеграция: `workflow/rules/common.smk` (резолвер — тонкая обёртка с
+  сохранением исходного API/теста; `ANALYSIS_PLAN`, цели `*_all`, `all`,
+  `enabled_models`, `modern_gene_sets`, входы `modern_de`/`annotation`),
+  `enrichplot.smk`, `wgcna.smk`, `Snakefile` (правило `analysis_plan`),
+  `reports.smk` (карты манифестов из `expected_outputs`, компактный
+  `analysis_plan` в `report_params.json`/`summary_report_params.json`),
+  `reports/model_report.qmd` и `reports/summary_report.qmd` (секция плана и
+  таблица skip reasons), `bin/check_results.py` (`expected_from_config`
+  использует `expected_outputs` плана), `bin/rtrans-params-to-yaml.py`
+  (профиль, gene sets, план-снимок).
+- Тесты: `tests/test_analysis_plan.py` — default/overridden флаги для human,
+  Arabidopsis, custom (`organism` mapping с override `code`, `legacy: true`);
+  `legacy: false` + опущенные/явные флаги; `enrichplot_viz`/`modern_de`/
+  `de`-зависимости; WGCNA с группами и без; `config/organisms.yaml`;
+  экспорт/CLI; `check_results.py --config` для Arabidopsis и custom+WGCNA;
+  конвертер (снимок плана, WGCNA для Arabidopsis); опциональный
+  `analysis_plan` в JSON-параметрах отчётов. Существующие 35 Python-тестов
+  сохранены и проходят; на сервере нужно дополнительно выполнить
+  `snakemake -n --cores 1` и smoke-прогон `analysis_plan`/`all`.
