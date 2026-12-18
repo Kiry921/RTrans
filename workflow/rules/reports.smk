@@ -47,9 +47,10 @@ def _legacy_manifest_map(slug):
 def model_manifests_map(slug):
     """Manifest paths for every step enabled for this model in the current config."""
     out = {}
-    if step_enabled("modern_de", True):
+    modern_enabled = step_enabled("modern_de", True)
+    if modern_enabled:
         out["modern"] = os.path.join(RESULTS, "models", slug, "modern", "modern_de.manifest.json")
-    if step_enabled("enrichplot_viz", True):
+    if modern_enabled and step_enabled("enrichplot_viz", True):
         out["enrichplot"] = manifest_path(slug, "enrichplot")
     out.update(_legacy_manifest_map(slug))
     return out

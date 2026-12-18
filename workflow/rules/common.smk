@@ -279,7 +279,10 @@ def report_targets():
 
 
 def enrichplot_targets():
-    if not step_enabled("enrichplot_viz", True):
+    # enrichplot reads DE/fgsea exclusively from the active modern_de manifest;
+    # without modern_de there is no valid input source, so do not schedule it
+    # (incompatible configuration: enrichplot_viz requires modern_de).
+    if not step_enabled("modern_de", True) or not step_enabled("enrichplot_viz", True):
         return []
     return [os.path.join(RESULTS, "models", m["slug"], "enrichplot", "enrichplot.manifest.json")
             for m in MODELS]

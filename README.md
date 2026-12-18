@@ -101,10 +101,17 @@ reports`).
 - `wikipathways.gmt_file` — путь для автоматически скачиваемого текущего GMT
   WikiPathways (`resources/wikipathways/wikipathways-current.gmt`);
 - `steps.enrichplot_viz` — отдельный слой современных ORA-визуализаций
-  (TERM2GENE-коллекции профиля через `enricher()`/`GSEA()`, а для животных —
-  также ReactomePA/DOSE/MSigDB Hallmark; dotplot/cnetplot/emapplot/heatplot +
+  (TERM2GENE-коллекции профиля через `enricher()`, а для животных — также
+  ReactomePA/DOSE/MSigDB Hallmark; dotplot/cnetplot/emapplot/heatplot +
   running-ES GSEA-графики); неприменимые для организма базы попадают в
-  `ora_summary.tsv` со статусом `skipped (not applicable for organism)`;
+  `ora_summary.tsv` со статусом `skipped (not applicable for organism)`.
+  Входы читаются только из активного `modern/modern_de.manifest.json`
+  (поддерживаемые методы `deseq2_apeglm`, `limma_voom`, `limma_trend` и
+  только объявленные `fgsea_*.tsv`); для two-sample descriptive-сравнений
+  (`two_sample_log2fc_only`) enrichplot явно пропускается со статусом
+  `skipped (descriptive comparison ...)`, а при выключенном `steps.modern_de`
+  шаг не планируется и старые файлы из переиспользованного `results/` не
+  подхватываются. Требует включённого `modern_de`;
 - `wgcna_groups` + `wgcna` — таблица признаков и параметры WGCNA (при наличии
   листа «WGCNA groups» в книге параметров включается конвертером). WGCNA
   работает для любых организмов: legacy-организмы берут `results/CPMs.tsv`,
@@ -246,6 +253,14 @@ Condition   ~ Condition + Age   Conditiontreatment  (пусто)          (пу�
 - `bin/check_results.py --config config/config.yaml` дополнительно строит
   полный список ожидаемых манифестов и HTML-отчётов по моделям и флагам шагов
   (отсутствующие каталоги/манифесты/отчёты — ошибка).
+- `enrichplot_viz` не сканирует `modern/`: активный `modern_de.manifest.json`
+  обязателен, проверяется на соответствие `model`/`slug`/организму, DE-источник
+  выбирается только среди объявленных `files` (limma-trend-only поддержан),
+  fgsea-графики используют только объявленные `fgsea_*.tsv` и статистику
+  выбранной DE-таблицы; отсутствующие/изменённые артефакты и описательные
+  сравнения фиксируются в `enrichplot.manifest.json` (ошибка или явный
+  `skipped` с причиной). При `steps.modern_de: false` enrichplot не входит в
+  цели/отчёты/ожидания `check_results`.
 
 **4. Зависимости Snakemake и валидация конфигурации.**
 - R-скрипты, общие хелперы (`common.R`, `annotation.R`, `plot_utils.R`),
@@ -528,8 +543,10 @@ docs/architecture.md           аудит, архитектура, журнал 
   синтетике Arabidopsis (13 модулей, 13 файлов, `check_results` учитывает
   `wgcna.manifest.json`).
 - [x] Автотесты (`tests/`) и CI workflow (`.github/workflows/ci.yml`):
-  Python unit-тесты, R-интеграционные тесты `step_modern_de.R` и
-  Snakemake dry-run.
+  Python unit-тесты, R-интеграционные тесты `step_modern_de.R`,
+  R-тесты `enrichplot_inputs.R` (манифестные входы enrichplot: reused
+  directory, disabled DE, limma-trend-only, missing artifacts, descriptive
+  comparisons) и Snakemake dry-run.
 - [x] Полный прогон Atlant по обновлённому коду в новой папке
   `/local/klimovKA/rtrans_trials/drought_atlant/retest` (88 моделей: 24
   DESeq2/limma + 64 two-sample log2FC-only; 267 шагов, 2:07 на 32 ядрах;

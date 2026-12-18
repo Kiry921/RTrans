@@ -35,6 +35,36 @@ def write_manifest(base_dir: Path, step: str, model: str, files: dict):
 
 
 class CheckResultsTests(unittest.TestCase):
+    def test_expected_enrichplot_requires_enabled_modern_de(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "check_results_module", ROOT / "bin" / "check_results.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        cfg = {
+            "models": [{"name": "M1", "slug": "m1"}],
+            "steps": {
+                "prepare": False, "de": False, "heatmaps": False, "indetails": False,
+                "kegg_viz": False, "enrichment": {}, "expression_profiles": {},
+                "summaries": False, "wgcna": False, "modern_de": False,
+                "enrichplot_viz": True, "reports": False,
+            },
+        }
+        model_steps, _, _ = mod.expected_from_config(cfg)
+        self.assertNotIn("modern", model_steps["m1"])
+        self.assertNotIn("enrichplot", model_steps["m1"],
+                         "enrichplot must not be expected when modern_de is disabled")
+
+        cfg["steps"]["modern_de"] = True
+        model_steps, _, _ = mod.expected_from_config(cfg)
+        self.assertIn("modern", model_steps["m1"])
+        self.assertIn("enrichplot", model_steps["m1"])
+
+        cfg["steps"]["enrichplot_viz"] = False
+        model_steps, _, _ = mod.expected_from_config(cfg)
+        self.assertIn("modern", model_steps["m1"])
+        self.assertNotIn("enrichplot", model_steps["m1"])
+
     def test_scan_mode_integrity_checks(self):
         with tempfile.TemporaryDirectory() as td:
             res = Path(td) / "results"
