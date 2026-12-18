@@ -1179,6 +1179,57 @@ key=value`, который задаёт ключи верхнего уровня
 `python bin/check_config.py config/config.yaml --configfile <override.yaml>`.
 Примеры и ограничения — в `benchmarks/README.md`.
 
+### Публикационные материалы (`publication`, цель `publication_all`, `steps.publication`)
+
+Глобальный шаг `publication` (флаг `steps.publication`, по умолчанию `true`;
+зависит от включённых манифестов/отчётов и `run_manifest`, если он включён)
+генерирует редактируемый пакет для статьи из фактических данных запуска —
+`results/publication/`:
+
+- `methods.md` — редактируемый текст Methods (Markdown) из фактической
+  конфигурации, таблицы образцов, манифестов стадий и `run_manifest.json`:
+  организм/профиль, число образцов и групп, модели/дизайн/формулы/контрасты/
+  референс-уровни, реально выполненные DE-методы и их параметры, описательные
+  two-sample модели (явно без p-values), QC/annotation coverage/WGCNA/
+  cross-model/de_comparison/enrichplot, пороги, ресурсы и версии; **шаги,
+  отключённые/пропущенные или не имеющие манифеста, не описываются как
+  выполненные**, а перечисляются отдельно в разделе «Skipped or not performed
+  analyses»; fallback-и (DESeq2 `apeglm`→MLE, counts-cache fallback,
+  annotation fallback и т.п.) вынесены явно;
+- `methods.docx` — валидный DOCX-экспорт того же содержания (заголовки,
+  параграфы, списки, таблицы) на stdlib (`zipfile` + OOXML), без
+  `python-docx`/Pandoc/LibreOffice;
+- `software_versions.tsv` — `component/role/version/source/status/detail`:
+  версии берутся **только** из `run_manifest.json`
+  (`package_versions`/`environment.runtime.r` и `.python`) либо из
+  environment lock (`workflow/envs/rtrans.yaml` / `run_manifest.environment.lock`);
+  при отсутствии — явный статус `not_recorded`/`not_available`, версии не
+  выдумываются; перечень пакетов соответствует реально выполненным методам
+  (например, `apeglm` не попадает при MLE-fallback, WGCNA/fgsea/GSVA — при
+  отключённых шагах/отсутствии результатов);
+- `references.bib` — BibTeX только для реально использованных инструментов/
+  методов (DESeq2, apeglm, limma/edgeR, fgsea, GSVA, WGCNA, clusterProfiler/
+  ReactomePA/DOSE, topGO, pathview, Quarto, Snakemake, R/Python); неиспользованные
+  методы/пакеты не цитируются;
+- `supplementary_tables/` — `samples.tsv`, `sample_groups.tsv`,
+  `models_design.tsv`, `de_methods.tsv`, `de_comparison.tsv`, `qc_summary.tsv`,
+  `resources_timings.tsv`, `skipped_fallbacks.tsv`; отсутствующие/пропущенные
+  данные записываются явными статусами/`NA`, не нулями;
+- `publication.manifest.json` — `files`/`file_sizes`/`status`/`inputs` (SHA-256
+  источников) и `facts` (шаги, методы, описательные модели, fallback-и,
+  ссылки); проверяется `bin/check_results.py` в режимах `--config` и
+  сканирования (`results/publication/`, stale-файлы и размеры).
+
+Запуск: `snakemake publication_all --cores 1` (или `all`), либо напрямую
+`python workflow/scripts/publication.py --root . --config config/config.yaml
+--results-dir results --out-dir results/publication`. `run_manifest.json`
+пишется до публикации (публикация использует свежие версии/тайминги/fallback-и),
+а собственно `results/publication/` исключён из artifacts `run_manifest` как
+производный пакет, валидируемый собственным манифестом. Тесты:
+`tests/test_publication.py` (полный стек + fallback/descriptive/skipped +
+DOCX/BibTeX/таблицы + `check_results`; отдельные проверки «unused methods
+never credited», missing/partial манифестов и версий, план/схема/конвертер/CLI).
+
 ## Тесты и CI
 
 В репозитории добавлены автотесты и GitHub Actions workflow
@@ -1200,7 +1251,10 @@ key=value`, который задаёт ключи верхнего уровня
   modified/extra артефактов, `bin/check_run.py` CLI, RO-Crate export,
   интеграция с `check_results.py --config`;
   `tests/test_cross_model_wiring.py` (правило/цель `cross_model_all`,
-  помощники `common.smk`, план, контракт скрипта); обновлены
+  помощники `common.smk`, план, контракт скрипта); `tests/test_publication.py`
+  (полный стек/fallback/descriptive/skipped, DOCX/BibTeX/TSV, «unused methods
+  never credited», partial manifests/versions, план/схема/конвертер/CLI,
+  `check_results`); обновлены
   `tests/test_analysis_plan.py` (`cross_model`/зависимости/пороги),
   `tests/test_check_results.py` (ожидание/scan/stale/HTML `cross_model`),
   `tests/test_config_validation.py` (`cross_model.*`, `steps.cross_model`),
@@ -1312,6 +1366,9 @@ bin/check_results.py           проверка манифестов/файло�
 bin/check_run.py               проверка целостности run_manifest (SHA-256, same-size) и RO-Crate экспорт
 workflow/scripts/run_manifest.py  run manifest/провенанс, архив запусков, resume/new run, RO-Crate
 workflow/rules/run_manifest.smk   правило run_manifest/run_manifest_all
+workflow/rules/publication.smk    правило publication/publication_all (issue #21)
+workflow/scripts/publication.py   Methods/DOCX/software/BibTeX/supp tables из манифестов (#21)
+workflow/scripts/publication_docx.py  stdlib OOXML-DOCX писатель (#21)
 workflow/scripts/analysis_plan.py  единый organism-aware план анализа (analysis_plan.json)
 workflow/scripts/config_validation.py  валидация конфигурации для Snakefile/CLI
 workflow/scripts/count_io.R    валидация/чтение counts (modern_de, WGCNA, qc)

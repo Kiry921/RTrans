@@ -632,6 +632,7 @@ def main():
             "qc": True,
             "run_manifest": True,
             "reports": True,
+            "publication": True,
         }
     else:
         # New organism profiles (plants/fungi/yeast/custom) use only the modern
@@ -655,6 +656,7 @@ def main():
             "qc": True,
             "run_manifest": True,
             "reports": True,
+            "publication": True,
         }
 
     # Gene set collections via the shared analysis_plan resolver: MSigDB

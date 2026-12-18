@@ -349,6 +349,17 @@ def _validate_run_manifest_config(config):
     return errors
 
 
+def _validate_publication_config(config):
+    """Validate `steps.publication` (global publication materials flag)."""
+    errors = []
+    steps = config.get("steps")
+    if isinstance(steps, dict) and "publication" in steps and not isinstance(
+        steps["publication"], bool
+    ):
+        errors.append("`steps.publication` must be a boolean")
+    return errors
+
+
 def _validate_cross_model_config(config):
     """Validate optional `cross_model:` thresholds and steps.cross_model flag.
 
@@ -1256,6 +1267,12 @@ def validate_workflow_config(
     checks.append({
         "name": "cross_model_config",
         "status": "failed" if len(errors) > cm_before else "passed",
+    })
+    pub_before = len(errors)
+    errors.extend(_validate_publication_config(config))
+    checks.append({
+        "name": "publication_config",
+        "status": "failed" if len(errors) > pub_before else "passed",
     })
     structure_before = len(errors)
     errors.extend(_validate_models_and_samples(config, root))

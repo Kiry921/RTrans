@@ -142,7 +142,7 @@ class CheckResultsTests(unittest.TestCase):
                     "kegg_viz": False, "enrichment": {}, "expression_profiles": {},
                     "summaries": False, "wgcna": False, "modern_de": True,
                     "enrichplot_viz": False, "annotation_coverage": False,
-                    "qc": False, "reports": True,
+                    "qc": False, "reports": True, "publication": False,
                 },
             }
             cfg_path = tmp / "config.yaml"
@@ -212,7 +212,7 @@ class CheckResultsTests(unittest.TestCase):
                 "steps": {
                     "prepare": False, "summaries": False, "wgcna": False,
                     "modern_de": False, "qc": False, "reports": False,
-                    "annotation_coverage": True,
+                    "annotation_coverage": True, "publication": False,
                 },
             }
             cfg_path = tmp / "config.yaml"
@@ -279,7 +279,7 @@ class CheckResultsTests(unittest.TestCase):
                     "wgcna": False, "modern_de": True, "enrichplot_viz": False,
                     "de_comparison": False, "run_manifest": False,
                     "cross_model": True, "annotation_coverage": False,
-                    "qc": False, "reports": False,
+                    "qc": False, "reports": False, "publication": False,
                 },
             }
             cfg_path = tmp / "config.yaml"
@@ -384,7 +384,7 @@ class CheckResultsTests(unittest.TestCase):
                     "modern_de": True, "de_comparison": True,
                     "enrichplot_viz": False, "annotation_coverage": False,
                     "qc": False, "reports": False, "run_manifest": False,
-                    "cross_model": False,
+                    "cross_model": False, "publication": False,
                 },
             }
             cfg_path = tmp / "config.yaml"

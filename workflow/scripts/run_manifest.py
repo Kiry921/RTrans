@@ -663,6 +663,11 @@ def _artifact_excluded(rel: str) -> bool:
         return True
     if rel == RUNS_DIRNAME or rel.startswith(RUNS_DIRNAME + "/"):
         return True
+    # Publication materials are derived from the completed run manifests and
+    # are written after run_manifest.json; they are validated separately by
+    # publication.manifest.json / check_results.py.
+    if rel == "publication" or rel.startswith("publication/"):
+        return True
     base = rel.rsplit("/", 1)[-1]
     if ".tmp." in base or base.endswith(".tmp"):
         return True

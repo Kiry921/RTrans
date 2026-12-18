@@ -138,6 +138,7 @@ class AnalysisPlanProfileAndStepsTests(unittest.TestCase):
                 "qc/qc.manifest.json",
                 "cross_model/cross_model.manifest.json",
                 "run_manifest.json",
+                "publication/publication.manifest.json",
             ],
         )
         self.assertTrue(plan["steps"]["run_manifest"]["enabled"])
@@ -159,7 +160,7 @@ class AnalysisPlanProfileAndStepsTests(unittest.TestCase):
             "expression_profiles": {"kegg": True},
             "modern_de": True, "enrichplot_viz": False, "reports": True,
             "wgcna": False, "annotation_coverage": False, "qc": False,
-            "run_manifest": False, "cross_model": False,
+            "run_manifest": False, "cross_model": False, "publication": False,
         })
         plan2 = plan_for(cfg)
         self.assertFalse(plan2["steps"]["prepare"]["enabled"])
@@ -309,6 +310,7 @@ class AnalysisPlanProfileAndStepsTests(unittest.TestCase):
                 "qc/qc.manifest.json",
                 "cross_model/cross_model.manifest.json",
                 "run_manifest.json",
+                "publication/publication.manifest.json",
             ],
         )
         self.assertEqual(
@@ -373,6 +375,7 @@ class AnalysisPlanProfileAndStepsTests(unittest.TestCase):
                 "annotation_coverage/annotation_coverage.manifest.json",
                 "qc/qc.manifest.json",
                 "run_manifest.json",
+                "publication/publication.manifest.json",
             ],
         )
         self.assertIn("config/wgcna_groups.tsv", plan["inputs"]["wgcna_groups"])
@@ -532,7 +535,8 @@ class AnalysisPlanExportAndCheckResultsTests(unittest.TestCase):
               "annotation_coverage/annotation_coverage.manifest.json"),
              ("(qc)", "qc/qc.manifest.json"),
              ("(cross_model)", "cross_model/cross_model.manifest.json"),
-             ("(run_manifest)", "run_manifest.json")],
+             ("(run_manifest)", "run_manifest.json"),
+             ("(publication)", "publication/publication.manifest.json")],
         )
         self.assertEqual(
             reports,
@@ -591,6 +595,8 @@ class AnalysisPlanExportAndCheckResultsTests(unittest.TestCase):
             write_manifest(res / "cross_model", "cross_model", None,
                            {"cross_model.html": "<html>ok</html>",
                             "model_summary.tsv": "model\tslug\n"})
+            write_manifest(res / "publication", "publication", None,
+                           {"methods.md": "# Methods\n"})
 
             cfg = {
                 "species": "arabidopsis",

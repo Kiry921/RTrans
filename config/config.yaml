@@ -63,6 +63,7 @@ steps:
   qc: true
   run_manifest: true
   reports: true
+  publication: true
 modern_de:
   features:
   - deseq2

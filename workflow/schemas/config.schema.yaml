@@ -172,6 +172,7 @@ properties:
       qc: {type: boolean}
       run_manifest: {type: boolean}
       reports: {type: boolean}
+      publication: {type: boolean}
   modern_de:
     type: object
     additionalProperties: false

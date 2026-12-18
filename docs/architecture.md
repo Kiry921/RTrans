@@ -1523,3 +1523,55 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   Документация: README (раздел «Кэш валидированных raw counts (issue #10)»),
   `benchmarks/README.md`. Локально без R выполнены Python-тесты, `py_compile`,
   `check_config.py`, `snakemake -n`; R-тесты и R-бенчмарк требуют сервера/CI.
+
+## 21. P1 issue #21: публикационные материалы из манифестов (`publication`)
+
+- **Шаг и цель.** Добавлен глобальный organism-independent шаг `publication`
+  (`steps.publication`, default `true`; цель `publication_all`, включён в
+  `all`/`analysis_plan.json`/`check_results`). Правило
+  `workflow/rules/publication.smk` вызывает
+  `workflow/scripts/publication.py`; скрипт `workflow/scripts/publication_docx.py`
+  пишет DOCX на stdlib. Публикация зависит от включённых манифестов стадий,
+  отчётов и (если включён) `run_manifest.json`, поэтому использует свежие
+  версии/тайминги/fallback-и; `results/publication/` — производный пакет после
+  провенанса, исключён из artifacts `run_manifest` и проверяется собственным
+  `publication.manifest.json` через `check_results.py` (включая scan-режим и
+  stale-файлы).
+- **Выходы (`results/publication/`).** `methods.md` (редактируемый Methods:
+  организм/профиль, выборка/группы, модели/дизайн/референс-уровни, реально
+  выполненные DE/geneset/QC/annotation/WGCNA/cross-model/de_comparison/
+  enrichplot, пороги, ресурсы, версии, отдельные разделы fallback-ов и
+  «Skipped or not performed analyses»), `methods.docx` (то же содержание:
+  заголовки/параграфы/списки/таблицы, валидный OOXML-zip),
+  `software_versions.tsv` (`component/role/version/source/status/detail`,
+  значения только из `run_manifest`/environment lock, отсутствие — явный
+  `not_recorded`/`not_available`), `references.bib` (BibTeX только реально
+  использованных методов/инструментов), `supplementary_tables/` (`samples.tsv`,
+  `sample_groups.tsv`, `models_design.tsv`, `de_methods.tsv`,
+  `de_comparison.tsv`, `qc_summary.tsv`, `resources_timings.tsv`,
+  `skipped_fallbacks.tsv`; пропуски — явные статусы/`NA`, не нули) и
+  `publication.manifest.json` (`files`/`file_sizes`/`status`/`inputs` SHA-256/
+  `facts`).
+- **Точность.** Манифесты отключённых/пропущенных шагов не читаются (stale не
+  кредитуется); методы определяются по фактическим файлам/полям манифеста, а не
+  по списку `features`; two-sample log2FC-only режим явно описательный (без
+  p-values, без кредита DESeq2/limma/fgsea/GSVA); DESeq2 MLE-fallback не
+  кредитует `apeglm` в references/software; неиспользованные методы/пакеты не
+  попадают в `references.bib`/`software_versions.tsv` и не описываются как
+  выполненные (только отдельный skipped-раздел). Annotation/counts-cache
+  fallback-и, skipped-коллекции, ORA-статусы и пропущенные манифесты пишутся
+  явно.
+- **Интеграция и тесты.** Обновлены `analysis_plan.py` (`PUBLICATION_STEP_OUTPUTS`,
+  флаг/зависимости/top_manifests), `common.smk` (`publication_targets/inputs`,
+  фильтр publication из входов `run_manifest`), `Snakefile`
+  (`publication.smk`/`publication_all`), схема `config.schema.yaml`,
+  `config_validation.py` (`steps.publication`), конвертер, `config/config.yaml`,
+  снимок `config/analysis_plan.json`, `bin/check_results.py`,
+  `benchmarks/resource_defaults.yaml`. Тесты `tests/test_publication.py`:
+  полный стек с fallback/descriptive/skipped, проверка DOCX/BibTeX/TSV/manifest
+  и `check_results`; сценарии disabled/missing/partial без кредита
+  неиспользованных методов; описательная two-sample модель; схема/валидатор/
+  конвертер/план/CLI. Локально (Windows, без R/Quarto) пройдены все Python-тесты,
+  `py_compile`, `check_config.py`, `snakemake -n modern_de_all`; полный `-n`
+  на Windows упирается в существующее смешение `/`/`\` путей в legacy/DAG
+  (не связано с publication; проверяется на Linux/CI).

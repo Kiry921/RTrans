@@ -151,6 +151,11 @@ defaults:
     rule: run_manifest
     threads: {default: 1}
     mem_mb: {config_key: resources.run_manifest_mem_mb, default: 500}
+  publication:
+    rule_file: workflow/rules/publication.smk
+    rule: publication
+    threads: {default: 1}
+    mem_mb: {config_key: resources.publication_mem_mb, default: 2000}
   benchmark_summary:
     rule_file: workflow/rules/benchmarks.smk
     rule: benchmark_summary
