@@ -898,6 +898,119 @@ python bin/check_run.py --results results --export-rocrate ro-crate --rocrate-sk
   stale-файлы/размеры. Сводный Quarto-отчёт выводит статус и предупреждения
   `cross_model`, если манифест присутствует.
 
+### Бенчмарки стадий и профили нагрузки (issue #11)
+
+Для дорогих правил добавлены `benchmark:`-файлы Snakemake под
+`logs/benchmarks/` (не в `results/`, поэтому канонические манифесты,
+`bin/check_results.py` и артефакты `results/run_manifest.json` не меняются):
+`de`, `modern_de`, `de_comparison`, `enrichplot_viz`, `annotation_resources`,
+`annotation_coverage`, `wikipathways_gmt`, `qc`, `cross_model`, `wgcna`,
+`report`/`summary_report` (Quarto), legacy-шаги, `prepare`, `summaries`,
+`analysis_plan`, `run_manifest`. Пути предсказуемы:
+`logs/benchmarks/models/<slug>/<rule>.tsv` для per-model правил и
+`logs/benchmarks/<rule>.tsv` для глобальных. Snakemake перезаписывает файл
+при каждом выполнении правила; поддерживаются стандартный формат и
+`--benchmark-extended`.
+
+Суммаризация — отдельная опциональная цель (не входит в `all`, чтобы не
+менять существующий DAG/тесты):
+
+```bash
+snakemake benchmark_summary --cores 1     # или snakemake benchmarks_all --cores 1
+python workflow/scripts/summarize_benchmarks.py \
+  --benchmarks-dir logs/benchmarks \
+  --out-dir logs/benchmarks/summary \
+  --config config/config.yaml
+```
+
+`workflow/scripts/summarize_benchmarks.py` читает TSV-бенчмарки, явно
+обрабатывает отсутствующие/пустые/битые файлы и колонки, пишет
+`logs/benchmarks/summary/`:
+
+- `benchmark_jobs.tsv` — нормализованные записи по job;
+- `benchmark_summary.tsv` — агрегация по правилу + модели: elapsed (wall),
+  CPU time, peak RSS/VMS/USS/PSS (MB), I/O (bytes), mean load, threads,
+  число job'ов, доля elapsed, счётчики `n_missing_*`;
+- `benchmark_by_rule.tsv` — агрегация по правилу через все модели (top стадий);
+- `benchmark_summary.html` — самодостаточный отчёт (top-правила, таблицы,
+  issues, действующий `resources:` из конфига);
+- `benchmark_summary.manifest.json` — `files`/`file_sizes`, `status`
+  (`ok`/`partial`/`failed`/`empty`), детали файлов и явные `issues`.
+  Пропущенные значения записываются как `NA` и считаются, а не заменяются
+  нулём; `--strict` завершает CLI с ошибкой при статусе не `ok`.
+
+Воспроизводимые фикстуры для трёх профилей нагрузки лежат в `benchmarks/`:
+
+| Профиль | Образцы | Модели | Нагрузка |
+|---|---|---|---|
+| `descriptive` | 2 (1 vs 1) | 2 (`Condition`, `Contrast2`) | two-sample log2FC-only, 120 синтетических генов |
+| `replicated` | 8 (4 vs 4) | 2 (`Condition`, сбалансированный `Batch`) | DESeq2/limma-voom/limma-trend, fgsea/GSVA/ssGSEA |
+| `many_model` | 8 (4 vs 4) | 9 сбалансированных предикторов | тот же инференциальный стек на каждую модель (масштабирование) |
+
+`benchmarks/run_fixture.py` создаёт временный проект (линкует/копирует
+реальные `Snakefile`, `workflow/`, `reports/`), детерминированно генерирует
+counts/samples и офлайн-кэш синтетической аннотации/генсетов
+(`resources/annotation_cache/bench/`, без сети) и запускает Snakemake с
+`--benchmark-extended`. Команды для сервера `eimb2-internal`:
+
+```bash
+export PATH=/local/klimovKA/envs/rtrans/bin:$PATH
+for p in descriptive replicated many_model; do
+  python benchmarks/run_fixture.py generate --profile "$p" --out-dir "/tmp/rtrans_bench/$p" --force
+  python benchmarks/run_fixture.py run --profile "$p" --out-dir "/tmp/rtrans_bench/$p" --cores 4 --target all
+done
+python benchmarks/compare_fixtures.py \
+  --project descriptive=/tmp/rtrans_bench/descriptive \
+  --project replicated=/tmp/rtrans_bench/replicated \
+  --project many_model=/tmp/rtrans_bench/many_model \
+  --out-dir /tmp/rtrans_bench/comparison
+```
+
+Методика, ограничения и порядок обновления эталонов:
+`benchmarks/README.md` и `docs/architecture.md` раздел 18. Локально на
+Windows R/Snakemake недоступны, поэтому **фактические числа не измерены и не
+выдуманы**: шаблон для серверных замеров —
+`benchmarks/baselines/measured_baseline.template.yaml` (`status: unmeasured`),
+таблица измеренных значений в разделе 18 заполняется только после реального
+прогона.
+
+**Ресурсные дефолты (текущие запрошенные значения, не измерения):**
+
+| Правило(а) | Threads (ключ) | `mem_mb` (ключ) |
+|---|---|---|
+| `de` | `resources.de_threads` = 1 | `resources.de_mem_mb` = 12000 |
+| `modern_de` | `resources.modern_de_threads` = 1 | `resources.modern_de_mem_mb` = 16000 |
+| `enrichplot_viz` | 1 | `resources.enrichplot_mem_mb` = 12000 |
+| `de_comparison` | 1 | `resources.de_comparison_mem_mb` = 4000 |
+| `annotation_resources` | 1 | `resources.annotation_mem_mb` = 16000 |
+| `annotation_coverage` | 1 | `resources.annotation_coverage_mem_mb` = 4000 |
+| `qc` | 1 | `resources.qc_mem_mb` = 4000 |
+| `cross_model` | 1 | `resources.cross_model_mem_mb` = 8000 |
+| `wgcna` | `resources.wgcna_threads` = 4 | `resources.wgcna_mem_mb` = 32000 |
+| `report` / `summary_report` (Quarto) | 1 | `resources.report_mem_mb` = 8000 |
+| legacy-шаги (`heatmaps`, `indetails`, `enrichment`, `topgo_enrichment`, `kegg_viz`, `profile`, `summaries`) | 1 | `resources.step_mem_mb` = 12000 |
+| `prepare` | 1 | `resources.prepare_mem_mb` = 16000 |
+| `run_manifest` | 1 | `resources.run_manifest_mem_mb` = 500 |
+| `wikipathways_gmt` | 1 | 2000 |
+| `report_params`, `summary_report_params`, `analysis_plan` | 1 | 200 |
+| `benchmark_summary` | 1 | 500 |
+
+`resources.mem_mb` в `config/config.yaml` сейчас не читается ни одним
+правилом (используйте специфичные ключи выше). Снимок дефолтов и тест на
+соответствие правилам — `benchmarks/resource_defaults.yaml`,
+`tests/test_benchmarks_wiring.py`. Дефолты не изменялись до получения
+замеров.
+
+**Потоки и пользовательские overrides:** `threads:` правила — верхний
+предел на job; фактический параллелизм задаёт `--cores N` (например,
+`wgcna_threads: 4` работает только при `--cores >= 4`). Переопределение
+ресурсов без правки `config/config.yaml` — через `--configfile` с
+YAML-файлом (ресурсный override сохраняет consistency-проверки; для
+вложенного `resources:` используйте `--configfile`, а не `--config
+key=value`, который задаёт ключи верхнего уровня); проверка перед запуском:
+`python bin/check_config.py config/config.yaml --configfile <override.yaml>`.
+Примеры и ограничения — в `benchmarks/README.md`.
+
 ## Тесты и CI
 
 В репозитории добавлены автотесты и GitHub Actions workflow
@@ -1026,6 +1139,11 @@ workflow/rules/de_comparison.smk  правило per-model de_comparison
 workflow/scripts/cross_model.R  логика межмодельного анализа (#17)
 workflow/scripts/step_cross_model.R  CLI-шаг cross_model
 workflow/rules/cross_model.smk  правило cross_model (results/cross_model/*)
+workflow/scripts/summarize_benchmarks.py  суммаризация benchmark TSV → TSV/HTML/манифест (#11)
+workflow/rules/benchmarks.smk  опциональная цель benchmark_summary/benchmarks_all (#11)
+benchmarks/                    фикстуры/профили нагрузки, runner, сравнение, snapshot дефолтов (#11)
+benchmarks/profiles/           описания профилей descriptive/replicated/many_model
+benchmarks/baselines/          шаблон для серверных измерений (unmeasured)
 tests/                         Python unit-тесты и R-интеграционные тесты
 tests/fixtures/bioc/           детерминированный фикстур 80 генов × 8 образцов (issue #8)
 tests/reference/bioc/baseline.json  reviewed-эталоны и допуски численной регрессии

@@ -1,0 +1,18 @@
+# Runnable benchmark fixture profile: descriptive two-sample log2FC-only.
+# Two samples (1 vs 1 per group) -> 2 descriptive models with small gene set.
+schema_version: 1
+name: descriptive
+description: >-
+  Two-sample log2FC-only workload: 2 samples, 2 descriptive models
+  (Condition and Contrast2, 1 vs 1 each), small synthetic gene universe.
+seed: 20261218
+n_genes: 120
+n_sets: 6
+set_size: 15
+samples:
+  - {sample: desc_ctrl, Condition: control, Contrast2: low}
+  - {sample: desc_treat, Condition: treatment, Contrast2: high}
+models:
+  - {name: Condition, slug: condition}
+  - {name: Contrast2, slug: contrast2}
+features: [deseq2, limma_voom, limma_trend, fgsea, ssgsea, gsva, plots]

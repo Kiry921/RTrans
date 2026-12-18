@@ -28,6 +28,8 @@ rule annotation_coverage:
     threads: 1
     resources:
         mem_mb = config.get("resources", {}).get("annotation_coverage_mem_mb", 4000),
+    benchmark:
+        os.path.join(LOGS, "benchmarks", "annotation_coverage.tsv")
     log:
         os.path.join(LOGS, "annotation_coverage.log"),
     shell:

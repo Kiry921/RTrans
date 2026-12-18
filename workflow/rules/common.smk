@@ -56,6 +56,18 @@ print(format_validation_report(VALIDATION_REPORT), file=sys.stderr)
 RESULTS = config.get("results_dir", "results").rstrip("/")
 LOGS = config.get("log_dir", "logs")
 ANALYSIS_PLAN_TARGET = os.path.join(RESULTS, "analysis_plan.json")
+
+
+def _root_path(path):
+    """Resolve a configured path relative to the project root."""
+    p = str(path)
+    return p if os.path.isabs(p) else os.path.join(ROOT, p)
+
+
+# Raw Snakemake benchmark files live under logs/ (not results/) so they never
+# alter canonical result manifests or check_results.py expectations.
+BENCHMARK_DIR = os.path.join(LOGS, "benchmarks")
+BENCHMARK_SUMMARY_DIR = os.path.join(BENCHMARK_DIR, "summary")
 CONFIG_SOURCES = list(dict.fromkeys(
     [os.path.abspath(os.path.join(ROOT, "config", "config.yaml"))]
     + [os.path.abspath(str(p)) for p in _loaded_cfgfiles]
@@ -66,6 +78,18 @@ MODEL_NAMES = [m["name"] for m in MODELS]
 SLUG_TO_MODEL = {m["slug"]: m["name"] for m in MODELS}
 MODEL_TO_SLUG = {m["name"]: m["slug"] for m in MODELS}
 MODEL_BY_SLUG = {m["slug"]: m for m in MODELS}
+
+# Snakemake writes benchmark files after the job process exits; ensure their
+# directories exist even on older/edge Snakemake versions or run-only rules.
+try:
+    os.makedirs(_root_path(BENCHMARK_DIR), exist_ok=True)
+    for _bench_model in MODELS:
+        os.makedirs(
+            _root_path(os.path.join(BENCHMARK_DIR, "models", _bench_model["slug"])),
+            exist_ok=True,
+        )
+except OSError:
+    pass
 
 
 def model_spec_b64(slug):

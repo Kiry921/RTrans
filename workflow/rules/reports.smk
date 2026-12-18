@@ -76,6 +76,8 @@ rule report_params:
     threads: 1
     resources:
         mem_mb = 200,
+    benchmark:
+        os.path.join(LOGS, "benchmarks", "models", "{model}", "report_params.tsv")
     run:
         write_model_report_params(
             output.params_file,
@@ -106,6 +108,8 @@ rule report:
     threads: 1
     resources:
         mem_mb = config.get("resources", {}).get("report_mem_mb", 8000),
+    benchmark:
+        os.path.join(LOGS, "benchmarks", "models", "{model}", "report.tsv")
     log:
         os.path.join(LOGS, "models", "{model}", "report.log"),
     shell:
@@ -136,6 +140,8 @@ rule summary_report_params:
     threads: 1
     resources:
         mem_mb = 200,
+    benchmark:
+        os.path.join(LOGS, "benchmarks", "summary_report_params.tsv")
     run:
         write_summary_report_params(
             output.params_file,
@@ -164,6 +170,8 @@ rule summary_report:
     threads: 1
     resources:
         mem_mb = config.get("resources", {}).get("report_mem_mb", 8000),
+    benchmark:
+        os.path.join(LOGS, "benchmarks", "summary_report.tsv")
     log:
         os.path.join(LOGS, "summary_report.log"),
     shell:

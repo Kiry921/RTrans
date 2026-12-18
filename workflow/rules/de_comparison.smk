@@ -43,6 +43,8 @@ rule de_comparison:
     threads: 1
     resources:
         mem_mb = config.get("resources", {}).get("de_comparison_mem_mb", 4000),
+    benchmark:
+        os.path.join(LOGS, "benchmarks", "models", "{model}", "de_comparison.tsv")
     log:
         os.path.join(LOGS, "models", "{model}", "de_comparison.log"),
     shell:

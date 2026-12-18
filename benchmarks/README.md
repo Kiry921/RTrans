@@ -1,0 +1,236 @@
+# RTrans benchmarks (issue #11)
+
+This directory contains the reproducible benchmarking tooling for RTrans
+Snakemake stages: fixture profiles, a fixture generator/runner, a comparison
+helper, a machine-readable snapshot of **currently requested** scheduling
+defaults, and a template for recording server measurements.
+
+Nothing in this directory changes scheduling defaults.  The current rule
+fallbacks were implemented before issue #11; they are recorded as
+`current_defaults_unmeasured` in `resource_defaults.yaml` and must only be
+changed after real measurements on the server (`eimb2-internal`, environment
+`/local/klimovKA/envs/rtrans`).
+
+## What is measured
+
+Every expensive rule declares a Snakemake `benchmark:` file under
+`logs/benchmarks/`:
+
+| Stage / rule | Benchmark path |
+|---|---|
+| `analysis_plan` | `logs/benchmarks/analysis_plan.tsv` |
+| `prepare` | `logs/benchmarks/prepare.tsv` |
+| `de` (legacy) | `logs/benchmarks/models/<slug>/de.tsv` |
+| `heatmaps`, `indetails`, `kegg_viz`, `enrichment_{db}_{kind}`, `enrichment_topgo`, `profile_{db}`, `summaries` | `logs/benchmarks/models/<slug>/<rule>.tsv` (summaries: `logs/benchmarks/summaries.tsv`) |
+| `annotation_resources` | `logs/benchmarks/annotation_resources.tsv` |
+| `wikipathways_gmt` | `logs/benchmarks/wikipathways_gmt.tsv` |
+| `annotation_coverage` | `logs/benchmarks/annotation_coverage.tsv` |
+| `qc` | `logs/benchmarks/qc.tsv` |
+| `modern_de` | `logs/benchmarks/models/<slug>/modern_de.tsv` |
+| `de_comparison` | `logs/benchmarks/models/<slug>/de_comparison.tsv` |
+| `enrichplot_viz` | `logs/benchmarks/models/<slug>/enrichplot_viz.tsv` |
+| `cross_model` | `logs/benchmarks/cross_model.tsv` |
+| `wgcna` | `logs/benchmarks/wgcna.tsv` |
+| `report_params` / `report` (Quarto) | `logs/benchmarks/models/<slug>/report_params.tsv`, `logs/benchmarks/models/<slug>/report.tsv` |
+| `summary_report_params` / `summary_report` (Quarto) | `logs/benchmarks/summary_report_params.tsv`, `logs/benchmarks/summary_report.tsv` |
+| `run_manifest` | `logs/benchmarks/run_manifest.tsv` |
+
+Raw benchmark files live under `logs/` (ignored by git), **not** under
+`results/`; they therefore do not change canonical result manifests,
+`bin/check_results.py` expectations or `results/run_manifest.json` artifact
+lists.  Snakemake rewrites a benchmark file whenever the rule executes.
+
+`--benchmark-extended` adds extra columns (for example `job`, `rule`,
+`wildcards`, `params`, `log`, `threads`); the summarizer accepts both the
+standard and extended formats and never treats missing columns as zero.
+
+## Summarizing
+
+```bash
+# after running any workflow stages:
+snakemake benchmark_summary --cores 1
+# or the alias:
+snakemake benchmarks_all --cores 1
+# standalone Python CLI:
+python workflow/scripts/summarize_benchmarks.py \
+  --benchmarks-dir logs/benchmarks \
+  --out-dir logs/benchmarks/summary \
+  --config config/config.yaml
+```
+
+Outputs (all in `logs/benchmarks/summary/`):
+
+- `benchmark_jobs.tsv` — one normalized row per benchmark job;
+- `benchmark_summary.tsv` — aggregation by rule + model (elapsed wall time,
+  CPU time, peak RSS/VMS/USS/PSS, I/O, mean load, threads, job counts,
+  share of total elapsed, explicit `n_missing_*` counters);
+- `benchmark_by_rule.tsv` — aggregation per rule across models;
+- `benchmark_summary.html` — self-contained readable report with top stages
+  by elapsed share, per-rule/model table, issues and configured resources;
+- `benchmark_summary.manifest.json` — `files`, `file_sizes`, `status`
+  (`ok` / `partial` / `failed` / `empty`), parsed file details, explicit
+  issues (missing/empty/broken files or columns) and the effective
+  `resources:` block from config.
+
+Missing values are written as `NA` and counted; a broken/empty benchmark file
+is recorded as an error.  `--strict` makes the CLI exit non-zero when status
+is not `ok` (the Snakemake rule intentionally still writes the report and
+records the status).
+
+The `benchmark_summary`/`benchmarks_all` target is **not** part of `all`:
+benchmarking is optional telemetry and does not alter existing default
+workflow targets, `analysis_plan.json` or `check_results.py` contracts.
+
+## Fixture profiles
+
+`benchmarks/profiles/*.yaml` define three deterministic, offline workloads:
+
+| Profile | Samples | Models | Workload |
+|---|---|---|---|
+| `descriptive` | 2 (1 vs 1) | 2 (`Condition`, `Contrast2`) | two-sample log2FC-only, 120 synthetic genes |
+| `replicated` | 8 (4 vs 4) | 2 (`Condition`, balanced `Batch`) | inferential DESeq2/limma-voom/limma-trend, fgsea/GSVA/ssGSEA, gene sets |
+| `many_model` | 8 (4 vs 4) | 9 balanced predictors | same inferential stack per model, scaling with model count |
+
+`run_fixture.py` generates a temporary project directory by linking (or
+copying) the real `Snakefile`, `workflow/` and `reports/`, writing synthetic
+samples, headerless two-column count files per sample, a synthetic cached
+annotation/gene-set collection under `resources/annotation_cache/bench/`
+(no network), and `config/config.yaml` with legacy steps disabled and the
+requested `resources:` defaults copied from `resource_defaults.yaml`.
+
+### Server run (Linux, `eimb2-internal`)
+
+```bash
+export PATH=/local/klimovKA/envs/rtrans/bin:$PATH
+cd /path/to/RTrans-worktree
+
+# 1) Generate and run each profile independently in /tmp (or another scratch dir).
+for p in descriptive replicated many_model; do
+  python benchmarks/run_fixture.py generate \
+    --profile "$p" --out-dir "/tmp/rtrans_bench/$p" --force
+  python benchmarks/run_fixture.py run \
+    --profile "$p" --out-dir "/tmp/rtrans_bench/$p" \
+    --cores 4 --target all
+  # run_fixture.py runs summarize_benchmarks.py automatically after success;
+  # to summarize again manually:
+  python workflow/scripts/summarize_benchmarks.py \
+    --benchmarks-dir "/tmp/rtrans_bench/$p/logs/benchmarks" \
+    --out-dir "/tmp/rtrans_bench/$p/logs/benchmarks/summary" \
+    --config "/tmp/rtrans_bench/$p/config/config.yaml"
+done
+
+# 2) Compare the three summaries.
+python benchmarks/compare_fixtures.py \
+  --project descriptive=/tmp/rtrans_bench/descriptive \
+  --project replicated=/tmp/rtrans_bench/replicated \
+  --project many_model=/tmp/rtrans_bench/many_model \
+  --out-dir /tmp/rtrans_bench/comparison
+```
+
+Notes for server runs:
+
+- `run_fixture.py run` passes `--benchmark-extended` by default.  Use
+  `--no-benchmark-extended` to compare standard format.  Run Snakemake from
+  the fixture project directory (the runner does this; ROOT becomes the
+  fixture project).
+- The synthetic `annotation_resources` manifest is written last so Snakemake
+  considers the cache current and does not download resources.  Do not use
+  `--forceall`; use `--forcerun modern_de ...` if a stage must be re-measured.
+- Quarto rendering is enabled for the fixture reports; make sure the pinned
+  environment (`workflow/envs/rtrans.yaml`, with the Quarto fix via
+  `bin/postinstall-quarto-fix.sh`) is active.
+- The fixture profiles measure relative scaling, not real-study absolute
+  resource usage.  For real-project measurements run the normal workflow with
+  `--benchmark-extended`, then `snakemake benchmarks_all --cores 1` and
+  `python workflow/scripts/summarize_benchmarks.py ...`.
+- See also `docs/architecture.md` section 18 and `benchmarks/README.md`.
+
+## Updating measured baselines and documentation
+
+1. Run the three profiles on the server with a fixed `--cores` value (start
+   with `--cores 4`; also run `--cores 1` if thread scaling is being studied).
+2. Inspect `<project>/logs/benchmarks/summary/benchmark_summary.manifest.json`
+   for status (`ok` expected; investigate any `partial`/`failed` issues) and
+   `<project>/logs/benchmarks/summary/benchmark_summary.html` /
+   `benchmark_by_rule.tsv` for per-rule timings, CPU, peak RSS/USS/PSS and I/O.
+3. Copy `benchmarks/baselines/measured_baseline.template.yaml` to
+   `benchmarks/baselines/measured_baseline.yaml`, fill host/versions/cores/
+   command and the observed per-profile metrics, and commit it with the
+   reviewable measurement artifacts (or attach artifacts to the PR).
+4. Only after reviewing those measurements, update:
+   - the measured-resources table in `docs/architecture.md` section 18 and
+     `benchmarks/README.md` (explicitly mark values as measured on the server,
+     including date/cores/versions);
+   - `resources:` defaults in `workflow/rules/*.smk` / `config/config.yaml`
+     if the evidence supports changing them (keep old defaults and explain the
+     change in the commit/PR).  Never edit defaults without measurements.
+
+## Resource defaults and overrides (documented, not yet measured)
+
+Current fallback values (requested scheduling values, not measurements) live
+in `benchmarks/resource_defaults.yaml`.  Summary of rule defaults:
+
+| Rule(s) | Threads (config key) | `mem_mb` (config key) |
+|---|---|---|
+| `de` (legacy, per model) | `resources.de_threads` = 1 | `resources.de_mem_mb` = 12000 |
+| `modern_de` (per model) | `resources.modern_de_threads` = 1 | `resources.modern_de_mem_mb` = 16000 |
+| `enrichplot_viz` | 1 | `resources.enrichplot_mem_mb` = 12000 |
+| `de_comparison` | 1 | `resources.de_comparison_mem_mb` = 4000 |
+| `annotation_resources` | 1 | `resources.annotation_mem_mb` = 16000 |
+| `annotation_coverage` | 1 | `resources.annotation_coverage_mem_mb` = 4000 |
+| `qc` | 1 | `resources.qc_mem_mb` = 4000 |
+| `cross_model` | 1 | `resources.cross_model_mem_mb` = 8000 |
+| `wgcna` | `resources.wgcna_threads` = 4 | `resources.wgcna_mem_mb` = 32000 |
+| `report`, `summary_report` (Quarto) | 1 | `resources.report_mem_mb` = 8000 |
+| legacy model steps (`heatmaps`, `indetails`, `enrichment`, `topgo_enrichment`, `kegg_viz`, `profile`, `summaries`) | 1 | `resources.step_mem_mb` = 12000 |
+| `prepare` | 1 | `resources.prepare_mem_mb` = 16000 |
+| `run_manifest` | 1 | `resources.run_manifest_mem_mb` = 500 |
+| `report_params`, `summary_report_params`, `analysis_plan` | 1 | 200 |
+| `wikipathways_gmt` | 1 | 2000 |
+| `benchmark_summary` | 1 | 500 |
+
+`config/config.yaml` also contains `resources.mem_mb: 8000`; no current rule
+consumes that key (rules read the specific keys above), so it is retained for
+backward compatibility and does not constrain scheduling.  Use the specific
+keys instead of `mem_mb`.
+
+### Thread limits and user overrides
+
+- Rule `threads:` values are **upper limits per job** as declared in rules
+  (`de_threads`, `modern_de_threads`, `wgcna_threads`; all other rules use 1).
+  The actual parallelism is controlled by Snakemake `--cores N` and, if used,
+  `--jobs`/cluster scheduler limits.  `wgcna_threads: 4` only has an effect
+  when `--cores >= 4` (and `step_wgcna.R` receives `--threads`).
+- Override resources without editing tracked config via a YAML override file
+  merged by `--configfile` / `--configfiles` (Snakemake merges over base
+  `config/config.yaml`; resource-only overrides keep consistency checks):
+
+```yaml
+# config/local/resources-replicated.yaml (example, not committed)
+resources:
+  modern_de_threads: 2
+  modern_de_mem_mb: 24000
+  enrichplot_mem_mb: 12000
+```
+
+```bash
+snakemake all --cores 4 --configfile config/local/resources-replicated.yaml
+```
+
+`--config key=value` подходит для скалярных ключей верхнего уровня; для
+вложенного `resources:` используйте YAML-файл через `--configfile`
+(несколько файлов можно передать повторно; они сливаются поверх базового
+`config/config.yaml`).
+
+- Validate overrides before a long run:
+
+```bash
+python bin/check_config.py config/config.yaml \
+  --configfile config/local/resources-replicated.yaml
+```
+
+- Presets are intentionally **not** baked into the repository until measured
+  profiles exist.  After measurements, record recommended per-workload
+  override files under `config/presets/` (or exercise them from
+  `benchmarks/baselines/measured_baseline.yaml`) and document them in
+  `docs/architecture.md`.

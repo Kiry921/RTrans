@@ -28,6 +28,8 @@ rule modern_de:
     threads: config.get("resources", {}).get("modern_de_threads", 1)
     resources:
         mem_mb = config.get("resources", {}).get("modern_de_mem_mb", 16000),
+    benchmark:
+        os.path.join(LOGS, "benchmarks", "models", "{model}", "modern_de.tsv")
     log:
         os.path.join(LOGS, "models", "{model}", "modern_de.log"),
     shell:

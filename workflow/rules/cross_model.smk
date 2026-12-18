@@ -27,6 +27,8 @@ rule cross_model:
     threads: 1
     resources:
         mem_mb = config.get("resources", {}).get("cross_model_mem_mb", 8000),
+    benchmark:
+        os.path.join(LOGS, "benchmarks", "cross_model.tsv")
     log:
         os.path.join(LOGS, "cross_model.log"),
     shell:
