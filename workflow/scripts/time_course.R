@@ -1483,9 +1483,9 @@ tc_fit_gene_models <- function(expr_mat, model_records, cfg) {
         tab$padj[idx] <- stats::p.adjust(tab$p_value[idx], method = cfg$padj_method)
       }
     }
-    tab$significant <- !is.na(tab$padj) & tab$padj <= cfg$padj_threshold
+    tab$significant <- ifelse(is.na(tab$padj), NA, tab$padj <= cfg$padj_threshold)
     tab$lfc_significant <- ifelse(
-      is.na(tab$effect_log2), NA,
+      is.na(tab$padj) | is.na(tab$effect_log2), NA,
       tab$significant & abs(tab$effect_log2) >= cfg$lfc_threshold
     )
   }
@@ -1538,6 +1538,7 @@ tc_methods_table <- function(cfg, summary, design) {
       "reference_levels", "repeated_measures_policy", "missing_record_policy",
       "sparse_timepoint_policy", "missing_timepoint_policy",
       "irregular_schedule_policy", "descriptive_only_policy",
+      "expression_scale",
       "model_implementation", "uncertainty", "multiplicity_method",
       "multiplicity_scope", "multiplicity_threshold", "lfc_threshold",
       "min_samples", "min_samples_per_timepoint", "min_replicates",
@@ -1562,6 +1563,7 @@ tc_methods_table <- function(cfg, summary, design) {
       "requested timepoints (timepoint_order) absent from valid samples are flagged missing_timepoint and shown explicitly in trajectories/HTML with n=0 and NA statistics",
       "linear trend uses actual numeric time values (no equal-spacing assumption); irregular schedules are respected; spline uses natural cubic splines on actual values",
       "trajectories/medians are descriptive and have no p-values; inferential tests are reported only for explicit linear-model hypotheses",
+      TC_EXPRESSION_SCALE,
       "base R OLS with explicit design matrices (qr/xtx inversion), partial t tests (1 df) and partial F tests (>1 df); no limma/DESeq2 mixed effects",
       sprintf("t-based standard error and CI at level %s for trajectory means (n>=2); coefficients: t/F tests with residual df", format(cfg$ci_level)),
       cfg$padj_method,
