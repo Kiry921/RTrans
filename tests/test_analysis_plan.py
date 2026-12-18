@@ -136,6 +136,7 @@ class AnalysisPlanProfileAndStepsTests(unittest.TestCase):
                 "summaries/summaries.manifest.json",
                 "annotation_coverage/annotation_coverage.manifest.json",
                 "qc/qc.manifest.json",
+                "cross_model/cross_model.manifest.json",
                 "run_manifest.json",
             ],
         )
@@ -158,7 +159,7 @@ class AnalysisPlanProfileAndStepsTests(unittest.TestCase):
             "expression_profiles": {"kegg": True},
             "modern_de": True, "enrichplot_viz": False, "reports": True,
             "wgcna": False, "annotation_coverage": False, "qc": False,
-            "run_manifest": False,
+            "run_manifest": False, "cross_model": False,
         })
         plan2 = plan_for(cfg)
         self.assertFalse(plan2["steps"]["prepare"]["enabled"])
@@ -183,6 +184,10 @@ class AnalysisPlanProfileAndStepsTests(unittest.TestCase):
         )
         self.assertEqual(
             plan2["skip_reasons"]["qc"]["code"], "disabled_by_config"
+        )
+        self.assertFalse(plan2["steps"]["cross_model"]["enabled"])
+        self.assertEqual(
+            plan2["skip_reasons"]["cross_model"]["code"], "disabled_by_config"
         )
         self.assertEqual(plan2["expected_outputs"]["top_manifests"], [])
 
@@ -218,6 +223,58 @@ class AnalysisPlanProfileAndStepsTests(unittest.TestCase):
         self.assertNotIn("modern", plan4["expected_outputs"]["model_manifests"]["m1"])
         self.assertNotIn("enrichplot", plan4["expected_outputs"]["model_manifests"]["m1"])
 
+    def test_cross_model_plan_and_prerequisites(self):
+        plan = plan_for(base_cfg())
+        st = plan["steps"]["cross_model"]
+        self.assertTrue(st["enabled"])
+        self.assertEqual(st["kind"], "modern")
+        self.assertEqual(st["scope"], "global")
+        self.assertEqual(plan["dependencies"]["cross_model"], ["modern_de"])
+        self.assertIn("results/models/m1/modern/modern_de.manifest.json", st["inputs"])
+        self.assertIn("cross_model/cross_model.manifest.json", st["results_outputs"])
+        self.assertIn("cross_model/cross_model.html", st["results_outputs"])
+        self.assertIn("cross_model", plan["enabled_steps"])
+        self.assertIn(
+            {"label": "(cross_model)", "step": "cross_model",
+             "path": "cross_model/cross_model.manifest.json"},
+            plan["expected_outputs"]["top_manifests"],
+        )
+        self.assertEqual(plan["inputs"]["cross_model"], {})
+
+        # Explicit thresholds are carried in the plan inputs.
+        cfg_thr = base_cfg(cross_model={"padj_threshold": 0.1, "lfc_threshold": 0.5})
+        self.assertEqual(
+            plan_for(cfg_thr)["inputs"]["cross_model"],
+            {"padj_threshold": 0.1, "lfc_threshold": 0.5},
+        )
+
+        # Disabled explicitly.
+        p_off = plan_for(base_cfg(steps={"cross_model": False}))
+        self.assertFalse(p_off["steps"]["cross_model"]["enabled"])
+        self.assertEqual(
+            p_off["skip_reasons"]["cross_model"]["code"], "disabled_by_config"
+        )
+        self.assertEqual(p_off["steps"]["cross_model"]["results_outputs"], [])
+        self.assertNotIn(
+            "(cross_model)", [x["label"] for x in p_off["expected_outputs"]["top_manifests"]]
+        )
+
+        # Requires modern_de (missing prerequisite, never silently mixes).
+        p_nomod = plan_for(base_cfg(steps={"modern_de": False}))
+        self.assertFalse(p_nomod["steps"]["cross_model"]["enabled"])
+        self.assertEqual(
+            p_nomod["skip_reasons"]["cross_model"]["code"], "missing_prerequisite"
+        )
+        self.assertNotIn(
+            "cross_model",
+            [x["step"] for x in p_nomod["expected_outputs"]["top_manifests"]],
+        )
+        p_arab = plan_for(base_cfg("arabidopsis", "arabidopsis", steps={"modern_de": False}))
+        self.assertFalse(p_arab["steps"]["cross_model"]["enabled"])
+        self.assertEqual(
+            p_arab["skip_reasons"]["cross_model"]["code"], "missing_prerequisite"
+        )
+
     def test_arabidopsis_legacy_profile_disables_legacy_steps_by_default(self):
         # The issue #6 reproducer: steps flags omitted, legacy=false profile.
         cfg = base_cfg("arabidopsis", "arabidopsis")
@@ -250,6 +307,7 @@ class AnalysisPlanProfileAndStepsTests(unittest.TestCase):
             [
                 "annotation_coverage/annotation_coverage.manifest.json",
                 "qc/qc.manifest.json",
+                "cross_model/cross_model.manifest.json",
                 "run_manifest.json",
             ],
         )
@@ -473,6 +531,7 @@ class AnalysisPlanExportAndCheckResultsTests(unittest.TestCase):
             [("(annotation_coverage)",
               "annotation_coverage/annotation_coverage.manifest.json"),
              ("(qc)", "qc/qc.manifest.json"),
+             ("(cross_model)", "cross_model/cross_model.manifest.json"),
              ("(run_manifest)", "run_manifest.json")],
         )
         self.assertEqual(
@@ -529,6 +588,9 @@ class AnalysisPlanExportAndCheckResultsTests(unittest.TestCase):
             write_manifest(res / "qc", "qc", None,
                            {"qc_report.html": "<html>ok</html>"})
             write_minimal_run_manifest(res)
+            write_manifest(res / "cross_model", "cross_model", None,
+                           {"cross_model.html": "<html>ok</html>",
+                            "model_summary.tsv": "model\tslug\n"})
 
             cfg = {
                 "species": "arabidopsis",

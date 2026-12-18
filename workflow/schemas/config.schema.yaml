@@ -156,6 +156,7 @@ properties:
       modern_de: {type: boolean}
       de_comparison: {type: boolean}
       enrichplot_viz: {type: boolean}
+      cross_model: {type: boolean}
       annotation_coverage: {type: boolean}
       qc: {type: boolean}
       run_manifest: {type: boolean}
@@ -185,6 +186,50 @@ properties:
   wgcna:
     type: object
     additionalProperties: true
+  cross_model:
+    type: object
+    additionalProperties: false
+    description: >-
+      Optional thresholds/options for the study-wide cross_model step
+      (steps.cross_model, default true; requires modern_de). All values are
+      recorded in results/cross_model/cross_model.manifest.json and the HTML
+      report. Descriptive two-sample models are always separated from
+      inferential models.
+    properties:
+      padj_threshold:
+        type: number
+        minimum: 0
+        maximum: 1
+        default: 0.05
+      lfc_threshold:
+        type: number
+        minimum: 0
+        default: 1.0
+      top_genes:
+        type: integer
+        minimum: 1
+        default: 50
+      max_intersections:
+        type: integer
+        minimum: 1
+        default: 20
+      min_common_genes:
+        type: integer
+        minimum: 1
+        default: 10
+      similarity_method:
+        type: string
+        enum: [spearman, pearson]
+        default: spearman
+      cluster_correlation_threshold:
+        type: number
+        minimum: -1
+        maximum: 1
+        default: 0.5
+      gene_cluster_k:
+        type: integer
+        minimum: 2
+        default: 4
   qc:
     type: object
     additionalProperties: false

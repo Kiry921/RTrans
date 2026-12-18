@@ -627,6 +627,7 @@ def main():
             "modern_de": True,
             "de_comparison": True,
             "enrichplot_viz": True,
+            "cross_model": True,
             "annotation_coverage": True,
             "qc": True,
             "run_manifest": True,
@@ -649,6 +650,7 @@ def main():
             "modern_de": True,
             "de_comparison": True,
             "enrichplot_viz": True,
+            "cross_model": True,
             "annotation_coverage": True,
             "qc": True,
             "run_manifest": True,
@@ -742,6 +744,16 @@ def main():
         "modern_de": {
             "features": ["deseq2", "limma_voom", "limma_trend", "fgsea", "ssgsea", "gsva", "plots"],
             "gene_sets": gene_sets,
+        },
+        "cross_model": {
+            "padj_threshold": 0.05,
+            "lfc_threshold": 1.0,
+            "top_genes": 50,
+            "max_intersections": 20,
+            "min_common_genes": 10,
+            "similarity_method": "spearman",
+            "cluster_correlation_threshold": 0.5,
+            "gene_cluster_k": 4,
         },
         "wikipathways": {
             "gmt_file": "resources/wikipathways/wikipathways-current.gmt",

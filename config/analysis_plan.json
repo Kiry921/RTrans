@@ -50,7 +50,7 @@
   },
   "profile_source": {
     "path": "workflow/organisms.yaml",
-    "sha256": "0685ae2b96c6a4ae5c8569eb53bcda85bb9a921df7d264ea8f9c4c62a67c3c38",
+    "sha256": "a133c171cd53df076043916227fdd8c1bbdc9cdfe6f2fae99bf8953b08c75e7a",
     "resolved": true,
     "warning": null
   },
@@ -1115,6 +1115,68 @@
       "results_outputs": [],
       "skip_reason": null
     },
+    "qc": {
+      "id": "qc",
+      "kind": "resource",
+      "scope": "global",
+      "applicable": true,
+      "enabled": true,
+      "flag": "qc",
+      "flag_value": true,
+      "flag_source": "config",
+      "manifest_key": null,
+      "depends_on": [],
+      "inputs": [
+        "config/samples.tsv",
+        "config/config.yaml",
+        "counts_data/*.txt"
+      ],
+      "outputs": [
+        "results/qc/qc.manifest.json",
+        "results/qc/qc_report.html"
+      ],
+      "results_outputs": [
+        "qc/qc.manifest.json",
+        "qc/qc_report.html"
+      ],
+      "skip_reason": null
+    },
+    "annotation_coverage": {
+      "id": "annotation_coverage",
+      "kind": "resource",
+      "scope": "global",
+      "applicable": true,
+      "enabled": true,
+      "flag": "annotation_coverage",
+      "flag_value": true,
+      "flag_source": "config",
+      "manifest_key": null,
+      "depends_on": [
+        "annotation_resources"
+      ],
+      "inputs": [
+        "workflow/organisms.yaml",
+        "config/config.yaml",
+        "resources/annotation_cache/hsa/annotation.manifest.json",
+        "config/samples.tsv",
+        "counts_data/*.txt"
+      ],
+      "outputs": [
+        "results/annotation_coverage/annotation_coverage.manifest.json",
+        "results/annotation_coverage/annotation_coverage.tsv",
+        "results/annotation_coverage/identifier_mapping.tsv",
+        "results/annotation_coverage/resource_versions.tsv",
+        "results/annotation_coverage/annotation_coverage.html"
+      ],
+      "results_outputs": [
+        "annotation_coverage/annotation_coverage.manifest.json",
+        "annotation_coverage/annotation_coverage.tsv",
+        "annotation_coverage/identifier_mapping.tsv",
+        "annotation_coverage/resource_versions.tsv",
+        "annotation_coverage/annotation_coverage.html"
+      ],
+      "skip_reason": null
+    },
     "modern_de": {
       "id": "modern_de",
       "kind": "modern",
@@ -1147,6 +1209,40 @@
         "models/days_to_last_follow_up/modern/modern_de.manifest.json",
         "models/days_to_recurrence/modern/modern_de.manifest.json",
         "models/bone_vs_ln/modern/modern_de.manifest.json"
+      ],
+      "skip_reason": null
+    },
+    "de_comparison": {
+      "id": "de_comparison",
+      "kind": "modern",
+      "scope": "per_model",
+      "applicable": true,
+      "enabled": true,
+      "flag": "de_comparison",
+      "flag_value": true,
+      "flag_source": "default",
+      "manifest_key": "de_comparison",
+      "depends_on": [
+        "modern_de"
+      ],
+      "inputs": [
+        "config/config.yaml",
+        "results/models/m1c_vs_m1b/modern/modern_de.manifest.json",
+        "results/models/days_to_last_follow_up/modern/modern_de.manifest.json",
+        "results/models/days_to_recurrence/modern/modern_de.manifest.json",
+        "results/models/bone_vs_ln/modern/modern_de.manifest.json"
+      ],
+      "outputs": [
+        "results/models/m1c_vs_m1b/de_comparison/de_comparison.manifest.json",
+        "results/models/days_to_last_follow_up/de_comparison/de_comparison.manifest.json",
+        "results/models/days_to_recurrence/de_comparison/de_comparison.manifest.json",
+        "results/models/bone_vs_ln/de_comparison/de_comparison.manifest.json"
+      ],
+      "results_outputs": [
+        "models/m1c_vs_m1b/de_comparison/de_comparison.manifest.json",
+        "models/days_to_last_follow_up/de_comparison/de_comparison.manifest.json",
+        "models/days_to_recurrence/de_comparison/de_comparison.manifest.json",
+        "models/bone_vs_ln/de_comparison/de_comparison.manifest.json"
       ],
       "skip_reason": null
     },
@@ -1187,6 +1283,36 @@
         "models/days_to_last_follow_up/enrichplot/enrichplot.manifest.json",
         "models/days_to_recurrence/enrichplot/enrichplot.manifest.json",
         "models/bone_vs_ln/enrichplot/enrichplot.manifest.json"
+      ],
+      "skip_reason": null
+    },
+    "cross_model": {
+      "id": "cross_model",
+      "kind": "modern",
+      "scope": "global",
+      "applicable": true,
+      "enabled": true,
+      "flag": "cross_model",
+      "flag_value": true,
+      "flag_source": "default",
+      "manifest_key": null,
+      "depends_on": [
+        "modern_de"
+      ],
+      "inputs": [
+        "results/models/m1c_vs_m1b/modern/modern_de.manifest.json",
+        "results/models/days_to_last_follow_up/modern/modern_de.manifest.json",
+        "results/models/days_to_recurrence/modern/modern_de.manifest.json",
+        "results/models/bone_vs_ln/modern/modern_de.manifest.json",
+        "config/config.yaml"
+      ],
+      "outputs": [
+        "results/cross_model/cross_model.manifest.json",
+        "results/cross_model/cross_model.html"
+      ],
+      "results_outputs": [
+        "cross_model/cross_model.manifest.json",
+        "cross_model/cross_model.html"
       ],
       "skip_reason": null
     },
@@ -1247,7 +1373,9 @@
         "profile_reactome",
         "profile_topgo",
         "modern_de",
-        "enrichplot_viz"
+        "de_comparison",
+        "enrichplot_viz",
+        "cross_model"
       ],
       "inputs": [
         "config/config.yaml",
@@ -1266,7 +1394,12 @@
         "results/models/days_to_last_follow_up/de/de.manifest.json",
         "results/models/days_to_recurrence/de/de.manifest.json",
         "results/models/bone_vs_ln/de/de.manifest.json",
-        "resources/annotation_cache/hsa/annotation.manifest.json"
+        "resources/annotation_cache/hsa/annotation.manifest.json",
+        "results/models/m1c_vs_m1b/de_comparison/de_comparison.manifest.json",
+        "results/models/days_to_last_follow_up/de_comparison/de_comparison.manifest.json",
+        "results/models/days_to_recurrence/de_comparison/de_comparison.manifest.json",
+        "results/models/bone_vs_ln/de_comparison/de_comparison.manifest.json",
+        "results/cross_model/cross_model.manifest.json"
       ],
       "outputs": [
         "results/models/m1c_vs_m1b/report/model_report.html",
@@ -1281,6 +1414,63 @@
         "models/days_to_recurrence/report/model_report.html",
         "models/bone_vs_ln/report/model_report.html",
         "reports/summary_report.html"
+      ],
+      "skip_reason": null
+    },
+    "run_manifest": {
+      "id": "run_manifest",
+      "kind": "provenance",
+      "scope": "global",
+      "applicable": true,
+      "enabled": true,
+      "flag": "run_manifest",
+      "flag_value": true,
+      "flag_source": "config",
+      "manifest_key": null,
+      "depends_on": [
+        "prepare",
+        "de",
+        "heatmaps",
+        "indetails",
+        "kegg_viz",
+        "enrichment_go_classic",
+        "enrichment_go_trends",
+        "enrichment_kegg_classic",
+        "enrichment_kegg_trends",
+        "enrichment_reactome_classic",
+        "enrichment_reactome_trends",
+        "enrichment_disease_ontology_classic",
+        "enrichment_disease_ontology_trends",
+        "enrichment_wikipathways_classic",
+        "enrichment_disgenet_classic",
+        "enrichment_disgenet_trends",
+        "enrichment_ncg_classic",
+        "enrichment_ncg_trends",
+        "enrichment_topgo",
+        "profile_kegg",
+        "profile_reactome",
+        "profile_topgo",
+        "summaries",
+        "annotation_resources",
+        "wikipathways_gmt",
+        "qc",
+        "annotation_coverage",
+        "modern_de",
+        "de_comparison",
+        "enrichplot_viz",
+        "cross_model",
+        "reports"
+      ],
+      "inputs": [
+        "config/config.yaml",
+        "workflow/organisms.yaml",
+        "resources/annotation_cache/hsa/annotation.manifest.json"
+      ],
+      "outputs": [
+        "results/run_manifest.json"
+      ],
+      "results_outputs": [
+        "run_manifest.json"
       ],
       "skip_reason": null
     }
@@ -1311,9 +1501,14 @@
     "summaries",
     "annotation_resources",
     "wikipathways_gmt",
+    "qc",
+    "annotation_coverage",
     "modern_de",
+    "de_comparison",
     "enrichplot_viz",
-    "reports"
+    "cross_model",
+    "reports",
+    "run_manifest"
   ],
   "dependencies": {
     "prepare": [],
@@ -1440,14 +1635,24 @@
     ],
     "annotation_resources": [],
     "wikipathways_gmt": [],
+    "qc": [],
+    "annotation_coverage": [
+      "annotation_resources"
+    ],
     "modern_de": [
       "annotation_resources",
       "prepare"
+    ],
+    "de_comparison": [
+      "modern_de"
     ],
     "enrichplot_viz": [
       "modern_de",
       "annotation_resources",
       "de"
+    ],
+    "cross_model": [
+      "modern_de"
     ],
     "wgcna": [
       "prepare"
@@ -1475,7 +1680,43 @@
       "profile_reactome",
       "profile_topgo",
       "modern_de",
-      "enrichplot_viz"
+      "de_comparison",
+      "enrichplot_viz",
+      "cross_model"
+    ],
+    "run_manifest": [
+      "prepare",
+      "de",
+      "heatmaps",
+      "indetails",
+      "kegg_viz",
+      "enrichment_go_classic",
+      "enrichment_go_trends",
+      "enrichment_kegg_classic",
+      "enrichment_kegg_trends",
+      "enrichment_reactome_classic",
+      "enrichment_reactome_trends",
+      "enrichment_disease_ontology_classic",
+      "enrichment_disease_ontology_trends",
+      "enrichment_wikipathways_classic",
+      "enrichment_disgenet_classic",
+      "enrichment_disgenet_trends",
+      "enrichment_ncg_classic",
+      "enrichment_ncg_trends",
+      "enrichment_topgo",
+      "profile_kegg",
+      "profile_reactome",
+      "profile_topgo",
+      "summaries",
+      "annotation_resources",
+      "wikipathways_gmt",
+      "qc",
+      "annotation_coverage",
+      "modern_de",
+      "de_comparison",
+      "enrichplot_viz",
+      "cross_model",
+      "reports"
     ]
   },
   "skip_reasons": {
@@ -1525,12 +1766,14 @@
       "gene_sets": [
         "H"
       ]
-    }
+    },
+    "cross_model": {}
   },
   "expected_outputs": {
     "model_manifests": {
       "m1c_vs_m1b": {
         "modern": "models/m1c_vs_m1b/modern/modern_de.manifest.json",
+        "de_comparison": "models/m1c_vs_m1b/de_comparison/de_comparison.manifest.json",
         "enrichplot": "models/m1c_vs_m1b/enrichplot/enrichplot.manifest.json",
         "de": "models/m1c_vs_m1b/de/de.manifest.json",
         "heatmaps": "models/m1c_vs_m1b/heatmaps/heatmaps.manifest.json",
@@ -1556,6 +1799,7 @@
       },
       "days_to_last_follow_up": {
         "modern": "models/days_to_last_follow_up/modern/modern_de.manifest.json",
+        "de_comparison": "models/days_to_last_follow_up/de_comparison/de_comparison.manifest.json",
         "enrichplot": "models/days_to_last_follow_up/enrichplot/enrichplot.manifest.json",
         "de": "models/days_to_last_follow_up/de/de.manifest.json",
         "heatmaps": "models/days_to_last_follow_up/heatmaps/heatmaps.manifest.json",
@@ -1581,6 +1825,7 @@
       },
       "days_to_recurrence": {
         "modern": "models/days_to_recurrence/modern/modern_de.manifest.json",
+        "de_comparison": "models/days_to_recurrence/de_comparison/de_comparison.manifest.json",
         "enrichplot": "models/days_to_recurrence/enrichplot/enrichplot.manifest.json",
         "de": "models/days_to_recurrence/de/de.manifest.json",
         "heatmaps": "models/days_to_recurrence/heatmaps/heatmaps.manifest.json",
@@ -1606,6 +1851,7 @@
       },
       "bone_vs_ln": {
         "modern": "models/bone_vs_ln/modern/modern_de.manifest.json",
+        "de_comparison": "models/bone_vs_ln/de_comparison/de_comparison.manifest.json",
         "enrichplot": "models/bone_vs_ln/enrichplot/enrichplot.manifest.json",
         "de": "models/bone_vs_ln/de/de.manifest.json",
         "heatmaps": "models/bone_vs_ln/heatmaps/heatmaps.manifest.json",
@@ -1640,8 +1886,32 @@
         "label": "(summaries)",
         "step": "summaries",
         "path": "summaries/summaries.manifest.json"
+      },
+      {
+        "label": "(annotation_coverage)",
+        "step": "annotation_coverage",
+        "path": "annotation_coverage/annotation_coverage.manifest.json"
+      },
+      {
+        "label": "(qc)",
+        "step": "qc",
+        "path": "qc/qc.manifest.json"
+      },
+      {
+        "label": "(cross_model)",
+        "step": "cross_model",
+        "path": "cross_model/cross_model.manifest.json"
+      },
+      {
+        "label": "(run_manifest)",
+        "step": "run_manifest",
+        "path": "run_manifest.json"
       }
     ],
+    "run_manifest": {
+      "path": "run_manifest.json",
+      "runs_dir": "runs"
+    },
     "reports": [
       {
         "label": "m1c_vs_m1b",
@@ -1781,25 +2051,39 @@
       "models/days_to_recurrence/profile_topgo/profile_topgo.manifest.json",
       "models/bone_vs_ln/profile_topgo/profile_topgo.manifest.json",
       "summaries/summaries.manifest.json",
+      "qc/qc.manifest.json",
+      "qc/qc_report.html",
+      "annotation_coverage/annotation_coverage.manifest.json",
+      "annotation_coverage/annotation_coverage.tsv",
+      "annotation_coverage/identifier_mapping.tsv",
+      "annotation_coverage/resource_versions.tsv",
+      "annotation_coverage/annotation_coverage.html",
       "models/m1c_vs_m1b/modern/modern_de.manifest.json",
       "models/days_to_last_follow_up/modern/modern_de.manifest.json",
       "models/days_to_recurrence/modern/modern_de.manifest.json",
       "models/bone_vs_ln/modern/modern_de.manifest.json",
+      "models/m1c_vs_m1b/de_comparison/de_comparison.manifest.json",
+      "models/days_to_last_follow_up/de_comparison/de_comparison.manifest.json",
+      "models/days_to_recurrence/de_comparison/de_comparison.manifest.json",
+      "models/bone_vs_ln/de_comparison/de_comparison.manifest.json",
       "models/m1c_vs_m1b/enrichplot/enrichplot.manifest.json",
       "models/days_to_last_follow_up/enrichplot/enrichplot.manifest.json",
       "models/days_to_recurrence/enrichplot/enrichplot.manifest.json",
       "models/bone_vs_ln/enrichplot/enrichplot.manifest.json",
+      "cross_model/cross_model.manifest.json",
+      "cross_model/cross_model.html",
       "models/m1c_vs_m1b/report/model_report.html",
       "models/days_to_last_follow_up/report/model_report.html",
       "models/days_to_recurrence/report/model_report.html",
       "models/bone_vs_ln/report/model_report.html",
-      "reports/summary_report.html"
+      "reports/summary_report.html",
+      "run_manifest.json"
     ]
   },
   "resources": {
     "organism_profiles": {
       "file": "workflow/organisms.yaml",
-      "sha256": "0685ae2b96c6a4ae5c8569eb53bcda85bb9a921df7d264ea8f9c4c62a67c3c38",
+      "sha256": "a133c171cd53df076043916227fdd8c1bbdc9cdfe6f2fae99bf8953b08c75e7a",
       "profile_key": "human",
       "code": "hsa",
       "name": "Homo sapiens",

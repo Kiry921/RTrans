@@ -102,7 +102,7 @@ reports`).
   с просьбой перегенерировать `config/`);
 - `steps` — какие шаги включать (DE, heatmaps, inDetails, обогащение по БД и
   видам classic/trends, expression profiles, KEGG-визуализация, сводные отчёты,
-  WGCNA, modern_de, qc, run_manifest, reports). `steps.qc` по умолчанию `true`
+  WGCNA, modern_de, cross_model, qc, run_manifest, reports). `steps.qc` по умолчанию `true`
   (QC доступен для всех организмов; отключается `steps.qc: false`);
   `steps.run_manifest` по умолчанию `true` (версионируемый `run_manifest.json`
   и архив `results/runs/`; отключается `steps.run_manifest: false`);
@@ -110,6 +110,14 @@ reports`).
   (по умолчанию `true`), `rscript_timeout_seconds` (60), `env_file`
   (`workflow/envs/rtrans.yaml`); неизвестные ключи отклоняются схемой и
   `config_validation.py`;
+- `cross_model` — необязательные пороги/опции межмодельного шага:
+  `padj_threshold` (0.05), `lfc_threshold` (1.0), `top_genes` (50),
+  `max_intersections` (20), `min_common_genes` (10), `similarity_method`
+  (`spearman`/`pearson`), `cluster_correlation_threshold` (0.5),
+  `gene_cluster_k` (4); фактические значения пишутся в
+  `results/cross_model/cross_model.manifest.json` и HTML-отчёт;
+  `steps.cross_model` по умолчанию `true` (требует `modern_de`; иначе
+  `missing_prerequisite`; отключается `steps.cross_model: false`);
 - `qc` — необязательные пороги и переопределения QC (см. «QC эксперимента и
   диагностика дизайна»): `max_genes` (по умолчанию 500), `low_library_factor`
   (0.25), `high_library_factor` (4), `low_detected_factor` (0.25),
@@ -544,7 +552,16 @@ results/
   models/<slug>/de_comparison/...                        # de_comparison (сравнение методов DE, HTML/UpSet)
   models/<slug>/enrichplot/ora_*.tsv, plots/...          # enrichplot_viz (ORA + графики)
   models/<slug>/report/model_report.html                 # Quarto-отчёт по модели
-  reports/summary_report.html                            # сводный отчёт (UpSet, fgsea)
+  reports/summary_report.html                            # сводный отчёт (UpSet, fgsea, cross_model)
+  cross_model/model_summary.tsv, gene_effect_long.tsv,  # межмодельный анализ (#17)
+  cross_model/gene_effect_matrix_{inferential,descriptive}.tsv,
+  cross_model/geneset_{nes,padj}_matrix.tsv,
+  cross_model/significant_genes.tsv, intersection_summary.tsv, pairwise_overlap.tsv,
+  cross_model/similarity_{inferential,descriptive}.tsv,
+  cross_model/similarity_matrix_{inferential,descriptive}.tsv,
+  cross_model/cluster_models_{inferential,descriptive}.tsv,
+  cross_model/cluster_genes_inferential.tsv, warnings.tsv,
+  cross_model/plots/*.png, cross_model.html, cross_model.manifest.json
   reports/... (для не-модельных тестов — в results_dir)
   summaries/summaries.manifest.json, ...                 # legacy summaries (Essential results и т. п.)
   qc/library_sizes.tsv, pca_*.tsv, mds_coordinates.tsv,
@@ -591,7 +608,7 @@ snakemake all --until enrichment_all --cores 8
 Цели (target-правила): `all`, `prepare`, `de_all`, `heatmaps_all`,
 `indetails_all`, `enrichment_all`, `kegg_viz_all`, `profiles_all`,
 `modern_de_all`, `enrichplot_all`, `annotation_coverage_all`, `wgcna_all`,
-`qc_all`, `reports_all`, `run_manifest_all`, `analysis_plan`. Отчёт по покрытию аннотаций можно
+`qc_all`, `cross_model_all`, `reports_all`, `run_manifest_all`, `analysis_plan`. Отчёт по покрытию аннотаций можно
 пересобрать отдельно: `snakemake annotation_coverage_all --cores 1` (выходы в
 `results/annotation_coverage/`).
 
@@ -820,6 +837,65 @@ python bin/check_run.py --results results --export-rocrate ro-crate --rocrate-sk
 `artifacts/<путь>` (если не указан `--rocrate-skip-artifacts`; отсутствующие
 файлы перечисляются в `missing_artifacts` и не подменяются).
 
+### Межмодельный анализ (`cross_model`, цель `cross_model_all`, `steps.cross_model`)
+
+Шаг `workflow/scripts/step_cross_model.R` (логика в `workflow/scripts/cross_model.R`,
+правило `workflow/rules/cross_model.smk`) даёт обзор всего исследования по всем
+моделям, не смешивая несопоставимые результаты (issue #17):
+
+- **Входы:** только активные `results/models/<slug>/modern/modern_de.manifest.json`
+  и объявленные в них файлы (проверяются наличие и размер; старые файлы из
+  переиспользованного `results/` не подхватываются). Требует включённого
+  `modern_de`; по умолчанию включён в `all`.
+- **Проверка сопоставимости:** поддерживаются инференциальные методы
+  DESeq2 (apeglm/MLE по манифесту), limma-voom, limma-trend (единицы
+  `log2FC`, приоритет DESeq2 > limma-voom > limma-trend) и описательный
+  two-sample режим `two_sample_log2fc_only` (без p-values). Для каждой модели в
+  `model_summary.tsv` пишутся метод, файл/колонка эффекта, единицы,
+  направление контраста (из `contrast`/`limma_effect`/`coefficient`/
+  `two_sample_groups`/`effect_description`), флаг `direction_verified`,
+  `contrast_reversed_of` (предупреждение `opposite_contrast_direction` при
+  обратном порядке numerator/denominator) и причина исключения. Неизвестный
+  метод, отсутствующий/необъявленный файл, изменение размера, нечисловые
+  значения или дубликаты `gene_id` дают явный статус `unavailable`/`excluded`
+  (с предупреждением в `warnings.tsv` и манифесте), а не тихое смешение.
+- **Разделение descriptive/inferential:** описательные two-sample сравнения
+  никогда не смешиваются с инференциальными моделями: для классов строятся
+  отдельные матрицы, heatmaps, similarity-графики/матрицы, кластеры моделей;
+  в пересечения значимых генов (`padj <= padj_threshold`, `|log2FC| >=
+  lfc_threshold`) входят только инференциальные модели; descriptive-модели
+  имеют статус `significance_status = not applicable (descriptive two-sample;
+  no p-values)`.
+- **Выходы (`results/cross_model/`):**
+  - `model_summary.tsv`, `gene_effect_long.tsv` (выровненная длинная таблица),
+    `gene_effect_matrix_inferential.tsv`, `gene_effect_matrix_descriptive.tsv`
+    (гены × модели; пропущенные гены/значения остаются `NA`, без zero-fill);
+  - `geneset_nes_matrix.tsv` и `geneset_padj_matrix.tsv` (fgsea NES/padj,
+    генсеты × инференциальные модели; при отсутствии fgsea — пустая матрица с
+    заголовком, явный статус `skipped/partial` и предупреждение
+    `geneset_unavailable`/`geneset_matrix_empty`);
+  - `significant_genes.tsv`, `intersection_summary.tsv` (паттерны пересечений
+    с полным списком генов), `pairwise_overlap.tsv` (overlap/Jaccard);
+  - `similarity_{inferential,descriptive}.tsv` (парные корреляции, число общих
+    генов, статус пары) и `similarity_matrix_*.tsv`, `cluster_models_*.tsv`
+    (average-linkage по `1 - correlation`, порог
+    `cluster_correlation_threshold`), `cluster_genes_inferential.tsv` (top
+    полных по всем инференциальным моделям генов, `gene_cluster_k`);
+  - base-R PNG в `plots/`: heatmaps генов/генсетов, similarity-heatmaps,
+    дендрограммы моделей/генов, barplot пересечений;
+  - `warnings.tsv` (коды/уровни/объекты/сообщения), самодостаточный
+    `cross_model.html` (inline CSS, base64 PNG, таблицы и пояснения) и
+    `cross_model.manifest.json` (`files`/`file_sizes`, статус, пороги,
+    размеры матриц, классы моделей, проверки направлений, список предупреждений).
+- **Устойчивость:** отсутствующие манифесты/таблицы/генсеты, `NA` в эффектах и
+  p-value, одна модель (similarity/cluster явно `skipped`), пустой набор
+  моделей (`empty (no models configured)`), а также большой набор моделей
+  (проверено на 30 моделях) обрабатываются без падений и с явными статусами.
+  `bin/check_results.py` проверяет `cross_model/cross_model.manifest.json` в
+  режимах `--config` (по плану) и сканирования (`results/cross_model/`), включая
+  stale-файлы/размеры. Сводный Quarto-отчёт выводит статус и предупреждения
+  `cross_model`, если манифест присутствует.
+
 ## Тесты и CI
 
 В репозитории добавлены автотесты и GitHub Actions workflow
@@ -840,6 +916,12 @@ python bin/check_run.py --results results --export-rocrate ro-crate --rocrate-sk
   new run, сохранение прошлых запусков, SHA-256 проверка missing/same-size
   modified/extra артефактов, `bin/check_run.py` CLI, RO-Crate export,
   интеграция с `check_results.py --config`;
+  `tests/test_cross_model_wiring.py` (правило/цель `cross_model_all`,
+  помощники `common.smk`, план, контракт скрипта); обновлены
+  `tests/test_analysis_plan.py` (`cross_model`/зависимости/пороги),
+  `tests/test_check_results.py` (ожидание/scan/stale/HTML `cross_model`),
+  `tests/test_config_validation.py` (`cross_model.*`, `steps.cross_model`),
+  `tests/test_converter.py`;
 - **R-интеграционные тесты** (`tests/test_modern_de.R`): запуск
   `step_modern_de.R` на синтетических данных без Bioconductor-пакетов —
   простая модель, контраст/референс, ошибка неоднозначного эффекта, явный
@@ -856,6 +938,11 @@ python bin/check_run.py --results results --export-rocrate ro-crate --rocrate-sk
   sign disagreements, пересечения/UpSet данные, missing methods/1 метод,
   пороги/HTML/манифест); Python `tests/test_de_comparison_wiring.py` — правило,
   цели, план, схема, отчёты/доки;
+  `tests/test_cross_model.R` — межмодельный шаг: смешанные inferential
+  (DESeq2/limma-voom/limma-trend)/descriptive two-sample/недоступные модели,
+  `NA`/отсутствующие гены и генсеты, раздельные матрицы и пересечения,
+  обратное направление контраста, одна модель, пустой набор моделей и набор из
+  30 моделей;
 - **dry-run** Snakemake (`snakemake -n --cores 1`) на конфигурации примера.
 
 Локальный/серверный запуск:
@@ -867,6 +954,7 @@ Rscript tests/test_modern_de.R
 Rscript tests/test_annotation_coverage.R
 Rscript tests/test_qc.R
 Rscript tests/test_de_comparison.R
+Rscript tests/test_cross_model.R
 ```
 
 CI-job `python-tests` устанавливает `pyyaml openpyxl pandas jsonschema` и
@@ -875,7 +963,7 @@ Snakemake 9 и проверяет DAG; `r-tests` ставит R-пакеты
 `data.table`, `ggplot2`, `ggrepel`, `jsonlite`, `yaml`, `base64enc` и
 запускает `tests/test_modern_de.R`, `tests/test_enrichplot_inputs.R`,
 `tests/test_annotation_coverage.R`, `tests/test_qc.R`,
-`tests/test_de_comparison.R` (и другие R-тесты).
+`tests/test_de_comparison.R`, `tests/test_cross_model.R` (и другие R-тесты).
 
 ## Структура репозитория
 
@@ -903,6 +991,9 @@ workflow/rules/qc.smk          правило qc (results/qc/*, qc_report.html, 
 workflow/scripts/de_comparison.R  сравнение DE-методов: выравнивание/метрики/UpSet/HTML (issue #16)
 workflow/scripts/step_de_comparison.R  CLI-шаг сравнения DE-методов
 workflow/rules/de_comparison.smk  правило per-model de_comparison
+workflow/scripts/cross_model.R  логика межмодельного анализа (#17)
+workflow/scripts/step_cross_model.R  CLI-шаг cross_model
+workflow/rules/cross_model.smk  правило cross_model (results/cross_model/*)
 tests/                         Python unit-тесты и R-интеграционные тесты
 .github/workflows/ci.yml       CI: тесты, check_config, Snakemake dry-run
 legacy/                        оригинальный код RTrans (справочник)

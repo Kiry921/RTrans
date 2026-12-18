@@ -292,6 +292,42 @@ def qc_targets():
     return [os.path.join(RESULTS, "qc", "qc.manifest.json")]
 
 
+def cross_model_models_b64():
+    """Pass configured model names/slugs to the cross-model step."""
+    return base64.b64encode(
+        json.dumps(MODELS, ensure_ascii=False, default=str).encode("utf-8")
+    ).decode("ascii")
+
+
+def cross_model_config_b64():
+    """Pass optional `cross_model:` thresholds/options to the cross-model step."""
+    return base64.b64encode(
+        json.dumps(config.get("cross_model", {}) or {}, ensure_ascii=False, default=str).encode("utf-8")
+    ).decode("ascii")
+
+
+def cross_model_targets():
+    state = plan_step_state("cross_model")
+    if state is not None and not state.get("enabled"):
+        return []
+    if state is None and not step_enabled("cross_model", True):
+        return []
+    return [os.path.join(RESULTS, "cross_model", "cross_model.manifest.json")]
+
+
+def cross_model_inputs(wildcards=None):
+    inputs = {
+        "config": os.path.join(ROOT, "config", "config.yaml"),
+        "scripts": script_list("step_cross_model.R", "cross_model.R", "common.R",
+                               "analysis_plan.py"),
+    }
+    for m in MODELS:
+        inputs["modern_" + m["slug"]] = os.path.join(
+            RESULTS, "models", m["slug"], "modern", "modern_de.manifest.json"
+        )
+    return inputs
+
+
 def wgcna_targets():
     state = plan_step_state("wgcna")
     if state is not None and state.get("enabled"):
@@ -380,6 +416,7 @@ def pipeline_output_targets():
         + modern_de_targets()
         + de_comparison_targets()
         + enrichplot_targets()
+        + cross_model_targets()
         + wgcna_targets()
         + qc_targets()
         + report_targets()

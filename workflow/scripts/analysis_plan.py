@@ -305,6 +305,7 @@ def _flag_mapping(cfg):
         ("modern_de", "modern_de", True),
         ("de_comparison", "de_comparison", True),
         ("enrichplot_viz", "enrichplot_viz", True),
+        ("cross_model", "cross_model", True),
         ("reports", "reports", True),
         ("wgcna", "wgcna", False),
         ("annotation_coverage", "annotation_coverage", True),
@@ -512,6 +513,23 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         )
     else:
         enabled["enrichplot_viz"] = True
+
+    # cross_model (global study-wide comparison across all configured models;
+    # reads only the active modern_de manifests declared by the plan)
+    flag_path, flag_val, flag_src = flags["cross_model"]
+    if not flag_val:
+        enabled["cross_model"] = False
+        skip_reasons["cross_model"] = _skip(
+            _SKIP_DISABLED, f"{flag_path}=false ({flag_src})"
+        )
+    elif not enabled["modern_de"]:
+        enabled["cross_model"] = False
+        skip_reasons["cross_model"] = _skip(
+            _SKIP_PREREQ,
+            "requires enabled step `modern_de` (steps.modern_de=false)",
+        )
+    else:
+        enabled["cross_model"] = True
 
     # reports
     flag_path, flag_val, flag_src = flags["reports"]
@@ -945,6 +963,28 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         manifest_key="enrichplot",
     )
 
+    # cross_model
+    cross_rels = [
+        "cross_model/cross_model.manifest.json",
+        "cross_model/cross_model.html",
+    ]
+    cross_inputs = [
+        result_root(f"models/{slug}/modern/modern_de.manifest.json")
+        for slug in slugs
+    ]
+    if "config/config.yaml" not in cross_inputs:
+        cross_inputs.append("config/config.yaml")
+    add_step(
+        "cross_model",
+        kind="modern",
+        scope="global",
+        applicable=True,
+        depends_on=["modern_de"],
+        inputs=cross_inputs,
+        outputs_results_rel=cross_rels,
+        outputs_root=[result_root(r) for r in cross_rels],
+    )
+
     # wgcna
     wgcna_inputs = [wgcna_groups_in]
     if legacy_applicable:
@@ -990,6 +1030,8 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
             result_root(f"models/{slug}/de_comparison/de_comparison.manifest.json")
             for slug in slugs
         )
+    if enabled.get("cross_model"):
+        reports_inputs.append(result_root("cross_model/cross_model.manifest.json"))
     report_ids = []
     for sid in legacy_step_ids:
         sd = step_defs.get(sid)
@@ -1001,6 +1043,8 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         report_ids.append("de_comparison")
     if enabled.get("enrichplot_viz"):
         report_ids.append("enrichplot_viz")
+    if enabled.get("cross_model"):
+        report_ids.append("cross_model")
     model_report_rels = [
         f"models/{slug}/report/model_report.html" for slug in slugs
     ]
@@ -1029,7 +1073,7 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         + [
             "summaries", "annotation_resources", "wikipathways_gmt", "qc",
             "annotation_coverage", "modern_de", "de_comparison", "enrichplot_viz",
-            "wgcna", "reports",
+            "cross_model", "wgcna", "reports",
         ]
     )
     run_manifest_deps = [
@@ -1058,7 +1102,7 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
     step_order += [
         "summaries", "annotation_resources", "wikipathways_gmt",
         "qc", "annotation_coverage", "modern_de", "de_comparison",
-        "enrichplot_viz", "wgcna", "reports", "run_manifest",
+        "enrichplot_viz", "cross_model", "wgcna", "reports", "run_manifest",
     ]
     steps = {sid: step_defs[sid] for sid in step_order if sid in step_defs}
 
@@ -1116,6 +1160,11 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         top_manifests.append({
             "label": "(qc)", "step": "qc",
             "path": "qc/qc.manifest.json",
+        })
+    if enabled.get("cross_model"):
+        top_manifests.append({
+            "label": "(cross_model)", "step": "cross_model",
+            "path": "cross_model/cross_model.manifest.json",
         })
     if enabled.get("run_manifest"):
         top_manifests.append({
@@ -1188,6 +1237,7 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
                 "features": resolve_modern_features(cfg),
                 "gene_sets": resolve_modern_gene_sets(cfg, profile),
             },
+            "cross_model": copy.deepcopy(cfg.get("cross_model") or {}),
         },
         "expected_outputs": {
             "model_manifests": model_manifests,

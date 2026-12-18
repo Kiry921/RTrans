@@ -125,6 +125,9 @@ class CheckResultsTests(unittest.TestCase):
             (res / "reports").mkdir(parents=True)
             (res / "reports" / "summary_report.html").write_text("<html>ok</html>", encoding="utf-8")
             write_minimal_run_manifest(res)
+            write_manifest(res / "cross_model", "cross_model", None,
+                           {"cross_model.html": "<html>ok</html>",
+                            "model_summary.tsv": "model\tslug\n"})
 
             cfg = {
                 "species": "human",
@@ -232,6 +235,75 @@ class CheckResultsTests(unittest.TestCase):
             self.assertEqual(r.returncode, 1)
             self.assertIn("annotation_coverage.html", r.stdout)
 
+    def test_cross_model_expected_manifest_scan_and_disabled(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "check_results_module_cross", ROOT / "bin" / "check_results.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        cfg = {
+            "models": [{"name": "M1", "slug": "m1"}],
+            "steps": {"modern_de": True},
+        }
+        _, top, _ = mod.expected_from_config(cfg)
+        self.assertIn(("(cross_model)", "cross_model/cross_model.manifest.json"), top)
+        cfg["steps"]["cross_model"] = False
+        _, top_off, _ = mod.expected_from_config(cfg)
+        self.assertNotIn("(cross_model)", [lbl for lbl, _ in top_off])
+        cfg["steps"].pop("cross_model")
+        cfg["steps"]["modern_de"] = False
+        _, top_nomod, _ = mod.expected_from_config(cfg)
+        self.assertNotIn("(cross_model)", [lbl for lbl, _ in top_nomod])
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            res = tmp / "results"
+            (res / "models").mkdir(parents=True)
+            cm_dir = res / "cross_model"
+            cm_dir.mkdir(parents=True)
+            write_manifest(res / "models" / "m1" / "modern", "modern_de", "m1", {
+                "de.tsv": "gene\tx\nA\t1\n",
+            })
+            write_manifest(cm_dir, "cross_model", None, {
+                "cross_model.html": "<html>ok</html>",
+                "model_summary.tsv": "model\tslug\n",
+            })
+            cfg_scan = {
+                "species": "human",
+                "organism": "human",
+                "models": [{"name": "M1", "slug": "m1"}],
+                "steps": {
+                    "prepare": False, "de": False, "heatmaps": False,
+                    "indetails": False, "kegg_viz": False, "enrichment": {},
+                    "expression_profiles": {}, "summaries": False,
+                    "wgcna": False, "modern_de": True, "enrichplot_viz": False,
+                    "de_comparison": False, "run_manifest": False,
+                    "cross_model": True, "annotation_coverage": False,
+                    "qc": False, "reports": False,
+                },
+            }
+            cfg_path = tmp / "config.yaml"
+            cfg_path.write_text(yaml.safe_dump(cfg_scan), encoding="utf-8")
+            r = run_check("--results", res, "--config", cfg_path)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+            # stale file in cross_model directory detected in scan and config modes
+            (cm_dir / "stale.tsv").write_text("x\n", encoding="utf-8")
+            r = run_check("--results", res)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("not listed in manifest", r.stdout)
+            r_cfg = run_check("--results", res, "--config", cfg_path)
+            self.assertEqual(r_cfg.returncode, 1)
+            self.assertIn("not listed in manifest", r_cfg.stdout)
+            (cm_dir / "stale.tsv").unlink()
+
+            # changed HTML size detected
+            (cm_dir / "cross_model.html").write_text(
+                "<html>changed and longer</html>", encoding="utf-8")
+            r = run_check("--results", res)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("changed size", r.stdout)
+
     def test_scan_mode_checks_annotation_coverage_directory(self):
         with tempfile.TemporaryDirectory() as td:
             res = Path(td) / "results"
@@ -312,6 +384,7 @@ class CheckResultsTests(unittest.TestCase):
                     "modern_de": True, "de_comparison": True,
                     "enrichplot_viz": False, "annotation_coverage": False,
                     "qc": False, "reports": False, "run_manifest": False,
+                    "cross_model": False,
                 },
             }
             cfg_path = tmp / "config.yaml"

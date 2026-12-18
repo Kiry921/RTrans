@@ -958,3 +958,81 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
     выполнены; Snakemake/R на локальной машине отсутствуют — dry-run
     `snakemake -n --cores 1`, полный `all` и серверные R-тесты нужно
     выполнить на сервере/CI.
+
+
+## 16. P1 issue #17: межмодельный анализ (`cross_model`)
+
+- **Правило/шаг**: `workflow/rules/cross_model.smk`, `workflow/scripts/step_cross_model.R`
+  (CLI) и `workflow/scripts/cross_model.R` (логика без Bioconductor-зависимостей);
+  цель `cross_model_all` включена в `all`; `steps.cross_model` добавлен в схему
+  (`workflow/schemas/config.schema.yaml`) и по умолчанию `true`; конвертер пишет
+  `steps.cross_model: true` и значения `cross_model:` по умолчанию. План анализа
+  (`workflow/scripts/analysis_plan.py`): шаг `cross_model` (kind `modern`,
+  scope `global`, `depends_on: [modern_de]`, входы — активные
+  `modern_de.manifest.json` всех моделей, выходы
+  `cross_model/cross_model.manifest.json` и `cross_model/cross_model.html`,
+  top manifest `(cross_model)`); при `modern_de: false` —
+  `missing_prerequisite`, при `steps.cross_model: false` — `disabled_by_config`.
+  `common.smk`: `cross_model_models_b64()`, `cross_model_config_b64()`,
+  `cross_model_targets()`, `cross_model_inputs()`. `reports.smk`/`summary_report.qmd`
+  показывают статус/предупреждения `cross_model`, если манифест есть;
+  `bin/check_results.py --config` ожидает манифест по плану, scan-режим
+  проверяет `results/cross_model/` (stale-файлы/размеры/HTML).
+- **Сопоставимость и разделение**: поддерживаются инференциальные DESeq2
+  (apeglm/MLE по фактическому файлу манифеста), limma-voom, limma-trend
+  (приоритет DESeq2 > limma-voom > limma-trend; единицы `log2FC`) и
+  описательный two-sample `two_sample_log2fc_only` (без p-values).
+  `model_summary.tsv` фиксирует для каждой модели класс
+  (`inferential`/`descriptive`/`unavailable`), метод/файл/колонку эффекта,
+  единицы/оценщик, направление контраста и его источник
+  (`contrast`/`two_sample_groups`/`limma_effect`/`coefficient`/
+  `effect_description`), `direction_verified`, `contrast_reversed_of`
+  (предупреждение `opposite_contrast_direction`), `comparability_status`,
+  `significance_status`, `geneset_status`, причину недоступности. Неизвестный
+  метод, необъявленный/отсутствующий/изменённый по размеру файл,
+  нечисловые/дублирующиеся значения дают явный статус `unavailable` и
+  предупреждение, а не тихое смешение. Descriptive-модели всегда отделены от
+  инференциальных: раздельные матрицы/heatmaps/similarity/кластеры, нет
+  пересечений «значимых» генов; в `gene_effect_long.tsv` есть колонка
+  `model_class`; `descriptive_separated: true` в манифесте.
+- **Выходы (`results/cross_model/`)**: `model_summary.tsv`,
+  `gene_effect_long.tsv`, `gene_effect_matrix_inferential.tsv`,
+  `gene_effect_matrix_descriptive.tsv`, `geneset_nes_matrix.tsv`,
+  `geneset_padj_matrix.tsv`, `significant_genes.tsv`,
+  `intersection_summary.tsv` (паттерн, число моделей/генов, полный список
+  генов), `pairwise_overlap.tsv` (overlap/Jaccard),
+  `similarity_{inferential,descriptive}.tsv` (парные корреляции,
+  `n_common_genes`, статус пары; порог `min_common_genes`),
+  `similarity_matrix_*.tsv`, `cluster_models_*.tsv` (average-linkage по
+  `1 - correlation`, порог `cluster_correlation_threshold`),
+  `cluster_genes_inferential.tsv` (top полных по всем инференциальным моделям
+  генов, `gene_cluster_k`), `warnings.tsv`, base-R PNG в `plots/` (heatmaps
+  генов/генсетов, similarity, дендрограммы, barplot пересечений),
+  самодостаточный `cross_model.html` (inline CSS, base64 PNG) и
+  `cross_model.manifest.json` (`files`/`file_sizes`, статус, пороги, размеры
+  матриц, классы, проверки направлений, предупреждения).
+- **Пропуски и устойчивость**: отсутствующие манифесты/DE-таблицы/fgsea,
+  `NA` в эффектах/padj, гены, отсутствующие в части моделей (остаются `NA`,
+  без zero-fill), одна модель (similarity/cluster `skipped`), пустой набор
+  моделей (`empty (no models configured)`), 30+ моделей (тест на 30 моделях:
+  435 пар, 30 кластеров, кластеризация генов) — без падений, с явными
+  статусами в манифесте/HTML/логе. При отсутствии генсетов пишутся пустые
+  матрицы с заголовком и предупреждения `geneset_unavailable`/
+  `geneset_matrix_empty`.
+- **Пороги (`cross_model.*`)**: `padj_threshold` (0.05), `lfc_threshold` (1.0),
+  `top_genes` (50), `max_intersections` (20), `min_common_genes` (10),
+  `similarity_method` (`spearman`/`pearson`), `cluster_correlation_threshold`
+  (0.5), `gene_cluster_k` (4); валидируются схемой и
+  `config_validation.py::_validate_cross_model_config` (включая
+  `steps.cross_model`).
+- **Тесты**: `tests/test_cross_model.R` (R-интеграция: смешанные модели
+  DESeq2/limma-voom/limma-trend + two-sample + missing manifest/DE + без fgsea,
+  `NA`/отсутствующие гены, раздельные матрицы/пересечения, обратное
+  направление, одна модель, пустой набор, 30 моделей);
+  `tests/test_cross_model_wiring.py` (Snakefile/цель/правило/помощники/план/
+  контракт скрипта); обновлены `tests/test_analysis_plan.py`,
+  `tests/test_check_results.py` (ожидание и scan-режим cross_model, stale/HTML),
+  `tests/test_config_validation.py`, `tests/test_converter.py`; CI добавлен
+  запуск `Rscript tests/test_cross_model.R`. Локально R отсутствует — R-тест и
+  Snakemake dry-run нужно выполнить на сервере/CI; Python-тесты, `py_compile`,
+  `check_config` выполнены локально.
