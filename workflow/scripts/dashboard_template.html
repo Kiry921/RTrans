@@ -136,6 +136,7 @@ summary { cursor: pointer; font-weight: 600; }
   <ul>
     <li><a href="#overview">Обзор</a></li>
     <li><a href="#linked">Выбор модели/метода</a></li>
+    <li><a href="#gene-search">Поиск генов</a></li>
     <li><a href="#models">Модели</a></li>
     <li><a href="#de">DE-таблица</a></li>
     <li><a href="#volcano">Volcano</a></li>
@@ -170,6 +171,19 @@ summary { cursor: pointer; font-weight: 600; }
     </div>
     <p class="help interactive-only">Переключение модели/метода обновляет DE-таблицу, volcano и heatmap одновременно. Descriptive two-sample модели явно отделены от inferential.</p>
     <div id="model-details" class="details-box interactive-only" aria-live="polite"></div>
+  </section>
+
+  <section id="gene-search" class="panel">
+    <h2>Глобальный поиск генов</h2>
+    <p class="help">Поиск по <strong>всем</strong> строкам объявленных DE-таблиц (не только по загруженным в просмотрщик первым строкам). Точное совпадение gene_id/символа показывается первым, затем префиксы и подстроки; версионный суффикс (например, <code>.9</code> у Ensembl ID) сопоставляется безопасно. Текущая DE-таблица ниже может быть усечена лимитом — для полного набора используйте этот поиск и карточку <code>gene_lookup</code>.</p>
+    <div class="controls interactive-only">
+      <label for="gene-search-input">gene_id или символ</label>
+      <input id="gene-search-input" type="search" placeholder="например, ENSG00000171862 или TP53" autocomplete="off" spellcheck="false">
+      <button type="button" id="gene-search-button">Найти</button>
+    </div>
+    <p id="gene-search-status" class="status-line" role="status" aria-live="polite"></p>
+    <div id="gene-search-results" class="table-scroll interactive-only" role="region" aria-label="Результаты глобального поиска генов" tabindex="0"></div>
+    <noscript><p>Интерактивный поиск требует JavaScript. Полный индекс генов доступен в <code>gene_lookup/gene_index.tsv</code> и через <a href="../gene_lookup/gene_lookup.html">gene_lookup.html</a>.</p></noscript>
   </section>
 
   <section id="models" class="panel">
@@ -277,8 +291,33 @@ summary { cursor: pointer; font-weight: 600; }
     <p id="heatmap-readout" class="readout" role="status" aria-live="polite"></p>
     <p id="heatmap-help" class="help">Значения: log2(CPM+1) из объявленного cpm_matrix.tsv; строки — топ-гены выбранного метода; NA-клетки серые (не заменены нулём). Аннотации строки: log2FC/padj выбранного метода; аннотация столбца — образец и его метаданные. Клавиатура: стрелки — выбор клетки, Shift+стрелки — панорамирование, + / − — масштаб, 0/Home — сброс, Escape — скрыть подсказку; колесо мыши и перетаскивание — zoom/pan.</p>
     <details id="heatmap-values-details" class="interactive-only">
-      <summary>Доступная таблица значений heatmap</summary>
-      <div id="heatmap-values-table" class="table-scroll" tabindex="0"></div>
+      <summary>Доступная таблица значений heatmap (сортировка/фильтр/пагинация)</summary>
+      <div id="heatmap-values-view" class="table-view">
+        <div class="table-controls">
+          <label for="heatmap-values-search">Поиск</label>
+          <input id="heatmap-values-search" type="search" placeholder="ген, образец или значение" autocomplete="off">
+          <label for="heatmap-values-filter-column">Фильтр по колонке</label>
+          <select id="heatmap-values-filter-column"></select>
+          <label for="heatmap-values-filter-value">Значение</label>
+          <input id="heatmap-values-filter-value" type="search" placeholder="подстрока" autocomplete="off">
+          <button type="button" id="heatmap-values-export-csv">Экспорт CSV</button>
+          <button type="button" id="heatmap-values-export-tsv">Экспорт TSV</button>
+        </div>
+        <p id="heatmap-values-table-status" class="status-line" role="status" aria-live="polite"></p>
+        <div id="heatmap-values-table" class="table-scroll" role="region" aria-label="Таблица значений heatmap" tabindex="0"></div>
+        <div class="pager">
+          <button type="button" id="heatmap-values-prev">Назад</button>
+          <span id="heatmap-values-page-info"></span>
+          <button type="button" id="heatmap-values-next">Вперёд</button>
+          <label for="heatmap-values-page-size">Строк на странице</label>
+          <select id="heatmap-values-page-size">
+            <option value="25">25</option>
+            <option value="50" selected>50</option>
+            <option value="100">100</option>
+            <option value="250">250</option>
+          </select>
+        </div>
+      </div>
     </details>
   </section>
 
@@ -408,6 +447,24 @@ __STATIC_HTML__
     if (typeof v === "string" && isNumericString(v)) { return parseFloat(v); }
     return NaN;
   }
+  function safeStripVersion(v) {
+    var s = String(v == null ? "" : v);
+    var m = /^(.*)\.\d+$/.exec(s);
+    if (!m) { return s; }
+    if (!/\d/.test(m[1])) { return s; }
+    return m[1];
+  }
+  function textSearchRank(text, q, qBase, qBaseDiff) {
+    if (!q) { return -1; }
+    var s = String(text == null ? "" : text).toLowerCase();
+    if (s === q) { return 0; }
+    if (qBaseDiff && safeStripVersion(s) === qBase) { return 0; }
+    if (s.indexOf(q) === 0) { return 1; }
+    if (qBaseDiff && safeStripVersion(s).indexOf(qBase) === 0) { return 1; }
+    if (s.indexOf(q) !== -1) { return 2; }
+    if (qBaseDiff && safeStripVersion(s).indexOf(qBase) !== -1) { return 2; }
+    return -1;
+  }
   function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
   function wrapCanvasText(ctx, text, x, y, maxWidth, lineHeight) {
     var words = String(text || "").split(/\s+/);
@@ -477,9 +534,10 @@ __STATIC_HTML__
   // ---------------------------------------------------------------------
   // Generic table view (search, column filter, sort, pagination, export)
   // ---------------------------------------------------------------------
-  function TableView(prefix, initialTableId) {
+  function TableView(prefix, initialTableId, containerId) {
     this.prefix = prefix;
     this.tableId = initialTableId || null;
+    this.externalTable = null;
     this.page = 0;
     this.sortCol = null;
     this.sortDir = 1;
@@ -494,7 +552,7 @@ __STATIC_HTML__
     this.pageSize = $(prefix + "-page-size");
     this.pageInfo = $(prefix + "-page-info");
     this.status = $(prefix + "-table-status");
-    this.container = $(prefix + "-table-container");
+    this.container = $(containerId || (prefix + "-table-container"));
     var self = this;
     if (this.search) { this.search.addEventListener("input", function () { self.page = 0; self.render(); }); }
     if (this.filterColumn) { this.filterColumn.addEventListener("change", function () { self.page = 0; self.render(); }); }
@@ -524,15 +582,29 @@ __STATIC_HTML__
     }
   }
   TableView.prototype.getTable = function () {
+    if (this.externalTable) { return this.externalTable; }
     if (!this.tableId) { return null; }
     return (DATA.tables || {})[this.tableId] || null;
   };
   TableView.prototype.setTable = function (tableId) {
+    this.externalTable = null;
     this.tableId = tableId || null;
     this.page = 0;
     this.sortCol = null;
     this.sortDir = 1;
     if (this.search) { this.search.value = ""; }
+    if (this.filterValue) { this.filterValue.value = ""; }
+    this.populateColumnFilter();
+    this.render();
+  };
+  TableView.prototype.setExternalTable = function (table) {
+    this.externalTable = table || null;
+    this.tableId = null;
+    this.page = 0;
+    this.sortCol = null;
+    this.sortDir = 1;
+    if (this.search) { this.search.value = ""; }
+    if (this.filterColumn) { this.filterColumn.value = ""; }
     if (this.filterValue) { this.filterValue.value = ""; }
     this.populateColumnFilter();
     this.render();
@@ -562,29 +634,33 @@ __STATIC_HTML__
     if (!table) { return []; }
     var cols = table.columns || [];
     var rows = table.rows || [];
-    var q = this.search ? String(this.search.value || "").trim().toLowerCase() : "";
+    var qRaw = this.search ? String(this.search.value || "").trim().toLowerCase() : "";
+    var q = qRaw;
+    var qBase = safeStripVersion(qRaw);
+    var qBaseDiff = !!qBase && qBase !== qRaw;
     var fc = this.filterColumn ? String(this.filterColumn.value || "") : "";
     var fcIdx = cols.indexOf(fc);
     var fv = this.filterValue ? String(this.filterValue.value || "").trim().toLowerCase() : "";
     var out = [];
     for (var i = 0; i < rows.length; i++) {
       var row = rows[i];
+      var rank = 2;
       if (q) {
-        var found = false;
+        rank = -1;
         for (var j = 0; j < cols.length; j++) {
           var cell = row[j];
-          if (cell !== null && cell !== undefined && fmt(cell).toLowerCase().indexOf(q) !== -1) {
-            found = true;
-            break;
-          }
+          if (cell === null || cell === undefined) { continue; }
+          var r = textSearchRank(fmt(cell), q, qBase, qBaseDiff);
+          if (r !== -1 && (rank === -1 || r < rank)) { rank = r; }
+          if (rank === 0) { break; }
         }
-        if (!found) { continue; }
+        if (rank === -1) { continue; }
       }
       if (fc && fcIdx >= 0 && fv) {
         var v = row[fcIdx];
         if (v === null || v === undefined || fmt(v).toLowerCase().indexOf(fv) === -1) { continue; }
       }
-      out.push({ row: row, index: i });
+      out.push({ row: row, index: i, rank: rank });
     }
     if (this.sortCol !== null && this.sortCol >= 0 && this.sortCol < cols.length) {
       var col = this.sortCol;
@@ -602,6 +678,13 @@ __STATIC_HTML__
         }
         if (cmp === 0) { return a.index - b.index; }
         return cmp * dir;
+      });
+    } else if (q) {
+      // Exact matches first, then prefix matches, then substring matches;
+      // preserve original row order within each rank.
+      out.sort(function (a, b) {
+        if (a.rank !== b.rank) { return a.rank - b.rank; }
+        return a.index - b.index;
       });
     }
     return out.map(function (x) { return x.row; });
@@ -678,8 +761,15 @@ __STATIC_HTML__
     var tbody = el("tbody");
     if (!pageRows.length) {
       var trEmpty = el("tr");
+      var emptyText = total === 0 && table.total_rows === 0
+        ? "Нет строк (таблица пуста)"
+        : "Нет строк, соответствующих поиску/фильтру";
+      if (table.truncated && this.search && String(this.search.value || "").trim() && table.total_rows > table.shown_rows) {
+        emptyText += " — в загруженных строках (" + table.shown_rows + " из " +
+          table.total_rows + ") совпадений нет; таблица усечена, проверьте раздел «Поиск генов».";
+      }
       trEmpty.appendChild(el("td", { colspan: String(Math.max(1, cols.length)), className: "na" },
-        total === 0 && table.total_rows === 0 ? "Нет строк (таблица пуста)" : "Нет строк, соответствующих поиску/фильтру"));
+        emptyText));
       tbody.appendChild(trEmpty);
     } else {
       pageRows.forEach(function (row) {
@@ -700,7 +790,9 @@ __STATIC_HTML__
     statusParts.push("всего в таблице: " + table.total_rows + ", загружено: " + table.shown_rows);
     if (table.truncated) {
       statusParts.push("ТАБЛИЦА УСЕЧЕНА: " + table.shown_rows + " из " + table.total_rows +
-        " (selection: " + (table.selection || "n/a") + ")");
+        " (selection: " + (table.selection || "n/a") + "); поиск/фильтр/сортировка " +
+        "применяются только к загруженным строкам — для поиска по всем генам " +
+        "используйте раздел «Глобальный поиск генов»");
     }
     if (table.status !== "ok" && table.status_detail) {
       statusParts.push("статус " + table.status + ": " + table.status_detail);
@@ -1095,6 +1187,8 @@ __STATIC_HTML__
     addLink("cross_model HTML", links.cross_model_html);
     addLink("QC HTML", links.qc_html);
     addLink("Покрытие аннотаций HTML", links.annotation_coverage_html);
+    addLink("Поиск/карточка гена (gene_lookup)", links.gene_lookup_html);
+    addLink("Структурированный gene_lookup_data.json", links.gene_lookup_data_json);
     addLink("Машиночитаемые данные dashboard_data.json", links.data_json);
     Object.keys(links.model_reports || {}).forEach(function (slug) {
       addLink("Отчёт модели " + slug, links.model_reports[slug]);
@@ -1517,7 +1611,9 @@ __STATIC_HTML__
     this.layout = null;
     this.dragging = false;
     this.dragStart = null;
+    this.valuesTableView = opts.valuesTableView || null;
     this.valuesTable = opts.valuesTable || null;
+    this.valuesTableSignature = null;
     this.kind = opts.kind || "model";
     var self = this;
     if (this.canvas) {
@@ -1867,39 +1963,64 @@ __STATIC_HTML__
     return { row: r, col: c };
   };
   HeatmapView.prototype.renderValuesTable = function () {
-    if (!this.valuesTable) { return; }
+    var valuesView = this.valuesTableView;
+    if (!valuesView) { return; }
     var data = this.data;
-    clear(this.valuesTable);
+    var unavailable = function (reason) {
+      valuesView.setExternalTable({
+        id: "heatmap.values",
+        label: "Таблица значений heatmap",
+        group: "heatmap",
+        path: null,
+        status: "missing",
+        status_detail: reason,
+        columns: [],
+        rows: [],
+        total_rows: 0,
+        shown_rows: 0,
+        truncated: false,
+        selection: "none",
+        ragged_rows: 0
+      });
+    };
     if (!data || !data.available) {
-      this.valuesTable.appendChild(el("p", { className: "na" }, "Таблица значений недоступна (heatmap не построен)."));
+      this.valuesTableSignature = null;
+      unavailable((data && data.reason) || "heatmap не построен");
       return;
     }
     var rows = data.rows || [], cols = data.cols || [], values = data.values || [];
-    var tbl = el("table");
-    var thead = el("thead");
-    var hr = el("tr");
-    ["row", "col", (data.value_label || "value")].forEach(function (c) { hr.appendChild(el("th", { scope: "col" }, c)); });
-    thead.appendChild(hr);
-    var tbody = el("tbody");
-    var count = 0;
-    for (var r = 0; r < rows.length && count < 400; r++) {
-      for (var c = 0; c < cols.length && count < 400; c++) {
-        var tr = el("tr");
-        tr.appendChild(el("td", null, String(rows[r])));
-        tr.appendChild(el("td", null, String(cols[c])));
+    var valueLabel = data.value_label || "value";
+    var signature = [
+      data.title || "", valueLabel, rows.length, cols.length,
+      rows[0] || "", rows[rows.length - 1] || "",
+      cols[0] || "", cols[cols.length - 1] || ""
+    ].join("\u0001");
+    // Heatmap renders also on zoom/selection; keep the user's search/sort/page
+    // state unless the underlying model/method matrix actually changed.
+    if (this.valuesTableSignature === signature) { return; }
+    this.valuesTableSignature = signature;
+    var cells = [];
+    for (var r = 0; r < rows.length; r++) {
+      for (var c = 0; c < cols.length; c++) {
         var v = values[r] ? values[r][c] : null;
-        tr.appendChild(el("td", { className: v === null ? "na" : null }, fmt(v)));
-        tbody.appendChild(tr);
-        count += 1;
+        cells.push([rows[r], cols[c], v]);
       }
     }
-    tbl.appendChild(thead);
-    tbl.appendChild(tbody);
-    this.valuesTable.appendChild(tbl);
-    this.valuesTable.appendChild(el("p", { className: "note" },
-      "Показано " + count + " ячеек" +
-      (rows.length * cols.length > count ? " из " + (rows.length * cols.length) : "") +
-      "; NA-значения сохранены как NA."));
+    valuesView.setExternalTable({
+      id: "heatmap.values",
+      label: "Таблица значений heatmap: " + (data.title || ""),
+      group: "heatmap",
+      path: null,
+      status: cells.length ? "ok" : "empty",
+      status_detail: cells.length ? null : "нет ячеек для отображения",
+      columns: ["row", "col", valueLabel],
+      rows: cells,
+      total_rows: cells.length,
+      shown_rows: cells.length,
+      truncated: false,
+      selection: "all_cells_of_embedded_heatmap",
+      ragged_rows: 0
+    });
   };
 
   var perModelHeatmapView = null;
@@ -1983,9 +2104,12 @@ __STATIC_HTML__
     };
   }
   function wireHeatmaps() {
+    var valuesTableView = new TableView(
+      "heatmap-values", null, "heatmap-values-table"
+    );
     perModelHeatmapView = new HeatmapView({
       prefix: "heatmap", kind: "model",
-      valuesTable: $("heatmap-values-table")
+      valuesTableView: valuesTableView
     });
     crossHeatmapView = new HeatmapView({
       prefix: "cross-heatmap", kind: "cross"
@@ -2044,6 +2168,170 @@ __STATIC_HTML__
       if (state.explorerView) { state.explorerView.setTable(sel.value); }
     });
   }
+  // ---------------------------------------------------------------------
+  // Global gene search (all rows of declared DE tables, not capped)
+  // ---------------------------------------------------------------------
+  function modelDisplayName(slug) {
+    var models = DATA.models || [];
+    for (var i = 0; i < models.length; i++) {
+      if (models[i].slug === slug) { return models[i].name || slug; }
+    }
+    return slug;
+  }
+  function runGlobalGeneSearch() {
+    var input = $("gene-search-input");
+    var status = $("gene-search-status");
+    var results = $("gene-search-results");
+    if (!status || !results) { return; }
+    clear(results);
+    var gs = DATA.gene_search || {};
+    var genes = gs.genes || [];
+    var models = gs.models || [];
+    if (!gs.status || gs.status === "not available") {
+      status.textContent = "Глобальный поиск генов недоступен: " +
+        (gs.reason || "индекс не построен");
+      return;
+    }
+    var qRaw = input ? String(input.value || "").trim().toLowerCase() : "";
+    if (!qRaw) {
+      status.textContent = "Проиндексировано " + genes.length + " ген(ов) из " +
+        (gs.n_de_tables || 0) + " объявленных DE-таблиц(ы) (все строки, без лимита " +
+        "загруженных строк). Введите gene_id или символ.";
+      return;
+    }
+    var q = qRaw;
+    var qBase = safeStripVersion(qRaw);
+    var qBaseDiff = !!qBase && qBase !== qRaw;
+    var matches = [];
+    var exactCount = 0;
+    for (var i = 0; i < genes.length; i++) {
+      var rec = genes[i] || [];
+      var gid = String(rec[0] == null ? "" : rec[0]);
+      var sym = rec[1] == null ? "" : String(rec[1]);
+      var r1 = textSearchRank(gid, q, qBase, qBaseDiff);
+      var r2 = sym ? textSearchRank(sym, q, qBase, qBaseDiff) : -1;
+      var rank = -1;
+      if (r1 !== -1) { rank = r1; }
+      if (r2 !== -1 && (rank === -1 || r2 < rank)) { rank = r2; }
+      if (rank !== -1) {
+        if (rank === 0) { exactCount += 1; }
+        matches.push({ rank: rank, index: i, rec: rec });
+      }
+    }
+    matches.sort(function (a, b) {
+      if (a.rank !== b.rank) { return a.rank - b.rank; }
+      return a.index - b.index;
+    });
+    var rawQuery = input ? String(input.value || "").trim() : "";
+    var lookupHref = "../gene_lookup/gene_lookup.html?gene=" + encodeURIComponent(rawQuery);
+    if (!exactCount && rawQuery) {
+      var exactNote = el("p", { className: "note" });
+      exactNote.appendChild(document.createTextNode(
+        "Точного совпадения gene_id/символа в DE-индексе нет. Проверить запрос в полной карточке gene_lookup: "
+      ));
+      exactNote.appendChild(el("a", {
+        href: lookupHref, target: "_blank", rel: "noopener"
+      }, rawQuery));
+      results.appendChild(exactNote);
+    }
+    if (!matches.length) {
+      status.textContent = "Не найдено совпадений среди " + genes.length +
+        " проиндексированных генов (точное совпадение gene_id/символа, " +
+        "версионный суффикс или подстрока).";
+      var none = el("p", { className: "na" }, "Совпадений нет.");
+      results.appendChild(none);
+      return;
+    }
+    var limit = 100;
+    var shown = matches.slice(0, limit);
+    status.textContent = "Найдено " + matches.length + " совпадени(й)" +
+      (exactCount ? " (точных: " + exactCount + ")" : " (точных нет)") +
+      "; точные совпадения первыми, затем префиксы и подстроки" +
+      (matches.length > shown.length ? "; показаны первые " + shown.length : "") + ".";
+    var tbl = el("table");
+    var thead = el("thead");
+    var hr = el("tr");
+    ["gene_id", "symbol", "модели с DE", "действия"].forEach(function (c) {
+      hr.appendChild(el("th", { scope: "col" }, c));
+    });
+    thead.appendChild(hr);
+    var tbody = el("tbody");
+    shown.forEach(function (m) {
+      var rec = m.rec || [];
+      var gid = String(rec[0] == null ? "" : rec[0]);
+      var sym = rec[1] == null ? null : String(rec[1]);
+      var modelNames = (rec[2] || []).map(function (idx) {
+        var slug = models[idx] === undefined ? String(idx) : models[idx];
+        return modelDisplayName(slug);
+      }).filter(function (v, idx, arr) { return arr.indexOf(v) === idx; });
+      var tr = el("tr");
+      tr.appendChild(el("td", null, gid));
+      tr.appendChild(el("td", { className: sym ? null : "na" }, sym || "NA"));
+      tr.appendChild(el("td", { className: modelNames.length ? null : "na" },
+        modelNames.length ? modelNames.join(", ") : "NA"));
+      var actions = el("td");
+      var href = "../gene_lookup/gene_lookup.html?gene=" + encodeURIComponent(gid);
+      actions.appendChild(el("a", {
+        href: href, target: "_blank", rel: "noopener",
+        title: "Открыть карточку гена в gene_lookup.html"
+      }, "gene_lookup"));
+      actions.appendChild(document.createTextNode(" "));
+      actions.appendChild(el("button", {
+        type: "button", "data-gene-fill": gid,
+        title: "Подставить gene_id в поиск текущей DE-таблицы"
+      }, "в DE-таблицу"));
+      tr.appendChild(actions);
+      tbody.appendChild(tr);
+    });
+    tbl.appendChild(thead);
+    tbl.appendChild(tbody);
+    results.appendChild(tbl);
+  }
+  function wireGeneSearch() {
+    var input = $("gene-search-input");
+    var btn = $("gene-search-button");
+    var results = $("gene-search-results");
+    if (input) {
+      input.addEventListener("input", runGlobalGeneSearch);
+      input.addEventListener("keydown", function (ev) {
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          runGlobalGeneSearch();
+        }
+      });
+    }
+    if (btn) {
+      btn.addEventListener("click", function () {
+        runGlobalGeneSearch();
+        if (input) { input.focus(); }
+      });
+    }
+    if (results) {
+      results.addEventListener("click", function (ev) {
+        var t = ev.target;
+        if (!t || !t.closest) { return; }
+        var fillBtn = t.closest("button[data-gene-fill]");
+        if (!fillBtn) { return; }
+        var gid = fillBtn.getAttribute("data-gene-fill") || "";
+        if (state.deView) {
+          if (state.deView.search) { state.deView.search.value = gid; }
+          state.deView.page = 0;
+          state.deView.render();
+        }
+        var deSec = $("de");
+        if (deSec && deSec.scrollIntoView) {
+          try { deSec.scrollIntoView(); } catch (err) {}
+        }
+      });
+    }
+    var initial = "";
+    try {
+      var params = new URLSearchParams(window.location.search || "");
+      initial = params.get("gene") || params.get("q") || "";
+    } catch (err) { initial = ""; }
+    if (initial && input) { input.value = initial; }
+    runGlobalGeneSearch();
+  }
   function init() {
     renderOverview();
     state.modelsView = new TableView("models", "models.overview");
@@ -2082,6 +2370,7 @@ __STATIC_HTML__
     wireHeatmaps();
     drawHeatmap();
     renderGenesets();
+    wireGeneSearch();
     renderGlobalSummaryBox("qc-summary", DATA.qc, "QC");
     renderGlobalSummaryBox("cross-model-summary", DATA.cross_model, "cross_model");
     renderLinks();

@@ -28,7 +28,9 @@ Outputs (``results/gene_lookup/``):
 """
 from __future__ import annotations
 
+import base64
 import csv
+import gzip
 import html
 import json
 import math
@@ -132,6 +134,24 @@ def strip_version_suffix(value):
     return re.sub(r"\.\d+$", "", str(value or ""))
 
 
+def strip_version_suffix_safe(value):
+    """Strip a trailing version suffix only when it cannot collapse gene IDs.
+
+    Numeric-only suffix stripping is appropriate for identifiers such as
+    ``ENSG00000141510.9`` or ``AT1G01010.1`` whose base still carries digits,
+    but must not turn ``Atlant.gene.10`` into the shared stem ``Atlant.gene``
+    (which would make every numbered custom-annotation gene ambiguous).
+    """
+    s = str(value or "")
+    m = re.match(r"^(.*)\.\d+$", s)
+    if not m:
+        return s
+    base = m.group(1)
+    if not re.search(r"\d", base):
+        return s
+    return base
+
+
 def _clean(value):
     if value is None:
         return None
@@ -230,7 +250,12 @@ def _atomic_write_text(path, text):
 
 def _atomic_write_json(path, payload):
     return _atomic_write_text(
-        path, json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=False) + "\n"
+        path,
+        json.dumps(
+            payload, ensure_ascii=False, separators=(",", ":"), sort_keys=False,
+            allow_nan=False,
+        )
+        + "\n",
     )
 
 
@@ -1187,10 +1212,6 @@ def _load_expression_for_model(
         stats = _compute_expression_stats(kept)
         rec = {
             "status": "ok",
-            "source_type": source_type,
-            "source_file": meta["source_file"],
-            "source_url": meta["source_url"],
-            "samples": list(meta["samples"]),
             "n_samples": stats["n_samples"],
             "n_finite": stats["n_finite"],
             "mean_cpm": stats["mean_cpm"],
@@ -1202,8 +1223,9 @@ def _load_expression_for_model(
             "reason": None,
         }
         if embed:
+            # Model metadata already carries the sample list; do not duplicate
+            # it inside every gene-model record (major JSON/HTML size win).
             rec["sample_expression"] = {
-                "samples": list(meta["samples"]),
                 "cpm": kept,
                 "log2cpm": [
                     (math.log2(v + 1.0) if (v is not None and v + 1.0 > 0) else None)
@@ -1364,7 +1386,8 @@ def search_genes(query, genes):
     raw = "" if query is None else str(query)
     q_text = normalize_query_text(raw)
     q_key = normalize_key(raw)
-    q_key_nov = normalize_key(strip_version_suffix(q_text))
+    q_base_text = normalize_query_text(strip_version_suffix_safe(q_text))
+    q_key_nov = normalize_key(strip_version_suffix_safe(q_text))
     base = {
         "query": raw,
         "normalized_query": q_text,
@@ -1392,16 +1415,22 @@ def search_genes(query, genes):
             "matched_fields": sorted(set(fields or [field])),
         }
 
-    # 1) exact/normalized stable gene_id matches
+    # 1) stable gene_id: exact case/whitespace-normalized matches take
+    # precedence; version-suffix fallback only runs when no exact ID matches.
+    # Compact punctuation-stripped matching is intentionally NOT used for
+    # gene IDs (it would equate e.g. ``Atlant.gene.10.1`` with ``Atlant.gene.101``).
     id_hits = {}
     for gid in sorted(genes):
-        gid_text = normalize_query_text(gid)
-        gid_key = normalize_key(gid)
-        gid_key_nov = normalize_key(strip_version_suffix(gid_text))
-        if q_text == gid_text:
+        if normalize_query_text(gid) == q_text:
             id_hits[gid] = ("exact", gid)
-        elif q_key and (q_key == gid_key or q_key_nov == gid_key_nov):
-            id_hits[gid] = ("normalized", gid)
+    if not id_hits and q_base_text:
+        for gid in sorted(genes):
+            gid_text = normalize_query_text(gid)
+            gid_base_text = normalize_query_text(strip_version_suffix_safe(gid_text))
+            if q_base_text == gid_base_text and (
+                q_base_text != q_text or gid_base_text != gid_text
+            ):
+                id_hits[gid] = ("normalized", gid)
     if id_hits:
         cands = [
             candidate(gid, "gene_id", val, f"{mode}_gene_id")
@@ -1493,7 +1522,7 @@ def search_genes(query, genes):
                 if v is None:
                     return
                 k = normalize_key(v)
-                k_nov = normalize_key(strip_version_suffix(normalize_query_text(v)))
+                k_nov = normalize_key(strip_version_suffix_safe(normalize_query_text(v)))
                 if k and (q_key == k or q_key_nov == k_nov):
                     fields.append(field)
                     if matched_value is None or field == "symbol":
@@ -1552,12 +1581,21 @@ def _html_escape(value):
 
 
 def _data_json_for_script(data):
-    text = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+    text = json.dumps(data, ensure_ascii=False, separators=(",", ":"),
+                      allow_nan=False)
     return (
         text.replace("</", "<\\/")
         .replace("\u2028", "\\u2028")
         .replace("\u2029", "\\u2029")
     )
+
+
+def _compressed_data_for_html(data):
+    """Gzip+base64 encode the embedded lookup data for a manageable offline HTML."""
+    raw = json.dumps(
+        data, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+    ).encode("utf-8")
+    return base64.b64encode(gzip.compress(raw, compresslevel=6)).decode("ascii")
 
 
 def render_gene_lookup_html(data, manifest, max_static_rows=DEFAULT_MAX_STATIC_TABLE_ROWS):
@@ -1700,16 +1738,51 @@ th { font-weight: 600; }
 .missing { color: var(--bad); }
 details { border: 1px solid var(--border); border-radius: 6px; padding: .5rem .7rem; margin: .6rem 0; }
 summary { cursor: pointer; font-weight: 600; }
+.table-controls { display: flex; flex-wrap: wrap; gap: .5rem .8rem; align-items: end; margin: .5rem 0; }
+.table-controls label { display: flex; flex-direction: column; gap: .2rem; font-size: .88rem; }
+.sort-button { padding: .1rem .3rem; border: 1px solid transparent; background: none; color: inherit;
+  font: inherit; font-weight: 600; cursor: pointer; }
+.sort-button:hover, .sort-button:focus { border-color: var(--border); }
+th[aria-sort="ascending"] .sort-button::after { content: " ▲"; }
+th[aria-sort="descending"] .sort-button::after { content: " ▼"; }
 .nav-buttons { display: flex; gap: .5rem; flex-wrap: wrap; }
 h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
 """
 
     js = r"""
-(function () {
+(async function () {
   "use strict";
   var dataEl = document.getElementById("gene-lookup-data");
   if (!dataEl) { return; }
-  var DATA = JSON.parse(dataEl.textContent);
+  function decodeEmbeddedData(el) {
+    var text = String(el.textContent || "").trim();
+    var enc = String(el.getAttribute("data-encoding") || "json");
+    if (enc === "json") { return Promise.resolve(JSON.parse(text)); }
+    if (enc !== "gzip+base64") {
+      return Promise.reject(new Error("unsupported embedded data encoding: " + enc));
+    }
+    if (typeof atob !== "function" || typeof DecompressionStream !== "function") {
+      return Promise.reject(new Error("browser does not support gzip+base64 DecompressionStream decoding"));
+    }
+    var bin = atob(text);
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) { bytes[i] = bin.charCodeAt(i); }
+    var stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+    return new Response(stream).text().then(function (jsonText) {
+      return JSON.parse(jsonText);
+    });
+  }
+  var DATA;
+  try {
+    DATA = await decodeEmbeddedData(dataEl);
+  } catch (err) {
+    var errBox = document.getElementById("search-status");
+    if (errBox) {
+      errBox.textContent = "Embedded gene data could not be decoded: " + err;
+      errBox.className = "message error";
+    }
+    return;
+  }
   var genes = DATA.genes || [];
   var byId = Object.create(null);
   genes.forEach(function (g) { byId[g.gene_id] = g; });
@@ -1728,6 +1801,13 @@ h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
   }
   function stripVersion(v) {
     return String(v == null ? "" : v).replace(/\.\d+$/, "");
+  }
+  function stripVersionSafe(v) {
+    var s = String(v == null ? "" : v);
+    var m = /^(.*)\.\d+$/.exec(s);
+    if (!m) { return s; }
+    if (!/\d/.test(m[1])) { return s; }
+    return m[1];
   }
   function escapeHtml(v) {
     return String(v == null ? "" : v).replace(/[&<>"']/g, function (ch) {
@@ -1781,7 +1861,8 @@ h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
     var raw = query == null ? "" : String(query);
     var qText = normalizeText(raw);
     var qKey = normalizeKey(raw);
-    var qKeyNov = normalizeKey(stripVersion(qText));
+    var qBaseText = normalizeText(stripVersionSafe(qText));
+    var qKeyNov = normalizeKey(stripVersionSafe(qText));
     var out = { query: raw, normalized_query: qText, status: "not_found",
       message: "", match_type: null, selected_gene_id: null, candidates: [] };
     if (!qText) {
@@ -1791,14 +1872,17 @@ h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
     }
     var idHits = {};
     genesSortedIds.forEach(function (gid) {
-      var gt = normalizeText(gid);
-      var gk = normalizeKey(gid);
-      var gkNov = normalizeKey(stripVersion(gt));
-      if (qText === gt) { idHits[gid] = ["exact", gid]; }
-      else if (qKey && (qKey === gk || qKeyNov === gkNov)) {
-        idHits[gid] = ["normalized", gid];
-      }
+      if (normalizeText(gid) === qText) { idHits[gid] = ["exact", gid]; }
     });
+    if (!Object.keys(idHits).length && qBaseText) {
+      genesSortedIds.forEach(function (gid) {
+        var gt = normalizeText(gid);
+        var gb = normalizeText(stripVersionSafe(gt));
+        if (qBaseText === gb && (qBaseText !== qText || gb !== gt)) {
+          idHits[gid] = ["normalized", gid];
+        }
+      });
+    }
     var idKeys = Object.keys(idHits).sort();
     if (idKeys.length) {
       out.candidates = idKeys.map(function (gid) {
@@ -1841,7 +1925,7 @@ h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
         function checkKey(field, value) {
           if (value === null || value === undefined || value === "") { return; }
           var k = normalizeKey(value);
-          var kNov = normalizeKey(stripVersion(normalizeText(value)));
+          var kNov = normalizeKey(stripVersionSafe(normalizeText(value)));
           if (k && (qKey === k || qKeyNov === kNov)) {
             kfields.push(field);
             if (kmatched === null || field === "symbol") { kmatched = String(value); }
@@ -2016,10 +2100,13 @@ h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
             "\">" + escapeHtml(em.source_file || "CPM matrix") + "</a></p>" : "") +
           "</div>";
       }
+      var recSourceFile = rec.source_file || em.source_file || "NA";
+      var recSourceUrl = rec.source_url || em.source_url || null;
+      var recSourceType = rec.source_type || em.source_type || "NA";
       var stats = "<p><strong>Source:</strong> " +
-        (rec.source_url ? "<a href=\"" + escapeHtml(rec.source_url) + "\">" +
-          escapeHtml(rec.source_file) + "</a>" : escapeHtml(rec.source_file || "NA")) +
-        " (" + escapeHtml(rec.source_type || "NA") + ") &nbsp; <strong>samples:</strong> " +
+        (recSourceUrl ? "<a href=\"" + escapeHtml(recSourceUrl) + "\">" +
+          escapeHtml(recSourceFile) + "</a>" : escapeHtml(recSourceFile)) +
+        " (" + escapeHtml(recSourceType) + ") &nbsp; <strong>samples:</strong> " +
         fmtVal(rec.n_samples) + " (finite: " + fmtVal(rec.n_finite) + ")" +
         " &nbsp; <strong>mean CPM:</strong> " + fmtNum(rec.mean_cpm, 6) +
         " &nbsp; <strong>median CPM:</strong> " + fmtNum(rec.median_cpm, 6) +
@@ -2027,15 +2114,43 @@ h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
         fmtNum(rec.max_cpm, 6) + " &nbsp; <strong>mean log2(CPM+1):</strong> " +
         fmtNum(rec.mean_log2cpm, 6) + "</p>";
       var sampleTable = "";
-      if (rec.sample_expression && rec.sample_expression.samples) {
+      if (rec.sample_expression &&
+          (rec.sample_expression.cpm || rec.sample_expression.log2cpm)) {
         var se = rec.sample_expression;
-        sampleTable = "<details open><summary>Sample-level CPM / log2(CPM+1)</summary>" +
-          "<div class=\"table-wrap\"><table><thead><tr><th scope=\"col\">sample</th>" +
-          "<th scope=\"col\">CPM</th><th scope=\"col\">log2(CPM+1)</th></tr></thead><tbody>" +
-          se.samples.map(function (s, i) {
-            return "<tr><td>" + escapeHtml(s) + "</td><td>" + fmtNum(se.cpm[i], 6) +
-              "</td><td>" + fmtNum(se.log2cpm[i], 6) + "</td></tr>";
-          }).join("") + "</tbody></table></div></details>";
+        var seSamples = se.samples || em.samples || [];
+        var cpmVals = se.cpm || [];
+        var log2Vals = se.log2cpm || [];
+        var nRowsSample = Math.max(seSamples.length, cpmVals.length, log2Vals.length);
+        var sampleHeaders = [["sample", 0], ["CPM", 1], ["log2(CPM+1)", 2]];
+        var sampleHead = sampleHeaders.map(function (h) {
+          return "<th scope=\"col\" aria-sort=\"none\"><button type=\"button\" class=\"sort-button\" " +
+            "data-sample-sort=\"" + h[1] + "\" aria-label=\"Sort by " + escapeHtml(h[0]) + "\">" +
+            escapeHtml(h[0]) + "</button></th>";
+        }).join("");
+        var sampleBody = [];
+        for (var si = 0; si < nRowsSample; si++) {
+          sampleBody.push("<tr data-original-index=\"" + si + "\"><td>" +
+            escapeHtml(seSamples[si] !== undefined ? seSamples[si] : ("sample_" + (si + 1))) +
+            "</td><td>" + fmtNum(cpmVals[si], 6) + "</td><td>" +
+            fmtNum(log2Vals[si], 6) + "</td></tr>");
+        }
+        var sampleKey = escapeHtml(m.slug);
+        sampleTable = "<details open><summary>Sample-level CPM / log2(CPM+1) (" +
+          nRowsSample + " samples; sortable/filterable)</summary>" +
+          "<div class=\"table-controls\">" +
+          "<label>Filter sample or value <input type=\"search\" class=\"sample-filter\" " +
+          "data-sample-filter=\"" + sampleKey + "\" placeholder=\"sample or value\" autocomplete=\"off\"></label>" +
+          "<button type=\"button\" class=\"sample-reset\" data-sample-reset=\"" + sampleKey +
+          "\">Clear filter and sort</button>" +
+          "<span class=\"hint sample-count\" data-sample-count=\"" + sampleKey +
+          "\">Showing " + nRowsSample + " of " + nRowsSample + " rows</span>" +
+          "</div>" +
+          "<div class=\"table-wrap\"><table class=\"sample-expression-table\" data-sample-table=\"" +
+          sampleKey + "\"><caption>" + escapeHtml(m.name) +
+          " sample-level expression; columns sortable (CPM and log2(CPM+1) numeric), " +
+          "NA values stay NA and sort last</caption>" +
+          "<thead><tr>" + sampleHead + "</tr></thead><tbody>" +
+          sampleBody.join("") + "</tbody></table></div></details>";
       } else {
         sampleTable = "<p class=\"hint\">Sample-level CPM/log2(CPM+1) is not embedded in this HTML (" +
           escapeHtml(em.sample_level_status || "not embedded") +
@@ -2062,6 +2177,8 @@ h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
       var geneDe = md.de || [];
       var byMethod = Object.create(null);
       geneDe.forEach(function (r) { byMethod[r.method_key] = r; });
+      var methodMeta = Object.create(null);
+      (m.de_methods || []).forEach(function (ms) { methodMeta[ms.method_key] = ms; });
       var methodRows = (m.de_methods || []).map(function (ms) {
         var rec = byMethod[ms.method_key];
         if (ms.status !== "ok") {
@@ -2075,14 +2192,19 @@ h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
             "</td><td>" + escapeHtml(ms.model_class) +
             "</td><td colspan=\"4\" class=\"missing\">gene not present in this method table (NA; no zero-fill)</td></tr>";
         }
-        var padjCell = rec.model_class === "descriptive"
+        var meta = methodMeta[rec.method_key] || ms || {};
+        var methodLabel = rec.method_label || meta.method_label || rec.method_key;
+        var sourceFile = rec.source_file || meta.source_file || "";
+        var modelClass = rec.model_class || meta.model_class || m.model_class;
+        var effectColumn = rec.effect_column || meta.effect_column || "";
+        var padjCell = modelClass === "descriptive"
           ? "not applicable (descriptive two-sample; no p-values)"
           : fmtNum(rec.padj, 4);
-        return "<tr><td>" + escapeHtml(rec.method_label) +
-          " <span class=\"hint\">" + escapeHtml(rec.source_file) + "</span></td>" +
-          "<td><span class=\"badge " + escapeHtml(rec.model_class) + "\">" +
-          escapeHtml(rec.model_class) + "</span></td>" +
-          "<td>" + fmtNum(rec.log2fc, 6) + " " + escapeHtml(rec.effect_column || "") + "</td>" +
+        return "<tr><td>" + escapeHtml(methodLabel) +
+          " <span class=\"hint\">" + escapeHtml(sourceFile) + "</span></td>" +
+          "<td><span class=\"badge " + escapeHtml(modelClass) + "\">" +
+          escapeHtml(modelClass) + "</span></td>" +
+          "<td>" + fmtNum(rec.log2fc, 6) + " " + escapeHtml(effectColumn) + "</td>" +
           "<td>" + padjCell + "</td>" +
           "<td>" + escapeHtml(rec.direction || "NA") + "</td>" +
           "<td>" + escapeHtml(significanceText(rec)) + "</td></tr>";
@@ -2226,6 +2348,103 @@ h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
     return "<section aria-labelledby=\"models-heading\"><h2 id=\"models-heading\">Source models and links back</h2>" +
       "<ul>" + (rows || "<li>No models configured.</li>") + "</ul></section>";
   }
+  function parseFiniteCell(text) {
+    var s = String(text == null ? "" : text).trim();
+    if (s === "" || s.toUpperCase() === "NA") { return null; }
+    var v = Number(s);
+    return isFinite(v) ? v : null;
+  }
+  function updateSampleCount(table) {
+    var details = table.closest("details") || document;
+    var countEl = details.querySelector("[data-sample-count]");
+    if (!countEl) { return; }
+    var rows = table.querySelectorAll("tbody tr");
+    var shown = 0;
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i].style.display !== "none") { shown += 1; }
+    }
+    countEl.textContent = "Showing " + shown + " of " + rows.length + " rows";
+  }
+  function filterSampleTable(input) {
+    var details = input.closest("details") || document;
+    var table = details.querySelector("table.sample-expression-table");
+    if (!table) { return; }
+    var q = String(input.value || "").trim().toLowerCase();
+    var rows = table.querySelectorAll("tbody tr");
+    for (var i = 0; i < rows.length; i++) {
+      var text = String(rows[i].textContent || "").toLowerCase();
+      rows[i].style.display = (!q || text.indexOf(q) !== -1) ? "" : "none";
+    }
+    updateSampleCount(table);
+  }
+  function sortSampleTable(btn) {
+    var table = btn.closest("table");
+    if (!table) { return; }
+    var tbody = table.querySelector("tbody");
+    if (!tbody) { return; }
+    var col = parseInt(btn.getAttribute("data-sample-sort"), 10);
+    if (!isFinite(col)) { return; }
+    var th = btn.closest("th");
+    var currentDir = th ? th.getAttribute("aria-sort") : "none";
+    var dir = currentDir === "ascending" ? -1 : 1;
+    Array.prototype.forEach.call(table.querySelectorAll("thead th"), function (h) {
+      h.setAttribute("aria-sort", "none");
+    });
+    if (th) { th.setAttribute("aria-sort", dir > 0 ? "ascending" : "descending"); }
+    var rows = Array.prototype.slice.call(tbody.querySelectorAll("tr"));
+    rows.sort(function (a, b) {
+      var ac = a.cells[col] ? String(a.cells[col].textContent || "") : "";
+      var bc = b.cells[col] ? String(b.cells[col].textContent || "") : "";
+      var an = col > 0 ? parseFiniteCell(ac) : null;
+      var bn = col > 0 ? parseFiniteCell(bc) : null;
+      var cmp;
+      if (col > 0) {
+        if (an === null && bn === null) {
+          cmp = ac.localeCompare(bc, undefined, { numeric: true, sensitivity: "base" });
+        } else if (an === null) {
+          return 1;
+        } else if (bn === null) {
+          return -1;
+        } else {
+          cmp = an - bn;
+        }
+      } else {
+        cmp = ac.localeCompare(bc, undefined, { numeric: true, sensitivity: "base" });
+      }
+      if (cmp === 0) {
+        return (parseInt(a.getAttribute("data-original-index"), 10) || 0) -
+          (parseInt(b.getAttribute("data-original-index"), 10) || 0);
+      }
+      return cmp * dir;
+    });
+    rows.forEach(function (row) { tbody.appendChild(row); });
+  }
+  function resetSampleTable(btn) {
+    var details = btn.closest("details") || document;
+    var table = details.querySelector("table.sample-expression-table");
+    if (!table) { return; }
+    var input = details.querySelector("[data-sample-filter]");
+    if (input) {
+      input.value = "";
+      filterSampleTable(input);
+    }
+    var tbody = table.querySelector("tbody");
+    if (tbody) {
+      var rows = Array.prototype.slice.call(tbody.querySelectorAll("tr"));
+      rows.sort(function (a, b) {
+        return (parseInt(a.getAttribute("data-original-index"), 10) || 0) -
+          (parseInt(b.getAttribute("data-original-index"), 10) || 0);
+      });
+      rows.forEach(function (row) {
+        row.style.display = "";
+        tbody.appendChild(row);
+      });
+    }
+    Array.prototype.forEach.call(table.querySelectorAll("thead th"), function (h) {
+      h.setAttribute("aria-sort", "none");
+    });
+    updateSampleCount(table);
+  }
   function renderGene(g) {
     var detail = document.getElementById("gene-detail");
     if (!detail) { return; }
@@ -2349,6 +2568,29 @@ h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
   });
   var exportCand = document.getElementById("export-candidates");
   if (exportCand) { exportCand.addEventListener("click", exportCandidatesTsv); }
+  var _geneDetailEl = document.getElementById("gene-detail");
+  if (_geneDetailEl) {
+    _geneDetailEl.addEventListener("click", function (ev) {
+      var t = ev.target;
+      if (!t || !t.closest) { return; }
+      var sortBtn = t.closest("[data-sample-sort]");
+      if (sortBtn) { sortSampleTable(sortBtn); return; }
+      var resetBtn = t.closest("[data-sample-reset]");
+      if (resetBtn) { resetSampleTable(resetBtn); }
+    });
+    _geneDetailEl.addEventListener("input", function (ev) {
+      var t = ev.target;
+      if (t && t.getAttribute && t.getAttribute("data-sample-filter") !== null) {
+        filterSampleTable(t);
+      }
+    });
+  }
+  var _initialQuery = "";
+  try {
+    var _params = new URLSearchParams(window.location.search || "");
+    _initialQuery = _params.get("gene") || _params.get("q") || "";
+  } catch (err) { _initialQuery = ""; }
+  if (_initialQuery && input && !input.value.trim()) { input.value = _initialQuery; }
   if (input && input.value.trim()) { runSearch(false); }
 })();
 """
@@ -2449,7 +2691,7 @@ detail cards are unavailable. The static gene table below and the TSV/JSON files
 {f'<h3>Warnings</h3><ul>{warning_rows}</ul>' if warning_rows else ''}
 </section>
 </main>
-<script type="application/json" id="gene-lookup-data">{_data_json_for_script(data)}</script>
+<script type="application/octet-stream" id="gene-lookup-data" data-encoding="gzip+base64">{_compressed_data_for_html(data)}</script>
 <script>{js}</script>
 </body>
 </html>
@@ -2774,13 +3016,7 @@ def generate_gene_lookup(
                     if gene is not None:
                         gene["de"].setdefault(slug, []).append({
                             "method_key": rec["method_key"],
-                            "method_label": rec["method_label"],
                             "model_class": rec["model_class"],
-                            "estimate": rec["estimate"],
-                            "source_file": rec["source_file"],
-                            "source_url": _rel_url(out_abs, table_path),
-                            "effect_column": rec["effect_column"],
-                            "padj_column": rec["padj_column"],
                             "log2fc": rec["log2fc"],
                             "padj": rec["padj"],
                             "direction": rec["direction"],
@@ -2828,8 +3064,8 @@ def generate_gene_lookup(
                         "gene_id": gid,
                         "model_slug": slug,
                         "status": rec["status"],
-                        "source_type": rec["source_type"],
-                        "source_file": rec["source_file"],
+                        "source_type": exp_meta.get("source_type"),
+                        "source_file": exp_meta.get("source_file"),
                         "n_samples": rec["n_samples"],
                         "n_finite": rec["n_finite"],
                         "mean_cpm": rec["mean_cpm"],
@@ -3137,6 +3373,9 @@ def generate_gene_lookup(
         mj = {k: v for k, v in m.items() if not k.startswith("_")}
         mj["expression"] = dict(m.get("expression") or {})
         mj["comparison"] = dict(m.get("comparison") or {})
+        # Per-gene disagreements are already attached under gene.model_data;
+        # do not duplicate the whole model map inside model metadata.
+        mj["comparison"].pop("disagreements", None)
         # attach compact pair overview for UI
         pairs_for_ui = []
         for row in comparison_overview_rows:

@@ -1561,12 +1561,20 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
 - **Поиск/дизамбигуация:** `gene_lookup.search_genes` (Python) и
   `searchGenes` (inline JS) ищут по стабильному `gene_id` (точное/нормализованное
   сравнение, включая снятие версии Ensembl), символу, алиасам и Entrez.
-  Точное совпадение `gene_id` имеет приоритет; неоднозначные символы/алиасы
+  Точное совпадение `gene_id` имеет приоритет; version-suffix fallback
+  (`strip_version_suffix_safe`/`stripVersionSafe`) применяется только когда
+  база до `.digits` содержит цифру (например, `ENSG00000141510.9`,
+  `AT1G01010.1`), поэтому кастомные числовые ID вида `Atlant.gene.10` не
+  схлопываются к общему стему `Atlant.gene` и `Atlant.gene.10.1` не путается с
+  `Atlant.gene.101`; compact `normalize_key` для `gene_id` не используется.
+  Неоднозначные символы/алиасы
   возвращают всех кандидатов (`gene_id`, `symbol`, `biotype`, `description`,
   `match_field`, `matched_fields`) со статусом `ambiguous` и не выбирают один
   молча; неизвестный запрос — явный `not_found` (not found) с сообщением
   «No record was synthesized» (никаких выдуманных записей). Экспорт: `gene_aliases.tsv`
-  (`ambiguity_count`, `is_ambiguous`).
+  (`ambiguity_count`, `is_ambiguous`). Поддерживается deep-link
+  `gene_lookup.html?gene=<id>`/`?q=<query>`: запрос подставляется в поиск и
+  карточка открывается сразу после декодирования данных.
 - **Карточка гена (HTML + JSON + TSV):** объединяет нормализованную
   экспрессию (CPM и описательный `log2(CPM+1)` по образцам/моделям, summary
   `gene_expression_summary.tsv`, `NA` при пропусках), DE-оценки по моделям и
@@ -1598,7 +1606,22 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   в пределах бюджета `DEFAULT_MAX_EMBEDDED_EXPRESSION_VALUES = 500000`
   значений; при превышении — summary-статистика остаётся, а sample-level
   значения доступны в исходной CPM-матрице с явной пометкой
-  `sample_level_embedded=false` и причиной в манифесте/JSON/HTML.
+  `sample_level_embedded=false` и причиной в манифесте/JSON/HTML. Sample-level
+  таблица в карточке интерактивная: сортировка по `sample`/`CPM`/`log2(CPM+1)`
+  (числовые колонки, NA последними), фильтр по образцу/значению и сброс.
+- **Компактность данных и offline-embedding:** встроенный JSON в
+  `gene_lookup.html` кодируется как `gzip+base64` в
+  `<script type="application/octet-stream" id="gene-lookup-data"
+  data-encoding="gzip+base64">` и асинхронно распаковывается через
+  `DecompressionStream("gzip")` (при отсутствии API — явное сообщение об
+  ошибке, не молчаливый сбой); `gene_lookup_data.json` пишется компактным
+  JSON (`separators=(",",":")`). Повторяющиеся метаданные не дублируются в
+  каждой gene-model записи: `samples`/`source_file`/`source_url`/`source_type`
+  остаются в `models[].expression`, а `method_label`/`estimate`/`source_file`/
+  `source_url`/`effect_column`/`padj_column` — в `models[].de_methods`;
+  `models[].comparison.disagreements` не дублирует per-gene данные.
+  На реальном прогоне 37176 генов/13 моделей это уменьшило `gene_lookup.html`
+  с ~1.21 ГБ до ~51 МБ, а `gene_lookup_data.json` с ~2.05 ГБ до ~366 МБ.
 - **Выходы (`results/gene_lookup/`):** `gene_lookup.html`,
   `gene_lookup.manifest.json` (`files`/`file_sizes`/`status`/`source_files`/
   `warnings`/`model_status`/`expression_embedding`), `gene_lookup_data.json`,
@@ -1884,7 +1907,11 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   `.interactive-only`; при успешной инициализации JS скрывает fallback.
 - **Ограничение размера.** `data_caps` и явные метаданные: таблицы —
   `total_rows`/`shown_rows`/`truncated`/`selection` (`first_rows_in_file_order`
-  при усечении); volcano — детерминированный равномерный шаг по загруженным
+  при усечении); `TableView` при усечении явно сообщает, что поиск/фильтр/
+  сортировка применяются только к загруженным строкам, и направляет в
+  «Глобальный поиск генов»; при поиске приоритет у точных совпадений, затем
+  префиксов и подстрок (с безопасным version-suffix сопоставлением), при
+  явной сортировке — сортировка по выбранной колонке. Volcano — детерминированный равномерный шаг по загруженным
   строкам (`strategy: deterministic_even_stride_over_loaded_rows`,
   `total_points`/`shown_points`/`truncated`, счётчики помечают scope
   `loaded_rows` при усечённой таблице); per-model heatmap — топ-
@@ -1892,6 +1919,15 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   `cpm_matrix.tsv` гены остаются `null` и попадают в `missing_cpm_genes`;
   cross_model heatmap — топ-строки по max |value| (`max_heatmap_genes`/
   `max_geneset_heatmap_rows`), `total_rows`/`shown_rows`/`truncated`.
+  `data.gene_search` — компактный индекс `[gene_id, symbol, [model_indices]]`
+  по **всем** строкам объявленных DE-таблиц (собирается при чтении файлов даже
+  за пределами `max_table_rows`), с явным статусом/числом таблиц; глобальный
+  поиск в HTML показывает точные совпадения первыми, а при их отсутствии
+  предлагает проверить запрос в `gene_lookup.html?gene=...`. Таблица значений
+  heatmap (`row`, `col`, `log2(CPM + 1)`) использует тот же `TableView`
+  (поиск, фильтр по колонке, сортировка по числовому значению, пагинация,
+  экспорт CSV/TSV) через `setExternalTable` и не сбрасывает состояние при
+  zoom/выборе клетки.
   `dashboard_data.json` — компактный JSON (одни и те же данные, что встроены в
   HTML); `dashboard.manifest.json` — `step`, `created`, `status`
   (`ok`/`partial`/`empty`), `files`/`file_sizes` (реальные байты после записи),
@@ -1915,9 +1951,15 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   heatmap-матрицы с аннотациями, offline-инварианты (нет `http(s)`/внешних
   ресурсов), контролы поиска/фильтра/сортировки/экспорта, связанный выбор,
   keyboard/ARIA, `<noscript>`/статические таблицы, равенство встроенного JSON и
-  `dashboard_data.json`, `node --check` JS при наличии node, явные caps/
-  truncation, фикстур 50 моделей (время генерации < 20 с и ограниченные размеры
-  HTML/JSON). Обновлены `tests/test_analysis_plan.py`,
+  `dashboard_data.json`, `node --check` JS при наличии node, исполняемая
+  node-проверка exact-first/version-safe поиска и сортировки `TableView`,
+  глобальный gene-index за пределами cap таблицы, heatmap values view,
+  явные caps/truncation, фикстур 50 моделей (время генерации < 20 с и ограниченные размеры
+  HTML/JSON). В `tests/test_gene_lookup.py` дополнительно проверяются
+  числовые кастомные ID (`Atlant.gene.1/.10/.101`), version-safe
+  сопоставление, компактный JSON без дублирования метаданных, gzip+base64
+  распаковка встроенных данных, deep-link `?gene=` и sortable/filterable
+  sample-expression таблица. Обновлены `tests/test_analysis_plan.py`,
   `tests/test_check_results.py`, `tests/test_run_manifest.py`,
   `tests/test_benchmarks_wiring.py`, `tests/test_summarize_benchmarks.py`.
   Локально выполнены Python-тесты (165), `py_compile`, `check_config.py`,

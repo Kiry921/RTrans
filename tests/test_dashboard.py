@@ -611,6 +611,8 @@ class DashboardDataAndHtmlTests(unittest.TestCase):
         )
         self.assertEqual(self.manifest["options"], DEFAULT_DASHBOARD_OPTIONS)
         self.assertEqual(self.manifest["data_caps"]["max_table_rows"], 3000)
+        self.assertEqual(self.manifest["n_gene_search_genes"], 5)
+        self.assertEqual(self.manifest["gene_search_status"], "ok")
         self.assertIn("models/m1/modern/modern_de.manifest.json",
                       self.manifest["inputs"])
         self.assertIn("qc/qc.manifest.json", self.manifest["inputs"])
@@ -739,6 +741,76 @@ class DashboardDataAndHtmlTests(unittest.TestCase):
         self.assertAlmostEqual(ann["log2fc"], 3.1)
         self.assertIsNone(ann["padj"])
 
+    def test_global_gene_search_index_and_exact_first_query_logic(self):
+        gs = self.payload["gene_search"]
+        self.assertEqual(gs["status"], "ok")
+        self.assertIn("declared modern_de DE tables", gs["source"])
+        self.assertEqual(gs["n_genes"], 5)
+        self.assertEqual(gs["n_de_tables"], 3)
+        self.assertEqual(gs["models"], ["m1", "m2", "m3", "m4"])
+        by_id = {g[0]: g for g in gs["genes"]}
+        self.assertEqual(set(by_id), {"g1", "g2", "g3", "g4", "g5"})
+        self.assertEqual(by_id["g1"][1], "G1")
+        self.assertEqual([gs["models"][i] for i in by_id["g1"][2]], ["m1", "m2"])
+        self.assertEqual([gs["models"][i] for i in by_id["g5"][2]], ["m1"])
+        self.assertEqual(
+            self.payload["links"]["gene_lookup_html"],
+            "../gene_lookup/gene_lookup.html",
+        )
+        self.assertEqual(
+            self.payload["links"]["gene_lookup_data_json"],
+            "../gene_lookup/gene_lookup_data.json",
+        )
+        # Execute the actual search-ranking helpers + TableView.filteredRows
+        # extracted from the generated HTML in node (when available).
+        node = shutil.which("node")
+        if not node:
+            return
+        js_match = re.search(r"<script>\s*(.*?)</script>\s*</body>", self.html,
+                             re.S)
+        self.assertIsNotNone(js_match)
+        script = js_match.group(1)
+        helpers = script[
+            script.index("function fmt(v) {"):
+            script.index("function wrapCanvasText")
+        ]
+        fr_start = script.index("TableView.prototype.filteredRows = function")
+        fr_end = script.index("TableView.prototype.exportRows", fr_start)
+        filtered = script[fr_start:fr_end]
+        probe = helpers + "\nfunction TableView(){}\n" + filtered + r"""
+function assert(cond, msg) { if (!cond) { throw new Error(msg); } }
+assert(safeStripVersion("Atlant.gene.1") === "Atlant.gene.1", "unsafe strip");
+assert(safeStripVersion("Atlant.gene.10.1") === "Atlant.gene.10", "safe strip");
+assert(safeStripVersion("ENSG00000141510.9") === "ENSG00000141510", "ensembl strip");
+assert(textSearchRank("Atlant.gene.1", "atlant.gene.1", "atlant.gene.1", false) === 0, "exact");
+assert(textSearchRank("Atlant.gene.10.1", "atlant.gene.10.1", "atlant.gene.10", true) === 0, "version-normalized exact");
+assert(textSearchRank("Atlant.gene.10", "atlant.gene.10.1", "atlant.gene.10", true) === 0, "base exact");
+assert(textSearchRank("Atlant.gene.101", "atlant.gene.10.1", "atlant.gene.10", true) !== 0, "101 not exact");
+assert(textSearchRank("ENSG00000141510", "ensg00000141510.9", "ensg00000141510", true) === 0, "ensembl version query");
+var rows = [["Atlant.gene.10", "G10", 0.1], ["Atlant.gene.1", "G1", 0.2], ["Atlant.gene.101", "G101", 0.3]];
+var fake = {
+  getTable: function () { return { columns: ["gene_id", "symbol", "v"], rows: rows }; },
+  search: { value: "Atlant.gene.1" }, filterColumn: { value: "" },
+  filterValue: { value: "" }, sortCol: null, sortDir: 1
+};
+var out = TableView.prototype.filteredRows.call(fake).map(function (r) { return r[0]; });
+assert(out[0] === "Atlant.gene.1", "exact first, got " + out.join(","));
+assert(out.length === 3, "all substring matches kept");
+assert(out[1] === "Atlant.gene.10" && out[2] === "Atlant.gene.101", "prefix order " + out.join(","));
+var fake2 = {
+  getTable: fake.getTable, search: { value: "" }, filterColumn: { value: "" },
+  filterValue: { value: "" }, sortCol: 2, sortDir: -1
+};
+var out2 = TableView.prototype.filteredRows.call(fake2).map(function (r) { return r[0]; });
+assert(out2[0] === "Atlant.gene.101" && out2[1] === "Atlant.gene.1" && out2[2] === "Atlant.gene.10", "numeric sort desc " + out2.join(","));
+"""
+        with tempfile.TemporaryDirectory() as td:
+            probe_path = Path(td) / "probe.js"
+            probe_path.write_text(probe, encoding="utf-8")
+            r = subprocess.run([node, str(probe_path)], capture_output=True,
+                               text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+
     def test_genesets_qc_de_comparison_cross_model_tables(self):
         m1 = next(m for m in self.payload["models"] if m["slug"] == "m1")
         gs1 = {g["kind"] + "_" + g["collection_raw"]: g for g in m1["genesets"]}
@@ -814,6 +886,14 @@ class DashboardDataAndHtmlTests(unittest.TestCase):
             'id="explorer-search"', 'id="explorer-filter-column"',
             'id="explorer-export-csv"', 'id="explorer-export-tsv"',
             'id="table-select"',
+            'id="gene-search-input"', 'id="gene-search-button"',
+            'id="gene-search-status"', 'id="gene-search-results"',
+            'id="heatmap-values-search"', 'id="heatmap-values-filter-column"',
+            'id="heatmap-values-filter-value"', 'id="heatmap-values-export-csv"',
+            'id="heatmap-values-export-tsv"', 'id="heatmap-values-prev"',
+            'id="heatmap-values-next"', 'id="heatmap-values-page-info"',
+            'id="heatmap-values-page-size"', 'id="heatmap-values-table-status"',
+            'id="heatmap-values-table"',
         ):
             self.assertIn(needle, html)
 
@@ -837,6 +917,9 @@ class DashboardDataAndHtmlTests(unittest.TestCase):
             "addEventListener(\"wheel\"", "Blob(", "URL.createObjectURL",
             "link.download", "aria-sort", "data-sort-col",
             "staticFallback.hidden = true", "cross-heatmap-select",
+            "safeStripVersion", "textSearchRank", "setExternalTable",
+            "valuesTableView", "data-gene-fill", "gene_lookup.html?gene=",
+            "setExternalTable({",
         ):
             self.assertIn(js_needle, html)
 
@@ -863,6 +946,8 @@ class DashboardDataAndHtmlTests(unittest.TestCase):
         self.assertIn("descriptive two-sample", fallback)
         self.assertIn("<table>", fallback)
         self.assertIn("dashboard_data.json", fallback)
+        self.assertIn("Глобальный поиск генов", fallback)
+        self.assertIn("gene_lookup.html", fallback)
 
         # JS syntax check with node when available (skipped otherwise).
         node = shutil.which("node")
@@ -934,9 +1019,17 @@ class DashboardDataAndHtmlTests(unittest.TestCase):
                 options=cfg["dashboard"], created="2026-01-01T00:00:00Z",
             )
             payload = result["payload"]
+            # Global gene search indexes every DE row, including rows beyond
+            # the embedded table cap (g16..g30 are not in table.rows).
+            gs = payload["gene_search"]
+            self.assertEqual(gs["status"], "ok")
+            self.assertEqual(gs["n_genes"], n_genes)
+            gs_ids = {g[0] for g in gs["genes"]}
+            self.assertIn("g30", gs_ids)
             model = payload["models"][0]
             de = next(m for m in model["methods"] if m["key"] == "deseq2_apeglm")
             table = payload["tables"][de["table_id"]]
+            self.assertNotIn("g30", {r[0] for r in table["rows"]})
             self.assertEqual(table["total_rows"], 30)
             self.assertEqual(table["shown_rows"], 15)
             self.assertTrue(table["truncated"])

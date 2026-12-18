@@ -403,8 +403,14 @@ def _empty_table(table_id, label, group, rel=None, status="missing", detail=None
     }
 
 
-def read_table(path, rel, table_id, label, group, max_rows):
-    """Read one TSV table with explicit cap metadata; never crashes."""
+def read_table(path, rel, table_id, label, group, max_rows, gene_observer=None):
+    """Read one TSV table with explicit cap metadata; never crashes.
+
+    ``gene_observer`` (optional callable ``(gene_id, symbol)``) receives the
+    gene identifier of *every* data row, including rows beyond ``max_rows``.
+    This powers the dashboard's global gene search over complete DE tables
+    without embedding all rows of those tables.
+    """
     path = Path(path)
     if not path.exists() or path.is_dir():
         return _empty_table(table_id, label, group, rel, "missing",
@@ -414,6 +420,8 @@ def read_table(path, rel, table_id, label, group, max_rows):
         rows = []
         total = 0
         ragged = 0
+        gene_idx = None
+        symbol_idx = None
         with open(path, "r", encoding="utf-8-sig", errors="replace", newline="") as fh:
             for line in fh:
                 raw = line.rstrip("\r\n")
@@ -421,10 +429,32 @@ def read_table(path, rel, table_id, label, group, max_rows):
                     if raw == "":
                         continue
                     header = [str(h).strip() for h in raw.split("\t")]
+                    if gene_observer is not None:
+                        colmap = {name: i for i, name in enumerate(header)}
+                        gene_idx = _pick_column(
+                            colmap, ("gene_id", "gene", "Gene", "id")
+                        )
+                        if gene_idx is None and header:
+                            # Mirror _prepare_de_volcano's first-column fallback.
+                            gene_idx = 0
+                        symbol_idx = _pick_column(
+                            colmap, ("symbol", "gene_symbol", "SYMBOL")
+                        )
                     continue
                 if raw == "":
                     continue
                 total += 1
+                if gene_idx is not None:
+                    gfields = raw.split("\t")
+                    if gene_idx < len(gfields):
+                        gid = _normalize_cell(gfields[gene_idx])
+                        gid = gid.strip() if isinstance(gid, str) else gid
+                        if gid:
+                            sym = None
+                            if symbol_idx is not None and symbol_idx < len(gfields):
+                                sym = _normalize_cell(gfields[symbol_idx])
+                                sym = sym.strip() if isinstance(sym, str) else sym
+                            gene_observer(gid, sym or None)
                 if len(rows) < max_rows:
                     fields = raw.split("\t")
                     if len(fields) != len(header):
@@ -505,6 +535,22 @@ class DashboardBuilder:
         self.inputs_read = []
         self.models = []
         self.section_statuses = {}
+        self.gene_index = {}
+        self.gene_tables_read = 0
+
+    def _observe_gene(self, slug):
+        def observe(gid, symbol):
+            rec = self.gene_index.get(gid)
+            if rec is None:
+                self.gene_index[gid] = {
+                    "symbol": symbol,
+                    "models": {slug},
+                }
+            else:
+                rec["models"].add(slug)
+                if not rec.get("symbol") and symbol:
+                    rec["symbol"] = symbol
+        return observe
 
     # ---- issue / table registry ------------------------------------------
     def add_issue(self, code, severity, target, message):
@@ -529,7 +575,8 @@ class DashboardBuilder:
             self._group_ids[group].append(tid)
         return table
 
-    def _read_declared_tsv(self, manifest, base_dir, rel, table_id, label, group):
+    def _read_declared_tsv(self, manifest, base_dir, rel, table_id, label, group,
+                           gene_observer=None):
         """Read a manifest-declared TSV after size-integrity check."""
         path = Path(base_dir) / rel
         size_problem = _declared_size_problem(manifest, base_dir, rel)
@@ -541,8 +588,11 @@ class DashboardBuilder:
             table["columns"] = []
             return self.register_table(table, group)
         table = read_table(
-            path, rel, table_id, label, group, self.options["max_table_rows"]
+            path, rel, table_id, label, group, self.options["max_table_rows"],
+            gene_observer=gene_observer,
         )
+        if gene_observer is not None and table.get("status") in ("ok", "empty"):
+            self.gene_tables_read += 1
         self.register_table(table, group)
         return table
 
@@ -649,6 +699,7 @@ class DashboardBuilder:
                 table = self._read_declared_tsv(
                     manifest, manifest_dir, file_name, table_id,
                     f"{slug} · {spec['label']}", "de",
+                    gene_observer=self._observe_gene(slug),
                 )
                 entry["table_id"] = table_id
                 if table["status"] not in ("ok", "empty"):
@@ -1765,6 +1816,43 @@ class DashboardBuilder:
         return default_heatmaps
 
     # ---- main assembly ----------------------------------------------------
+    def _build_gene_search(self):
+        """Compact index over ALL rows of declared DE tables (not capped)."""
+        model_slugs = [m["slug"] for m in (self.models or []) if m.get("slug")]
+        seen = set(model_slugs)
+        for rec in self.gene_index.values():
+            for slug in sorted(rec.get("models") or []):
+                if slug not in seen:
+                    seen.add(slug)
+                    model_slugs.append(slug)
+        slug_to_idx = {slug: i for i, slug in enumerate(model_slugs)}
+        genes = []
+        for gid in sorted(self.gene_index):
+            rec = self.gene_index[gid]
+            mids = sorted(
+                {slug_to_idx[s] for s in (rec.get("models") or []) if s in slug_to_idx}
+            )
+            genes.append([gid, rec.get("symbol"), mids])
+        if not genes:
+            return {
+                "status": "not available",
+                "reason": "no declared DE table rows were indexed",
+                "source": "declared modern_de DE tables (gene_id/symbol columns)",
+                "n_genes": 0,
+                "n_de_tables": self.gene_tables_read,
+                "models": model_slugs,
+                "genes": [],
+            }
+        return {
+            "status": "ok",
+            "reason": None,
+            "source": "all rows of declared modern_de DE tables (gene_id/symbol columns; not capped by max_table_rows)",
+            "n_genes": len(genes),
+            "n_de_tables": self.gene_tables_read,
+            "models": model_slugs,
+            "genes": genes,
+        }
+
     def build(self):
         plan = self.plan
         models = [m for m in (plan.get("models") or []) if isinstance(m, dict)]
@@ -1881,12 +1969,16 @@ class DashboardBuilder:
             "cross_model_html": "../cross_model/cross_model.html",
             "qc_html": "../qc/qc_report.html",
             "annotation_coverage_html": "../annotation_coverage/annotation_coverage.html",
+            "gene_lookup_html": "../gene_lookup/gene_lookup.html",
+            "gene_lookup_data_json": "../gene_lookup/gene_lookup_data.json",
             "data_json": "dashboard_data.json",
             "model_reports": {m["slug"]: m["links"]["model_report"] for m in self.models},
             "de_comparison_html": {
                 m["slug"]: m["links"]["de_comparison_html"] for m in self.models
             },
         }
+
+        gene_search = self._build_gene_search()
 
         payload = {
             "schema_version": DASHBOARD_SCHEMA_VERSION,
@@ -1925,6 +2017,7 @@ class DashboardBuilder:
                 "issues": self.issues,
             },
             "models": self.models,
+            "gene_search": gene_search,
             "tables": self.tables,
             "table_groups": self.table_groups,
             "qc": qc,
@@ -1945,6 +2038,9 @@ class DashboardBuilder:
                 "Embedded tables/volcano points/heatmaps are capped (see data-caps "
                 "and truncation metadata per table/method); full source TSVs remain "
                 "in results/.",
+                "Table search/filter/sort operates on loaded rows only when a table "
+                "is capped; DATA.gene_search indexes every row of declared DE tables "
+                "(gene_id/symbol) and links genes to gene_lookup.html?gene=<id>.",
             ],
             "data_caps": {
                 "max_volcano_points": self.options["max_volcano_points"],
@@ -2313,14 +2409,32 @@ def _render_static_fallback(payload):
     ))
     parts.append('</section>')
 
-    # Local links.
+    # Global gene search summary (JS-only search; data in gene_search).
     links = payload.get("links") or {}
+    gs = payload.get("gene_search") or {}
+    parts.append('<section id="static-gene-search"><h2>Глобальный поиск генов</h2>')
+    parts.append(
+        '<p>Индекс по всем строкам объявленных DE-таблиц: '
+        + _html_text(gs.get("n_genes", 0)) + ' ген(ов) из '
+        + _html_text(gs.get("n_de_tables", 0)) + ' таблиц(ы); статус: '
+        + _html_text(gs.get("status")) + '. Интерактивный поиск с точными '
+        'совпадениями первыми доступен при включённом JavaScript. Полная '
+        'карточка гена: <a href="'
+        + _html_text(links.get("gene_lookup_html") or "../gene_lookup/gene_lookup.html")
+        + '">gene_lookup.html</a>; полный индекс также в '
+        '<code>gene_lookup/gene_index.tsv</code>.</p>'
+    )
+    parts.append('</section>')
+
+    # Local links.
     parts.append('<section id="static-links"><h2>Локальные ссылки</h2><ul>')
     for label, href in (
         ("Сводный отчёт Quarto", links.get("summary_report")),
         ("cross_model HTML", links.get("cross_model_html")),
         ("QC HTML", links.get("qc_html")),
         ("Покрытие аннотаций HTML", links.get("annotation_coverage_html")),
+        ("Поиск/карточка гена (gene_lookup)", links.get("gene_lookup_html")),
+        ("Структурированный gene_lookup_data.json", links.get("gene_lookup_data_json")),
         ("Машиночитаемые данные dashboard_data.json", links.get("data_json")),
     ):
         if href:
@@ -2456,6 +2570,8 @@ def write_dashboard(
         "n_descriptive": payload["overview"]["n_descriptive"],
         "n_unavailable": payload["overview"]["n_unavailable"],
         "n_tables": len(payload.get("tables") or {}),
+        "n_gene_search_genes": (payload.get("gene_search") or {}).get("n_genes", 0),
+        "gene_search_status": (payload.get("gene_search") or {}).get("status"),
         "options": payload["options"],
         "data_caps": payload["data_caps"],
         "model_statuses": {

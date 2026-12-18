@@ -1,3 +1,5 @@
+import base64
+import gzip
 import json
 import re
 import shutil
@@ -412,6 +414,34 @@ class GeneLookupSearchTests(unittest.TestCase):
         self.assertEqual(r["status"], "empty_query")
         self.assertEqual(r["selected_gene_id"], None)
 
+    def test_custom_numeric_gene_ids_exact_precedence(self):
+        genes = {
+            "Atlant.gene.1": {"gene_id": "Atlant.gene.1", "symbol": None,
+                              "biotype": None, "description": None,
+                              "entrez": None, "aliases": []},
+            "Atlant.gene.10": {"gene_id": "Atlant.gene.10", "symbol": "Atlant.gene.10",
+                               "biotype": None, "description": "Pirin",
+                               "entrez": None, "aliases": []},
+            "Atlant.gene.101": {"gene_id": "Atlant.gene.101", "symbol": None,
+                                "biotype": None, "description": None,
+                                "entrez": None, "aliases": []},
+        }
+        for q in ("Atlant.gene.1", "Atlant.gene.10", "Atlant.gene.101",
+                  "ATLANT.GENE.10"):
+            r = gl.search_genes(q, genes)
+            self.assertEqual(r["status"], "found", q)
+            self.assertEqual(len(r["candidates"]), 1, q)
+            self.assertEqual(r["selected_gene_id"].lower(), q.lower())
+        # Version suffix on a numeric custom ID resolves only to the base ID,
+        # never to a different punctuation-variant gene ID (e.g. .10.1 != 101).
+        r = gl.search_genes("Atlant.gene.10.1", genes)
+        self.assertEqual(r["status"], "found")
+        self.assertEqual(r["selected_gene_id"], "Atlant.gene.10")
+        # Unknown numeric suffix stays not_found (no stemming to a common stem).
+        r = gl.search_genes("Atlant.gene.999", genes)
+        self.assertEqual(r["status"], "not_found")
+        self.assertEqual(r["candidates"], [])
+
     def test_external_links_available_and_unavailable(self):
         org = {"code": "hsa", "taxid": 9606,
                "ensembl": {"source": "ensembl", "dir": "homo_sapiens"}}
@@ -633,23 +663,36 @@ class GeneLookupGenerationTests(unittest.TestCase):
             self.assertEqual(bare_links["ncbi_gene"]["url"], "NA")
 
             # JSON data merges all sections + explicit descriptive/missing statuses
-            data_json = json.loads((out / "gene_lookup_data.json").read_text(encoding="utf-8"))
+            raw_json = (out / "gene_lookup_data.json").read_text(encoding="utf-8")
+            # Machine JSON is compact (single line, no pretty indent bloat).
+            self.assertEqual(len(raw_json.splitlines()), 1)
+            data_json = json.loads(raw_json)
             genes = {g["gene_id"]: g for g in data_json["genes"]}
             pten = genes["ENSG00000171862"]
             self.assertEqual(pten["annotation_status"], "annotated")
-            self.assertEqual(pten["model_data"]["inferential_a"]["expression"]["n_samples"], 3)
+            expr_rec = pten["model_data"]["inferential_a"]["expression"]
+            self.assertEqual(expr_rec["n_samples"], 3)
+            # Repeated source metadata/sample lists live once in model metadata,
+            # never duplicated inside every gene-model expression record.
+            for key in ("samples", "source_file", "source_url", "source_type"):
+                self.assertNotIn(key, expr_rec)
             self.assertEqual(
-                pten["model_data"]["inferential_a"]["expression"]["sample_expression"]["cpm"],
+                expr_rec["sample_expression"]["cpm"],
                 [10.0, 20.0, 30.0],
             )
+            self.assertNotIn("samples", expr_rec["sample_expression"])
             self.assertAlmostEqual(
-                pten["model_data"]["inferential_a"]["expression"]["sample_expression"]["log2cpm"][0],
+                expr_rec["sample_expression"]["log2cpm"][0],
                 __import__("math").log2(11.0), places=9,
             )
             desc_rec = pten["model_data"]["descriptive_b"]["de"][0]
             self.assertEqual(desc_rec["model_class"], "descriptive")
             self.assertIsNone(desc_rec["padj"])
             self.assertIn("descriptive", desc_rec["significance_status"])
+            de_rec = pten["model_data"]["inferential_a"]["de"][0]
+            for key in ("method_label", "estimate", "source_file", "source_url",
+                        "effect_column", "padj_column"):
+                self.assertNotIn(key, de_rec)
             self.assertEqual(pten["model_data"]["inferential_a"]["disagreements"][0]["pair_id"],
                              "deseq2_apeglm__limma_voom")
             self.assertNotEqual(genes["NOVEL_GENE_1"]["annotation_status"], "annotated")
@@ -663,6 +706,16 @@ class GeneLookupGenerationTests(unittest.TestCase):
             self.assertEqual(models_json["missing_de"]["expression"]["status"], "not available")
             self.assertEqual(data_json["annotation_coverage"]["status"], "ok")
             self.assertEqual(data_json["wgcna"]["status"], "ok")
+            # Model-level metadata retains sources/samples/method details;
+            # comparison disagreements are not duplicated at model level.
+            model_expr = models_json["inferential_a"]["expression"]
+            self.assertEqual(len(model_expr["samples"]), 3)
+            self.assertTrue(model_expr["source_file"])
+            methods_meta = models_json["inferential_a"]["de_methods"]
+            self.assertTrue(methods_meta[0]["method_label"])
+            self.assertTrue(methods_meta[0]["source_file"])
+            for m in models_json.values():
+                self.assertNotIn("disagreements", m["comparison"])
 
     def test_html_offline_accessibility_fallback_and_data(self):
         with tempfile.TemporaryDirectory() as td:
@@ -702,25 +755,55 @@ class GeneLookupGenerationTests(unittest.TestCase):
             # (rendered by the inline script from the embedded JSON + links TSV).
             self.assertIn('target=\\"_blank\\"', html_doc)
             self.assertIn('rel=\\"noopener noreferrer\\"', html_doc)
-            self.assertIn("https://www.ensembl.org/homo_sapiens/Gene/Summary?g=ENSG00000171862",
-                          html_doc)
             links_tsv = (out / "gene_external_links.tsv").read_text(encoding="utf-8")
             self.assertIn("https://www.ensembl.org/homo_sapiens/Gene/Summary?g=ENSG00000171862",
                           links_tsv)
-            # data JSON embedded and parseable; explicit statuses present
+            # data JSON embedded (gzip+base64) and parseable; explicit statuses present
             m = re.search(
-                r'<script type="application/json" id="gene-lookup-data">(.*?)</script>',
+                r'<script type="application/octet-stream" id="gene-lookup-data" '
+                r'data-encoding="gzip\+base64">(.*?)</script>',
                 html_doc, re.S,
             )
             self.assertIsNotNone(m)
-            embedded = json.loads(m.group(1))
+            embedded = json.loads(
+                gzip.decompress(base64.b64decode(m.group(1))).decode("utf-8")
+            )
             self.assertEqual(len(embedded["genes"]), 7)
             self.assertEqual(embedded["models"][0]["slug"], "inferential_a")
+            self.assertIn(
+                "https://www.ensembl.org/homo_sapiens/Gene/Summary?g=ENSG00000171862",
+                json.dumps(embedded, ensure_ascii=False),
+            )
+            self.assertIn("DecompressionStream", html_doc)
+            # Embedded data is gzip+base64; inline JS supports ?gene=/?q= deep
+            # links and sortable/filterable sample-expression tables.
+            self.assertIn('data-encoding="gzip+base64"', html_doc)
+            self.assertIn("URLSearchParams", html_doc)
+            self.assertIn('_params.get("gene")', html_doc)
+            self.assertIn("data-sample-sort", html_doc)
+            self.assertIn("data-sample-filter", html_doc)
+            self.assertIn("sample-expression-table", html_doc)
+            self.assertIn("stripVersionSafe", html_doc)
+            self.assertIn("log2(CPM+1)", html_doc)
             self.assertIn("export-gene-json", html_doc)
             self.assertIn("export-candidates", html_doc)
             self.assertIn("Only genes with DE estimates", html_doc)
+            # Inline JS syntax check with node when available.
+            node = shutil.which("node")
+            if node:
+                js_match = re.search(r"<script>\s*(.*?)</script>\s*</body>",
+                                     html_doc, re.S)
+                self.assertIsNotNone(js_match)
+                with tempfile.TemporaryDirectory() as jtd:
+                    js_path = Path(jtd) / "gene_lookup_inline.js"
+                    js_path.write_text(js_match.group(1), encoding="utf-8")
+                    jr = subprocess.run([node, "--check", str(js_path)],
+                                        capture_output=True, text=True)
+                    self.assertEqual(jr.returncode, 0, jr.stderr)
             # descriptive result and missing statuses are represented explicitly
-            self.assertIn("descriptive two-sample log2FC (no p-values)", html_doc)
+            self.assertIn("descriptive two-sample", html_doc)
+            self.assertIn("descriptive two-sample log2FC (no p-values)",
+                          json.dumps(embedded, ensure_ascii=False))
             self.assertIn("not found", html_doc.lower())
             self.assertIn("not available", html_doc.lower())
             # static fallback shows PTEN and its models
@@ -805,6 +888,14 @@ class GeneLookupGenerationTests(unittest.TestCase):
             )
             models_json = {m["slug"]: m for m in data_json["models"]}
             self.assertIn("exceed", models_json["descriptive_b"]["expression"]["sample_level_status"])
+            embedded_expr = pten["model_data"]["inferential_a"]["expression"]
+            self.assertTrue(embedded_expr["sample_level_embedded"])
+            self.assertNotIn("samples", embedded_expr["sample_expression"])
+            self.assertEqual(len(models_json["inferential_a"]["expression"]["samples"]), 3)
+            self.assertNotIn("samples", embedded_expr)
+            # Explicit descriptive/missing statuses remain available.
+            self.assertIn("descriptive two-sample",
+                          json.dumps(data_json, ensure_ascii=False))
 
     def test_cli_step_script_and_check_results(self):
         with tempfile.TemporaryDirectory() as td:
