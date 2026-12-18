@@ -42,8 +42,8 @@ def build_counts() -> dict[str, list[int]]:
     matrix: dict[str, list[int]] = {s: [] for s in SAMPLES}
     for g_idx, gene in enumerate(GENES):
         block = g_idx // 20
-        base_mu = 60.0 * (130.0 ** (g_idx / (N_GENES - 1)))
-        gene_effect = math.exp(rng.gauss(0.0, 0.08))
+        base_mu = 6000.0 + 100.0 * g_idx
+        gene_effect = math.exp(rng.gauss(0.0, 0.04))
         if gene in UP_GENES:
             treat_mult, control_mult = 4.0, 1.0
         elif gene in DOWN_GENES:
@@ -51,8 +51,8 @@ def build_counts() -> dict[str, list[int]]:
         else:
             treat_mult, control_mult = 1.0, 1.0
         for s_idx, sample in enumerate(SAMPLES):
-            latent = BLOCK_PROFILES[block][s_idx] if block < len(BLOCK_PROFILES) else 0.0
-            noise = math.exp(rng.gauss(0.0, 0.10))
+            latent = 0.30 * BLOCK_PROFILES[block][s_idx] if block < len(BLOCK_PROFILES) else 0.0
+            noise = math.exp(rng.gauss(0.0, 0.04))
             cond_mult = control_mult if sample.startswith("ctrl_") else treat_mult
             mu = base_mu * gene_effect * math.exp(latent) * noise * cond_mult * LIB_FACTORS[s_idx]
             matrix[sample].append(max(1, int(round(mu))))

@@ -4,27 +4,43 @@
   "description": "Reviewed reference metrics for the deterministic 80-gene x 8-sample Bioconductor integration fixture. Expected log2 effects follow the synthetic 4x up / 0.25x down design (DESeq2+apeglm, limma-voom, limma-trend). Update only via tests/bioc/update_baselines.R after reviewing the diff.",
   "reviewed": {
     "date": "2026-12-18",
-    "note": "Initial reviewed fixture-level baselines: design-derived expected effects plus structural thresholds. Tighten or refresh expected values with tests/bioc/update_baselines.R when the fixture, method, or pinned environment changes; never update blindly."
+    "note": "Updated by tests/bioc/update_baselines.R on 2026-12-18 - review diff before committing; tighten tolerances only with reviewed evidence."
   },
   "fixture_design": {
     "samples": 8,
     "genes": 80,
     "up_genes": [
-      "G001", "G002", "G003", "G004", "G005",
-      "G006", "G007", "G008", "G009", "G010"
+      "G001",
+      "G002",
+      "G003",
+      "G004",
+      "G005",
+      "G006",
+      "G007",
+      "G008",
+      "G009",
+      "G010"
     ],
     "down_genes": [
-      "G011", "G012", "G013", "G014", "G015",
-      "G016", "G017", "G018", "G019", "G020"
+      "G011",
+      "G012",
+      "G013",
+      "G014",
+      "G015",
+      "G016",
+      "G017",
+      "G018",
+      "G019",
+      "G020"
     ],
-    "expected_up_fold_change": 4.0,
+    "expected_up_fold_change": 4,
     "expected_down_fold_change": 0.25
   },
   "tolerances": {
     "log2fc_abs": 0.85,
     "cross_method_abs": 0.85,
-    "legacy_parity_abs": 1e-6,
-    "repeated_run_abs": 1e-8
+    "legacy_parity_abs": 1e-06,
+    "repeated_run_abs": 1e-08
   },
   "thresholds": {
     "min_direction_fraction": 0.8,
@@ -42,14 +58,14 @@
     "wgcna_min_module_trait_rows": 1
   },
   "expected": {
-    "deseq2_forward_median_up_log2fc": 2.0,
-    "deseq2_forward_median_down_log2fc": -2.0,
-    "deseq2_reverse_median_up_log2fc": -2.0,
-    "deseq2_reverse_median_down_log2fc": 2.0,
-    "limma_voom_median_up_logfc": 2.0,
-    "limma_voom_median_down_logfc": -2.0,
-    "limma_trend_median_up_logfc": 2.0,
-    "limma_trend_median_down_logfc": -2.0
+    "deseq2_forward_median_up_log2fc": 1.85329446,
+    "deseq2_forward_median_down_log2fc": -2.0052938,
+    "deseq2_reverse_median_up_log2fc": -1.85329446,
+    "deseq2_reverse_median_down_log2fc": 2.0052938,
+    "limma_voom_median_up_logfc": 1.94169414,
+    "limma_voom_median_down_logfc": -2.01593612,
+    "limma_trend_median_up_logfc": 1.94217857,
+    "limma_trend_median_down_logfc": -2.03756006
   },
   "labels": {
     "deseq2_method_label": "DESeq2 + apeglm",

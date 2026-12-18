@@ -46,7 +46,14 @@ for (p in c("WGCNA", "ggplot2", "data.table")) {
 }
 suppressPackageStartupMessages({ library(WGCNA); library(ggplot2); library(data.table) })
 options(stringsAsFactors = FALSE)
-allowWGCNAThreads(nThreads = n_threads)
+# WGCNA's allowWGCNAThreads() requires nThreads >= 2; for a single requested
+# thread explicitly disable its threading support instead of passing 1.
+if (is.na(n_threads) || n_threads < 2L) {
+  n_threads <- 1L
+  suppressWarnings(try(disableWGCNAThreads(), silent = TRUE))
+} else {
+  allowWGCNAThreads(nThreads = n_threads)
+}
 
 log_msg("wgcna", sprintf("Loading traits and CPMs (max genes=%d, minModuleSize=%d, mergeCutHeight=%.2f)",
                          max_genes, min_module_size, merge_cut))
