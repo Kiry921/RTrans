@@ -17,7 +17,9 @@ Snakemake и современный стек R/Bioconductor.
 - Linux (разработка и запуск — на сервере `eimb2`; Snakemake под Windows нативно
   не работает).
 - [micromamba](https://mamba.readthedocs.io/) или conda/mamba для окружения из
-  `workflow/envs/rtrans.yaml` (R 4.5, Bioconductor 3.22, Snakemake 9).
+  `workflow/envs/rtrans.yaml` (R 4.5, Bioconductor 3.22, Snakemake 9);
+  для Bioconductor-интеграции/Quarto-тестов CI использует отдельное pinned
+  окружение `workflow/envs/rtrans-bioc-ci.yaml`.
 
 ## Быстрый старт
 
@@ -687,6 +689,21 @@ JSON-параметров; при ручном рендере без Snakemake �
   знаменатели входного universe, фильтр размеров наборов, версии ресурсов,
   экспорт TSV/HTML/манифеста; `tests/test_count_io.R`,
   `tests/test_enrichplot_inputs.R`, `tests/test_deseq2_shrinkage.R`;
+- **Bioconductor-интеграция и численная регрессия** (`tests/test_bioc_integration.R`,
+  `tests/bioc/README.md`): на маленьком детерминированном фикстуре
+  `tests/fixtures/bioc/` (80 генов × 8 образцов) реально запускаются
+  DESeq2 + apeglm, limma-voom, limma-trend, WGCNA и рендеринг Quarto-отчётов
+  `reports/model_report.qmd`/`summary_report.qmd` через валидированные
+  `tests/bioc/write_report_params.py` параметры; проверяются направление
+  контраста (прямой и обратный), подписи методов, пропущенные шаги, очистка
+  stale-файлов и повторный запуск, отсутствующие входы/артефакты (явная
+  ошибка `check_results.py`), legacy-паритет по `results/CPMs.tsv` и численные
+  допуски против `tests/reference/bioc/baseline.json`; диагностика
+  складывается в `--artifacts-dir` (`failure_diagnostics.txt`,
+  `observed_metrics.json`, логи/результаты) и архивируется в CI;
+  обновление эталонов — `tests/bioc/update_baselines.R` (только после ревью
+  diff, см. `tests/bioc/README.md`); статическая проводка проверяется
+  `tests/test_bioc_ci.py`;
 - **dry-run** Snakemake (`snakemake -n --cores 1`) на конфигурации примера.
 
 Локальный/серверный запуск:
@@ -697,6 +714,9 @@ python -m unittest discover -s tests -p "test_*.py" -v
 Rscript tests/test_modern_de.R
 Rscript tests/test_annotation_coverage.R
 Rscript tests/test_qc.R
+# в окружении workflow/envs/rtrans-bioc-ci.yaml (Linux, R/Bioc/Quarto):
+Rscript tests/test_bioc_integration.R
+Rscript tests/bioc/update_baselines.R   # только при намеренном обновлении эталонов
 ```
 
 CI-job `python-tests` устанавливает `pyyaml openpyxl pandas jsonschema` и
@@ -705,6 +725,16 @@ Snakemake 9 и проверяет DAG; `r-tests` ставит R-пакеты
 `data.table`, `ggplot2`, `ggrepel`, `jsonlite`, `yaml`, `base64enc` и
 запускает `tests/test_modern_de.R`, `tests/test_enrichplot_inputs.R`,
 `tests/test_annotation_coverage.R`, `tests/test_qc.R` (и другие R-тесты).
+Отдельный pinned Linux-job `bioc-integration` (`ubuntu-24.04`, micromamba
+`2.10.0-0`, окружение `workflow/envs/rtrans-bioc-ci.yaml` с закреплёнными
+R 4.5.3 / Bioconductor 3.22: DESeq2 1.50.2, apeglm 1.32.0, limma 3.66.0,
+edgeR 4.8.2, WGCNA 1.74, Quarto 1.9.38) чинит раскладку Quarto
+(`bin/postinstall-quarto-fix.sh`), кэширует окружение и запускает
+`tests/test_bioc_ci.py`, `tests/test_deseq2_shrinkage.R` (apeglm/fallback),
+затем `tests/test_bioc_integration.R`; каталог
+`bioc-integration-artifacts/` (логи, результаты, diff метрик, диагностика)
+публикуется артефактом `actions/upload-artifact` с `if: always()` даже при
+падении.
 
 ## Структура репозитория
 
@@ -713,6 +743,7 @@ Snakefile                      точка входа Snakemake
 workflow/rules/                правила (*.smk)
 workflow/scripts/              CLI-скрипты шагов и общие R-хелперы
 workflow/envs/rtrans.yaml      закреплённое окружение
+workflow/envs/rtrans-bioc-ci.yaml  pinned-окружение CI для Bioconductor/Quarto (issue #8)
 workflow/schemas/              JSON-схема config.yaml
 config/                        сконвертированная конфигурация примера
 bin/rtrans-params-to-yaml.py   конвертер Excel → config/
@@ -727,7 +758,11 @@ workflow/rules/annotation_coverage.smk  правило отчёта покрыт
 workflow/scripts/step_qc.R     QC эксперимента и диагностика дизайна моделей
 workflow/rules/qc.smk          правило qc (results/qc/*, qc_report.html, qc.manifest.json)
 tests/                         Python unit-тесты и R-интеграционные тесты
-.github/workflows/ci.yml       CI: тесты, check_config, Snakemake dry-run
+tests/fixtures/bioc/           детерминированный фикстур 80 генов × 8 образцов (issue #8)
+tests/reference/bioc/baseline.json  reviewed-эталоны и допуски численной регрессии
+tests/bioc/README.md           обновление baseline и диагностика CI (issue #8)
+tests/bioc/update_baselines.R  обновление эталонов после ревью
+.github/workflows/ci.yml       CI: тесты, check_config, Snakemake dry-run, bioc-integration
 legacy/                        оригинальный код RTrans (справочник)
 examples/                      пример книги параметров
 counts_data/                   пример данных (84 образца, человек)

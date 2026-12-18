@@ -1,0 +1,63 @@
+{
+  "schema_version": 1,
+  "fixture": "tests/fixtures/bioc",
+  "description": "Reviewed reference metrics for the deterministic 80-gene x 8-sample Bioconductor integration fixture. Expected log2 effects follow the synthetic 4x up / 0.25x down design (DESeq2+apeglm, limma-voom, limma-trend). Update only via tests/bioc/update_baselines.R after reviewing the diff.",
+  "reviewed": {
+    "date": "2026-12-18",
+    "note": "Initial reviewed fixture-level baselines: design-derived expected effects plus structural thresholds. Tighten or refresh expected values with tests/bioc/update_baselines.R when the fixture, method, or pinned environment changes; never update blindly."
+  },
+  "fixture_design": {
+    "samples": 8,
+    "genes": 80,
+    "up_genes": [
+      "G001", "G002", "G003", "G004", "G005",
+      "G006", "G007", "G008", "G009", "G010"
+    ],
+    "down_genes": [
+      "G011", "G012", "G013", "G014", "G015",
+      "G016", "G017", "G018", "G019", "G020"
+    ],
+    "expected_up_fold_change": 4.0,
+    "expected_down_fold_change": 0.25
+  },
+  "tolerances": {
+    "log2fc_abs": 0.85,
+    "cross_method_abs": 0.85,
+    "legacy_parity_abs": 1e-6,
+    "repeated_run_abs": 1e-8
+  },
+  "thresholds": {
+    "min_direction_fraction": 0.8,
+    "deseq2_min_sig_up": 7,
+    "deseq2_min_sig_down": 7,
+    "limma_voom_min_sig_up": 7,
+    "limma_voom_min_sig_down": 7,
+    "limma_trend_min_sig_up": 7,
+    "limma_trend_min_sig_down": 7,
+    "wgcna_min_selected_genes": 60,
+    "wgcna_min_modules": 2,
+    "wgcna_max_modules": 12,
+    "wgcna_min_soft_power": 1,
+    "wgcna_max_soft_power": 20,
+    "wgcna_min_module_trait_rows": 1
+  },
+  "expected": {
+    "deseq2_forward_median_up_log2fc": 2.0,
+    "deseq2_forward_median_down_log2fc": -2.0,
+    "deseq2_reverse_median_up_log2fc": -2.0,
+    "deseq2_reverse_median_down_log2fc": 2.0,
+    "limma_voom_median_up_logfc": 2.0,
+    "limma_voom_median_down_logfc": -2.0,
+    "limma_trend_median_up_logfc": 2.0,
+    "limma_trend_median_down_logfc": -2.0
+  },
+  "labels": {
+    "deseq2_method_label": "DESeq2 + apeglm",
+    "deseq2_requested": "apeglm",
+    "deseq2_actual": "apeglm",
+    "limma_voom_effect": "Condition:treatment_vs_control",
+    "limma_trend_effect": "Condition:treatment_vs_control",
+    "reverse_limma_effect": "Condition:control_vs_treatment",
+    "wgcna_step": "wgcna"
+  }
+}

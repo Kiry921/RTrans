@@ -801,3 +801,90 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   `tests/test_converter.py` (`steps.qc: true`); CI добавлен запуск
   `Rscript tests/test_qc.R`; локально R отсутствует — R-тесты нужно выполнить
   на сервере/CI (Python-тесты, `py_compile`, `check_config` выполнены локально).
+
+## 14. P1 issue #8: Bioconductor-интеграция и численная регрессия в CI
+
+- **Отдельный pinned Linux job**: в `.github/workflows/ci.yml` добавлен job
+  `bioc-integration` (`ubuntu-24.04`, `timeout-minutes: 90`) рядом с лёгкими
+  `python-tests`, `snakemake-dry-run` и `r-tests`; лёгкий R-suite не изменён.
+  Job использует `mamba-org/setup-micromamba@v2` с закреплённой версией
+  micromamba `2.10.0-0`, окружение `workflow/envs/rtrans-bioc-ci.yaml`
+  (каналы `conda-forge`/`bioconda`/`nodefaults`, `r-base=4.5.3`,
+  `bioconductor-deseq2=1.50.2`, `bioconductor-apeglm=1.32.0`,
+  `bioconductor-limma=3.66.0`, `bioconductor-edger=4.8.2`, `r-wgcna=1.74`,
+  `quarto=1.9.38`, `r-knitr=1.52`, `r-rmarkdown=2.32`, Python 3.12 и
+  CRAN-хелперы), кэширует окружение/загрузки, чинит раскладку Quarto через
+  `bin/postinstall-quarto-fix.sh "${CONDA_PREFIX}"`, печатает версии
+  R/Bioc-пакетов и Quarto, запускает `tests/test_bioc_ci.py`,
+  `tests/test_deseq2_shrinkage.R` (apeglm/fallback) и
+  `tests/test_bioc_integration.R`. Каталог `bioc-integration-artifacts/`
+  публикуется `actions/upload-artifact@v4` с `if: always()`
+  (`bioc-integration-diagnostics-<run_attempt>`, retention 14 дней), поэтому
+  при падении сохраняются логи, результаты, `observed_metrics.json`,
+  `session_info.txt`, `baseline.json` и `failure_diagnostics.txt` с
+  observed-vs-expected diff.
+- **Воспроизводимый фикстур** (`tests/fixtures/bioc/`): 80 генов × 8 образцов
+  (4 control / 4 treatment), детерминированный генератор
+  `generate_fixture.py` (seed `20261218`); 10 генов up 4x (`G001..G010`),
+  10 down 0.25x (`G011..G020`), три ко-экспрессионных блока по 20 генов для
+  WGCNA, `samples.tsv`, `wgcna_groups.tsv` (Condition, Batch) и
+  legacy-совместимый `legacy/CPMs.tsv`. Python-тест
+  `tests/test_bioc_ci.py` проверяет целостность/воспроизводимость фикстура,
+  pinned-окружение, проводку CI, baseline, helper'ы и документацию.
+- **Интеграционный прогон** (`tests/test_bioc_integration.R`):
+  - DESeq2 + apeglm (`step_modern_de.R`, `features: deseq2,limma_voom,limma_trend,plots`):
+    прямой контраст `Condition: treatment vs control` даёт `method_label =
+    "DESeq2 + apeglm"`, `requested/actual = apeglm`, `applied = true`,
+    `output_file = de_deseq2_apeglm.tsv`; apeglm действительно меняет log2FC
+    относительно MLE; обратный контраст `control vs treatment` использует
+    тот же именованный коэффициент с `coefficient_sign = -1` и меняет знак
+    эффекта. Проверяются направление (доля генов с ожидаемым знаком),
+    медианы up/down log2FC, значимые гены (FDR<0.05) и подписи
+    `limma_effect`/`deseq2_coefficient` для limma-voom и limma-trend.
+  - limma-voom/limma-trend: колонки `logFC/padj`, эффект
+    `Condition:treatment_vs_control`, численные допуски против baseline,
+    согласие направлений и медиан с DESeq2 (`cross_method_abs`).
+  - WGCNA (`step_wgcna.R`, `--groups wgcna_groups.tsv --counts-table counts.tsv
+    --min-module-size 8`): soft power, число модулей, выбранные гены,
+    eigengenes, module-trait корреляции (Condition/Batch), назначения генов,
+    hub-гены, манифест и file_sizes проверяются в пределах reviewed
+    threshold'ов; повторный запуск детерминирован в пределах
+    `repeated_run_abs`.
+  - **Чистый/повторный запуск**: перед повтором создаются stale-файл и
+    stale-plot, после повтора они удалены, TSV совпадают в пределах
+    `repeated_run_abs`, `check_results.py --results` проходит; отдельный
+    прогон с подмножеством `features: limma_voom` удаляет DESeq2/limma-trend
+    артефакты и stale-графики, манифест содержит только запрошенные features
+    и `deseq2_shrinkage = null` (явный skipped-шаг, без тихой подмены).
+  - **Отсутствующие входы/артефакты**: отсутствующий counts table и
+    отсутствующий WGCNA groups завершаются явной ошибкой без манифеста;
+    удалённый из манифеста артефакт приводит к ненулевому exit code
+    `check_results.py` с сообщением о missing/changed size.
+  - **Legacy parity**: тот же фикстур прогоняется modern_de по обычному пути
+    и по legacy-пути с `results/CPMs.tsv` (синтетический legacy-профиль);
+    проверяются `legacy_cpm_alignment` (`n_cpm_genes=80`,
+    `n_missing_cpm_genes=0`, `n_extra_raw_genes_filtered=0`) и совпадение
+    `de_deseq2_apeglm.tsv`/`de_limma_voom.tsv`/`de_limma_trend.tsv` в
+    пределах `legacy_parity_abs`.
+  - **Quarto**: `tests/bioc/write_report_params.py` пишет валидированные
+    `model_report_params.json`/`summary_report_params.json` через
+    `workflow/scripts/report_params.py` (включая `analysis_plan` со
+    skipped-шагами `enrichplot_viz`/`legacy_de`), затем рендерятся
+    `reports/model_report.qmd` и `reports/summary_report.qmd`; HTML проверяется
+    на method labels (`DESeq2 + apeglm`, `limma-voom`, `limma-trend`),
+    направление контраста (`Condition: treatment vs control`) и таблицу
+    пропущенных шагов (`disabled_by_config`, `not_applicable_for_organism`).
+- **Эталоны и обновление baseline**: `tests/reference/bioc/baseline.json`
+  хранит reviewed `expected` медианы эффектов (согласованы с дизайном
+  4x/0.25x), `tolerances` (`log2fc_abs=0.85`, `cross_method_abs=0.85`,
+  `legacy_parity_abs=1e-6`, `repeated_run_abs=1e-8`), `thresholds` и
+  `labels`. Обновление — только осознанно после ревью:
+  `Rscript tests/bioc/update_baselines.R` (запускает тест с
+  `--update-baselines`, переписывает observed-значения в `expected`,
+  сохраняя tolerances/thresholds, обновляет `reviewed.date`); процедура,
+  провенанс фикстура и разбор диагностики описаны в `tests/bioc/README.md`.
+- **Локальная проверка (Windows, без R/Quarto)**: Python-тесты, `py_compile`,
+  `check_config.py`, проверка YAML CI/окружения и статическая проверка
+  R-скриптов выполнены; фактический прогон
+  `Rscript tests/test_bioc_integration.R` и Quarto-рендеринг нужно выполнить
+  на сервере/в CI (job `bioc-integration`).

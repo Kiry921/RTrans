@@ -6,6 +6,7 @@ run_*.log
 
 # Analysis outputs
 results/
+bioc-integration-artifacts/
 *.rds
 *.RDS
 Rplots.pdf
