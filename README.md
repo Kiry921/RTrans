@@ -532,6 +532,7 @@ results/
   models/<slug>/kegg_viz/...                             # kegg_viz
   models/<slug>/profile_<db>/...                         # profile
   models/<slug>/modern/...                               # modern_de (DE, fgsea, GSVA, plots, cpm_matrix.tsv)
+  models/<slug>/de_comparison/...                        # de_comparison (сравнение методов DE, HTML/UpSet)
   models/<slug>/enrichplot/ora_*.tsv, plots/...          # enrichplot_viz (ORA + графики)
   models/<slug>/report/model_report.html                 # Quarto-отчёт по модели
   reports/summary_report.html                            # сводный отчёт (UpSet, fgsea)
@@ -661,6 +662,60 @@ JSON-параметров; при ручном рендере без Snakemake �
 Пороги переопределяются секцией `qc:` в `config.yaml` (схема и
 `config_validation.py` проверяют типы/диапазоны и неизвестные ключи).
 
+### Сравнение DE-методов (`de_comparison`, цель `de_comparison_all`, `steps.de_comparison`)
+
+Шаг `de_comparison` (`workflow/scripts/step_de_comparison.R` +
+`workflow/scripts/de_comparison.R`, правило `workflow/rules/de_comparison.smk`,
+per-model) сравнивает оценки дифференциальной экспрессии для одного эффекта:
+DESeq2 (apeglm-shrunken или явный MLE-fallback), limma-voom и limma-trend.
+Входы читаются строго из активного `modern/modern_de.manifest.json` и только
+из объявленных в нём таблиц (устаревшие файлы в переиспользованном `results/`
+не подхватываются). Шаг включён по умолчанию при включённом `modern_de`;
+отключается `steps.de_comparison: false` (или автоматически пропускается с
+`missing_prerequisite`, если `steps.modern_de: false`), цель `de_comparison_all`
+входит в `all`, `bin/check_results.py --config` ожидает
+`models/<slug>/de_comparison/de_comparison.manifest.json`.
+
+- **Выравнивание и направление эффекта.** Гены сопоставляются точно по
+  `gene_id`; пустые/дублирующиеся ID — явная ошибка метода (не усредняются
+  молча). Направление эффекта проверяется по `modern_de.manifest.json`
+  (`effect_description`, `contrast`/`coefficient`, `limma_effect`,
+  `deseq2_contrast`; учитывается знак `deseq2_shrinkage.coefficient_sign`).
+  Если направление не объявлено/противоречиво — сравнение не выполняется и
+  пишется явный статус `skipped (effect direction not verified ...)`.
+- **MLE vs shrunken.** DESeq2 различается как `deseq2_apeglm` (shrunken,
+  `is_shrunken=TRUE`, `estimate_type="apeglm-shrunken log2FC"`) или
+  `deseq2_mle` (явный unshrunken fallback, `is_shrunken=FALSE`); limma logFC
+  unshrunken (эмпирический Bayes модерирует дисперсии). Shrinkage не считается
+  независимым подтверждением, p-values/padj DESeq2 берутся из MLE-теста.
+- **Метрики и пороги.** Явные пороги по умолчанию: `padj_cutoff = 0.05`
+  (`padj < 0.05`), `lfc_cutoff = 1.0` (`|log2FC| >= 1`), корреляции только при
+  >= 3 общих генах с конечным log2FC; переопределяются секцией
+  `de_comparison:` в `config.yaml` (`padj_cutoff`, `lfc_cutoff`,
+  `max_upset_intersections`). Все пороги/определения пишутся в
+  `de_comparison_thresholds.tsv`, HTML и манифест. Выходы в
+  `results/models/<slug>/de_comparison/`:
+  - `de_method_overview.tsv` — статусы методов (missing/skipped => `NA`, не 0),
+    `estimate_type`, `is_shrunken`, число значимых up/down;
+  - `de_method_pairs.tsv` — по парам методов: Pearson/Spearman/Kendall
+    корреляции log2FC на общих генах, sign disagreements (все и с порогом
+    `max(|log2FC_a|,|log2FC_b|) >= lfc_cutoff`), пересечения значимых наборов
+    (Jaccard, both/only, same/opposite direction);
+  - `de_sign_disagreements.tsv` — гены с противоположными знаками log2FC;
+  - `de_upset_intersections.tsv` — комбинации значимых методов (полная таблица
+    для UpSet, без усечения) и `plots/upset_significant.{png,pdf}` — UpSet-стиль
+    график (до `max_upset_intersections` пересечений);
+  - `de_comparison.html` — самодостаточный HTML-отчёт; манифест
+    `de_comparison.manifest.json` (`files`/`file_sizes`, статусы, пороги,
+    предупреждение о валидации).
+- **Ограничение интерпретации.** Согласие DESeq2/limma-voom/limma-trend на
+  одних и тех же образцах **не является независимой валидацией**: все методы
+  используют одни и те же counts, образцы, дизайн и проверяемый эффект и
+  различаются только оценщиком/моделью дисперсии. Независимая валидация требует
+  новых образцов/экспериментов или ортогональных измерений. Это явно указано в
+  HTML-отчёте, `de_comparison.manifest.json`, модели отчёта Quarto и разделе
+  документации.
+
 ## Тесты и CI
 
 В репозитории добавлены автотесты и GitHub Actions workflow
@@ -687,6 +742,11 @@ JSON-параметров; при ручном рендере без Snakemake �
   знаменатели входного universe, фильтр размеров наборов, версии ресурсов,
   экспорт TSV/HTML/манифеста; `tests/test_count_io.R`,
   `tests/test_enrichplot_inputs.R`, `tests/test_deseq2_shrinkage.R`;
+  `tests/test_de_comparison.R` — сравнение DE-методов (R: выравнивание
+  `gene_id`, проверка направления эффекта, MLE vs apeglm/shrunken, корреляции,
+  sign disagreements, пересечения/UpSet данные, missing methods/1 метод,
+  пороги/HTML/манифест); Python `tests/test_de_comparison_wiring.py` — правило,
+  цели, план, схема, отчёты/доки;
 - **dry-run** Snakemake (`snakemake -n --cores 1`) на конфигурации примера.
 
 Локальный/серверный запуск:
@@ -697,6 +757,7 @@ python -m unittest discover -s tests -p "test_*.py" -v
 Rscript tests/test_modern_de.R
 Rscript tests/test_annotation_coverage.R
 Rscript tests/test_qc.R
+Rscript tests/test_de_comparison.R
 ```
 
 CI-job `python-tests` устанавливает `pyyaml openpyxl pandas jsonschema` и
@@ -704,7 +765,8 @@ CI-job `python-tests` устанавливает `pyyaml openpyxl pandas jsonsch
 Snakemake 9 и проверяет DAG; `r-tests` ставит R-пакеты
 `data.table`, `ggplot2`, `ggrepel`, `jsonlite`, `yaml`, `base64enc` и
 запускает `tests/test_modern_de.R`, `tests/test_enrichplot_inputs.R`,
-`tests/test_annotation_coverage.R`, `tests/test_qc.R` (и другие R-тесты).
+`tests/test_annotation_coverage.R`, `tests/test_qc.R`,
+`tests/test_de_comparison.R` (и другие R-тесты).
 
 ## Структура репозитория
 
@@ -726,6 +788,9 @@ workflow/scripts/step_annotation_coverage.R  CLI-шаг annotation_coverage
 workflow/rules/annotation_coverage.smk  правило отчёта покрытия аннотаций
 workflow/scripts/step_qc.R     QC эксперимента и диагностика дизайна моделей
 workflow/rules/qc.smk          правило qc (results/qc/*, qc_report.html, qc.manifest.json)
+workflow/scripts/de_comparison.R  сравнение DE-методов: выравнивание/метрики/UpSet/HTML (issue #16)
+workflow/scripts/step_de_comparison.R  CLI-шаг сравнения DE-методов
+workflow/rules/de_comparison.smk  правило per-model de_comparison
 tests/                         Python unit-тесты и R-интеграционные тесты
 .github/workflows/ci.yml       CI: тесты, check_config, Snakemake dry-run
 legacy/                        оригинальный код RTrans (справочник)

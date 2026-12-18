@@ -154,6 +154,7 @@ properties:
       summaries: {type: boolean}
       wgcna: {type: boolean}
       modern_de: {type: boolean}
+      de_comparison: {type: boolean}
       enrichplot_viz: {type: boolean}
       annotation_coverage: {type: boolean}
       qc: {type: boolean}
@@ -225,6 +226,30 @@ properties:
       pairing_columns:
         type: array
         items: {type: string, minLength: 1}
+  de_comparison:
+    type: object
+    additionalProperties: false
+    description: >-
+      Optional explicit thresholds for step_de_comparison.R (issue #16: compare
+      DESeq2 MLE/apeglm, limma-voom and limma-trend on the same effect). The
+      step itself is controlled by steps.de_comparison (default true; requires
+      modern_de). Thresholds are also written to
+      results/models/<slug>/de_comparison/de_comparison_thresholds.tsv, the
+      HTML report and de_comparison.manifest.json.
+    properties:
+      padj_cutoff:
+        type: number
+        exclusiveMinimum: 0
+        maximum: 1
+        description: FDR threshold (padj < padj_cutoff) for significant genes
+      lfc_cutoff:
+        type: number
+        exclusiveMinimum: 0
+        description: Absolute log2FC threshold (|log2FC| >= lfc_cutoff) for significant genes and thresholded sign disagreements
+      max_upset_intersections:
+        type: integer
+        minimum: 1
+        description: Maximum number of intersections displayed in the UpSet plot (full table is not truncated)
   consistency:
     type: object
     additionalProperties: true

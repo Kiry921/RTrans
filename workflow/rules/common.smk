@@ -229,7 +229,7 @@ def legacy_step_targets():
     targets = []
     for m in MODELS:
         for key, rel in plan_model_manifests(m["slug"]).items():
-            if key in ("modern", "enrichplot"):
+            if key in ("modern", "enrichplot", "de_comparison"):
                 continue
             targets.append(os.path.join(RESULTS, rel))
     return targets
@@ -258,6 +258,19 @@ def qc_config_b64():
     return base64.b64encode(
         json.dumps(config.get("qc", {}) or {}, ensure_ascii=False, default=str).encode("utf-8")
     ).decode("ascii")
+
+
+def de_comparison_config_b64():
+    """Pass optional `de_comparison:` thresholds to the comparison step."""
+    return base64.b64encode(
+        json.dumps(config.get("de_comparison", {}) or {}, ensure_ascii=False,
+                   default=str).encode("utf-8")
+    ).decode("ascii")
+
+
+def de_comparison_targets():
+    """Per-model manifests of the enabled de_comparison step."""
+    return _plan_manifest_targets("de_comparison")
 
 
 def qc_inputs(wildcards=None):

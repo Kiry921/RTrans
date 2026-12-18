@@ -801,3 +801,78 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   `tests/test_converter.py` (`steps.qc: true`); CI добавлен запуск
   `Rscript tests/test_qc.R`; локально R отсутствует — R-тесты нужно выполнить
   на сервере/CI (Python-тесты, `py_compile`, `check_config` выполнены локально).
+
+## 14. P1 issue #16: сравнение оценок DE между методами
+
+- **Правило/шаг**: per-model шаг `de_comparison` (`workflow/rules/de_comparison.smk`,
+  `workflow/scripts/step_de_comparison.R`, чистые хелперы
+  `workflow/scripts/de_comparison.R`), цель `de_comparison_all` и включение в
+  `all`. Флаг `steps.de_comparison` (по умолчанию `true`) добавлен в
+  `analysis_plan.py`, схему `config.schema.yaml`, `config_validation.py`
+  (проверка `steps.de_comparison` и секции `de_comparison.*` независимо от
+  `jsonschema`) и конвертер. Шаг требует `modern_de`: при
+  `steps.modern_de: false` получает `missing_prerequisite`; отключается
+  `steps.de_comparison: false`. `bin/check_results.py --config` ожидает
+  `models/<slug>/de_comparison/de_comparison.manifest.json` через
+  `expected_outputs.model_manifests`; `reports` зависит от `de_comparison`, а
+  `report_params`/`model_report.qmd` показывают сводку и предупреждение.
+- **Выравнивание и направление эффекта**: гены сопоставляются точно по
+  `gene_id` (пустые ID отбрасываются с подсчётом; дубликаты — явная ошибка
+  метода, не молчаливое усреднение). Таблицы читаются только из активного
+  `modern/modern_de.manifest.json` (объявленные `files`, проверка
+  model/slug/organism; устаревшие файлы не используются). Направление эффекта
+  проверяется по `effect_description`, `contrast`/`coefficient`,
+  `limma_effect`, `deseq2_contrast` и знаку
+  `deseq2_shrinkage.coefficient_sign` (для `-1` фиксируется, что знак уже
+  выровнен в `step_modern_de.R`). При отсутствии/противоречии метаданных
+  сравнение пропускается с явным статусом
+  `skipped (effect direction not verified ...)`, а не выполняется молча.
+- **MLE vs shrunken**: DESeq2 разрешается в `deseq2_apeglm` (shrunken,
+  `is_shrunken=TRUE`) либо `deseq2_mle` (явный unshrunken fallback,
+  `is_shrunken=FALSE`) по `deseq2_output_file`/`deseq2_shrinkage`; конфликт
+  файла и метаданных — явная ошибка метода. limma-voom/limma-trend помечаются
+  как unshrunken moderated log2FC. Во всех таблицах и HTML указано, что
+  shrinkage не является независимым подтверждением, а p-values/padj DESeq2
+  основаны на MLE-тесте.
+- **Пороги и метрики**: явные `padj_cutoff` (0.05), `lfc_cutoff` (1.0),
+  `max_upset_intersections` (20), корреляции при >= 3 общих генах с конечным
+  log2FC; переопределяются секцией `de_comparison:`; все определения/значения
+  пишутся в `de_comparison_thresholds.tsv`, HTML и манифест. Выходы в
+  `results/models/<slug>/de_comparison/`:
+  - `de_method_overview.tsv` — статусы методов (missing/skipped => `NA`, не 0),
+    `estimate_type`, `is_shrunken`, число значимых up/down;
+  - `de_method_pairs.tsv` — по парам: Pearson/Spearman/Kendall корреляции
+    log2FC на общих генах, sign disagreements (все и при
+    `max(|log2FC_a|,|log2FC_b|) >= lfc_cutoff`), cross-method «both strong»,
+    пересечения значимых наборов (Jaccard, only/both, same/opposite direction);
+  - `de_sign_disagreements.tsv` — гены с противоположными знаками log2FC;
+  - `de_upset_intersections.tsv` — полная таблица комбинаций значимых методов
+    (членство 0/1, число генов, согласованность направления) и
+    `plots/upset_significant.{png,pdf}` — UpSet-стиль график (ggplot2/grid, до
+    `max_upset_intersections` пересечений; если ggplot2 нет — статус skipped);
+  - `de_comparison.html` — самодостаточный HTML (таблицы, пороги, встроенный
+    PNG, явные caveat про MLE/shrinkage и независимую валидацию);
+  - `de_comparison.manifest.json` — `files`/`file_sizes`, статус/причина,
+    `direction_check`, `thresholds`, `methods`/`missing_methods`,
+    `agreement_is_not_independent_validation: true`, `caveat`,
+    `shrinkage_note`.
+- **Missing methods / 1 метод**: отсутствующие/не объявленные таблицы и
+  `two_sample_log2fc_only` дают явные статусы (`missing`, `skipped`), счётчики
+  `NA`; сравнение выполняется только при >= 2 пригодных методах, иначе статус
+  `insufficient_methods`/`no_usable_methods`, пустые пары/пересечения, UpSet
+  skipped, отчёт и манифест всё равно формируются.
+- **Независимая валидация**: во всех выходах (HTML, манифест, `model_report.qmd`,
+  README, этот раздел) явно сказано, что согласие методов на одних и тех же
+  образцах не является независимой валидацией — методы используют одни counts,
+  образцы, дизайн и эффект и различаются только оценщиком/моделью дисперсии.
+- **Тесты**: `tests/test_de_comparison.R` (R: разрешение методов, MLE/apeglm,
+  проверка направления/конфликты, дубликаты/пустые ID, корреляции/ранги, sign
+  disagreements, пересечения/UpSet данные, missing methods/1 метод, HTML/пороги,
+  интеграционный запуск `step_de_comparison.R`), Python
+  `tests/test_de_comparison_wiring.py` (правило/цели/план/схема/отчёты/доки),
+  `tests/test_analysis_plan.py`, `tests/test_check_results.py`,
+  `tests/test_config_validation.py` (ожидание манифеста, stale/HTML, валидация
+  `steps.de_comparison`/`de_comparison.*`). Локально R отсутствует — R-тест
+  нужно выполнить на сервере/CI (`Rscript tests/test_de_comparison.R`,
+  `snakemake -n --cores 1`); Python-тесты, `py_compile` и `check_config`
+  выполнены локально.

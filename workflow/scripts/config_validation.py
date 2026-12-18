@@ -271,6 +271,47 @@ def _validate_qc_config(config):
     return errors
 
 
+def _validate_de_comparison_config(config):
+    """Validate optional `de_comparison:` thresholds and steps.de_comparison.
+
+    Runs independently of jsonschema so the fallback check rejects the same
+    invalid values.
+    """
+    errors = []
+    steps = config.get("steps")
+    if isinstance(steps, dict) and "de_comparison" in steps and not isinstance(
+        steps["de_comparison"], bool
+    ):
+        errors.append("`steps.de_comparison` must be a boolean")
+    dc_cfg = config.get("de_comparison")
+    if dc_cfg is None:
+        return errors
+    if not isinstance(dc_cfg, dict):
+        errors.append("`de_comparison` must be a mapping")
+        return errors
+    allowed = {"padj_cutoff", "lfc_cutoff", "max_upset_intersections"}
+    for key in dc_cfg:
+        if key not in allowed:
+            errors.append(f"unknown `de_comparison` configuration key: {key!r}")
+    if "padj_cutoff" in dc_cfg:
+        val = dc_cfg["padj_cutoff"]
+        if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
+            errors.append("`de_comparison.padj_cutoff` must be a finite number")
+        elif val <= 0 or val > 1:
+            errors.append("`de_comparison.padj_cutoff` must be > 0 and <= 1")
+    if "lfc_cutoff" in dc_cfg:
+        val = dc_cfg["lfc_cutoff"]
+        if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
+            errors.append("`de_comparison.lfc_cutoff` must be a finite number")
+        elif val <= 0:
+            errors.append("`de_comparison.lfc_cutoff` must be > 0")
+    if "max_upset_intersections" in dc_cfg:
+        val = dc_cfg["max_upset_intersections"]
+        if isinstance(val, bool) or not isinstance(val, int) or val < 1:
+            errors.append("`de_comparison.max_upset_intersections` must be an integer >= 1")
+    return errors
+
+
 def validate_schema(config, root, schema_path=None) -> None:
     schema_path = Path(schema_path) if schema_path else Path(root) / "workflow" / "schemas" / "config.schema.yaml"
     if not schema_path.exists():
@@ -1094,6 +1135,12 @@ def validate_workflow_config(
     checks.append({
         "name": "qc_config",
         "status": "failed" if len(errors) > qc_before else "passed",
+    })
+    dc_before = len(errors)
+    errors.extend(_validate_de_comparison_config(config))
+    checks.append({
+        "name": "de_comparison_config",
+        "status": "failed" if len(errors) > dc_before else "passed",
     })
     structure_before = len(errors)
     errors.extend(_validate_models_and_samples(config, root))

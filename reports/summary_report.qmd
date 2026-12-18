@@ -298,6 +298,12 @@ if (length(rows)) {
 } else {
   cat("Результаты DE пока отсутствуют.\n")
 }
+dc_any <- any(vapply(models, function(m) {
+  "de_comparison" %in% names(model_minfo(m$slug))
+}, logical(1)))
+if (dc_any) {
+  cat("\n**Сравнение DE-методов (`de_comparison`):** согласие DESeq2/limma-voom/limma-trend на одних и тех же образцах не является независимой валидацией — все методы используют одни и те же counts, образцы, дизайн и проверяемый эффект и различаются только оценщиком; MLE и shrunken (apeglm) оценки различаются явно (`is_shrunken`). Подробности, пороги и UpSet-пересечения — в `de_comparison.html` / `de_comparison.manifest.json` каждой модели.\n\n")
+}
 ```
 
 ## Пересечение значимых генов (UpSet)

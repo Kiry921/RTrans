@@ -303,6 +303,7 @@ def _flag_mapping(cfg):
         ("kegg_viz", "kegg_viz", True),
         ("summaries", "summaries", True),
         ("modern_de", "modern_de", True),
+        ("de_comparison", "de_comparison", True),
         ("enrichplot_viz", "enrichplot_viz", True),
         ("reports", "reports", True),
         ("wgcna", "wgcna", False),
@@ -478,6 +479,22 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         skip_reasons["modern_de"] = _skip(
             _SKIP_DISABLED, f"{flag_path}=false ({flag_src})"
         )
+
+    # de_comparison depends on modern_de (reads declared DE tables only)
+    flag_path, flag_val, flag_src = flags["de_comparison"]
+    if not flag_val:
+        enabled["de_comparison"] = False
+        skip_reasons["de_comparison"] = _skip(
+            _SKIP_DISABLED, f"{flag_path}=false ({flag_src})"
+        )
+    elif not enabled["modern_de"]:
+        enabled["de_comparison"] = False
+        skip_reasons["de_comparison"] = _skip(
+            _SKIP_PREREQ,
+            "requires enabled step `modern_de` (steps.modern_de=false)",
+        )
+    else:
+        enabled["de_comparison"] = True
 
     # enrichplot_viz depends on modern_de (inputs come from its manifest only)
     flag_path, flag_val, flag_src = flags["enrichplot_viz"]
@@ -868,6 +885,25 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         manifest_key="modern",
     )
 
+    # de_comparison (per-model DE method comparison)
+    rels = [
+        f"models/{slug}/de_comparison/de_comparison.manifest.json" for slug in slugs
+    ]
+    comparison_inputs = ["config/config.yaml"] + [
+        result_root(f"models/{slug}/modern/modern_de.manifest.json") for slug in slugs
+    ]
+    add_step(
+        "de_comparison",
+        kind="modern",
+        scope="per_model",
+        applicable=True,
+        depends_on=["modern_de"],
+        inputs=comparison_inputs,
+        outputs_results_rel=rels,
+        outputs_root=[result_root(r) for r in rels],
+        manifest_key="de_comparison",
+    )
+
     # enrichplot_viz
     rels = [
         f"models/{slug}/enrichplot/enrichplot.manifest.json" for slug in slugs
@@ -938,6 +974,11 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
             )
     if enabled.get("modern_de") or enabled.get("enrichplot_viz"):
         reports_inputs.append(annotation_manifest_in)
+    if enabled.get("de_comparison"):
+        reports_inputs.extend(
+            result_root(f"models/{slug}/de_comparison/de_comparison.manifest.json")
+            for slug in slugs
+        )
     report_ids = []
     for sid in legacy_step_ids:
         sd = step_defs.get(sid)
@@ -945,6 +986,8 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
             report_ids.append(sid)
     if enabled.get("modern_de"):
         report_ids.append("modern_de")
+    if enabled.get("de_comparison"):
+        report_ids.append("de_comparison")
     if enabled.get("enrichplot_viz"):
         report_ids.append("enrichplot_viz")
     model_report_rels = [
@@ -974,7 +1017,8 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
     step_order += [f"profile_{db}" for db in PROFILE_DBS]
     step_order += [
         "summaries", "annotation_resources", "wikipathways_gmt",
-        "qc", "annotation_coverage", "modern_de", "enrichplot_viz", "wgcna", "reports",
+        "qc", "annotation_coverage", "modern_de", "de_comparison",
+        "enrichplot_viz", "wgcna", "reports",
     ]
     steps = {sid: step_defs[sid] for sid in step_order if sid in step_defs}
 
@@ -984,6 +1028,8 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         mp = model_manifests[slug]
         if enabled.get("modern_de"):
             mp["modern"] = f"models/{slug}/modern/modern_de.manifest.json"
+        if enabled.get("de_comparison"):
+            mp["de_comparison"] = f"models/{slug}/de_comparison/de_comparison.manifest.json"
         if enabled.get("enrichplot_viz"):
             mp["enrichplot"] = f"models/{slug}/enrichplot/enrichplot.manifest.json"
         if enabled.get("de"):

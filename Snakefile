@@ -23,6 +23,7 @@ include: os.path.join(ROOT, "workflow", "rules", "prepare.smk")
 include: os.path.join(ROOT, "workflow", "rules", "de.smk")
 include: os.path.join(ROOT, "workflow", "rules", "model_steps.smk")
 include: os.path.join(ROOT, "workflow", "rules", "modern_de.smk")
+include: os.path.join(ROOT, "workflow", "rules", "de_comparison.smk")
 include: os.path.join(ROOT, "workflow", "rules", "enrichplot.smk")
 include: os.path.join(ROOT, "workflow", "rules", "qc.smk")
 include: os.path.join(ROOT, "workflow", "rules", "wgcna.smk")
@@ -106,6 +107,11 @@ rule modern_de_all:
         modern_de_targets()
 
 
+rule de_comparison_all:
+    input:
+        de_comparison_targets()
+
+
 rule enrichplot_all:
     input:
         enrichplot_targets()
@@ -141,6 +147,7 @@ rule all:
         ([os.path.join(RESULTS, "summaries", "summaries.manifest.json")]
          if (plan_step_state("summaries") or {}).get("enabled") else []),
         modern_de_targets(),
+        de_comparison_targets(),
         enrichplot_targets(),
         wgcna_targets(),
         qc_targets(),

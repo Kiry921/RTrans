@@ -117,6 +117,8 @@ class CheckResultsTests(unittest.TestCase):
             res = tmp / "results"
             model_dir = res / "models" / "m1"
             write_manifest(model_dir / "modern", "modern_de", "m1", {"de.tsv": "gene\tx\nA\t1\n"})
+            write_manifest(model_dir / "de_comparison", "de_comparison", "m1",
+                           {"de_method_pairs.tsv": "pair_id\n"})
             reports_dir = model_dir / "report"
             reports_dir.mkdir(parents=True)
             (reports_dir / "model_report.html").write_text("<html>ok</html>", encoding="utf-8")
@@ -248,6 +250,82 @@ class CheckResultsTests(unittest.TestCase):
             r = run_check("--results", res)
             self.assertEqual(r.returncode, 1)
             self.assertIn("changed size", r.stdout)
+
+
+    def test_de_comparison_expected_and_checked(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "check_results_module_dc", ROOT / "bin" / "check_results.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        cfg = {
+            "models": [{"name": "M1", "slug": "m1"}],
+            "steps": {
+                "prepare": False, "de": False, "heatmaps": False, "indetails": False,
+                "kegg_viz": False, "enrichment": {}, "expression_profiles": {},
+                "summaries": False, "wgcna": False, "modern_de": True,
+                "enrichplot_viz": False, "reports": False,
+                "annotation_coverage": False, "qc": False,
+            },
+        }
+        model_steps, _, _ = mod.expected_from_config(cfg)
+        self.assertEqual(model_steps["m1"].get("de_comparison"),
+                         "models/m1/de_comparison/de_comparison.manifest.json")
+        cfg["steps"]["de_comparison"] = False
+        model_steps, _, _ = mod.expected_from_config(cfg)
+        self.assertNotIn("de_comparison", model_steps["m1"])
+        cfg["steps"]["de_comparison"] = True
+        cfg["steps"]["modern_de"] = False
+        model_steps, _, _ = mod.expected_from_config(cfg)
+        self.assertNotIn("de_comparison", model_steps["m1"],
+                         "de_comparison requires modern_de")
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            res = tmp / "results"
+            model_dir = res / "models" / "m1"
+            write_manifest(model_dir / "modern", "modern_de", "m1",
+                           {"de_deseq2_apeglm.tsv": "gene_id\tlog2FoldChange\tpadj\nG1\t1\t0.01\n"})
+            dc_dir = model_dir / "de_comparison"
+            write_manifest(
+                dc_dir, "de_comparison", "m1",
+                {
+                    "de_comparison.html": "<html>comparison</html>",
+                    "de_method_overview.tsv": "method_key\tstatus\n",
+                    "de_method_pairs.tsv": "pair_id\n",
+                },
+            )
+            cfg_ok = {
+                "species": "human", "organism": "human",
+                "results_dir": str(res), "log_dir": str(tmp / "logs"),
+                "counts": {"dir": "counts", "suffix": ".txt", "table": None},
+                "samples": "samples.tsv",
+                "models": [{"name": "M1", "slug": "m1"}],
+                "steps": {
+                    "prepare": False, "de": False, "heatmaps": False,
+                    "indetails": False, "kegg_viz": False, "enrichment": {},
+                    "expression_profiles": {}, "summaries": False, "wgcna": False,
+                    "modern_de": True, "de_comparison": True,
+                    "enrichplot_viz": False, "annotation_coverage": False,
+                    "qc": False, "reports": False,
+                },
+            }
+            cfg_path = tmp / "config.yaml"
+            cfg_path.write_text(yaml.safe_dump(cfg_ok), encoding="utf-8")
+            r = run_check("--results", res, "--config", cfg_path)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+            stale = dc_dir / "stale.tsv"
+            stale.write_text("old\n", encoding="utf-8")
+            r = run_check("--results", res, "--config", cfg_path)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("stale", r.stdout)
+            stale.unlink()
+
+            (dc_dir / "de_comparison.html").unlink()
+            r = run_check("--results", res, "--config", cfg_path)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("de_comparison.html", r.stdout)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,1166 @@
+# Differential expression method comparison helpers (issue #16).
+#
+# Pure functions used by step_de_comparison.R and tests/test_de_comparison.R.
+# Compare DESeq2 (apeglm-shrunken or explicit MLE fallback), limma-voom and
+# limma-trend estimates produced by step_modern_de.R for the SAME model/effect.
+#
+# Scientific rules:
+#   * gene IDs are aligned exactly on `gene_id`; duplicate/empty IDs are
+#     explicit method errors (never silently collapsed);
+#   * effect direction is verified from the active modern_de manifest
+#     (effect_description + contrast/coefficient metadata); if it cannot be
+#     verified the comparison is skipped with an explicit status;
+#   * MLE and shrunken DESeq2 estimates are distinguished in every table
+#     (`estimate_type`, `is_shrunken`, method_key deseq2_mle vs deseq2_apeglm);
+#   * missing methods stay NA with an explicit status (never zero counts);
+#   * agreement on shared samples is NOT independent validation: all methods
+#     reuse the same counts/samples/design/effect and only differ in estimator.
+
+DC_PADJ_CUTOFF_DEFAULT <- 0.05
+DC_LFC_CUTOFF_DEFAULT <- 1.0
+DC_MAX_UPSET_INTERSECTIONS_DEFAULT <- 20L
+DC_MIN_CORRELATION_GENES <- 3L
+
+DC_CAVEAT <- paste0(
+  "Agreement between methods on the same samples is not independent validation: ",
+  "DESeq2, limma-voom and limma-trend all reuse the same raw counts, samples, ",
+  "design and tested effect and differ only in normalization/variance/estimator. ",
+  "Correlated log2FC and overlapping significant genes show estimator/model ",
+  "sensitivity, not orthogonal replication; independent validation requires new ",
+  "samples/experiments or orthogonal assays."
+)
+
+DC_SHRINKAGE_NOTE <- paste0(
+  "DESeq2 apeglm shrinks log2 fold changes towards zero (a prior/regularization ",
+  "step) while p-values/padj come from the unshrunken Wald test; the MLE fallback ",
+  "is unshrunken. limma logFC is also unshrunken (empirical Bayes moderates ",
+  "variances, not log2FC). A shrunken estimate is not independent confirmation ",
+  "of an MLE/limma estimate, and shrinkage changes effect-size magnitude, not ",
+  "the underlying evidence."
+)
+
+dc_scalar <- function(x) {
+  if (is.null(x) || !length(x)) return(NULL)
+  if (is.list(x) && is.null(names(x))) {
+    x <- unlist(x, use.names = FALSE)
+    if (!length(x)) return(NULL)
+  }
+  for (v in x) {
+    if (is.null(v) || !length(v)) next
+    s <- tryCatch(trimws(as.character(v[[1]])[1]), error = function(e) NA_character_)
+    if (is.na(s) || !nzchar(s)) next
+    if (toupper(s) %in% c("NA", "NULL", "NONE")) next
+    return(s)
+  }
+  NULL
+}
+
+dc_manifest_files <- function(manifest) {
+  if (!is.list(manifest) || is.null(manifest$files)) return(character())
+  f <- tryCatch(as.character(unlist(manifest$files, use.names = FALSE)),
+                error = function(e) character())
+  f <- f[!is.na(f) & nzchar(f)]
+  unique(f)
+}
+
+dc_normalize_thresholds <- function(thresholds = NULL) {
+  if (is.null(thresholds)) thresholds <- list()
+  if (!is.list(thresholds)) stop("de_comparison thresholds must be a list")
+  padj <- if (!is.null(thresholds$padj_cutoff)) thresholds$padj_cutoff else DC_PADJ_CUTOFF_DEFAULT
+  lfc <- if (!is.null(thresholds$lfc_cutoff)) thresholds$lfc_cutoff else DC_LFC_CUTOFF_DEFAULT
+  mx <- if (!is.null(thresholds$max_upset_intersections)) thresholds$max_upset_intersections else DC_MAX_UPSET_INTERSECTIONS_DEFAULT
+  if (is.logical(padj) || !is.numeric(padj) || length(padj) != 1L || !is.finite(padj) ||
+      padj <= 0 || padj > 1) {
+    stop("`de_comparison.padj_cutoff` must be a finite number in (0, 1]")
+  }
+  if (is.logical(lfc) || !is.numeric(lfc) || length(lfc) != 1L || !is.finite(lfc) ||
+      lfc <= 0) {
+    stop("`de_comparison.lfc_cutoff` must be a finite number > 0")
+  }
+  if (is.logical(mx) || !is.numeric(mx) || length(mx) != 1L || !is.finite(mx) ||
+      mx < 1 || mx != as.integer(mx)) {
+    stop("`de_comparison.max_upset_intersections` must be an integer >= 1")
+  }
+  list(padj_cutoff = as.numeric(padj),
+       lfc_cutoff = as.numeric(lfc),
+       max_upset_intersections = as.integer(mx))
+}
+
+dc_thresholds_df <- function(thresholds) {
+  th <- dc_normalize_thresholds(thresholds)
+  data.frame(
+    parameter = c(
+      "padj_cutoff", "lfc_cutoff", "min_shared_genes_for_correlation",
+      "max_upset_intersections", "significant_definition",
+      "sign_disagreement_definition", "thresholded_sign_disagreement_definition"
+    ),
+    value = c(
+      format(th$padj_cutoff, scientific = FALSE, trim = TRUE),
+      format(th$lfc_cutoff, scientific = FALSE, trim = TRUE),
+      as.character(DC_MIN_CORRELATION_GENES),
+      as.character(th$max_upset_intersections),
+      "padj < padj_cutoff AND abs(log2FC) >= lfc_cutoff (both finite)",
+      "opposite signs (lfc_a * lfc_b < 0) among shared genes with finite log2FC in both methods",
+      "opposite signs among shared finite-log2FC genes where max(abs(lfc_a), abs(lfc_b)) >= lfc_cutoff"
+    ),
+    scope = c(
+      "significance", "significance", "correlation", "display",
+      "definition", "definition", "definition"
+    ),
+    description = c(
+      "FDR threshold for significant genes (strictly less than)",
+      "Absolute log2 fold-change threshold (at least)",
+      "Minimum number of shared finite-log2FC genes required for Pearson/Spearman/Kendall correlations",
+      "Maximum number of intersections shown in the UpSet plot (full de_upset_intersections.tsv is not truncated)",
+      "Genes called significant per method for overlaps and UpSet intersections",
+      "Sign disagreement metric over all shared genes with finite log2FC",
+      "Sign disagreement metric restricted to non-trivial effect magnitudes"
+    ),
+    stringsAsFactors = FALSE
+  )
+}
+
+# ---------------------------------------------------------------------------
+# Manifest method resolution and effect-direction verification
+# ---------------------------------------------------------------------------
+
+dc_resolve_methods <- function(manifest, modern_dir) {
+  if (!is.list(manifest)) manifest <- list()
+  declared <- dc_manifest_files(manifest)
+  m_method <- dc_scalar(manifest$method)
+
+  file_present <- function(fn) {
+    if (is.null(fn) || !nzchar(fn)) return(FALSE)
+    fp <- file.path(modern_dir, fn)
+    file.exists(fp) && !dir.exists(fp)
+  }
+  mk <- function(key, label, family, estimate_type, is_shrunken, file,
+                 lfc_col, padj_col, stat_col, status, reason) {
+    list(key = key, label = label, family = family,
+         estimate_type = estimate_type, is_shrunken = is_shrunken,
+         file = file, lfc_col = lfc_col, padj_col = padj_col,
+         stat_col = stat_col, status = status, status_reason = reason)
+  }
+
+  if (!is.null(m_method) && identical(m_method, "two_sample_log2fc_only")) {
+    fn <- "de_log2fc_only.tsv"
+    if (!(fn %in% declared)) {
+      st <- "missing"
+      rsn <- "descriptive two-sample log2FC-only mode: de_log2fc_only.tsv is not declared in the modern_de manifest"
+    } else if (!file_present(fn)) {
+      st <- "missing"
+      rsn <- "descriptive two-sample log2FC-only mode: declared de_log2fc_only.tsv is missing on disk"
+    } else {
+      st <- "skipped"
+      rsn <- "descriptive two-sample log2FC-only mode (no inferential p-values); method comparison not applicable"
+    }
+    return(list(mk("two_sample_log2fc_only", "descriptive two-sample log2FC",
+                   "descriptive", "descriptive log2FC (no p-values)", FALSE,
+                   fn, "log2FoldChange", NA_character_, NA_character_, st, rsn)))
+  }
+
+  out <- list()
+
+  # ---- DESeq2 (active table: apeglm-shrunken or MLE fallback) -------------
+  shrink <- if (!is.null(manifest$deseq2_shrinkage) && is.list(manifest$deseq2_shrinkage)) {
+    manifest$deseq2_shrinkage
+  } else NULL
+  named <- dc_scalar(manifest$deseq2_output_file)
+  if (is.null(named) && !is.null(shrink)) named <- dc_scalar(shrink$output_file)
+  actual <- if (!is.null(shrink)) dc_scalar(shrink$actual) else NULL
+  applied <- if (!is.null(shrink) && !is.null(shrink$applied)) {
+    isTRUE(shrink$applied)
+  } else NULL
+
+  d_file <- NULL
+  d_status <- NULL
+  d_reason <- NULL
+  if (!is.null(named)) {
+    if (named %in% c("de_deseq2_apeglm.tsv", "de_deseq2_mle.tsv")) {
+      d_file <- named
+    } else {
+      d_status <- "error"
+      d_reason <- sprintf("unsupported DESeq2 output file declared in modern_de manifest: %s", named)
+    }
+  }
+  if (is.null(d_file) && is.null(d_status)) {
+    has_ap <- "de_deseq2_apeglm.tsv" %in% declared
+    has_mle <- "de_deseq2_mle.tsv" %in% declared
+    if (has_ap && has_mle) {
+      d_status <- "error"
+      d_reason <- paste0("ambiguous DESeq2 output: both de_deseq2_apeglm.tsv and ",
+                         "de_deseq2_mle.tsv are declared in the modern_de manifest")
+    } else if (has_ap) {
+      d_file <- "de_deseq2_apeglm.tsv"
+    } else if (has_mle) {
+      d_file <- "de_deseq2_mle.tsv"
+    } else {
+      d_status <- "missing"
+      d_reason <- "DESeq2 table is not declared in modern_de manifest (feature disabled or not run)"
+    }
+  }
+
+  is_mle <- identical(d_file, "de_deseq2_mle.tsv")
+  if (!is_mle && !is.null(actual) && identical(toupper(actual), "MLE")) is_mle <- TRUE
+  if (!is_mle && identical(applied, FALSE)) is_mle <- TRUE
+
+  if (is.null(d_status) && identical(d_file, "de_deseq2_apeglm.tsv") && is_mle) {
+    d_status <- "error"
+    d_reason <- paste0("manifest inconsistency: de_deseq2_apeglm.tsv declared but ",
+                       "deseq2_shrinkage reports MLE / shrinkage not applied")
+  }
+  if (is.null(d_status) && identical(d_file, "de_deseq2_mle.tsv") &&
+      ((!is.null(applied) && identical(applied, TRUE)) ||
+       (!is.null(actual) && identical(toupper(actual), "APEGLM")))) {
+    d_status <- "error"
+    d_reason <- paste0("manifest inconsistency: de_deseq2_mle.tsv declared but ",
+                       "deseq2_shrinkage reports apeglm/shrinkage applied")
+  }
+  if (is.null(d_status)) {
+    if (!file_present(d_file)) {
+      d_status <- "missing"
+      d_reason <- sprintf("declared DESeq2 table %s not found on disk", d_file)
+    } else if (!(d_file %in% declared)) {
+      d_status <- "missing"
+      d_reason <- sprintf(paste0("%s exists on disk but is not declared in the ",
+                                 "modern_de manifest (stale/foreign file not used)"), d_file)
+    } else {
+      d_status <- "ok"
+      d_reason <- NULL
+    }
+  }
+  if (is.null(d_file)) {
+    d_file <- if (is_mle) "de_deseq2_mle.tsv" else "de_deseq2_apeglm.tsv"
+  }
+  d_key <- if (is_mle) "deseq2_mle" else "deseq2_apeglm"
+  label_manifest <- if (!is.null(shrink)) dc_scalar(shrink$method_label) else NULL
+  d_label <- if (!is.null(label_manifest)) {
+    label_manifest
+  } else if (is_mle) {
+    "DESeq2 (MLE log2FC; unshrunken)"
+  } else {
+    "DESeq2 + apeglm"
+  }
+  d_est <- if (is_mle) "MLE log2FC (unshrunken)" else "apeglm-shrunken log2FC"
+  out[[length(out) + 1L]] <- mk(
+    d_key, d_label, "deseq2", d_est, !is_mle, d_file,
+    "log2FoldChange", "padj", "stat", d_status, d_reason
+  )
+
+  # ---- limma-voom / limma-trend -------------------------------------------
+  for (spec in list(
+    list(key = "limma_voom", fn = "de_limma_voom.tsv", label = "limma-voom"),
+    list(key = "limma_trend", fn = "de_limma_trend.tsv", label = "limma-trend")
+  )) {
+    fn <- spec$fn
+    if (!(fn %in% declared)) {
+      st <- "missing"
+      rsn <- if (file_present(fn)) {
+        sprintf(paste0("%s exists on disk but is not declared in the modern_de ",
+                       "manifest (stale/foreign file not used)"), fn)
+      } else {
+        sprintf("%s is not declared in modern_de manifest (feature disabled or not run)", fn)
+      }
+    } else if (!file_present(fn)) {
+      st <- "missing"
+      rsn <- sprintf("declared table %s not found on disk", fn)
+    } else {
+      st <- "ok"
+      rsn <- NULL
+    }
+    out[[length(out) + 1L]] <- mk(
+      spec$key, spec$label, "limma",
+      "limma moderated log2FC (unshrunken; empirical-Bayes variance)",
+      FALSE, fn, "logFC", "padj", "t", st, rsn
+    )
+  }
+  out
+}
+
+dc_norm_contrast <- function(x) {
+  if (is.null(x)) return(NULL)
+  if (is.list(x)) {
+    if (!is.null(names(x)) && any(c("factor", "numerator", "denominator") %in% names(x))) {
+      f <- dc_scalar(x$factor)
+      n <- dc_scalar(x$numerator)
+      d <- dc_scalar(x$denominator)
+      if (is.null(f) || is.null(n) || is.null(d)) return("invalid")
+      return(c(f, n, d))
+    }
+    x <- unlist(x, use.names = FALSE)
+  }
+  if (is.null(x)) return(NULL)
+  x <- as.character(x)
+  x <- x[!is.na(x)]
+  x <- trimws(x)
+  x <- x[nzchar(x) & !(toupper(x) %in% c("NA", "NULL", "NONE"))]
+  if (!length(x)) return(NULL)
+  if (length(x) != 3L) return("invalid")
+  x
+}
+
+dc_direction_info <- function(manifest) {
+  if (!is.list(manifest)) manifest <- list()
+  method <- dc_scalar(manifest$method)
+  base <- list(
+    status = "unknown", reason = NULL,
+    effect_description = NA_character_, contrast = NA_character_,
+    coefficient = NA_character_, limma_effect = NA_character_,
+    deseq2_coefficient = NA_character_, deseq2_contrast = NA_character_,
+    coefficient_sign = NA_real_, sign_adjustment_note = NA_character_
+  )
+  if (!is.null(method) && identical(method, "two_sample_log2fc_only")) {
+    base$status <- "skipped"
+    base$reason <- "descriptive two-sample log2FC-only mode; no inferential method comparison"
+    return(base)
+  }
+  if (is.null(method)) {
+    base$reason <- "modern_de manifest method field is missing"
+    return(base)
+  }
+  if (!identical(method, "deseq2/limma")) {
+    base$reason <- sprintf("unsupported modern_de manifest method '%s'", method)
+    return(base)
+  }
+  eff <- dc_scalar(manifest$effect_description)
+  if (is.null(eff)) {
+    base$reason <- paste0("modern_de manifest does not declare effect_description; ",
+                          "effect direction cannot be verified")
+    return(base)
+  }
+  base$effect_description <- eff
+
+  c_manifest <- dc_norm_contrast(manifest$contrast)
+  c_deseq <- dc_norm_contrast(manifest$deseq2_contrast)
+  coeff <- dc_scalar(manifest$coefficient)
+  limma_eff <- dc_scalar(manifest$limma_effect)
+  deseq_coeff <- dc_scalar(manifest$deseq2_coefficient)
+  shrink <- if (!is.null(manifest$deseq2_shrinkage) && is.list(manifest$deseq2_shrinkage)) {
+    manifest$deseq2_shrinkage
+  } else NULL
+  csign <- if (!is.null(shrink) && !is.null(shrink$coefficient_sign)) {
+    suppressWarnings(as.numeric(shrink$coefficient_sign[[1]])[1])
+  } else NA_real_
+
+  if (!is.na(csign) && !(csign %in% c(1, -1))) {
+    base$status <- "unknown"
+    base$reason <- sprintf("invalid deseq2_shrinkage.coefficient_sign: %s", csign)
+    return(base)
+  }
+  if (identical(c_manifest, "invalid") || identical(c_deseq, "invalid")) {
+    base$status <- "unknown"
+    base$reason <- "invalid contrast specification in modern_de manifest"
+    return(base)
+  }
+  if (!is.null(c_manifest) && !is.null(c_deseq)) {
+    # step_modern_de stores the raw predictor name in `contrast` but the
+    # syntactically safe (make.names) name in `deseq2_contrast`; accept that
+    # mapping while still requiring identical numerator/denominator direction.
+    same_factor <- identical(unname(c_manifest[1L]), unname(c_deseq[1L])) ||
+      identical(unname(make.names(c_manifest[1L])), unname(c_deseq[1L]))
+    same_levels <- identical(unname(c_manifest[2:3]), unname(c_deseq[2:3]))
+    if (!same_factor || !same_levels) {
+      base$status <- "mismatch"
+      base$reason <- sprintf(
+        "contrast metadata is inconsistent: contrast=%s vs deseq2_contrast=%s",
+        paste(c_manifest, collapse = ":"), paste(c_deseq, collapse = ":")
+      )
+      return(base)
+    }
+  }
+  if (is.null(c_manifest) != is.null(c_deseq)) {
+    base$status <- "unknown"
+    base$reason <- "contrast metadata is incomplete (one of contrast/deseq2_contrast is missing)"
+    return(base)
+  }
+  if (!is.null(c_manifest)) {
+    expected_limma <- sprintf("%s:%s_vs_%s", c_manifest[1], c_manifest[2], c_manifest[3])
+    if (!is.null(limma_eff) && !identical(limma_eff, expected_limma)) {
+      base$status <- "mismatch"
+      base$reason <- sprintf("limma_effect '%s' does not match contrast '%s'",
+                             limma_eff, expected_limma)
+      return(base)
+    }
+  } else {
+    if (is.null(coeff)) {
+      base$status <- "unknown"
+      base$reason <- paste0("manifest declares neither contrast nor coefficient; ",
+                            "effect direction cannot be verified")
+      return(base)
+    }
+    if (!is.null(limma_eff) && !identical(limma_eff, coeff)) {
+      base$status <- "mismatch"
+      base$reason <- sprintf("limma_effect '%s' does not match coefficient '%s'",
+                             limma_eff, coeff)
+      return(base)
+    }
+  }
+
+  base$contrast <- if (!is.null(c_manifest)) paste(c_manifest, collapse = ":") else NA_character_
+  base$coefficient <- if (!is.null(coeff)) coeff else NA_character_
+  base$limma_effect <- if (!is.null(limma_eff)) limma_eff else NA_character_
+  base$deseq2_coefficient <- if (!is.null(deseq_coeff)) deseq_coeff else NA_character_
+  base$deseq2_contrast <- if (!is.null(c_deseq)) paste(c_deseq, collapse = ":") else NA_character_
+  base$coefficient_sign <- csign
+  if (!is.na(csign) && csign < 0) {
+    base$sign_adjustment_note <- paste0(
+      "DESeq2 shrunken log2FC was sign-flipped in step_modern_de.R ",
+      "(deseq2_shrinkage.coefficient_sign = -1) to match the requested ",
+      "effect direction; values used here are already aligned."
+    )
+  } else {
+    base$sign_adjustment_note <- paste0(
+      "All method tables are produced by one modern_de run for the declared ",
+      "effect; log2FC sign is aligned to effect_description."
+    )
+  }
+  base$status <- "ok"
+  base
+}
+
+# ---------------------------------------------------------------------------
+# Per-method overview and pairwise comparison
+# ---------------------------------------------------------------------------
+
+dc_prepare_table <- function(df, method) {
+  if (is.null(df) || !is.data.frame(df) || !nrow(df)) {
+    return(list(ok = FALSE, reason = "table is empty or unreadable"))
+  }
+  if (!("gene_id" %in% names(df))) {
+    return(list(ok = FALSE, reason = "missing required column gene_id"))
+  }
+  lfc_col <- method$lfc_col
+  padj_col <- method$padj_col
+  if (is.null(lfc_col) || !(lfc_col %in% names(df))) {
+    return(list(ok = FALSE, reason = sprintf("missing required column %s",
+                                             if (is.null(lfc_col)) "<log2FC>" else lfc_col)))
+  }
+  if (is.null(padj_col) || is.na(padj_col) || !(padj_col %in% names(df))) {
+    return(list(ok = FALSE, reason = sprintf("missing required column %s",
+                                             if (is.null(padj_col)) "<padj>" else padj_col)))
+  }
+  gene <- trimws(as.character(df$gene_id))
+  lfc <- suppressWarnings(as.numeric(df[[lfc_col]]))
+  padj <- suppressWarnings(as.numeric(df[[padj_col]]))
+  n_rows <- as.integer(nrow(df))
+  empty <- is.na(gene) | !nzchar(gene)
+  if (any(empty)) {
+    gene <- gene[!empty]
+    lfc <- lfc[!empty]
+    padj <- padj[!empty]
+  }
+  if (!length(gene)) {
+    return(list(ok = FALSE, reason = "no non-empty gene_id values in table"))
+  }
+  dups <- unique(gene[duplicated(gene)])
+  if (length(dups)) {
+    return(list(ok = FALSE, reason = sprintf(
+      "duplicate gene_id values (%d duplicated IDs; e.g. %s)",
+      length(dups), paste(utils::head(dups, 5L), collapse = ", ")
+    )))
+  }
+  list(
+    ok = TRUE, reason = NULL,
+    df = data.frame(gene_id = gene, lfc = lfc, padj = padj, stringsAsFactors = FALSE),
+    n_rows = n_rows, n_missing_gene_id = as.integer(sum(empty)),
+    n_duplicates = 0L
+  )
+}
+
+dc_overview_row <- function(method, prep, direction, thresholds, status, reason,
+                            counts = FALSE) {
+  if (isTRUE(counts) && !is.null(prep) && isTRUE(prep$ok)) {
+    d <- prep$df
+    lfc_fin <- is.finite(d$lfc)
+    padj_fin <- is.finite(d$padj)
+    sig <- padj_fin & lfc_fin & d$padj < thresholds$padj_cutoff &
+      abs(d$lfc) >= thresholds$lfc_cutoff
+    n_tab <- as.integer(if (!is.null(prep$n_rows)) prep$n_rows else nrow(d))
+    n_used <- as.integer(nrow(d))
+    n_fin_lfc <- as.integer(sum(lfc_fin))
+    n_fin_padj <- as.integer(sum(padj_fin))
+    n_sig <- as.integer(sum(sig))
+    n_up <- as.integer(sum(sig & d$lfc > 0))
+    n_down <- as.integer(sum(sig & d$lfc < 0))
+  } else {
+    n_tab <- NA_integer_; n_used <- NA_integer_
+    n_fin_lfc <- NA_integer_; n_fin_padj <- NA_integer_
+    n_sig <- NA_integer_; n_up <- NA_integer_; n_down <- NA_integer_
+  }
+  data.frame(
+    method_key = as.character(method$key),
+    method_label = as.character(method$label),
+    method_family = as.character(method$family),
+    estimate_type = as.character(method$estimate_type),
+    is_shrunken = isTRUE(method$is_shrunken),
+    source_file = as.character(method$file),
+    status = as.character(status),
+    status_reason = if (is.null(reason)) NA_character_ else as.character(reason),
+    n_genes_table = n_tab, n_genes_used = n_used,
+    n_finite_log2fc = n_fin_lfc, n_finite_padj = n_fin_padj,
+    n_significant = n_sig, n_significant_up = n_up, n_significant_down = n_down,
+    padj_cutoff = thresholds$padj_cutoff, lfc_cutoff = thresholds$lfc_cutoff,
+    direction_verified = identical(direction$status, "ok"),
+    effect_description = if (!is.null(direction$effect_description) &&
+                             !is.na(direction$effect_description)) {
+      as.character(direction$effect_description)
+    } else NA_character_,
+    stringsAsFactors = FALSE
+  )
+}
+
+dc_overview_df <- function(methods, prepared, direction, thresholds) {
+  rows <- lapply(methods, function(m) {
+    if (identical(m$status, "skipped")) {
+      return(dc_overview_row(m, NULL, direction, thresholds, "skipped",
+                             m$status_reason, counts = FALSE))
+    }
+    if (!identical(m$status, "ok")) {
+      return(dc_overview_row(m, NULL, direction, thresholds, m$status,
+                             m$status_reason, counts = FALSE))
+    }
+    prep <- prepared[[m$key]]
+    if (is.null(prep) || !isTRUE(prep$ok)) {
+      rsn <- if (!is.null(prep) && !is.null(prep$reason)) {
+        prep$reason
+      } else {
+        "table could not be prepared"
+      }
+      return(dc_overview_row(m, NULL, direction, thresholds, "error", rsn, counts = FALSE))
+    }
+    dc_overview_row(m, prep, direction, thresholds, "ok", NULL, counts = TRUE)
+  })
+  if (!length(rows)) {
+    return(dc_overview_row(
+      list(key = "", label = "", family = "", estimate_type = "", is_shrunken = FALSE, file = ""),
+      NULL, direction, thresholds, "missing", "no methods resolved", counts = FALSE
+    )[0, , drop = FALSE])
+  }
+  out <- do.call(rbind, rows)
+  rownames(out) <- NULL
+  out
+}
+
+dc_empty_disagreements <- function() {
+  data.frame(
+    pair_id = character(), method_key_a = character(), method_key_b = character(),
+    gene_id = character(), lfc_a = numeric(), lfc_b = numeric(),
+    abs_lfc_max = numeric(), exceeds_lfc_cutoff = logical(),
+    padj_a = numeric(), padj_b = numeric(),
+    significant_a = logical(), significant_b = logical(),
+    both_significant = logical(), padj_cutoff = numeric(), lfc_cutoff = numeric(),
+    stringsAsFactors = FALSE
+  )
+}
+
+dc_empty_pairs <- function() {
+  data.frame(
+    pair_id = character(),
+    method_key_a = character(), method_label_a = character(),
+    estimate_type_a = character(), is_shrunken_a = logical(),
+    method_key_b = character(), method_label_b = character(),
+    estimate_type_b = character(), is_shrunken_b = logical(),
+    n_genes_a = integer(), n_genes_b = integer(), n_shared_genes = integer(),
+    n_genes_a_only = integer(), n_genes_b_only = integer(),
+    n_shared_finite_log2fc = integer(),
+    pearson_log2fc = numeric(), spearman_log2fc = numeric(), kendall_log2fc = numeric(),
+    n_sign_disagreements = integer(), fraction_sign_disagreements = numeric(),
+    n_shared_at_least_one_abs_lfc_threshold = integer(),
+    n_sign_disagreements_threshold = integer(),
+    fraction_sign_disagreements_threshold = numeric(),
+    n_shared_both_abs_lfc_threshold = integer(),
+    n_sign_disagreements_both_threshold = integer(),
+    fraction_sign_disagreements_both_threshold = numeric(),
+    n_significant_a = integer(), n_significant_b = integer(),
+    n_both_significant = integer(), n_significant_a_only = integer(),
+    n_significant_b_only = integer(), n_significant_union = integer(),
+    jaccard_significant = numeric(),
+    fraction_of_a_significant_shared = numeric(),
+    fraction_of_b_significant_shared = numeric(),
+    n_both_significant_same_direction = integer(),
+    n_both_significant_opposite_direction = integer(),
+    padj_cutoff = numeric(), lfc_cutoff = numeric(),
+    stringsAsFactors = FALSE
+  )
+}
+
+dc_compare_pair <- function(method_a, method_b, prep_a, prep_b, thresholds) {
+  th <- dc_normalize_thresholds(thresholds)
+  padj_cut <- th$padj_cutoff
+  lfc_cut <- th$lfc_cutoff
+  a <- prep_a$df
+  b <- prep_b$df
+  da <- data.frame(gene_id = a$gene_id, lfc_a = a$lfc, padj_a = a$padj,
+                   stringsAsFactors = FALSE)
+  db <- data.frame(gene_id = b$gene_id, lfc_b = b$lfc, padj_b = b$padj,
+                   stringsAsFactors = FALSE)
+  m <- merge(da, db, by = "gene_id", all = FALSE, sort = FALSE)
+  n_shared <- as.integer(nrow(m))
+  fin <- if (n_shared) is.finite(m$lfc_a) & is.finite(m$lfc_b) else logical(0)
+  n_fin <- as.integer(sum(fin))
+
+  corr <- function(method) {
+    if (n_fin < DC_MIN_CORRELATION_GENES) return(NA_real_)
+    x <- m$lfc_a[fin]
+    y <- m$lfc_b[fin]
+    sx <- stats::sd(x); sy <- stats::sd(y)
+    if (!is.finite(sx) || sx <= 0 || !is.finite(sy) || sy <= 0) return(NA_real_)
+    val <- tryCatch(suppressWarnings(stats::cor(x, y, method = method)),
+                    error = function(e) NA_real_)
+    if (!is.finite(val)) NA_real_ else as.numeric(val)
+  }
+  pearson <- corr("pearson")
+  spearman <- corr("spearman")
+  kendall <- corr("kendall")
+
+  opp <- if (n_shared) {
+    fin & ((m$lfc_a > 0 & m$lfc_b < 0) | (m$lfc_a < 0 & m$lfc_b > 0))
+  } else logical(0)
+  n_opp <- as.integer(sum(opp))
+  frac_opp <- if (n_fin > 0L) n_opp / n_fin else NA_real_
+
+  abs_max <- if (n_shared) pmax(abs(m$lfc_a), abs(m$lfc_b)) else numeric(0)
+  any_thr <- if (n_shared) fin & (abs_max >= lfc_cut) else logical(0)
+  n_any_thr <- as.integer(sum(any_thr))
+  n_opp_thr <- as.integer(sum(opp & any_thr))
+  frac_opp_thr <- if (n_any_thr > 0L) n_opp_thr / n_any_thr else NA_real_
+
+  both_thr <- if (n_shared) {
+    fin & abs(m$lfc_a) >= lfc_cut & abs(m$lfc_b) >= lfc_cut
+  } else logical(0)
+  n_both_thr <- as.integer(sum(both_thr))
+  n_opp_both_thr <- as.integer(sum(opp & both_thr))
+  frac_opp_both <- if (n_both_thr > 0L) n_opp_both_thr / n_both_thr else NA_real_
+
+  sig_a <- if (n_shared) {
+    is.finite(m$padj_a) & is.finite(m$lfc_a) &
+      m$padj_a < padj_cut & abs(m$lfc_a) >= lfc_cut
+  } else logical(0)
+  sig_b <- if (n_shared) {
+    is.finite(m$padj_b) & is.finite(m$lfc_b) &
+      m$padj_b < padj_cut & abs(m$lfc_b) >= lfc_cut
+  } else logical(0)
+  n_sa <- as.integer(sum(sig_a))
+  n_sb <- as.integer(sum(sig_b))
+  both_sig <- sig_a & sig_b
+  n_both_sig <- as.integer(sum(both_sig))
+  n_union <- as.integer(sum(sig_a | sig_b))
+  same_dir <- if (n_shared) {
+    both_sig & ((m$lfc_a > 0 & m$lfc_b > 0) | (m$lfc_a < 0 & m$lfc_b < 0))
+  } else logical(0)
+  opp_dir <- both_sig & opp
+  n_same_dir <- as.integer(sum(same_dir))
+  n_opp_dir <- as.integer(sum(opp_dir))
+  num_or_na <- function(num, den) if (den > 0) num / den else NA_real_
+
+  metrics <- data.frame(
+    pair_id = paste(method_a$key, method_b$key, sep = "__"),
+    method_key_a = method_a$key, method_label_a = method_a$label,
+    estimate_type_a = method_a$estimate_type, is_shrunken_a = isTRUE(method_a$is_shrunken),
+    method_key_b = method_b$key, method_label_b = method_b$label,
+    estimate_type_b = method_b$estimate_type, is_shrunken_b = isTRUE(method_b$is_shrunken),
+    n_genes_a = as.integer(nrow(a)), n_genes_b = as.integer(nrow(b)),
+    n_shared_genes = n_shared,
+    n_genes_a_only = as.integer(nrow(a) - n_shared),
+    n_genes_b_only = as.integer(nrow(b) - n_shared),
+    n_shared_finite_log2fc = n_fin,
+    pearson_log2fc = pearson, spearman_log2fc = spearman, kendall_log2fc = kendall,
+    n_sign_disagreements = n_opp,
+    fraction_sign_disagreements = frac_opp,
+    n_shared_at_least_one_abs_lfc_threshold = n_any_thr,
+    n_sign_disagreements_threshold = n_opp_thr,
+    fraction_sign_disagreements_threshold = frac_opp_thr,
+    n_shared_both_abs_lfc_threshold = n_both_thr,
+    n_sign_disagreements_both_threshold = n_opp_both_thr,
+    fraction_sign_disagreements_both_threshold = frac_opp_both,
+    n_significant_a = n_sa, n_significant_b = n_sb,
+    n_both_significant = n_both_sig,
+    n_significant_a_only = as.integer(n_sa - n_both_sig),
+    n_significant_b_only = as.integer(n_sb - n_both_sig),
+    n_significant_union = n_union,
+    jaccard_significant = num_or_na(n_both_sig, n_union),
+    fraction_of_a_significant_shared = num_or_na(n_both_sig, n_sa),
+    fraction_of_b_significant_shared = num_or_na(n_both_sig, n_sb),
+    n_both_significant_same_direction = n_same_dir,
+    n_both_significant_opposite_direction = n_opp_dir,
+    padj_cutoff = padj_cut, lfc_cutoff = lfc_cut,
+    stringsAsFactors = FALSE
+  )
+
+  if (n_shared > 0L && any(opp)) {
+    idx <- which(opp)
+    dis <- data.frame(
+      pair_id = paste(method_a$key, method_b$key, sep = "__"),
+      method_key_a = method_a$key, method_key_b = method_b$key,
+      gene_id = m$gene_id[idx],
+      lfc_a = m$lfc_a[idx], lfc_b = m$lfc_b[idx],
+      abs_lfc_max = abs_max[idx],
+      exceeds_lfc_cutoff = abs_max[idx] >= lfc_cut,
+      padj_a = m$padj_a[idx], padj_b = m$padj_b[idx],
+      significant_a = sig_a[idx], significant_b = sig_b[idx],
+      both_significant = both_sig[idx],
+      padj_cutoff = padj_cut, lfc_cutoff = lfc_cut,
+      stringsAsFactors = FALSE
+    )
+  } else {
+    dis <- dc_empty_disagreements()
+  }
+  list(metrics = metrics, disagreements = dis)
+}
+
+dc_empty_intersections <- function(keys = character()) {
+  out <- data.frame(
+    intersection_id = character(), set_label = character(), set_keys = character(),
+    stringsAsFactors = FALSE
+  )
+  for (k in keys) out[[paste0("in_", k)]] <- integer()
+  out$n_genes <- integer()
+  out$n_genes_all_up <- integer()
+  out$n_genes_all_down <- integer()
+  out$n_genes_consistent_direction <- integer()
+  out$n_genes_discordant_direction <- integer()
+  out
+}
+
+dc_intersections <- function(tables, methods, thresholds) {
+  th <- dc_normalize_thresholds(thresholds)
+  keys <- vapply(methods, function(m) m$key, character(1))
+  labels <- vapply(methods, function(m) m$label, character(1))
+  if (!length(keys)) return(dc_empty_intersections(character()))
+  sig_sets <- lapply(keys, function(k) {
+    d <- tables[[k]]
+    if (is.null(d) || !nrow(d)) return(character())
+    keep <- is.finite(d$lfc) & is.finite(d$padj) &
+      d$padj < th$padj_cutoff & abs(d$lfc) >= th$lfc_cutoff
+    as.character(d$gene_id[keep])
+  })
+  names(sig_sets) <- keys
+  all_genes <- sort(unique(unlist(sig_sets, use.names = FALSE)))
+  if (!length(all_genes)) return(dc_empty_intersections(keys))
+  membership <- vapply(keys, function(k) all_genes %in% sig_sets[[k]],
+                       logical(length(all_genes)))
+  if (!is.matrix(membership)) {
+    membership <- matrix(membership, ncol = length(keys))
+  }
+  colnames(membership) <- keys
+  lfc_lookup <- lapply(keys, function(k) {
+    d <- tables[[k]]
+    stats::setNames(as.numeric(d$lfc), as.character(d$gene_id))
+  })
+  names(lfc_lookup) <- keys
+  rn <- apply(membership, 1L, function(r) paste(as.integer(r), collapse = ""))
+  pattern_levels <- unique(rn)
+  membership_cols <- paste0("in_", keys)
+  rows <- lapply(pattern_levels, function(pat) {
+    idx <- which(rn == pat)
+    genes <- all_genes[idx]
+    bits <- membership[idx[1L], ]
+    members <- keys[bits]
+    lfcs <- lapply(members, function(k) unname(lfc_lookup[[k]][genes]))
+    if (length(members) >= 2L) {
+      mat <- do.call(cbind, lfcs)
+      all_up <- apply(mat > 0, 1L, all)
+      all_down <- apply(mat < 0, 1L, all)
+    } else {
+      mat <- matrix(lfcs[[1L]], ncol = 1L)
+      all_up <- mat[, 1L] > 0
+      all_down <- mat[, 1L] < 0
+    }
+    consistent <- all_up | all_down
+    out <- data.frame(
+      set_label = paste(labels[bits], collapse = " & "),
+      set_keys = paste(members, collapse = " & "),
+      stringsAsFactors = FALSE
+    )
+    for (j in seq_along(keys)) out[[membership_cols[j]]] <- as.integer(bits[j])
+    out$n_genes <- as.integer(length(genes))
+    out$n_genes_all_up <- as.integer(sum(all_up, na.rm = TRUE))
+    out$n_genes_all_down <- as.integer(sum(all_down, na.rm = TRUE))
+    out$n_genes_consistent_direction <- as.integer(sum(consistent, na.rm = TRUE))
+    out$n_genes_discordant_direction <- as.integer(sum(!consistent, na.rm = TRUE))
+    out
+  })
+  df <- do.call(rbind, rows)
+  df <- df[order(-df$n_genes, df$set_keys), , drop = FALSE]
+  df$intersection_id <- sprintf("I%02d", seq_len(nrow(df)))
+  df <- df[, c("intersection_id", "set_label", "set_keys", membership_cols,
+               "n_genes", "n_genes_all_up", "n_genes_all_down",
+               "n_genes_consistent_direction", "n_genes_discordant_direction"),
+           drop = FALSE]
+  rownames(df) <- NULL
+  df
+}
+
+dc_build_comparison <- function(manifest, modern_dir, thresholds = NULL,
+                                table_reader = NULL) {
+  th <- dc_normalize_thresholds(thresholds)
+  if (is.null(table_reader)) {
+    table_reader <- function(path) {
+      if (!requireNamespace("data.table", quietly = TRUE)) {
+        stop("Package data.table is required to read DE tables")
+      }
+      as.data.frame(data.table::fread(path, sep = "\t", header = TRUE,
+                                      data.table = FALSE, showProgress = FALSE))
+    }
+  }
+  methods <- dc_resolve_methods(manifest, modern_dir)
+  direction <- dc_direction_info(manifest)
+  prepared <- list()
+  for (m in methods) {
+    if (!identical(m$status, "ok")) next
+    fp <- file.path(modern_dir, m$file)
+    if (!file.exists(fp) || dir.exists(fp)) {
+      prepared[[m$key]] <- list(ok = FALSE,
+                                reason = sprintf("DE table not found: %s", m$file))
+      next
+    }
+    df <- tryCatch(table_reader(fp), error = function(e) e)
+    if (inherits(df, "error")) {
+      prepared[[m$key]] <- list(
+        ok = FALSE,
+        reason = sprintf("cannot read DE table %s: %s", m$file, conditionMessage(df))
+      )
+      next
+    }
+    prepared[[m$key]] <- dc_prepare_table(df, m)
+  }
+  overview <- dc_overview_df(methods, prepared, direction, th)
+  usable_methods <- methods[vapply(methods, function(m) {
+    identical(m$status, "ok") && !is.null(prepared[[m$key]]) &&
+      isTRUE(prepared[[m$key]]$ok)
+  }, logical(1))]
+  keys <- vapply(usable_methods, function(m) m$key, character(1))
+  tables <- lapply(usable_methods, function(m) prepared[[m$key]]$df)
+  names(tables) <- keys
+
+  pairs <- dc_empty_pairs()
+  disagreements <- dc_empty_disagreements()
+  intersections <- dc_empty_intersections(keys)
+  comparison_performed <- FALSE
+  status <- "ok"
+  reason <- NULL
+  if (identical(direction$status, "skipped")) {
+    status <- "skipped"
+    reason <- direction$reason
+  } else if (!identical(direction$status, "ok")) {
+    status <- "skipped"
+    reason <- sprintf("effect direction not verified (%s): %s",
+                      direction$status, direction$reason)
+  } else if (length(usable_methods) == 0L) {
+    status <- "no_usable_methods"
+    reason <- "no usable inferential DE tables resolved from the modern_de manifest"
+  } else if (length(usable_methods) < 2L) {
+    status <- "insufficient_methods"
+    reason <- sprintf(paste0(
+      "only %d usable method (%s); pairwise comparison, overlaps and UpSet ",
+      "require at least 2 methods"), length(usable_methods), keys[1L])
+  } else {
+    comparison_performed <- TRUE
+    combos <- utils::combn(length(usable_methods), 2L)
+    p_list <- list()
+    d_list <- list()
+    for (j in seq_len(ncol(combos))) {
+      ia <- combos[1L, j]
+      ib <- combos[2L, j]
+      ma <- usable_methods[[ia]]
+      mb <- usable_methods[[ib]]
+      cmp <- dc_compare_pair(ma, mb, prepared[[ma$key]], prepared[[mb$key]], th)
+      p_list[[length(p_list) + 1L]] <- cmp$metrics
+      d_list[[length(d_list) + 1L]] <- cmp$disagreements
+    }
+    pairs <- do.call(rbind, p_list)
+    rownames(pairs) <- NULL
+    disagreements <- do.call(rbind, d_list)
+    rownames(disagreements) <- NULL
+    if (nrow(disagreements)) {
+      disagreements <- disagreements[order(disagreements$pair_id,
+                                           -disagreements$abs_lfc_max,
+                                           disagreements$gene_id), , drop = FALSE]
+      rownames(disagreements) <- NULL
+    }
+    intersections <- dc_intersections(tables, usable_methods, th)
+  }
+  list(
+    status = status, reason = reason,
+    comparison_performed = comparison_performed,
+    direction = direction, methods = methods,
+    usable_methods = usable_methods, usable_keys = keys,
+    overview = overview, pairs = pairs, disagreements = disagreements,
+    intersections = intersections, thresholds = th,
+    thresholds_df = dc_thresholds_df(th)
+  )
+}
+
+# ---------------------------------------------------------------------------
+# UpSet-like plot data and rendering
+# ---------------------------------------------------------------------------
+
+dc_plot_data <- function(intersections, methods, thresholds) {
+  th <- dc_normalize_thresholds(thresholds)
+  keys <- vapply(methods, function(m) m$key, character(1))
+  labels <- vapply(methods, function(m) m$label, character(1))
+  empty <- list(
+    bars = data.frame(intersection_id = character(), n_genes = integer(),
+                      set_label = character(), stringsAsFactors = FALSE),
+    matrix = data.frame(intersection_id = character(), method_key = character(),
+                        method_label = character(), member = logical(),
+                        stringsAsFactors = FALSE),
+    n_total = if (is.data.frame(intersections)) nrow(intersections) else 0L,
+    truncated = FALSE, keys = keys, labels = labels
+  )
+  if (!is.data.frame(intersections) || !nrow(intersections) || !length(keys)) {
+    return(empty)
+  }
+  max_n <- th$max_upset_intersections
+  n_keep <- min(nrow(intersections), max_n)
+  keep <- intersections[seq_len(n_keep), , drop = FALSE]
+  bars <- data.frame(
+    intersection_id = as.character(keep$intersection_id),
+    n_genes = as.integer(keep$n_genes),
+    set_label = as.character(keep$set_label),
+    stringsAsFactors = FALSE
+  )
+  mat_rows <- list()
+  for (i in seq_len(nrow(keep))) {
+    for (j in seq_along(keys)) {
+      col <- paste0("in_", keys[j])
+      mem <- if (col %in% names(keep)) as.integer(keep[[col]][i]) == 1L else FALSE
+      mat_rows[[length(mat_rows) + 1L]] <- data.frame(
+        intersection_id = as.character(keep$intersection_id[i]),
+        method_key = keys[j], method_label = labels[j],
+        member = mem, stringsAsFactors = FALSE
+      )
+    }
+  }
+  list(
+    bars = bars, matrix = do.call(rbind, mat_rows),
+    n_total = nrow(intersections),
+    truncated = nrow(intersections) > nrow(keep),
+    keys = keys, labels = labels
+  )
+}
+
+dc_draw_upset_plot <- function(plot_data, path, width = 9, height = NULL) {
+  if (!requireNamespace("ggplot2", quietly = TRUE) ||
+      !requireNamespace("grid", quietly = TRUE)) {
+    stop("Packages ggplot2 and grid are required for the UpSet plot")
+  }
+  if (!is.data.frame(plot_data$bars) || !nrow(plot_data$bars)) {
+    stop("No intersections to plot")
+  }
+  wrap_lab <- function(x, width = 22) {
+    vapply(as.character(x), function(s) {
+      paste(strwrap(s, width = width), collapse = "\n")
+    }, character(1))
+  }
+  bars <- plot_data$bars
+  bars$intersection_id <- factor(bars$intersection_id, levels = bars$intersection_id)
+  bars$label_wrapped <- wrap_lab(bars$set_label, 22)
+  p_top <- ggplot2::ggplot(bars, ggplot2::aes(x = intersection_id, y = n_genes)) +
+    ggplot2::geom_col(fill = "#4c72b0", width = 0.7) +
+    ggplot2::geom_text(ggplot2::aes(label = n_genes), vjust = -0.4, size = 3) +
+    ggplot2::labs(
+      title = "UpSet-style intersections of significant genes",
+      subtitle = "Significant: padj < padj_cutoff and |log2FC| >= lfc_cutoff",
+      x = NULL, y = "Genes in intersection"
+    ) +
+    ggplot2::scale_y_continuous(expand = ggplot2::expansion(mult = c(0, 0.15))) +
+    ggplot2::theme_bw(base_size = 10) +
+    ggplot2::theme(
+      axis.text.x = ggplot2::element_blank(),
+      axis.ticks.x = ggplot2::element_blank(),
+      panel.grid.major.x = ggplot2::element_blank()
+    )
+  mat <- plot_data$matrix
+  mat$intersection_id <- factor(mat$intersection_id,
+                                levels = levels(bars$intersection_id))
+  mat$method_label <- factor(mat$method_label, levels = rev(plot_data$labels))
+  mat$member <- as.logical(mat$member)
+  lab_map <- stats::setNames(bars$label_wrapped, as.character(bars$intersection_id))
+  p_bottom <- ggplot2::ggplot(mat, ggplot2::aes(x = intersection_id, y = method_label)) +
+    ggplot2::geom_point(ggplot2::aes(fill = member, size = member),
+                        shape = 21, colour = "grey25") +
+    ggplot2::scale_fill_manual(values = c(`TRUE` = "#1f77b4", `FALSE` = "grey92"),
+                               guide = "none") +
+    ggplot2::scale_size_manual(values = c(`TRUE` = 3.2, `FALSE` = 2.2),
+                               guide = "none") +
+    ggplot2::scale_x_discrete(labels = lab_map) +
+    ggplot2::labs(x = NULL, y = NULL) +
+    ggplot2::theme_bw(base_size = 10) +
+    ggplot2::theme(
+      axis.text.x = ggplot2::element_text(angle = 30, hjust = 1, vjust = 1, size = 7.5),
+      panel.grid.major = ggplot2::element_line(colour = "grey93", linewidth = 0.2)
+    )
+  n_keys <- length(plot_data$labels)
+  if (is.null(height)) height <- max(4.2, 2.6 + 0.42 * n_keys)
+  draw <- function() {
+    grid::grid.newpage()
+    grid::pushViewport(grid::viewport(layout = grid::grid.layout(
+      nrow = 2L, ncol = 1L,
+      heights = grid::unit(c(3, max(1.2, 0.45 * n_keys)), "null")
+    )))
+    grid::pushViewport(grid::viewport(layout.pos.row = 1L, layout.pos.col = 1L))
+    grid::grid.draw(ggplot2::ggplotGrob(p_top))
+    grid::popViewport()
+    grid::pushViewport(grid::viewport(layout.pos.row = 2L, layout.pos.col = 1L))
+    grid::grid.draw(ggplot2::ggplotGrob(p_bottom))
+    grid::popViewport()
+    grid::popViewport()
+  }
+  ext <- tolower(tools::file_ext(path))
+  if (ext == "pdf") {
+    grDevices::pdf(path, width = width, height = height)
+  } else {
+    grDevices::png(path, width = width, height = height, units = "in", res = 150)
+  }
+  on.exit(grDevices::dev.off(), add = TRUE)
+  draw()
+  invisible(path)
+}
+
+# ---------------------------------------------------------------------------
+# Standalone HTML report
+# ---------------------------------------------------------------------------
+
+dc_html_escape <- function(x) {
+  x <- as.character(x)
+  x[is.na(x)] <- "—"
+  x <- gsub("&", "&amp;", x, fixed = TRUE)
+  x <- gsub("<", "&lt;", x, fixed = TRUE)
+  x <- gsub(">", "&gt;", x, fixed = TRUE)
+  x <- gsub('"', "&quot;", x, fixed = TRUE)
+  x
+}
+
+dc_cell_fmt <- function(v) {
+  if (length(v) == 0L) return("—")
+  v <- v[[1L]]
+  if (is.null(v) || (length(v) == 1L && is.na(v))) return("—")
+  if (is.logical(v)) return(if (isTRUE(v)) "TRUE" else "FALSE")
+  if (is.numeric(v)) {
+    if (!is.finite(v)) return("—")
+    if (abs(v) > 0 && abs(v) < 1e-4) return(formatC(v, format = "e", digits = 2))
+    return(format(signif(v, 4), scientific = FALSE, trim = TRUE))
+  }
+  s <- as.character(v)
+  if (is.na(s) || !nzchar(s)) return("—")
+  dc_html_escape(s)
+}
+
+dc_table_html <- function(df, caption = NULL, max_rows = NULL) {
+  if (is.null(df) || !is.data.frame(df) || !nrow(df)) {
+    return(paste0(
+      if (!is.null(caption)) sprintf("<p><em>%s</em></p>", dc_html_escape(caption)) else "",
+      "<p class=\"empty\">Нет строк / не применимо.</p>"
+    ))
+  }
+  if (!is.null(max_rows) && nrow(df) > max_rows) {
+    df <- df[seq_len(max_rows), , drop = FALSE]
+  }
+  th <- paste0("<th>", dc_html_escape(names(df)), "</th>", collapse = "")
+  body <- vapply(seq_len(nrow(df)), function(i) {
+    cells <- vapply(df, function(col) dc_cell_fmt(col[i]), character(1))
+    paste0("<tr>", paste0("<td>", cells, "</td>", collapse = ""), "</tr>")
+  }, character(1))
+  cap <- if (!is.null(caption)) {
+    sprintf("<p class=\"caption\"><strong>%s</strong></p>", dc_html_escape(caption))
+  } else ""
+  sprintf("<div class=\"table-wrap\">%s<table><thead><tr>%s</tr></thead><tbody>%s</tbody></table></div>",
+          cap, th, paste(body, collapse = "\n"))
+}
+
+dc_html_report <- function(result, meta, out_dir = NULL, plot_rel = NULL) {
+  esc <- dc_html_escape
+  thr <- result$thresholds
+  dir_info <- result$direction
+  status_txt <- if (is.null(result$reason) || !nzchar(result$reason)) {
+    result$status
+  } else {
+    sprintf("%s: %s", result$status, result$reason)
+  }
+  lines <- c(
+    "<!DOCTYPE html>",
+    "<html lang=\"en\"><head><meta charset=\"utf-8\">",
+    "<title>RTrans DE method comparison</title>",
+    "<style>",
+    "body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;margin:1.5rem auto;max-width:1500px;padding:0 1rem;color:#1b1b1b;line-height:1.45}",
+    "h1{font-size:1.7rem}h2{font-size:1.25rem;margin-top:2rem;border-bottom:2px solid #e2e2e2;padding-bottom:.25rem}",
+    ".table-wrap{overflow-x:auto;max-width:100%;margin:.5rem 0 1rem 0}",
+    "table{border-collapse:collapse;font-size:.8rem;width:100%}",
+    "th,td{border:1px solid #d7d7d7;padding:.25rem .4rem;text-align:left;vertical-align:top}",
+    "th{background:#f3f5f8}",
+    "tr:nth-child(even) td{background:#fafbfc}",
+    ".empty{color:#666;font-style:italic}.caption{margin:.4rem 0 .15rem 0;font-size:.88rem}",
+    ".caveat{background:#fff3e0;border-left:4px solid #e65100;padding:.7rem .9rem;margin:1rem 0}",
+    ".note{background:#e8f5e9;border-left:4px solid #2e7d32;padding:.7rem .9rem;margin:1rem 0}",
+    "figure{margin:1rem 0;padding:.5rem;border:1px solid #e2e2e2;border-radius:4px;background:#fff}",
+    "figcaption{font-size:.82rem;color:#555;margin-top:.4rem}",
+    "code{background:#f1f3f5;padding:.1rem .25rem;border-radius:3px;font-size:.85em}",
+    "</style></head><body>",
+    "<h1>RTrans differential expression method comparison</h1>",
+    sprintf(paste0("<p>Model: <strong>%s</strong> (slug <code>%s</code>); organism: <code>%s</code>; ",
+                   "generated: %s.</p>"),
+            esc(meta$model), esc(meta$slug), esc(meta$organism), esc(meta$generated)),
+    sprintf("<p>Status: <strong><code>%s</code></strong>; comparison performed: <strong>%s</strong>; usable methods: <strong>%d</strong>.</p>",
+            esc(status_txt), if (isTRUE(result$comparison_performed)) "yes" else "no",
+            length(result$usable_keys)),
+    sprintf("<p>Tested effect: <code>%s</code>. Direction verification: <code>%s</code>%s</p>",
+            esc(ifelse(is.na(dir_info$effect_description), "—", dir_info$effect_description)),
+            esc(dir_info$status),
+            if (!is.null(dir_info$reason) && nzchar(dir_info$reason)) {
+              paste0(" (", esc(dir_info$reason), ")")
+            } else ""),
+    sprintf("<p>Effect metadata: contrast=<code>%s</code>; coefficient=<code>%s</code>; limma_effect=<code>%s</code>; DESeq2 coefficient=<code>%s</code>; sign note: %s</p>",
+            esc(ifelse(is.na(dir_info$contrast), "—", dir_info$contrast)),
+            esc(ifelse(is.na(dir_info$coefficient), "—", dir_info$coefficient)),
+            esc(ifelse(is.na(dir_info$limma_effect), "—", dir_info$limma_effect)),
+            esc(ifelse(is.na(dir_info$deseq2_coefficient), "—", dir_info$deseq2_coefficient)),
+            esc(ifelse(is.na(dir_info$sign_adjustment_note), "—", dir_info$sign_adjustment_note))),
+    sprintf("<div class=\"caveat\"><strong>Agreement on shared samples is not independent validation.</strong> %s</div>",
+            esc(DC_CAVEAT)),
+    sprintf("<div class=\"note\"><strong>MLE vs shrunken estimates.</strong> %s</div>",
+            esc(DC_SHRINKAGE_NOTE)),
+    "<h2>Explicit thresholds and metric definitions</h2>",
+    sprintf("<p>Significant gene: <code>padj &lt; %s</code> and <code>|log2FC| &gt;= %s</code>. Sign disagreement: opposite signs of log2FC on shared genes; thresholded sign disagreement additionally requires <code>max(|log2FC_a|,|log2FC_b|) &gt;= %s</code>. UpSet plot displays at most %d intersections.</p>",
+            esc(thr$padj_cutoff), esc(thr$lfc_cutoff), esc(thr$lfc_cutoff),
+            as.integer(thr$max_upset_intersections)),
+    dc_table_html(result$thresholds_df, caption = "de_comparison_thresholds.tsv"),
+    "<h2>Methods overview (including missing methods)</h2>",
+    "<p>Missing/skipped methods keep NA counts (never zero). <code>is_shrunken=TRUE</code> marks DESeq2 apeglm-shrunken log2FC; <code>deseq2_mle</code> is the explicit unshrunken fallback. Gene IDs are aligned exactly on <code>gene_id</code>; duplicate/empty IDs are explicit errors.</p>",
+    dc_table_html(result$overview, caption = "de_method_overview.tsv"),
+    "<h2>Pairwise log2FC agreement, sign disagreements and overlaps</h2>",
+    "<p>Pearson/Spearman/Kendall correlations are computed on shared genes with finite log2FC in both methods (at least 3 genes and non-zero variance; otherwise NA). Overlap metrics use each method's significant set at the explicit thresholds above; <code>n_both_significant_opposite_direction</code> counts genes significant in both methods with opposite log2FC signs.</p>",
+    dc_table_html(result$pairs, caption = "de_method_pairs.tsv"),
+    "<h2>UpSet-style intersections of significant genes</h2>",
+    sprintf("<p>Plot status: <code>%s</code>. Full membership table: <code>de_upset_intersections.tsv</code> (not truncated).</p>",
+            esc(meta$plot_status))
+  )
+  if (!is.null(plot_rel) && length(plot_rel) && nzchar(plot_rel)) {
+    fp <- if (!is.null(out_dir)) file.path(out_dir, plot_rel) else plot_rel
+    if (file.exists(fp)) {
+      if (requireNamespace("base64enc", quietly = TRUE)) {
+        b64 <- gsub("[\r\n]", "", base64enc::base64encode(fp))
+        src <- paste0("data:image/png;base64,", b64)
+      } else {
+        src <- plot_rel
+      }
+      lines <- c(lines, sprintf(
+        "<figure><img src=\"%s\" alt=\"UpSet intersections\" style=\"max-width:100%%;height:auto;\"><figcaption>Significant gene intersections across usable DE methods (explicit thresholds in de_comparison_thresholds.tsv).</figcaption></figure>",
+        src
+      ))
+    }
+  }
+  lines <- c(
+    lines,
+    dc_table_html(result$intersections, caption = "de_upset_intersections.tsv"),
+    "<h2>Sign disagreements (preview)</h2>",
+    "<p>Full table with all opposite-sign shared genes: <code>de_sign_disagreements.tsv</code>; <code>exceeds_lfc_cutoff</code> marks non-trivial effect magnitudes.</p>",
+    dc_table_html(result$disagreements, caption = "de_sign_disagreements.tsv (first 20 rows)",
+                  max_rows = 20L),
+    "<h2>Files</h2>",
+    sprintf("<p>Files listed in <code>de_comparison.manifest.json</code> (sizes recorded): %s</p>",
+            paste(sprintf("<code>%s</code>", esc(meta$files)), collapse = ", ")),
+    "</body></html>"
+  )
+  lines
+}

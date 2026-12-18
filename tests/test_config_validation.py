@@ -158,6 +158,44 @@ class ConfigValidationTests(unittest.TestCase):
                     validate_workflow_config(cfg, ROOT)
                 self.assertIn(needle, str(ctx.exception))
 
+    def test_de_comparison_config_validation(self):
+        cfg = copy.deepcopy(self.base_cfg)
+        cfg["de_comparison"] = {
+            "padj_cutoff": 0.1,
+            "lfc_cutoff": 0.5,
+            "max_upset_intersections": 25,
+        }
+        validate_workflow_config(cfg, ROOT)
+        cfg["steps"]["de_comparison"] = False
+        validate_workflow_config(cfg, ROOT)
+
+        cfg = copy.deepcopy(self.base_cfg)
+        cfg["steps"]["de_comparison"] = "yes"
+        with self.assertRaises(ValueError) as ctx:
+            validate_workflow_config(cfg, ROOT)
+        self.assertIn("steps.de_comparison", str(ctx.exception))
+
+        invalid_cases = [
+            ("unknown_key", {"unknown": 1}, "unknown"),
+            ("padj_type", {"padj_cutoff": "0.05"}, "de_comparison.padj_cutoff"),
+            ("padj_zero", {"padj_cutoff": 0}, "de_comparison.padj_cutoff"),
+            ("padj_high", {"padj_cutoff": 1.2}, "de_comparison.padj_cutoff"),
+            ("lfc_zero", {"lfc_cutoff": 0}, "de_comparison.lfc_cutoff"),
+            ("lfc_type", {"lfc_cutoff": "1"}, "de_comparison.lfc_cutoff"),
+            ("max_upset_float", {"max_upset_intersections": 2.5},
+             "de_comparison.max_upset_intersections"),
+            ("max_upset_zero", {"max_upset_intersections": 0},
+             "de_comparison.max_upset_intersections"),
+            ("not_mapping", "fast", "de_comparison"),
+        ]
+        for label, value, needle in invalid_cases:
+            with self.subTest(case=label):
+                cfg = copy.deepcopy(self.base_cfg)
+                cfg["de_comparison"] = value
+                with self.assertRaises(ValueError) as ctx:
+                    validate_workflow_config(cfg, ROOT)
+                self.assertIn(needle, str(ctx.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,491 @@
+#!/usr/bin/env Rscript
+# Unit/integration tests for workflow/scripts/de_comparison.R and
+# workflow/scripts/step_de_comparison.R (issue #16).
+# Covers: explicit thresholds, effect-direction verification (ok/mismatch/
+# unknown/two-sample), method resolution and MLE vs apeglm distinction,
+# missing methods (NA counts), gene_id alignment/duplicates, log2FC and rank
+# correlations, sign disagreements, significant overlaps/UpSet intersection
+# data, UpSet plot data truncation, HTML report caveat and manifest outputs.
+
+.fargs <- commandArgs(trailingOnly = FALSE)
+.file_arg <- .fargs[grepl("^--file=", .fargs)]
+script_path <- if (length(.file_arg)) {
+  normalizePath(sub("^--file=", "", .file_arg[1]), winslash = "/", mustWork = TRUE)
+} else {
+  normalizePath("tests/test_de_comparison.R", winslash = "/", mustWork = TRUE)
+}
+root <- normalizePath(file.path(dirname(script_path), ".."), winslash = "/", mustWork = TRUE)
+
+for (pkg in c("data.table", "jsonlite", "yaml", "base64enc")) {
+  if (!requireNamespace(pkg, quietly = TRUE)) {
+    stop("R test dependency is not installed: ", pkg)
+  }
+}
+source(file.path(root, "workflow", "scripts", "common.R"))
+source(file.path(root, "workflow", "scripts", "de_comparison.R"))
+
+assert_true <- function(cond, msg) {
+  if (!isTRUE(cond)) stop("ASSERTION FAILED: ", msg, call. = FALSE)
+}
+assert_close <- function(actual, expected, msg, tol = 1e-8) {
+  if (length(actual) != 1L || is.na(actual) || !is.finite(actual) ||
+      abs(actual - expected) > tol) {
+    stop(sprintf("ASSERTION FAILED: %s | expected %s, got %s",
+                 msg, as.character(expected), paste(as.character(actual), collapse = ",")),
+         call. = FALSE)
+  }
+}
+assert_na <- function(actual, msg) {
+  if (!(length(actual) == 1L && is.na(actual))) {
+    stop(sprintf("ASSERTION FAILED: %s | expected NA, got %s",
+                 msg, paste(as.character(actual), collapse = ",")), call. = FALSE)
+  }
+}
+expect_error <- function(expr, pattern, msg) {
+  err <- tryCatch({ force(expr); NULL }, error = function(e) e)
+  assert_true(!is.null(err), paste("expected error:", msg))
+  assert_true(grepl(pattern, conditionMessage(err)),
+              sprintf("error message mismatch (%s): got '%s'", msg, conditionMessage(err)))
+  invisible(conditionMessage(err))
+}
+
+work <- tempfile("rtrans_de_comparison_")
+dir.create(work, recursive = TRUE)
+on.exit(unlink(work, recursive = TRUE, force = TRUE), add = TRUE)
+
+write_tsv <- function(df, path) {
+  dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
+  data.table::fwrite(df, path, sep = "\t", na = "NA")
+}
+
+# ---- 1. explicit thresholds/defaults/validation ------------------------------
+th <- dc_normalize_thresholds(list())
+assert_close(th$padj_cutoff, 0.05, "default padj_cutoff")
+assert_close(th$lfc_cutoff, 1.0, "default lfc_cutoff")
+assert_true(identical(th$max_upset_intersections, 20L), "default max_upset_intersections")
+th2 <- dc_normalize_thresholds(list(padj_cutoff = 0.1, lfc_cutoff = 0.5,
+                                    max_upset_intersections = 5))
+assert_close(th2$padj_cutoff, 0.1, "override padj_cutoff")
+assert_close(th2$lfc_cutoff, 0.5, "override lfc_cutoff")
+assert_true(identical(th2$max_upset_intersections, 5L), "override max_upset_intersections")
+expect_error(dc_normalize_thresholds(list(padj_cutoff = 0)), "padj_cutoff", "padj 0")
+expect_error(dc_normalize_thresholds(list(padj_cutoff = 1.5)), "padj_cutoff", "padj >1")
+expect_error(dc_normalize_thresholds(list(lfc_cutoff = -1)), "lfc_cutoff", "lfc <=0")
+expect_error(dc_normalize_thresholds(list(max_upset_intersections = 2.5)),
+             "max_upset_intersections", "non-integer max intersections")
+tdf <- dc_thresholds_df(th)
+assert_true(all(c("padj_cutoff", "lfc_cutoff", "significant_definition",
+                  "sign_disagreement_definition") %in% tdf$parameter),
+            "thresholds table lists explicit thresholds/definitions")
+assert_true(any(tdf$parameter == "padj_cutoff" & tdf$value == "0.05"),
+            "thresholds table records padj_cutoff=0.05")
+
+# ---- 2. effect direction verification ---------------------------------------
+m_ok <- list(
+  method = "deseq2/limma",
+  effect_description = "Condition: treatment vs control",
+  contrast = list(factor = "Condition", numerator = "treatment", denominator = "control"),
+  deseq2_contrast = c("Condition", "treatment", "control"),
+  limma_effect = "Condition:treatment_vs_control",
+  coefficient = NULL,
+  deseq2_coefficient = "Condition_treatment_vs_control",
+  deseq2_shrinkage = list(applied = TRUE, actual = "apeglm",
+                          coefficient_sign = -1)
+)
+dir_ok <- dc_direction_info(m_ok)
+assert_true(identical(dir_ok$status, "ok"), "direction ok for consistent contrast manifest")
+assert_true(grepl("sign-flipped", dir_ok$sign_adjustment_note),
+            "coefficient_sign=-1 sign adjustment is documented")
+assert_close(dir_ok$coefficient_sign, -1, "coefficient_sign recorded")
+
+m_bad_limma <- m_ok
+m_bad_limma$limma_effect <- "Condition:control_vs_treatment"
+dir_bad <- dc_direction_info(m_bad_limma)
+assert_true(identical(dir_bad$status, "mismatch"), "limma_effect mismatch detected")
+assert_true(grepl("does not match contrast", dir_bad$reason), "mismatch reason explicit")
+
+m_bad_contrast <- m_ok
+m_bad_contrast$deseq2_contrast <- c("Condition", "control", "treatment")
+dir_bc <- dc_direction_info(m_bad_contrast)
+assert_true(identical(dir_bc$status, "mismatch"), "contrast/deseq2_contrast mismatch detected")
+
+m_no_eff <- m_ok
+m_no_eff$effect_description <- NULL
+dir_no <- dc_direction_info(m_no_eff)
+assert_true(identical(dir_no$status, "unknown"), "missing effect_description -> unknown")
+assert_true(grepl("effect_description", dir_no$reason), "unknown reason explicit")
+
+m_no_dir <- list(method = "deseq2/limma", effect_description = "effect")
+dir_nd <- dc_direction_info(m_no_dir)
+assert_true(identical(dir_nd$status, "unknown"),
+            "no contrast/coefficient metadata -> direction unknown")
+
+m_two <- list(method = "two_sample_log2fc_only")
+dir_two <- dc_direction_info(m_two)
+assert_true(identical(dir_two$status, "skipped"), "two-sample mode skipped")
+
+# ---- 3. method resolution, MLE vs apeglm, missing/stale ---------------------
+modern_dir <- file.path(work, "modern_fixture")
+dir.create(modern_dir, recursive = TRUE)
+write_tsv(data.frame(gene_id = c("G1", "G2"), log2FoldChange = c(1, -1),
+                     padj = c(0.01, 0.02)),
+          file.path(modern_dir, "de_deseq2_apeglm.tsv"))
+write_tsv(data.frame(gene_id = c("G1", "G2"), log2FoldChange = c(1, -1),
+                     padj = c(0.01, 0.02),
+                     log2FoldChange_MLE = c(1.2, -1.2)),
+          file.path(modern_dir, "de_deseq2_mle.tsv"))
+write_tsv(data.frame(gene_id = c("G1", "G2"), logFC = c(1, -1),
+                     padj = c(0.01, 0.02)),
+          file.path(modern_dir, "de_limma_voom.tsv"))
+# stale/undeclared table on disk must NOT be used
+write_tsv(data.frame(gene_id = c("G1", "G2"), logFC = c(1, -1),
+                     padj = c(0.01, 0.02)),
+          file.path(modern_dir, "de_limma_trend.tsv"))
+
+m_apeglm <- list(
+  step = "modern_de", model = "M1", slug = "m1", organism = "hsa",
+  method = "deseq2/limma",
+  files = list("de_deseq2_apeglm.tsv", "de_limma_voom.tsv"),
+  deseq2_output_file = "de_deseq2_apeglm.tsv",
+  deseq2_shrinkage = list(applied = TRUE, actual = "apeglm",
+                          method_label = "DESeq2 + apeglm")
+)
+resolved <- dc_resolve_methods(m_apeglm, modern_dir)
+assert_true(length(resolved) == 3L, "three candidate methods resolved")
+r_deseq <- resolved[[1L]]
+r_voom <- resolved[[2L]]
+r_trend <- resolved[[3L]]
+assert_true(identical(r_deseq$key, "deseq2_apeglm"), "apeglm method key")
+assert_true(isTRUE(r_deseq$is_shrunken), "apeglm marked shrunken")
+assert_true(identical(r_deseq$status, "ok"), "apeglm table resolved ok")
+assert_true(identical(r_voom$key, "limma_voom") && identical(r_voom$status, "ok"),
+            "limma-voom resolved ok")
+assert_true(identical(r_trend$key, "limma_trend") && identical(r_trend$status, "missing"),
+            "undeclared limma-trend is missing")
+assert_true(grepl("not declared", r_trend$status_reason),
+            "stale undeclared limma-trend is not used and reason is explicit")
+
+m_mle <- m_apeglm
+m_mle$files <- list("de_deseq2_mle.tsv", "de_limma_voom.tsv")
+m_mle$deseq2_output_file <- "de_deseq2_mle.tsv"
+m_mle$deseq2_shrinkage <- list(applied = FALSE, actual = "MLE",
+                               method_label = "DESeq2 (MLE log2FC; unshrunken)")
+resolved_mle <- dc_resolve_methods(m_mle, modern_dir)
+assert_true(identical(resolved_mle[[1L]]$key, "deseq2_mle"), "MLE method key")
+assert_true(!isTRUE(resolved_mle[[1L]]$is_shrunken), "MLE marked not shrunken")
+assert_true(identical(resolved_mle[[1L]]$status, "ok"), "MLE table resolved ok")
+
+m_conflict <- m_apeglm
+m_conflict$deseq2_shrinkage <- list(applied = FALSE, actual = "MLE",
+                                    method_label = "DESeq2 (MLE)")
+resolved_conflict <- dc_resolve_methods(m_conflict, modern_dir)
+assert_true(identical(resolved_conflict[[1L]]$status, "error"),
+            "apeglm file + MLE metadata is an explicit error")
+
+m_two_files <- list(
+  step = "modern_de", model = "M1", slug = "m1", method = "two_sample_log2fc_only",
+  files = list("de_log2fc_only.tsv")
+)
+write_tsv(data.frame(gene_id = c("G1", "G2"), log2FoldChange = c(1, -1),
+                     padj = c(NA, NA)),
+          file.path(modern_dir, "de_log2fc_only.tsv"))
+res_two <- dc_resolve_methods(m_two_files, modern_dir)
+assert_true(length(res_two) == 1L && identical(res_two[[1L]]$key, "two_sample_log2fc_only"),
+            "two-sample descriptive mode produces single descriptive entry")
+assert_true(identical(res_two[[1L]]$status, "skipped"), "two-sample descriptive entry skipped")
+
+# ---- 4. table preparation: empty/duplicate gene IDs -------------------------
+meth_a <- resolved[[1L]]
+prep_dup <- dc_prepare_table(
+  data.frame(gene_id = c("G1", "G1"), log2FoldChange = c(1, 2), padj = c(0.01, 0.02)),
+  meth_a
+)
+assert_true(!isTRUE(prep_dup$ok), "duplicate gene_id is an explicit error")
+assert_true(grepl("duplicate gene_id", prep_dup$reason), "duplicate reason explicit")
+prep_missing <- dc_prepare_table(
+  data.frame(gene_id = "G1", log2FoldChange = 1), meth_a
+)
+assert_true(!isTRUE(prep_missing$ok) && grepl("padj", prep_missing$reason),
+            "missing padj column is an explicit error")
+prep_empty_id <- dc_prepare_table(
+  data.frame(gene_id = c("G1", "", NA), log2FoldChange = c(1, 2, 3),
+             padj = c(0.01, 0.02, 0.03)),
+  meth_a
+)
+assert_true(isTRUE(prep_empty_id$ok) && nrow(prep_empty_id$df) == 1L,
+            "empty gene_id rows dropped with count")
+assert_true(identical(prep_empty_id$n_missing_gene_id, 2L),
+            "empty gene_id count recorded")
+
+# ---- 5. pairwise metrics: correlations, sign disagreements, overlaps --------
+ma <- list(key = "deseq2_apeglm", label = "DESeq2 + apeglm",
+           estimate_type = "apeglm-shrunken log2FC", is_shrunken = TRUE)
+mb <- list(key = "limma_voom", label = "limma-voom",
+           estimate_type = "limma moderated log2FC (unshrunken)", is_shrunken = FALSE)
+genes <- paste0("G", 1:8)
+a_df <- data.frame(
+  gene_id = genes,
+  log2FoldChange = c(2, -2, 0.5, 1.5, -1.5, 0.2, 3, 0.3),
+  padj = c(0.001, 0.002, 0.01, 0.02, 0.03, 0.04, 0.9, 0.9)
+)
+b_df <- data.frame(
+  gene_id = genes,
+  logFC = c(1.5, 1.0, 0.6, -1.2, -0.1, 0.25, 2.5, -0.4),
+  padj = c(0.002, 0.01, 0.02, 0.01, 0.5, 0.04, 0.5, 0.9)
+)
+pa <- dc_prepare_table(a_df, list(lfc_col = "log2FoldChange", padj_col = "padj"))
+pb <- dc_prepare_table(b_df, list(lfc_col = "logFC", padj_col = "padj"))
+assert_true(isTRUE(pa$ok) && isTRUE(pb$ok), "fixture tables prepared")
+cmp <- dc_compare_pair(ma, mb, pa, pb, th)
+met <- cmp$metrics
+assert_true(identical(met$n_shared_genes, 8L), "shared gene count")
+assert_close(met$pearson_log2fc,
+             stats::cor(a_df$log2FoldChange, b_df$logFC, method = "pearson"),
+             "pearson log2FC correlation")
+assert_close(met$spearman_log2fc,
+             stats::cor(a_df$log2FoldChange, b_df$logFC, method = "spearman"),
+             "spearman rank correlation")
+assert_close(met$kendall_log2fc,
+             stats::cor(a_df$log2FoldChange, b_df$logFC, method = "kendall"),
+             "kendall rank correlation")
+assert_true(identical(met$n_sign_disagreements, 3L), "opposite-sign count (G2,G4,G8)")
+assert_close(met$fraction_sign_disagreements, 3 / 8, "opposite-sign fraction")
+assert_true(identical(met$n_shared_at_least_one_abs_lfc_threshold, 5L),
+            "genes with at least one |log2FC| >= 1")
+assert_true(identical(met$n_sign_disagreements_threshold, 2L),
+            "thresholded sign disagreements")
+assert_close(met$fraction_sign_disagreements_threshold, 2 / 5,
+             "thresholded sign disagreement fraction")
+assert_true(identical(met$n_shared_both_abs_lfc_threshold, 4L),
+            "both strong count")
+assert_true(identical(met$n_sign_disagreements_both_threshold, 2L),
+            "both strong opposite signs")
+assert_true(identical(met$n_significant_a, 4L), "significant count method A")
+assert_true(identical(met$n_significant_b, 3L), "significant count method B")
+assert_true(identical(met$n_both_significant, 3L), "significant overlap")
+assert_true(identical(met$n_significant_a_only, 1L), "A only significant")
+assert_true(identical(met$n_significant_b_only, 0L), "B only significant")
+assert_true(identical(met$n_significant_union, 4L), "union significant")
+assert_close(met$jaccard_significant, 3 / 4, "jaccard overlap")
+assert_close(met$fraction_of_a_significant_shared, 3 / 4, "overlap fraction of A")
+assert_close(met$fraction_of_b_significant_shared, 3 / 3, "overlap fraction of B")
+assert_true(identical(met$n_both_significant_same_direction, 1L),
+            "same-direction significant overlap (G1)")
+assert_true(identical(met$n_both_significant_opposite_direction, 2L),
+            "opposite-direction significant overlap (G2,G4)")
+assert_true(isTRUE(met$is_shrunken_a) && !isTRUE(met$is_shrunken_b),
+            "MLE/shrunken distinction preserved in pair table")
+dis <- cmp$disagreements
+assert_true(nrow(dis) == 3L, "sign disagreement rows = 3")
+assert_true(setequal(dis$gene_id, c("G2", "G4", "G8")),
+            "sign disagreement genes correct")
+assert_true(!dis$exceeds_lfc_cutoff[dis$gene_id == "G8"],
+            "G8 below lfc threshold flagged false")
+assert_true(dis$exceeds_lfc_cutoff[dis$gene_id == "G2"],
+            "G2 above lfc threshold flagged true")
+assert_true(dis$both_significant[dis$gene_id == "G2"],
+            "G2 significant in both methods with opposite signs")
+
+# correlation returns NA with <3 shared genes or zero variance
+pa2 <- dc_prepare_table(data.frame(gene_id = c("G1", "G2"),
+                                   log2FoldChange = c(1, -1),
+                                   padj = c(0.01, 0.02)),
+                        list(lfc_col = "log2FoldChange", padj_col = "padj"))
+pb2 <- dc_prepare_table(data.frame(gene_id = c("G1", "G2"),
+                                   logFC = c(1.2, -0.8),
+                                   padj = c(0.01, 0.02)),
+                        list(lfc_col = "logFC", padj_col = "padj"))
+met2 <- dc_compare_pair(ma, mb, pa2, pb2, th)$metrics
+assert_na(met2$pearson_log2fc, "pearson NA with <3 shared genes")
+assert_na(met2$spearman_log2fc, "spearman NA with <3 shared genes")
+
+# ---- 6. intersections / UpSet data ------------------------------------------
+tables <- list(deseq2_apeglm = pa$df, limma_voom = pb$df)
+inter <- dc_intersections(tables, list(ma, mb), th)
+assert_true(nrow(inter) == 2L, "two nonzero intersections")
+assert_true(identical(inter$intersection_id, c("I01", "I02")), "intersection ids")
+assert_true(identical(inter$n_genes, c(3L, 1L)), "intersection sizes")
+assert_true(identical(inter$set_keys[1L], "deseq2_apeglm & limma_voom"),
+            "both-methods intersection label")
+assert_true(identical(inter$set_keys[2L], "deseq2_apeglm"),
+            "A-only intersection label")
+assert_true(identical(inter$in_deseq2_apeglm, c(1L, 1L)) &&
+            identical(inter$in_limma_voom, c(1L, 0L)),
+            "membership columns")
+assert_true(identical(inter$n_genes_consistent_direction, c(1L, 1L)),
+            "direction consistency counts")
+assert_true(identical(inter$n_genes_discordant_direction, c(2L, 0L)),
+            "discordant direction count in shared intersection")
+plot_data <- dc_plot_data(inter, list(ma, mb), th)
+assert_true(nrow(plot_data$bars) == 2L && !isTRUE(plot_data$truncated),
+            "UpSet bars untruncated with default max")
+th_one <- dc_normalize_thresholds(list(max_upset_intersections = 1))
+plot_data1 <- dc_plot_data(inter, list(ma, mb), th_one)
+assert_true(nrow(plot_data1$bars) == 1L && isTRUE(plot_data1$truncated),
+            "UpSet plot data truncated to max_upset_intersections")
+assert_true(nrow(plot_data1$matrix) == 2L, "membership matrix rows keys x intersections")
+assert_true(identical(plot_data1$n_total, 2L), "full intersection count preserved")
+
+# ---- 7. full builder: ok / missing / single method / skipped ----------------
+ok_dir <- file.path(work, "results", "models", "m1", "modern")
+dir.create(ok_dir, recursive = TRUE)
+write_tsv(a_df, file.path(ok_dir, "de_deseq2_apeglm.tsv"))
+write_tsv(b_df, file.path(ok_dir, "de_limma_voom.tsv"))
+manifest_ok <- list(
+  step = "modern_de", model = "M1", slug = "m1", organism = "hsa",
+  method = "deseq2/limma",
+  effect_description = "Condition: treatment vs control",
+  contrast = list(factor = "Condition", numerator = "treatment", denominator = "control"),
+  deseq2_contrast = c("Condition", "treatment", "control"),
+  limma_effect = "Condition:treatment_vs_control",
+  deseq2_coefficient = "Condition_treatment_vs_control",
+  deseq2_output_file = "de_deseq2_apeglm.tsv",
+  deseq2_shrinkage = list(applied = TRUE, actual = "apeglm",
+                          coefficient_sign = 1),
+  files = list("de_deseq2_apeglm.tsv", "de_limma_voom.tsv")
+)
+built <- dc_build_comparison(manifest_ok, ok_dir, th)
+assert_true(identical(built$status, "ok") && isTRUE(built$comparison_performed),
+            "comparison performed when direction ok and 2 methods usable")
+assert_true(nrow(built$pairs) == 1L, "one pair for two usable methods")
+assert_true(nrow(built$overview) == 3L, "overview includes missing limma-trend")
+ov_trend <- built$overview[built$overview$method_key == "limma_trend", , drop = FALSE]
+assert_true(identical(ov_trend$status, "missing"), "missing method status explicit")
+assert_na(ov_trend$n_significant, "missing method count is NA (not 0)")
+assert_true(identical(built$thresholds_df$parameter[1L], "padj_cutoff"),
+            "thresholds table built")
+
+# only 1 usable method -> insufficient_methods, no crash, no pairs
+manifest_single <- manifest_ok
+manifest_single$files <- list("de_deseq2_apeglm.tsv")
+built_single <- dc_build_comparison(manifest_single, ok_dir, th)
+assert_true(identical(built_single$status, "insufficient_methods"),
+            "single usable method status")
+assert_true(!isTRUE(built_single$comparison_performed), "no comparison with 1 method")
+assert_true(nrow(built_single$pairs) == 0L, "empty pairs with 1 method")
+assert_true(nrow(built_single$overview) == 3L, "overview still lists all candidates")
+assert_true(identical(built_single$usable_keys, "deseq2_apeglm"),
+            "single usable key recorded")
+
+# no usable methods (none declared) -> no_usable_methods
+manifest_none <- manifest_ok
+manifest_none$files <- list()
+manifest_none$deseq2_output_file <- NULL
+manifest_none$deseq2_shrinkage <- NULL
+built_none <- dc_build_comparison(manifest_none, ok_dir, th)
+assert_true(identical(built_none$status, "no_usable_methods"), "no usable methods status")
+assert_true(!isTRUE(built_none$comparison_performed), "no comparison without methods")
+
+# direction not verified -> skipped even when tables exist
+manifest_nodir <- manifest_ok
+manifest_nodir$effect_description <- NULL
+built_nodir <- dc_build_comparison(manifest_nodir, ok_dir, th)
+assert_true(identical(built_nodir$status, "skipped"), "missing effect description skips")
+assert_true(grepl("effect direction not verified", built_nodir$reason),
+            "skip reason mentions direction verification")
+assert_true(!isTRUE(built_nodir$comparison_performed), "no comparison when direction unknown")
+
+# two-sample descriptive mode -> skipped, single skipped overview row
+two_dir <- file.path(work, "results", "models", "m1", "two_modern")
+dir.create(two_dir, recursive = TRUE)
+write_tsv(data.frame(gene_id = c("G1", "G2"), log2FoldChange = c(1, -1),
+                     padj = c(NA, NA)),
+          file.path(two_dir, "de_log2fc_only.tsv"))
+manifest_two <- list(
+  step = "modern_de", model = "M1", slug = "m1", organism = "hsa",
+  method = "two_sample_log2fc_only", files = list("de_log2fc_only.tsv")
+)
+built_two <- dc_build_comparison(manifest_two, two_dir, th)
+assert_true(identical(built_two$status, "skipped"), "two-sample comparison skipped")
+assert_true(nrow(built_two$overview) == 1L &&
+            identical(built_two$overview$status, "skipped"),
+            "two-sample overview row skipped")
+assert_true(nrow(built_two$pairs) == 0L, "two-sample pairs empty")
+
+# ---- 8. HTML report contains explicit caveat / MLE-shrunken note -----------
+meta <- list(model = "M1", slug = "m1", organism = "hsa",
+             generated = "2026-01-01T00:00:00+0000",
+             plot_status = "skipped (test)", files = "de_method_pairs.tsv")
+html <- paste(dc_html_report(built, meta), collapse = "\n")
+assert_true(grepl("not independent validation", html, fixed = TRUE),
+            "HTML states agreement is not independent validation")
+assert_true(grepl("MLE vs shrunken", html, fixed = TRUE),
+            "HTML distinguishes MLE and shrunken estimates")
+assert_true(grepl("de_method_pairs.tsv", html, fixed = TRUE),
+            "HTML references pairs table")
+assert_true(grepl("0.05", html, fixed = TRUE) && grepl("1", html, fixed = TRUE),
+            "HTML lists explicit thresholds")
+html_empty <- paste(dc_html_report(built_single, meta), collapse = "\n")
+assert_true(nchar(html_empty) > 100, "HTML renders for insufficient methods case")
+
+# ---- 9. integration: step_de_comparison.R writes TSV/HTML/manifest ---------
+script <- file.path(root, "workflow", "scripts", "step_de_comparison.R")
+rscript <- file.path(R.home("bin"), if (.Platform$OS.type == "windows") "Rscript.exe" else "Rscript")
+res_root <- file.path(work, "results_step")
+mkdir <- file.path(res_root, "models", "m1", "modern")
+dir.create(mkdir, recursive = TRUE, showWarnings = FALSE)
+write_tsv(a_df, file.path(mkdir, "de_deseq2_apeglm.tsv"))
+write_tsv(b_df, file.path(mkdir, "de_limma_voom.tsv"))
+jsonlite::write_json(
+  list(
+    step = "modern_de", model = "M1", slug = "m1", organism = "hsa",
+    method = "deseq2/limma",
+    effect_description = "Condition: treatment vs control",
+    contrast = list(factor = "Condition", numerator = "treatment",
+                    denominator = "control"),
+    deseq2_contrast = c("Condition", "treatment", "control"),
+    limma_effect = "Condition:treatment_vs_control",
+    deseq2_coefficient = "Condition_treatment_vs_control",
+    deseq2_output_file = "de_deseq2_apeglm.tsv",
+    deseq2_shrinkage = list(applied = TRUE, actual = "apeglm",
+                            coefficient_sign = 1),
+    files = list("de_deseq2_apeglm.tsv", "de_limma_voom.tsv")
+  ),
+  file.path(mkdir, "modern_de.manifest.json"),
+  auto_unbox = TRUE, pretty = TRUE, null = "null", na = "null"
+)
+th_json <- jsonlite::toJSON(list(padj_cutoff = 0.05, lfc_cutoff = 1,
+                                 max_upset_intersections = 20),
+                            auto_unbox = TRUE)
+th_b64 <- base64enc::base64encode(charToRaw(as.character(th_json)))
+args <- c(
+  script, "--root", root, "--results-dir", res_root, "--species", "human",
+  "--model", "M1", "--slug", "m1", "--thresholds-b64", th_b64
+)
+log_file <- file.path(work, "step.log")
+status <- system2(rscript, vapply(args, shQuote, character(1)),
+                  stdout = log_file, stderr = log_file)
+log_text <- if (file.exists(log_file)) paste(readLines(log_file, warn = FALSE), collapse = "\n") else ""
+assert_true(status == 0L, paste("step_de_comparison.R failed:", log_text))
+
+dc_out <- file.path(res_root, "models", "m1", "de_comparison")
+for (fn in c("de_method_overview.tsv", "de_method_pairs.tsv",
+             "de_sign_disagreements.tsv", "de_upset_intersections.tsv",
+             "de_comparison_thresholds.tsv", "de_comparison.html",
+             "de_comparison.manifest.json")) {
+  assert_true(file.exists(file.path(dc_out, fn)) &&
+              file.info(file.path(dc_out, fn))$size > 0,
+              paste("step output missing/empty:", fn))
+}
+man <- jsonlite::fromJSON(file.path(dc_out, "de_comparison.manifest.json"),
+                          simplifyVector = FALSE)
+assert_true(identical(man$step, "de_comparison"), "manifest step")
+assert_true(identical(man$status_code, "ok"), "manifest status_code ok")
+assert_true(isTRUE(man$comparison_performed), "manifest comparison_performed")
+assert_true(identical(as.integer(man$n_methods_usable), 2L), "manifest n_methods_usable")
+assert_true("limma_trend" %in% unlist(man$missing_methods), "missing limma_trend recorded")
+assert_close(as.numeric(man$thresholds$padj_cutoff), 0.05, "manifest padj threshold")
+assert_close(as.numeric(man$thresholds$lfc_cutoff), 1.0, "manifest lfc threshold")
+assert_true(isTRUE(man$agreement_is_not_independent_validation),
+            "manifest caveat flag")
+assert_true(grepl("not independent validation", man$caveat, fixed = TRUE),
+            "manifest caveat text")
+assert_true(length(man$files) >= 6L && is.list(man$file_sizes),
+            "manifest files and file_sizes recorded")
+html_text <- paste(readLines(file.path(dc_out, "de_comparison.html"), warn = FALSE),
+                   collapse = "\n")
+assert_true(grepl("not independent validation", html_text, fixed = TRUE),
+            "step HTML contains independence caveat")
+assert_true(grepl("MLE vs shrunken", html_text, fixed = TRUE),
+            "step HTML distinguishes MLE/shrunken")
+log_msg("test_de_comparison", "All DE comparison tests passed")

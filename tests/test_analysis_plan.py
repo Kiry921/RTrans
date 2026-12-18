@@ -95,7 +95,7 @@ class AnalysisPlanProfileAndStepsTests(unittest.TestCase):
         # Defaults for legacy animal profile: legacy steps and modern stack on,
         # WGCNA off by default, optional enrichment/profile DB flags off.
         for sid in ("prepare", "de", "heatmaps", "indetails", "kegg_viz",
-                    "summaries", "modern_de", "enrichplot_viz", "reports"):
+                    "summaries", "modern_de", "de_comparison", "enrichplot_viz", "reports"):
             self.assertTrue(plan["steps"][sid]["enabled"], sid)
         self.assertFalse(plan["steps"]["wgcna"]["enabled"])
         self.assertEqual(plan["skip_reasons"]["wgcna"]["code"], "disabled_by_config")
@@ -106,9 +106,12 @@ class AnalysisPlanProfileAndStepsTests(unittest.TestCase):
         )
         mp = plan["expected_outputs"]["model_manifests"]["m1"]
         self.assertIn("modern", mp)
+        self.assertIn("de_comparison", mp)
         self.assertIn("enrichplot", mp)
         self.assertIn("de", mp)
         self.assertIn("heatmaps", mp)
+        self.assertIn("de_comparison", plan["dependencies"]["reports"])
+        self.assertEqual(plan["dependencies"]["de_comparison"], ["modern_de"])
         self.assertTrue(plan["steps"]["annotation_coverage"]["enabled"])
         self.assertTrue(plan["steps"]["qc"]["enabled"])
         self.assertEqual(
@@ -220,7 +223,7 @@ class AnalysisPlanProfileAndStepsTests(unittest.TestCase):
         mp = plan["expected_outputs"]["model_manifests"]["m1"]
         self.assertEqual(
             list(mp.keys()),
-            ["modern", "enrichplot"],
+            ["modern", "de_comparison", "enrichplot"],
         )
         self.assertEqual(
             [x["path"] for x in plan["expected_outputs"]["top_manifests"]],
@@ -322,6 +325,7 @@ class AnalysisPlanProfileAndStepsTests(unittest.TestCase):
             )
         self.assertEqual(plan["expected_outputs"]["model_manifests"]["m1"],
                          {"modern": "models/m1/modern/modern_de.manifest.json",
+                          "de_comparison": "models/m1/de_comparison/de_comparison.manifest.json",
                           "enrichplot": "models/m1/enrichplot/enrichplot.manifest.json"})
         self.assertIn("interpro", plan["inputs"]["modern_de"]["gene_sets"])
         self.assertIn("resources/annotation_cache/atlant/annotation.manifest.json",
@@ -404,6 +408,7 @@ class AnalysisPlanExportAndCheckResultsTests(unittest.TestCase):
             self.assertEqual(
                 payload["expected_outputs"]["model_manifests"]["m1"],
                 {"modern": "models/m1/modern/modern_de.manifest.json",
+                 "de_comparison": "models/m1/de_comparison/de_comparison.manifest.json",
                  "enrichplot": "models/m1/enrichplot/enrichplot.manifest.json"},
             )
             self.assertNotIn("prepare", payload["enabled_steps"])
@@ -438,7 +443,8 @@ class AnalysisPlanExportAndCheckResultsTests(unittest.TestCase):
             cfg, root=ROOT
         )
         self.assertEqual(
-            list(model_steps["m1"].keys()), ["modern", "enrichplot"]
+            list(model_steps["m1"].keys()),
+            ["modern", "de_comparison", "enrichplot"],
         )
         self.assertEqual(
             tops,
@@ -484,6 +490,8 @@ class AnalysisPlanExportAndCheckResultsTests(unittest.TestCase):
             model_dir = res / "models" / "m1"
             write_manifest(model_dir / "modern", "modern_de", "m1",
                            {"de.tsv": "gene\tx\nA\t1\n"})
+            write_manifest(model_dir / "de_comparison", "de_comparison", "m1",
+                           {"de_method_pairs.tsv": "pair_id\n"})
             write_manifest(model_dir / "enrichplot", "enrichplot", "m1",
                            {"ora.tsv": "db\tterm\n"})
             (model_dir / "report").mkdir(parents=True)
@@ -582,7 +590,8 @@ class AnalysisPlanExportAndCheckResultsTests(unittest.TestCase):
         summary = plan_report_summary(plan, slug="m1")
         self.assertEqual(summary["schema_version"], 1)
         self.assertIn("modern_de", summary["enabled_steps"])
-        self.assertEqual(summary["model_steps"], ["modern", "enrichplot"])
+        self.assertEqual(summary["model_steps"],
+                         ["modern", "de_comparison", "enrichplot"])
         self.assertTrue(any(x["step"] == "prepare" and
                             x["code"] == "not_applicable_for_organism"
                             for x in summary["skipped_steps"]))
