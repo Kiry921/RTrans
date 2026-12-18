@@ -306,6 +306,7 @@ def _flag_mapping(cfg):
         ("enrichplot_viz", "enrichplot_viz", True),
         ("reports", "reports", True),
         ("wgcna", "wgcna", False),
+        ("annotation_coverage", "annotation_coverage", True),
     ]:
         flags[sid] = (flag, *_lookup_step_flag(cfg, flag, default))
     for db in ENRICHMENT_DBS:
@@ -503,6 +504,16 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
             _SKIP_DISABLED, f"{flag_path}=false ({flag_src})"
         )
 
+    # annotation_coverage (organism-independent annotation/mapping quality report)
+    flag_path, flag_val, flag_src = flags["annotation_coverage"]
+    if flag_val:
+        enabled["annotation_coverage"] = True
+    else:
+        enabled["annotation_coverage"] = False
+        skip_reasons["annotation_coverage"] = _skip(
+            _SKIP_DISABLED, f"{flag_path}=false ({flag_src})"
+        )
+
     # wgcna (organism-independent; requires wgcna_groups)
     flag_path, flag_val, flag_src = flags["wgcna"]
     wgcna_groups_cfg = cfg.get("wgcna_groups")
@@ -525,6 +536,7 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
     annotation_needed = bool(
         enabled["modern_de"]
         or enabled["enrichplot_viz"]
+        or enabled["annotation_coverage"]
         or (enabled["wgcna"] and not legacy_applicable)
     )
     enabled["annotation_resources"] = annotation_needed
@@ -783,6 +795,29 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         outputs_root=[wp_gmt_in, wp_meta_in] if enabled["wikipathways_gmt"] else [],
     )
 
+    # annotation_coverage
+    ann_cov_rels = [
+        "annotation_coverage/annotation_coverage.manifest.json",
+        "annotation_coverage/annotation_coverage.tsv",
+        "annotation_coverage/identifier_mapping.tsv",
+        "annotation_coverage/resource_versions.tsv",
+        "annotation_coverage/annotation_coverage.html",
+    ]
+    ann_cov_inputs = [
+        profile_file_path, "config/config.yaml", annotation_manifest_in,
+        samples_in, *counts_inputs,
+    ]
+    add_step(
+        "annotation_coverage",
+        kind="resource",
+        scope="global",
+        applicable=True,
+        depends_on=["annotation_resources"],
+        inputs=ann_cov_inputs,
+        outputs_results_rel=ann_cov_rels,
+        outputs_root=[result_root(r) for r in ann_cov_rels],
+    )
+
     # modern_de
     rels = [
         f"models/{slug}/modern/modern_de.manifest.json" for slug in slugs
@@ -911,7 +946,7 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
     step_order += [f"profile_{db}" for db in PROFILE_DBS]
     step_order += [
         "summaries", "annotation_resources", "wikipathways_gmt",
-        "modern_de", "enrichplot_viz", "wgcna", "reports",
+        "annotation_coverage", "modern_de", "enrichplot_viz", "wgcna", "reports",
     ]
     steps = {sid: step_defs[sid] for sid in step_order if sid in step_defs}
 
@@ -957,6 +992,11 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         top_manifests.append({
             "label": "(wgcna)", "step": "wgcna",
             "path": "wgcna/wgcna.manifest.json",
+        })
+    if enabled.get("annotation_coverage"):
+        top_manifests.append({
+            "label": "(annotation_coverage)", "step": "annotation_coverage",
+            "path": "annotation_coverage/annotation_coverage.manifest.json",
         })
 
     expected_reports = []

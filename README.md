@@ -443,6 +443,37 @@ Condition   ~ Condition + Age   Conditiontreatment  (пусто)          (пу�
   GSVA/ssGSEA;
 - пишет статус каждой коллекции (`ok`, `skipped (...)`).
 
+Правило `annotation_coverage` (цель `annotation_coverage_all`, по умолчанию
+включено в `all`; отключается `steps.annotation_coverage: false`) измеряет
+покрытие аннотаций и качество маппинга идентификаторов:
+
+- `results/annotation_coverage/annotation_coverage.tsv` — по каждой
+  коллекции/источнику (GO BP/CC/MF, KEGG, InterPro и коллекции профиля):
+  статус и причина, число терминов/генов/пар, дубликаты пар, неоднозначные
+  `term_id`, покрытие universe `annotation.tsv` и входного universe (ID из
+  `counts.table` или первого образца counts с учётом `merge_samples_separator`),
+  доля маппинга генов коллекции в `annotation.tsv`, размеры наборов
+  (min/median/max) и число наборов после фильтра размеров (по умолчанию
+  15–500), версия/источник;
+- `identifier_mapping.tsv` — total/matched/missing/duplicate/ambiguous
+  идентификаторы (`gene_id`, `symbol`, `description`, `biotype`, `entrez`,
+  входной universe и коллекции) со знаменателями;
+- `resource_versions.tsv` — версии/источники из `annotation.manifest.json`,
+  `organism_profile.json`, кэша `_raw/` и версии R-пакетов (`GO.db`,
+  `AnnotationDbi`, `data.table`);
+- `annotation_coverage.html` — самостоятельный HTML-отчёт с пояснениями,
+  знаменателями вида `(числитель / знаменатель)` и списком недоступных
+  источников; `annotation_coverage.manifest.json` проверяется
+  `bin/check_results.py --config`;
+- недоступный источник **не считается нулём**: его статус сохраняется из
+  манифеста (`skipped (...)`/`failed (...)`) или формируется явно
+  (`not available (not configured in organism profile gene_sets)`), а
+  числовые метрики остаются `NA`; пустая коллекция (файл есть, пар нет)
+  получает статус `empty collection (0 pairs)` и реальные нули без деления на
+  ноль. Это помогает отличить низкое обогащение из-за неполной аннотации
+  (например, custom genome с одним InterPro) от отсутствия биологического
+  сигнала.
+
 Не-модельные организмы используют современный стек без legacy-шагов:
 `modern_de` сам считает CPM по raw counts (`filterByExpr`), запускает
 DESeq2/limma/fgsea/GSVA/ssGSEA по коллекциям профиля, `enrichplot_viz` строит
@@ -531,8 +562,10 @@ snakemake all --until enrichment_all --cores 8
 
 Цели (target-правила): `all`, `prepare`, `de_all`, `heatmaps_all`,
 `indetails_all`, `enrichment_all`, `kegg_viz_all`, `profiles_all`,
-`modern_de_all`, `enrichplot_all`, `wgcna_all`, `reports_all`,
-`analysis_plan`.
+`modern_de_all`, `enrichplot_all`, `annotation_coverage_all`, `wgcna_all`,
+`reports_all`, `analysis_plan`. Отчёт по покрытию аннотаций можно пересобрать
+отдельно: `snakemake annotation_coverage_all --cores 1` (выходы в
+`results/annotation_coverage/`).
 
 Параметры Quarto-отчётов передаются не через длинные Base64-аргументы, а через
 отслеживаемые JSON-файлы (правила `report_params` и
@@ -568,6 +601,12 @@ JSON-параметров; при ручном рендере без Snakemake �
   простая модель, контраст/референс, ошибка неоднозначного эффекта, явный
   коэффициент, имя предиктора с пробелом, несовпадение наборов генов, NA,
   дубликаты, counts table, two-sample log2FC-only, очистка stale-файлов;
+  `tests/test_annotation_coverage.R` — покрытие аннотаций: partial mappings,
+  дубликаты/неоднозначные `symbol`/`entrez`/term mappings, пустая коллекция,
+  недоступные/пропущенные источники (`NA`, не 0), InterPro-only custom genome,
+  знаменатели входного universe, фильтр размеров наборов, версии ресурсов,
+  экспорт TSV/HTML/манифеста; `tests/test_count_io.R`,
+  `tests/test_enrichplot_inputs.R`, `tests/test_deseq2_shrinkage.R`;
 - **dry-run** Snakemake (`snakemake -n --cores 1`) на конфигурации примера.
 
 Локальный/серверный запуск:
@@ -576,13 +615,15 @@ JSON-параметров; при ручном рендере без Snakemake �
 python bin/check_config.py config/config.yaml
 python -m unittest discover -s tests -p "test_*.py" -v
 Rscript tests/test_modern_de.R
+Rscript tests/test_annotation_coverage.R
 ```
 
 CI-job `python-tests` устанавливает `pyyaml openpyxl pandas jsonschema` и
 запускает проверку конфига + все Python-тесты; `snakemake-dry-run` ставит
 Snakemake 9 и проверяет DAG; `r-tests` ставит R-пакеты
 `data.table`, `ggplot2`, `ggrepel`, `jsonlite`, `yaml`, `base64enc` и
-запускает `tests/test_modern_de.R`.
+запускает `tests/test_modern_de.R`, `tests/test_annotation_coverage.R` и
+остальные R-тесты.
 
 ## Структура репозитория
 
@@ -599,6 +640,9 @@ bin/check_results.py           проверка манифестов/файло�
 workflow/scripts/analysis_plan.py  единый organism-aware план анализа (analysis_plan.json)
 workflow/scripts/config_validation.py  валидация конфигурации для Snakefile/CLI
 workflow/scripts/count_io.R    валидация/чтение counts (modern_de, WGCNA)
+workflow/scripts/annotation_coverage.R  метрики покрытия/маппинга (issue #15)
+workflow/scripts/step_annotation_coverage.R  CLI-шаг annotation_coverage
+workflow/rules/annotation_coverage.smk  правило отчёта покрытия аннотаций
 tests/                         Python unit-тесты и R-интеграционные тесты
 .github/workflows/ci.yml       CI: тесты, check_config, Snakemake dry-run
 legacy/                        оригинальный код RTrans (справочник)

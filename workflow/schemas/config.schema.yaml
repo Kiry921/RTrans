@@ -155,6 +155,7 @@ properties:
       wgcna: {type: boolean}
       modern_de: {type: boolean}
       enrichplot_viz: {type: boolean}
+      annotation_coverage: {type: boolean}
       reports: {type: boolean}
   modern_de:
     type: object

@@ -109,9 +109,14 @@ class AnalysisPlanProfileAndStepsTests(unittest.TestCase):
         self.assertIn("enrichplot", mp)
         self.assertIn("de", mp)
         self.assertIn("heatmaps", mp)
+        self.assertTrue(plan["steps"]["annotation_coverage"]["enabled"])
         self.assertEqual(
             [x["path"] for x in plan["expected_outputs"]["top_manifests"]],
-            ["prepare.manifest.json", "summaries/summaries.manifest.json"],
+            [
+                "prepare.manifest.json",
+                "summaries/summaries.manifest.json",
+                "annotation_coverage/annotation_coverage.manifest.json",
+            ],
         )
         self.assertEqual(
             [x["path"] for x in plan["expected_outputs"]["reports"]],
@@ -128,7 +133,7 @@ class AnalysisPlanProfileAndStepsTests(unittest.TestCase):
             "enrichment": {"go_classic": True},
             "expression_profiles": {"kegg": True},
             "modern_de": True, "enrichplot_viz": False, "reports": True,
-            "wgcna": False,
+            "wgcna": False, "annotation_coverage": False,
         })
         plan2 = plan_for(cfg)
         self.assertFalse(plan2["steps"]["prepare"]["enabled"])
@@ -146,6 +151,10 @@ class AnalysisPlanProfileAndStepsTests(unittest.TestCase):
         self.assertIn("enrichment_go_classic", mp2)
         self.assertIn("profile_kegg", mp2)
         self.assertNotIn("enrichplot", mp2)
+        self.assertFalse(plan2["steps"]["annotation_coverage"]["enabled"])
+        self.assertEqual(
+            plan2["skip_reasons"]["annotation_coverage"]["code"], "disabled_by_config"
+        )
         self.assertEqual(plan2["expected_outputs"]["top_manifests"], [])
 
         # Disabling de marks de-dependent legacy steps as missing prerequisite.
@@ -207,7 +216,10 @@ class AnalysisPlanProfileAndStepsTests(unittest.TestCase):
             list(mp.keys()),
             ["modern", "enrichplot"],
         )
-        self.assertEqual(plan["expected_outputs"]["top_manifests"], [])
+        self.assertEqual(
+            [x["path"] for x in plan["expected_outputs"]["top_manifests"]],
+            ["annotation_coverage/annotation_coverage.manifest.json"],
+        )
         self.assertEqual(
             [x["path"] for x in plan["expected_outputs"]["reports"]],
             ["models/m1/report/model_report.html", "reports/summary_report.html"],
@@ -265,7 +277,10 @@ class AnalysisPlanProfileAndStepsTests(unittest.TestCase):
         self.assertTrue(plan["steps"]["annotation_resources"]["enabled"])
         self.assertEqual(
             [x["path"] for x in plan["expected_outputs"]["top_manifests"]],
-            ["wgcna/wgcna.manifest.json"],
+            [
+                "wgcna/wgcna.manifest.json",
+                "annotation_coverage/annotation_coverage.manifest.json",
+            ],
         )
         self.assertIn("config/wgcna_groups.tsv", plan["inputs"]["wgcna_groups"])
         # WGCNA enabled but groups missing -> explicit missing_prerequisite.
@@ -415,7 +430,11 @@ class AnalysisPlanExportAndCheckResultsTests(unittest.TestCase):
         self.assertEqual(
             list(model_steps["m1"].keys()), ["modern", "enrichplot"]
         )
-        self.assertEqual(tops, [])
+        self.assertEqual(
+            tops,
+            [("(annotation_coverage)",
+              "annotation_coverage/annotation_coverage.manifest.json")],
+        )
         self.assertEqual(
             reports,
             [("m1", "models/m1/report/model_report.html"),
@@ -462,6 +481,9 @@ class AnalysisPlanExportAndCheckResultsTests(unittest.TestCase):
             (res / "reports").mkdir(parents=True)
             (res / "reports" / "summary_report.html").write_text(
                 "<html>ok</html>", encoding="utf-8")
+            write_manifest(res / "annotation_coverage", "annotation_coverage", None,
+                           {"annotation_coverage.html": "<html>ok</html>",
+                            "annotation_coverage.tsv": "metric\tstatus\n"})
 
             cfg = {
                 "species": "arabidopsis",
