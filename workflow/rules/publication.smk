@@ -24,7 +24,7 @@ rule publication:
         resources_timings = os.path.join(RESULTS, "publication", "supplementary_tables", "resources_timings.tsv"),
         skipped_fallbacks = os.path.join(RESULTS, "publication", "supplementary_tables", "skipped_fallbacks.tsv"),
     params:
-        cmd = rscript("publication.py"),
+        script = os.path.join(SCRIPTS_DIR, "publication.py"),
         config_file = os.path.join(ROOT, "config", "config.yaml"),
         results_dir = RESULTS,
         out_dir = lambda wildcards: norm_smk_path(_root_path(os.path.join(RESULTS, "publication"))),
@@ -39,5 +39,5 @@ rule publication:
     shell:
         """
         mkdir -p {params.logs:q}
-        {params.cmd} --root {ROOT:q} --config {params.config_file:q} --results-dir {params.results_dir:q} --out-dir {params.out_dir:q} > {log:q} 2>&1
+        python3 {params.script:q} --root {ROOT:q} --config {params.config_file:q} --results-dir {params.results_dir:q} --out-dir {params.out_dir:q} > {log:q} 2>&1
         """

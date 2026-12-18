@@ -905,6 +905,10 @@ class PublicationFullStackTests(unittest.TestCase):
             self.assertIn("unpack(publication_inputs)", rule)
             self.assertIn("publication.manifest.json", rule)
             self.assertIn('os.path.join(LOGS, "benchmarks", "publication.tsv")', rule)
+            # publication.py is Python, not R: invoke via python3 (no Rscript)
+            self.assertIn('script = os.path.join(SCRIPTS_DIR, "publication.py")', rule)
+            self.assertIn("python3 {params.script:q}", rule)
+            self.assertNotIn('rscript("publication.py")', rule)
 
             # CLI direct works and writes all files.
             out = res / "publication"
