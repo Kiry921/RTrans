@@ -340,20 +340,56 @@ def sample_names():
     return [n for n in names if n]
 
 
+def merge_samples_separator():
+    """Configured merged-sample separator (default ','; '' / null disables splitting)."""
+    if "merge_samples_separator" not in config:
+        return ","
+    val = config.get("merge_samples_separator")
+    if val is None:
+        return ""
+    return str(val)
+
+
+def split_merged_sample(sample, separator):
+    """Split a composite sample name; empty/disabled separator keeps it intact."""
+    sample = str(sample)
+    if not separator or separator not in sample:
+        return [sample]
+    return [p.strip() for p in sample.split(separator)]
+
+
+def sample_count_files(sample, counts_dir=None, counts_suffix=None):
+    """Count files required for one sample (DAG), matching count_io.R precedence.
+
+    An existing direct file `<sample><suffix>` wins over merged parts split by
+    `merge_samples_separator`.  If no direct file exists and the sample name
+    contains the separator, the part files are required (missing parts fail
+    the DAG); a disabled separator ('' / null) always requires the direct file.
+    """
+    counts = config.get("counts", {})
+    cdir = counts_dir if counts_dir is not None else counts.get("dir", "counts_data")
+    suffix = counts_suffix if counts_suffix is not None else counts.get("suffix", ".txt")
+    sep = merge_samples_separator()
+    direct = os.path.join(ROOT, cdir, str(sample) + suffix)
+    if sep and sep in str(sample):
+        parts = split_merged_sample(sample, sep)
+        if any(not p for p in parts):
+            return [direct]
+        if os.path.exists(direct):
+            return [direct]
+        return [os.path.join(ROOT, cdir, p + suffix) for p in parts]
+    return [direct]
+
+
 def counts_inputs(wildcards=None):
     """All count files referenced by the Sample setup table."""
     counts = config.get("counts", {})
     table = counts.get("table")
     if table:
         return [os.path.join(ROOT, table)]
-    cdir = counts.get("dir", "counts_data")
-    suffix = counts.get("suffix", ".txt")
-    sep = config.get("merge_samples_separator", ",")
     files = []
     for sample in sample_names():
-        parts = [p.strip() for p in sample.split(sep)] if sep and sep in sample else [sample]
-        for p in parts:
-            files.append(os.path.join(ROOT, cdir, p + suffix))
+        files.extend(sample_count_files(sample))
     return sorted(set(files))
 
 

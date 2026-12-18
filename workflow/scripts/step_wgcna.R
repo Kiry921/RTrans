@@ -80,16 +80,32 @@ if (file.exists(cpm_file)) {
   counts_cfg <- args[["counts-dir"]]
   counts_suffix <- args[["counts-suffix"]]
   counts_table <- args[["counts-table"]]
-  merge_sep <- if (is.null(args[["merge-separator"]])) "," else args[["merge-separator"]]
-  if (is.null(merge_sep) || is.na(merge_sep) || identical(merge_sep, "null")) merge_sep <- ","
+  merge_sep <- normalize_merge_separator(args[["merge-separator"]], default = ",")
+  fractional_policy <- normalize_fractional_policy(args[["fractional-policy"]])
   counts <- read_counts_validated(
     common_samples, root,
     counts_dir = counts_cfg,
     counts_suffix = counts_suffix,
     counts_table = counts_table,
     merge_sep = merge_sep,
+    fractional_policy = fractional_policy,
     context = "wgcna"
   )
+  counts_validation <- attr(counts, "counts_validation")
+  if (is.null(counts_validation)) {
+    counts_validation <- list(fractional_counts = list(policy = fractional_policy, n_affected = 0L,
+                                                       action = "none", examples = list()))
+  }
+  counts_validation$merge_separator <- merge_sep
+  counts_validation$merge_precedence <- "direct_file_over_merged_parts"
+  fc <- counts_validation$fractional_counts
+  if (!is.null(fc) && isTRUE(as.integer(fc$n_affected) > 0L)) {
+    log_msg("wgcna", sprintf("Fractional counts: policy=%s, affected=%d of %d values (rounded/recorded)",
+                             fc$policy, fc$n_affected, fc$n_values))
+  }
+  log_msg("wgcna", sprintf("Counts validation: merge_separator=%s, fractional policy=%s (affected=%d)",
+                           if (nzchar(merge_sep)) paste0("'", merge_sep, "'") else "disabled",
+                           fc$policy, fc$n_affected))
   cpm_mat <- compute_cpm_matrix(counts, log = FALSE)
   cpm_source <- if (!is.null(counts_table) && nzchar(counts_table) && counts_table != "null") {
     counts_table
@@ -293,6 +309,7 @@ write_manifest(
     species = species,
     organism = org$code,
     cpm_source = cpm_source,
+    counts_validation = if (exists("counts_validation")) counts_validation else NA_character_,
     samples = as.list(rownames(datExpr)),
     traits = as.list(colnames(traits_num)),
     n_input_genes = nrow(cpm_mat),

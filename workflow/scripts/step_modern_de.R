@@ -223,7 +223,14 @@ cpm_file <- file.path(results_abs, "CPMs.tsv")
 legacy_cpm_available <- isTRUE(org$legacy) && file.exists(cpm_file)
 if (legacy_cpm_available) {
   header_line <- readLines(cpm_file, n = 1)
-  cpm_header_fields <- gsub('^"|"$', "", strsplit(header_line, "\t", fixed = TRUE)[[1]])
+  cpm_header_fields <- trimws(gsub('^"|"$', "", strsplit(header_line, "\t", fixed = TRUE)[[1]]))
+  if (anyNA(cpm_header_fields) || any(!nzchar(cpm_header_fields))) {
+    stop("CPMs.tsv contains empty or NA sample IDs in header: ", cpm_file)
+  }
+  dup_cpm_samples <- unique(cpm_header_fields[duplicated(cpm_header_fields)])
+  if (length(dup_cpm_samples)) {
+    stop("Duplicate/ambiguous sample IDs in CPMs.tsv: ", paste(dup_cpm_samples, collapse = ", "))
+  }
   sample_candidates <- cpm_header_fields
   missing_samples <- setdiff(sample_candidates, rownames(samples))
   if (length(missing_samples)) {
@@ -389,6 +396,8 @@ use_samples <- rownames(meta2)
 counts_cfg <- args[["counts-dir"]]
 counts_suffix <- args[["counts-suffix"]]
 counts_table <- args[["counts-table"]]
+merge_sep <- normalize_merge_separator(args[["merge-separator"]], default = ",")
+fractional_policy <- normalize_fractional_policy(args[["fractional-policy"]])
 
 read_counts_full <- function(samples_keep) {
   read_counts_validated(
@@ -396,15 +405,30 @@ read_counts_full <- function(samples_keep) {
     counts_dir = counts_cfg,
     counts_suffix = counts_suffix,
     counts_table = counts_table,
-    merge_sep = "",
+    merge_sep = merge_sep,
+    fractional_policy = fractional_policy,
     context = "modern_de"
   )
 }
 
 counts_full <- read_counts_full(use_samples)
-log_msg("modern_de", sprintf("Counts matrix validated: %d genes x %d samples (no NA/zero-filled values)",
-                             nrow(counts_full), ncol(counts_full)))
+counts_validation <- attr(counts_full, "counts_validation")
+if (is.null(counts_validation)) {
+  counts_validation <- list(fractional_counts = list(policy = fractional_policy, n_affected = 0L,
+                                                     action = "none", examples = list()))
+}
+counts_validation$merge_separator <- merge_sep
+counts_validation$merge_precedence <- "direct_file_over_merged_parts"
+fc <- counts_validation$fractional_counts
+if (!is.null(fc) && isTRUE(as.integer(fc$n_affected) > 0L)) {
+  log_msg("modern_de", sprintf("Fractional counts: policy=%s, affected=%d of %d values (rounded/recorded)",
+                               fc$policy, fc$n_affected, fc$n_values))
+}
+log_msg("modern_de", sprintf("Counts matrix validated: %d genes x %d samples (no NA/zero-filled values; merge_separator=%s)",
+                             nrow(counts_full), ncol(counts_full),
+                             if (nzchar(merge_sep)) paste0("'", merge_sep, "'") else "disabled"))
 cpm_mat <- NULL
+legacy_cpm_alignment <- NULL
 if (legacy_cpm_available) {
   dt <- data.table::fread(cpm_file, sep = "\t", header = FALSE, skip = 1, data.table = FALSE,
                           check.names = FALSE, showProgress = FALSE)
@@ -423,12 +447,16 @@ if (legacy_cpm_available) {
   rownames(cpm_mat) <- genes_cpm
   colnames(cpm_mat) <- cpm_cols
   storage.mode(cpm_mat) <- "double"
-  gene_set <- rownames(cpm_mat)
-  counts_mat <- matrix(0, nrow = length(gene_set), ncol = length(use_samples),
-                       dimnames = list(gene_set, use_samples))
-  common_genes <- intersect(gene_set, rownames(counts_full))
-  counts_mat[common_genes, use_samples] <- counts_full[common_genes, use_samples, drop = FALSE]
-  log_msg("modern_de", sprintf("Using legacy Prepare CPMs.tsv (%d genes) for %s", nrow(cpm_mat), org$code))
+  aligned <- align_legacy_cpm(cpm_mat, counts_full, use_samples, cpm_file = cpm_file)
+  cpm_mat <- aligned$cpm_mat
+  counts_mat <- aligned$counts_mat
+  legacy_cpm_alignment <- aligned$alignment
+  log_msg("modern_de", sprintf(
+    "Using legacy Prepare CPMs.tsv (%d genes) for %s; extra raw genes filtered: %d%s",
+    nrow(cpm_mat), org$code, legacy_cpm_alignment$n_extra_raw_genes_filtered,
+    if (legacy_cpm_alignment$n_extra_raw_genes_filtered > 0)
+      paste0(" (e.g. ", paste(unlist(legacy_cpm_alignment$extra_raw_genes_examples[1:min(5, length(legacy_cpm_alignment$extra_raw_genes_examples))]), collapse = ", "), ")")
+    else ""))
 } else {
   # Organism-independent path: filter genes and compute CPMs from raw counts.
   keep_genes <- rep(TRUE, nrow(counts_full))
@@ -542,6 +570,8 @@ de_results_store <- list()
 deseq2_coef_name <- NULL
 deseq2_contrast_used <- NULL
 deseq2_effect_label <- NULL
+deseq2_shrinkage <- NULL
+deseq2_output_file <- NULL
 two_sample_groups <- NULL
 
 # ---- two-sample descriptive log2FC (no replicates: no p-values) ---------------
@@ -612,12 +642,24 @@ resolve_deseq_effect <- function(rn) {
     num <- contrast_info$numerator; den <- contrast_info$denominator
     cand <- rn_nonint[startsWith(rn_nonint, paste0(f_safe, "_")) &
                         endsWith(rn_nonint, paste0("_", num, "_vs_", den))]
-    if (length(cand) == 1L) return(list(mode = "name", name = cand, label = cand))
+    if (length(cand) == 1L) {
+      return(list(mode = "name", name = cand, label = cand, sign = 1,
+                  contrast = c(f_safe, num, den)))
+    }
+    cand_rev <- rn_nonint[startsWith(rn_nonint, paste0(f_safe, "_")) &
+                            endsWith(rn_nonint, paste0("_", den, "_vs_", num))]
+    if (length(cand_rev) == 1L) {
+      return(list(mode = "name", name = cand_rev,
+                  label = paste0(f_raw, ":", num, "_vs_", den), sign = -1,
+                  contrast = c(f_safe, num, den)))
+    }
     return(list(mode = "contrast", contrast = c(f_safe, num, den),
-                label = paste0(f_raw, ":", num, "_vs_", den)))
+                label = paste0(f_raw, ":", num, "_vs_", den), sign = 1))
   }
   if (!is.null(coef_col)) {
-    if (coef_col %in% rn_nonint) return(list(mode = "name", name = coef_col, label = coef_col))
+    if (coef_col %in% rn_nonint) {
+      return(list(mode = "name", name = coef_col, label = coef_col, sign = 1))
+    }
     for (i in seq_along(predictors)) {
       p_raw <- predictors[i]
       p_safe <- safe_predictors[i]
@@ -631,9 +673,11 @@ resolve_deseq_effect <- function(rn) {
         lev <- lv[idx + 1L]; ref <- lv[1]
         cand <- rn_nonint[startsWith(rn_nonint, paste0(p_safe, "_")) &
                             endsWith(rn_nonint, paste0("_", lev, "_vs_", ref))]
-        if (length(cand) == 1L) return(list(mode = "name", name = cand, label = cand))
+        if (length(cand) == 1L) {
+          return(list(mode = "name", name = cand, label = cand, sign = 1))
+        }
         return(list(mode = "contrast", contrast = c(p_safe, lev, ref),
-                    label = paste0(p_raw, ":", lev, "_vs_", ref)))
+                    label = paste0(p_raw, ":", lev, "_vs_", ref), sign = 1))
       }
     }
     stop("Cannot map coefficient '", coef_col, "' to a DESeq2 results name for model '", model,
@@ -644,12 +688,12 @@ resolve_deseq_effect <- function(rn) {
     stop("DESeq2: tested coefficient is ambiguous (", paste(rn_nonint, collapse = ", "),
          "); specify `coefficient` or `contrast` in config")
   }
-  list(mode = "name", name = rn_nonint[1], label = rn_nonint[1])
+  list(mode = "name", name = rn_nonint[1], label = rn_nonint[1], sign = 1)
 }
 
 # ---- DESeq2 ------------------------------------------------------------------
 if (has_feature("deseq2") && !two_sample_mode) {
-  log_msg("modern_de", "Running DESeq2 + apeglm ...")
+  log_msg("modern_de", "Running DESeq2 (requested LFC shrinkage: apeglm) ...")
   t0 <- Sys.time()
   suppressPackageStartupMessages({ library(DESeq2); library(apeglm) })
   dds <- DESeqDataSetFromMatrix(countData = counts_nz, colData = meta2, design = design_formula)
@@ -657,29 +701,90 @@ if (has_feature("deseq2") && !two_sample_mode) {
   rn <- resultsNames(dds)
   eff <- resolve_deseq_effect(rn)
   deseq2_effect_label <- eff$label
+  eff_sign <- if (!is.null(eff$sign)) eff$sign else 1
+  requested_shrinkage <- "apeglm"
   if (identical(eff$mode, "name")) {
     deseq2_coef_name <- eff$name
-    deseq2_contrast_used <- NULL
-    res_mle <- results(dds, name = eff$name, alpha = 0.05)
+    deseq2_contrast_used <- if (!is.null(eff$contrast)) eff$contrast else NULL
+    # For explicit contrasts use results(contrast=...) so direction matches the
+    # requested contrast even when an equivalent coefficient is used with -1.
+    res_mle <- if (!is.null(contrast_info) && !is.null(eff$contrast)) {
+      results(dds, contrast = eff$contrast, alpha = 0.05)
+    } else {
+      results(dds, name = eff$name, alpha = 0.05)
+    }
+    shrink_failed <- NULL
     res_shr <- tryCatch(
       suppressMessages(lfcShrink(dds, coef = eff$name, type = "apeglm", quiet = TRUE)),
       error = function(e) {
-        warning("apeglm lfcShrink failed (", conditionMessage(e), "); using MLE log2FC")
-        res_mle
+        shrink_failed <<- conditionMessage(e)
+        NULL
       }
     )
+    if (!is.null(res_shr)) {
+      if (eff_sign < 0) res_shr$log2FoldChange <- -res_shr$log2FoldChange
+      deseq2_shrinkage <- list(
+        requested = requested_shrinkage,
+        actual = "apeglm",
+        applied = TRUE,
+        estimate = "apeglm-shrunk log2FC",
+        method_label = "DESeq2 + apeglm",
+        reason = NULL,
+        fallback = FALSE,
+        coefficient_used = eff$name,
+        coefficient_sign = eff_sign,
+        contrast_used = if (!is.null(eff$contrast)) as.list(eff$contrast) else NULL
+      )
+    } else {
+      reason <- sprintf("apeglm lfcShrink(coef='%s') failed: %s", eff$name, shrink_failed)
+      warning(reason, "; using MLE log2FC")
+      res_shr <- res_mle
+      deseq2_shrinkage <- list(
+        requested = requested_shrinkage,
+        actual = "MLE",
+        applied = FALSE,
+        estimate = "MLE log2FC (unshrunken)",
+        method_label = "DESeq2 (MLE log2FC; apeglm failed)",
+        reason = reason,
+        fallback = TRUE,
+        coefficient_used = eff$name,
+        coefficient_sign = eff_sign,
+        contrast_used = if (!is.null(eff$contrast)) as.list(eff$contrast) else NULL
+      )
+    }
   } else {
     deseq2_coef_name <- NULL
     deseq2_contrast_used <- eff$contrast
     res_mle <- results(dds, contrast = eff$contrast, alpha = 0.05)
-    res_shr <- tryCatch(
-      suppressMessages(lfcShrink(dds, contrast = eff$contrast, type = "apeglm", quiet = TRUE)),
-      error = function(e) {
-        warning("apeglm lfcShrink failed (", conditionMessage(e), "); using MLE log2FC")
-        res_mle
-      }
+    # apeglm requires a single named coefficient (`coef=`); an explicit contrast
+    # without an equivalent coefficient cannot be shrunk with apeglm.  Record
+    # the actual MLE estimate honestly instead of labeling it as apeglm.
+    cvec <- as.character(eff$contrast)
+    reason <- sprintf(paste0(
+      "contrast %s:%s_vs_%s has no equivalent single DESeq2 coefficient; ",
+      "apeglm lfcShrink requires coef= and does not support arbitrary contrast vectors. ",
+      "Using unshrunken MLE log2FoldChange."),
+      cvec[1], cvec[2], cvec[3])
+    warning(reason)
+    res_shr <- res_mle
+    deseq2_shrinkage <- list(
+      requested = requested_shrinkage,
+      actual = "MLE",
+      applied = FALSE,
+      estimate = "MLE log2FC (unshrunken)",
+      method_label = "DESeq2 (MLE log2FC; no equivalent apeglm coef)",
+      reason = reason,
+      fallback = TRUE,
+      coefficient_used = NULL,
+      contrast_used = as.list(eff$contrast)
     )
   }
+  deseq2_output_file <- if (isTRUE(deseq2_shrinkage$applied)) {
+    "de_deseq2_apeglm.tsv"
+  } else {
+    "de_deseq2_mle.tsv"
+  }
+  deseq2_shrinkage$output_file <- deseq2_output_file
   de_deseq2 <- data.frame(
     gene_id = rownames(res_mle),
     baseMean = res_mle$baseMean,
@@ -693,11 +798,17 @@ if (has_feature("deseq2") && !two_sample_mode) {
   )
   de_deseq2 <- add_annotation(de_deseq2)
   de_deseq2 <- de_deseq2[order(is.na(de_deseq2$padj), de_deseq2$padj), , drop = FALSE]
-  fwrite(de_deseq2, out_file("de_deseq2_apeglm.tsv"), sep = "\t")
+  fwrite(de_deseq2, out_file(deseq2_output_file), sep = "\t")
   de_results_store[["deseq2"]] <- de_deseq2
-  log_msg("modern_de", sprintf("DESeq2 done in %.1f sec (%d genes, %d padj<0.05; effect: %s)",
-                               as.numeric(difftime(Sys.time(), t0, units = "secs")),
-                               nrow(de_deseq2), sum(de_deseq2$padj < 0.05, na.rm = TRUE), eff$label))
+  log_msg("modern_de", sprintf(
+    "DESeq2 done in %.1f sec (%d genes, %d padj<0.05; effect: %s; LFC estimate: %s [requested shrink: %s])",
+    as.numeric(difftime(Sys.time(), t0, units = "secs")),
+    nrow(de_deseq2), sum(de_deseq2$padj < 0.05, na.rm = TRUE), eff$label,
+    deseq2_shrinkage$estimate, deseq2_shrinkage$requested))
+  if (!isTRUE(deseq2_shrinkage$applied)) {
+    log_msg("modern_de", sprintf("DESeq2 fallback reason: %s; output table: %s",
+                                 deseq2_shrinkage$reason, deseq2_output_file))
+  }
 }
 
 # ---- limma-voom / limma-trend ------------------------------------------------
@@ -806,7 +917,12 @@ if (has_feature("plots") && !two_sample_mode && length(de_results_store)) {
     }
   }
   if (!is.null(de_results_store$deseq2)) {
-    plot_one(de_results_store$deseq2, "log2FoldChange", "padj", "log2 fold change (apeglm)", "deseq2")
+    deseq_lfc_xlab <- if (!is.null(deseq2_shrinkage) && isTRUE(deseq2_shrinkage$applied)) {
+      "log2 fold change (apeglm-shrunk)"
+    } else {
+      "log2 fold change (MLE, unshrunken)"
+    }
+    plot_one(de_results_store$deseq2, "log2FoldChange", "padj", deseq_lfc_xlab, "deseq2")
   }
   if (!is.null(de_results_store$limma_voom)) {
     plot_one(de_results_store$limma_voom, "logFC", "padj", "log2 fold change (limma-voom)", "limma_voom")
@@ -958,6 +1074,10 @@ write_manifest(
     } else coef_col,
     deseq2_coefficient = if (!is.null(deseq2_coef_name)) deseq2_coef_name else NA_character_,
     deseq2_contrast = if (!is.null(deseq2_contrast_used)) as.list(deseq2_contrast_used) else NA_character_,
+    deseq2_output_file = if (!is.null(deseq2_output_file)) deseq2_output_file else NA_character_,
+    deseq2_shrinkage = if (!is.null(deseq2_shrinkage)) deseq2_shrinkage else NA_character_,
+    counts_validation = counts_validation,
+    legacy_cpm_alignment = if (!is.null(legacy_cpm_alignment)) legacy_cpm_alignment else NA_character_,
     contrast = if (!is.null(contrast_info)) contrast_info else NA_character_,
     two_sample_groups = if (!is.null(two_sample_groups)) two_sample_groups else NA_character_,
     effect_description = effect_description,

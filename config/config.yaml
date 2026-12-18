@@ -10,6 +10,7 @@ counts:
   dir: counts_data
   suffix: .txt
   table: null
+  fractional_policy: reject
 samples: config/samples.tsv
 annotations: config/annotations.tsv
 wgcna_groups: null

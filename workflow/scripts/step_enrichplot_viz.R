@@ -59,11 +59,30 @@ if (length(removed_stale)) {
 
 # ---- load DE results ---------------------------------------------------------
 modern_dir <- file.path(results_abs, "models", slug, "modern")
-de_file <- file.path(modern_dir, "de_deseq2_apeglm.tsv")
+modern_manifest_path <- file.path(modern_dir, "modern_de.manifest.json")
+modern_manifest <- if (file.exists(modern_manifest_path)) {
+  tryCatch(jsonlite::fromJSON(modern_manifest_path, simplifyVector = FALSE),
+           error = function(e) NULL)
+} else NULL
+deseq2_shrinkage <- if (!is.null(modern_manifest) && is.list(modern_manifest$deseq2_shrinkage)) {
+  modern_manifest$deseq2_shrinkage
+} else NULL
+deseq2_label <- if (!is.null(deseq2_shrinkage) && !is.null(deseq2_shrinkage$method_label) &&
+                    nzchar(as.character(deseq2_shrinkage$method_label))) {
+  as.character(deseq2_shrinkage$method_label)
+} else "DESeq2 + apeglm"
+deseq2_named <- if (!is.null(modern_manifest) && !is.null(modern_manifest$deseq2_output_file) &&
+                    is.character(modern_manifest$deseq2_output_file) &&
+                    nzchar(modern_manifest$deseq2_output_file)) {
+  as.character(modern_manifest$deseq2_output_file)
+} else character()
+deseq2_candidates <- unique(c(deseq2_named, "de_deseq2_apeglm.tsv", "de_deseq2_mle.tsv"))
+deseq2_candidates <- deseq2_candidates[file.exists(file.path(modern_dir, deseq2_candidates))]
+deseq2_file_path <- if (length(deseq2_candidates)) file.path(modern_dir, deseq2_candidates[1]) else NA_character_
+de_file <- if (!is.na(deseq2_file_path)) deseq2_file_path else file.path(modern_dir, "de_limma_voom.tsv")
 lfc_col <- "log2FoldChange"
-method_used <- "DESeq2 + apeglm"
-if (!file.exists(de_file)) {
-  de_file <- file.path(modern_dir, "de_limma_voom.tsv")
+method_used <- deseq2_label
+if (is.na(deseq2_file_path)) {
   lfc_col <- "logFC"
   method_used <- "limma-voom"
 }
@@ -361,13 +380,12 @@ if (length(fgsea_plot_files)) {
   log_msg("enrichplot_viz", "GSEA plots (running enrichment) ...")
   tryCatch({
     voom_file <- file.path(modern_dir, "de_limma_voom.tsv")
-    deseq_file <- file.path(modern_dir, "de_deseq2_apeglm.tsv")
     stats <- NULL
     if (file.exists(voom_file)) {
       d <- data.table::fread(voom_file, data.table = FALSE)
       stats <- setNames(d$t, d$gene_id)
-    } else if (file.exists(deseq_file)) {
-      d <- data.table::fread(deseq_file, data.table = FALSE)
+    } else if (!is.na(deseq2_file_path) && file.exists(deseq2_file_path)) {
+      d <- data.table::fread(deseq2_file_path, data.table = FALSE)
       stats <- setNames(d$stat, d$gene_id)
     }
     stats <- stats[is.finite(stats)]
@@ -469,6 +487,7 @@ write_manifest(
     organism_name = if (is.null(org$name)) "" else as.character(org$name),
     de_source = de_file,
     de_method = method_used,
+    de_shrinkage = if (!is.null(deseq2_shrinkage)) deseq2_shrinkage else NA_character_,
     padj_cutoff = padj_cut,
     lfc_cutoff = lfc_cut,
     n_significant_strict = n_sig_strict,

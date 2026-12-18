@@ -103,6 +103,13 @@ def _fallback_schema_check(config, schema):
         for key in ("dir", "suffix"):
             if not isinstance(config["counts"].get(key), str):
                 errors.append(f"counts.{key}: must be a string")
+        fp = config["counts"].get("fractional_policy")
+        if fp is not None and fp not in ("reject", "round"):
+            errors.append("counts.fractional_policy: must be 'reject' or 'round'")
+    if "merge_samples_separator" in config:
+        sep = config.get("merge_samples_separator")
+        if sep is not None and not isinstance(sep, str):
+            errors.append("merge_samples_separator: must be a string or null")
     return errors
 
 
@@ -377,6 +384,14 @@ def validate_workflow_config(config, root, schema_path=None, enforce_consistency
         for k in ("dir", "suffix"):
             if not isinstance(counts.get(k), str) or not counts.get(k):
                 errors.append(f"`counts.{k}` must be a non-empty string")
+        fp = counts.get("fractional_policy")
+        if fp is not None and fp not in ("reject", "round"):
+            errors.append(
+                f"`counts.fractional_policy` must be 'reject' (default) or 'round', got {fp!r}"
+            )
+    sep = config.get("merge_samples_separator", ",")
+    if sep is not None and not isinstance(sep, str):
+        errors.append("`merge_samples_separator` must be a string or null")
     errors.extend(_validate_models_and_samples(config, root))
     if enforce_consistency:
         errors.extend(check_consistency(config, root))

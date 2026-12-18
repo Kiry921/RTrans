@@ -131,7 +131,11 @@ docs/                             эта документация
 непрерывные предикторы масштабируются на диапазон, как в legacy). Выходы в
 `results/models/<slug>/modern/`:
 
-- `de_deseq2_apeglm.tsv` — DESeq2 (Wald) + `apeglm` shrinkage;
+- `de_deseq2_apeglm.tsv` — DESeq2 (Wald) + `apeglm` shrinkage (когда эффект
+  отображается на именованный коэффициент); при явном контрасте без
+  эквивалентного коэффициента фактическая MLE-оценка без shrinkage пишется в
+  `de_deseq2_mle.tsv`, а запрошенный/фактический метод и причина fallback —
+  в `modern_de.manifest.json` (`deseq2_shrinkage`, `deseq2_output_file`);
 - `de_limma_voom.tsv` — limma-voom (robust eBayes);
 - `de_limma_trend.tsv` — limma-trend по log2-CPM;
 - `fgsea_<collection>.tsv` — fgsea по MSigDB (по умолчанию `H` — Hallmark,
@@ -175,7 +179,9 @@ modern_de:
 Правило `enrichplot_viz` (скрипт `workflow/scripts/step_enrichplot_viz.R`, цель
 `enrichplot_all`, флаг `steps.enrichplot_viz`) работает независимо от legacy и
 читает значимые гены из `results/models/<slug>/modern/de_deseq2_apeglm.tsv`
-(fallback — limma-voom). Для малых контрастов строгий список
+(или `de_deseq2_mle.tsv` по `deseq2_output_file` из манифеста; fallback —
+limma-voom) и берёт фактическую метку метода из `deseq2_shrinkage`. Для малых
+контрастов строгий список
 (FDR<0.05 и |log2FC|≥1, по умолчанию <150 генов) расширяется топ-300 генами по
 `padj`, чтобы ORA-панели оставались информативными; фактические числа
 записываются в `ora_summary.tsv` и манифест.
@@ -444,13 +450,18 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   включённом шаге. Проверено на Arabidopsis: 13 модулей, 13 файлов,
   `check_results` OK.
 - **Тесты и CI**: добавлены `tests/test_config_validation.py`,
-  `tests/test_converter.py`, `tests/test_check_results.py` (unittest, 15
-  тестов) и `tests/test_modern_de.R` (интеграционные сценарии
-  `step_modern_de.R` без Bioconductor: дизайн/контраст/ошибки/counts/
-  two-sample/очистка stale); локально/на сервере все проходят.
+  `tests/test_converter.py`, `tests/test_check_results.py`,
+  `tests/test_counts_inputs.py` (unittest: приоритет direct-file vs merged
+  parts, default/custom/disabled separator, counts_inputs) и `tests/test_modern_de.R`
+  (интеграционные сценарии `step_modern_de.R` без Bioconductor: дизайн/контраст/
+  ошибки/counts/fractional/reordered/merged samples/legacy CPM/two-sample/очистка
+  stale), `tests/test_count_io.R` (unit-тесты count_io.R и CPM-выравнивания) и
+  `tests/test_deseq2_shrinkage.R` (реальные DESeq2+apeglm: именованный
+  коэффициент → apeglm; контраст без коэффициента → MLE с причиной fallback;
+  запускать в окружении rtrans на сервере).
   `.github/workflows/ci.yml` запускает Python-тесты + `check_config.py`,
   Snakemake dry-run и R-тесты (CRAN-пакеты data.table, ggplot2, ggrepel,
-  jsonlite, yaml, base64enc).
+  jsonlite, yaml, base64enc; `test_count_io.R` и `test_modern_de.R`).
 - **Полный прогон Atlant**: `/local/klimovKA/rtrans_trials/drought_atlant/retest`
   (конфиг из `drought_atlant.sample.setup.paired_slices.adapted.xlsx`, 88
   моделей без метаданных/QC, `gene_sets: [interpro]`): `snakemake all` —
@@ -459,3 +470,29 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   модельных + сводный отчёт; `check_results.py --config` — все 268 строк OK;
   старые результаты в `drought_atlant/results` не затронуты.
   Логи: `retest/logs/`, основной лог: `retest/run.log`.
+
+## 9. P0: counts/CPM alignment, merge separator, DESeq2 shrinkage labels
+
+- **Legacy CPM alignment (`count_io.R`, `step_modern_de.R`)**: до выравнивания
+  валидируются уникальные непустые gene/sample IDs и конечные неотрицательные
+  значения `CPMs.tsv`; дубликаты/неоднозначные совпадения и CPM-гены,
+  отсутствующие в raw counts, останавливают расчёт с перечнем ID (без
+  zero-fill). Лишние raw-гены явно фильтруются и фиксируются в логе и
+  `modern_de.manifest.json` (`legacy_cpm_alignment`).
+- **Дробные counts (`count_io.R`, config)**: политика `counts.fractional_policy`
+  — `reject` по умолчанию (ошибка с числом/примерами значений) или `round`
+  (явное округление с записью политики, числа затронутых значений и примеров
+  в `counts_validation.fractional_counts` манифеста и в лог).
+- **Единый separator (`common.smk`, `modern_de.smk`, `wgcna.smk`,
+  `step_modern_de.R`, `step_wgcna.R`)**: `merge_samples_separator` (default
+  `,`; `""`/`null` отключает разбиение) передаётся в modern DE и WGCNA;
+  приоритет «существующий прямой файл `<sample><suffix>` важнее суммы частей»
+  одинаков для `counts_inputs` (DAG), `modern_de`, WGCNA и `count_io.R`.
+- **DESeq2 shrinkage (`step_modern_de.R`, reports, `step_enrichplot_viz.R`)**:
+  явный контраст, эквивалентный именованному коэффициенту, использует
+  `apeglm`; контраст без эквивалентного коэффициента не вызывает заведомо
+  невалидный `lfcShrink(contrast=..., type="apeglm")`, а пишет MLE-оценку в
+  `de_deseq2_mle.tsv` и фиксирует в манифесте `deseq2_shrinkage` (requested,
+  actual, estimate, reason, method_label, output_file). Quarto-отчёты,
+  `summary_report` и `enrichplot_viz` используют фактический файл и метку из
+  манифеста.

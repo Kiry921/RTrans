@@ -237,9 +237,21 @@ if (!is.null(modern_info)) {
     contrast_txt <- sprintf("%s: %s vs %s", val_or(m$contrast$factor), val_or(m$contrast$numerator), val_or(m$contrast$denominator))
   }
   two_sample <- identical(val_or(m$method, ""), "two_sample_log2fc_only")
+  deseq_shrink_manifest <- if (is.list(m$deseq2_shrinkage)) m$deseq2_shrinkage else NULL
+  deseq_shrink_txt <- if (is.null(deseq_shrink_manifest)) {
+    if (two_sample) "— (DESeq2 не выполнялся: 2 образца)" else "—"
+  } else {
+    sprintf("requested=%s; actual=%s (%s)%s",
+            val_or(deseq_shrink_manifest$requested),
+            val_or(deseq_shrink_manifest$actual),
+            val_or(deseq_shrink_manifest$estimate),
+            if (!is.null(deseq_shrink_manifest$reason) &&
+                nzchar(as.character(deseq_shrink_manifest$reason)))
+              paste0("; reason: ", as.character(deseq_shrink_manifest$reason)) else "")
+  }
   design_rows <- data.frame(
     Параметр = c("Формула дизайна", "Проверяемый эффект", "Коэффициент (limma)", "Коэффициент DESeq2",
-                 "Контраст", "Референсные уровни", "Использовано образцов", "Метод",
+                 "Контраст", "LFC shrinkage DESeq2", "Референсные уровни", "Использовано образцов", "Метод",
                  "Признаки (features)", "Генные наборы", "Источник counts"),
     Значение = c(
       val_or(m$design_formula),
@@ -247,6 +259,7 @@ if (!is.null(modern_info)) {
       if (two_sample) "— (limma не выполнялся: 2 образца)" else val_or(m$limma_effect),
       if (two_sample) "— (DESeq2 не выполнялся: 2 образца)" else val_or(m$deseq2_coefficient),
       contrast_txt,
+      deseq_shrink_txt,
       ref_txt,
       val_or(m$n_samples_used),
       val_or(m$method),
@@ -265,18 +278,44 @@ if (!is.null(modern_info)) {
 
 ```{r modern-de, results='asis'}
 read_modern <- function(fn) {
-  if (!(fn %in% mfiles("modern"))) return(NULL)
+  if (is.null(fn) || !nzchar(fn) || !(fn %in% mfiles("modern"))) return(NULL)
   read_tsv_safe(file.path(modern_dir, fn))
 }
-de_deseq <- read_modern("de_deseq2_apeglm.tsv")
+modern_manifest <- if (!is.null(modern_info)) modern_info$manifest else NULL
+deseq_shrink <- if (!is.null(modern_manifest) && is.list(modern_manifest$deseq2_shrinkage)) {
+  modern_manifest$deseq2_shrinkage
+} else NULL
+deseq_label <- if (!is.null(deseq_shrink) && !is.null(deseq_shrink$method_label) &&
+                   nzchar(as.character(deseq_shrink$method_label))) {
+  as.character(deseq_shrink$method_label)
+} else "DESeq2 + apeglm"
+deseq_named <- if (!is.null(modern_manifest) && !is.null(modern_manifest$deseq2_output_file) &&
+                   is.character(modern_manifest$deseq2_output_file) &&
+                   nzchar(modern_manifest$deseq2_output_file)) {
+  as.character(modern_manifest$deseq2_output_file)
+} else character()
+deseq_tsv <- NULL
+for (fn in unique(c(deseq_named, "de_deseq2_apeglm.tsv", "de_deseq2_mle.tsv"))) {
+  if (!is.null(fn) && nzchar(fn) && (fn %in% mfiles("modern"))) {
+    deseq_tsv <- read_modern(fn)
+    if (!is.null(deseq_tsv)) break
+  }
+}
+de_deseq <- deseq_tsv
 de_voom  <- read_modern("de_limma_voom.tsv")
 de_trend <- read_modern("de_limma_trend.tsv")
 de_lfc   <- read_modern("de_log2fc_only.tsv")
 
+if (!is.null(deseq_shrink) && !isTRUE(deseq_shrink$applied)) {
+  cat(sprintf("\n**DESeq2 LFC shrinkage:** requested `%s`, actual `%s` (%s). Fallback reason: %s\n\n",
+              val_or(deseq_shrink$requested), val_or(deseq_shrink$actual),
+              val_or(deseq_shrink$estimate), val_or(deseq_shrink$reason)))
+}
+
 summary_rows <- list()
 if (!is.null(de_deseq)) {
   summary_rows[[length(summary_rows) + 1]] <- data.frame(
-    Метод = "DESeq2 + apeglm",
+    Метод = deseq_label,
     Генов = nrow(de_deseq),
     `FDR < 0.05` = sum(de_deseq$padj < 0.05, na.rm = TRUE),
     `FDR < 0.05 и |log2FC| >= 1` = sum(de_deseq$padj < 0.05 & abs(de_deseq$log2FoldChange) >= 1, na.rm = TRUE),
@@ -310,7 +349,7 @@ if (length(summary_rows)) {
   cat("Результаты modern_de для этой модели ещё не рассчитаны.\n")
 }
 if (!is.null(de_deseq)) {
-  cat("\n### Топ-15 генов (DESeq2 + apeglm)\n\n")
+  cat(sprintf("\n### Топ-15 генов (%s)\n\n", deseq_label))
   show_table(de_deseq, c("gene_id", "symbol", "baseMean", "log2FoldChange", "lfcSE", "pvalue", "padj"), n = 15)
 }
 if (!is.null(de_lfc)) {
@@ -329,7 +368,7 @@ modern_plot <- function(fn) {
 }
 p_volcano <- modern_plot("volcano_deseq2.png")
 if (nzchar(p_volcano)) {
-  cat("\n### Volcano и MA (DESeq2)\n\n")
+  cat(sprintf("\n### Volcano и MA (%s)\n\n", deseq_label))
   cat(img_b64_tag(p_volcano), "\n")
   p_ma <- modern_plot("ma_deseq2.png")
   if (nzchar(p_ma)) cat(img_b64_tag(p_ma), "\n")

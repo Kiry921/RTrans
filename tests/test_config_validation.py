@@ -78,6 +78,25 @@ class ConfigValidationTests(unittest.TestCase):
             problems = check_consistency(cfg, ROOT)
             self.assertTrue(any("consistency.files.samples" in p for p in problems), problems)
 
+    def test_fractional_policy_and_separator_validation(self):
+        cfg = copy.deepcopy(self.base_cfg)
+        cfg["counts"]["fractional_policy"] = "round"
+        validate_workflow_config(cfg, ROOT)
+        cfg["counts"]["fractional_policy"] = "ceil"
+        with self.assertRaises(ValueError) as ctx:
+            validate_workflow_config(cfg, ROOT)
+        self.assertIn("fractional_policy", str(ctx.exception))
+
+        cfg = copy.deepcopy(self.base_cfg)
+        cfg["merge_samples_separator"] = ""
+        validate_workflow_config(cfg, ROOT)
+        cfg["merge_samples_separator"] = None
+        validate_workflow_config(cfg, ROOT)
+        cfg["merge_samples_separator"] = 123
+        with self.assertRaises(ValueError) as ctx:
+            validate_workflow_config(cfg, ROOT)
+        self.assertIn("merge_samples_separator", str(ctx.exception))
+
     def test_unknown_explicit_organism_profile_rejected(self):
         cfg = copy.deepcopy(self.base_cfg)
         cfg["organism"] = "definitely_not_a_profile"
