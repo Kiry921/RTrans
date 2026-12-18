@@ -21,7 +21,7 @@ class DeComparisonWiringTests(unittest.TestCase):
         self.assertIn("def de_comparison_targets():", text)
         self.assertIn("def de_comparison_config_b64():", text)
         self.assertIn('config.get("de_comparison", {})', text)
-        self.assertIn('if key in ("modern", "enrichplot", "de_comparison"):', text)
+        self.assertIn('if key in ("modern", "enrichplot", "de_comparison", "de_excel"):', text)
 
     def test_plan_de_comparison_dependencies_and_skip_reasons(self):
         sys.path.insert(0, str(ROOT / "workflow" / "scripts"))

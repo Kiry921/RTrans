@@ -326,6 +326,72 @@ def _validate_gene_lookup_config(config):
     return errors
 
 
+def _validate_de_excel_config(config):
+    """Validate optional `de_excel:` options and steps.de_excel (issue #27).
+
+    Runs independently of jsonschema so the fallback check rejects the same
+    invalid values.
+    """
+    errors = []
+    steps = config.get("steps")
+    if isinstance(steps, dict) and "de_excel" in steps and not isinstance(
+        steps["de_excel"], bool
+    ):
+        errors.append("`steps.de_excel` must be a boolean")
+    section = config.get("de_excel")
+    if section is None:
+        return errors
+    if not isinstance(section, dict):
+        errors.append("`de_excel` must be a mapping")
+        return errors
+    allowed = {
+        "top_n", "padj_threshold", "lfc_threshold", "max_genes",
+        "max_models", "max_formatted_cells",
+    }
+    for key in section:
+        if key not in allowed:
+            errors.append(f"unknown `de_excel` configuration key: {key!r}")
+    if "top_n" in section:
+        top_n = section["top_n"]
+        if not isinstance(top_n, list) or not top_n:
+            errors.append("`de_excel.top_n` must be a non-empty list of positive integers")
+        else:
+            seen = set()
+            for value in top_n:
+                if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                    errors.append("`de_excel.top_n` must contain positive integers")
+                    break
+                if value in seen:
+                    errors.append("`de_excel.top_n` must not contain duplicate values")
+                    break
+                seen.add(value)
+    if "padj_threshold" in section:
+        val = section["padj_threshold"]
+        if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
+            errors.append("`de_excel.padj_threshold` must be a finite number")
+        elif val < 0 or val > 1:
+            errors.append("`de_excel.padj_threshold` must be between 0 and 1")
+    if "lfc_threshold" in section:
+        val = section["lfc_threshold"]
+        if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
+            errors.append("`de_excel.lfc_threshold` must be a finite number")
+        elif val < 0:
+            errors.append("`de_excel.lfc_threshold` must be >= 0")
+    for key in ("max_genes", "max_models"):
+        if key not in section:
+            continue
+        val = section[key]
+        if val is None:
+            continue
+        if isinstance(val, bool) or not isinstance(val, int) or val < 1:
+            errors.append(f"`de_excel.{key}` must be a positive integer or null")
+    if "max_formatted_cells" in section:
+        val = section["max_formatted_cells"]
+        if isinstance(val, bool) or not isinstance(val, int) or val < 0:
+            errors.append("`de_excel.max_formatted_cells` must be an integer >= 0")
+    return errors
+
+
 def _validate_run_manifest_config(config):
     """Validate optional `run_manifest:` options and steps.run_manifest flag.
 
@@ -1171,6 +1237,7 @@ def _effective_design(config, predictor_selection):
         "analyses_groups": config.get("analyses_groups"),
         "wgcna_groups": config.get("wgcna_groups"),
         "counts": copy.deepcopy(counts) if isinstance(counts, dict) else counts,
+        "de_excel": copy.deepcopy(config.get("de_excel")),
         "models": models,
         "model_count": len(models),
     }
@@ -1327,6 +1394,13 @@ def validate_workflow_config(
     checks.append({
         "name": "gene_lookup_config",
         "status": "failed" if len(errors) > gl_before else "passed",
+    })
+
+    de_before = len(errors)
+    errors.extend(_validate_de_excel_config(config))
+    checks.append({
+        "name": "de_excel_config",
+        "status": "failed" if len(errors) > de_before else "passed",
     })
     rm_before = len(errors)
     errors.extend(_validate_run_manifest_config(config))

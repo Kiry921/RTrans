@@ -166,6 +166,7 @@ properties:
       wgcna: {type: boolean}
       modern_de: {type: boolean}
       de_comparison: {type: boolean}
+      de_excel: {type: boolean}
       enrichplot_viz: {type: boolean}
       cross_model: {type: boolean}
       gene_lookup: {type: boolean}
@@ -352,6 +353,66 @@ properties:
         minimum: 10
         default: 3000
         description: Maximum rows embedded per declared table (total_rows, shown_rows, truncated and selection are recorded)
+  de_excel:
+    type: object
+    additionalProperties: false
+    description: >-
+      Options for modern Excel DE/expression workbooks (issue #27; pure Python
+      + xlsxwriter, no R dependency). The step itself is controlled by
+      steps.de_excel (default true; requires modern_de). Per-model workbooks
+      live under results/models/<slug>/de_excel/ and the joint multi-model
+      workbook under results/de_excel/. Inputs are read only from active
+      modern_de.manifest.json files (plus explicit legacy CPMs.tsv fallback for
+      legacy organisms). Missing values stay explicit NA.
+    properties:
+      top_n:
+        type: array
+        minItems: 1
+        uniqueItems: true
+        default: [5000, 1000, 100, 50]
+        description: >-
+          Requested top-N significant-gene sheets in the joint workbook (each
+          sheet contains at most N genes; if fewer pass significance all passing
+          genes are written with explicit status/counter).
+        items:
+          type: integer
+          minimum: 1
+      padj_threshold:
+        type: number
+        minimum: 0
+        maximum: 1
+        default: 0.05
+        description: >-
+          Significance threshold: finite padj < padj_threshold AND finite
+          |log2FC| >= lfc_threshold (inferential methods only; descriptive
+          two-sample models have no p-values and are never ranked).
+      lfc_threshold:
+        type: number
+        minimum: 0
+        default: 1.0
+        description: Absolute log2FC threshold for significance/ranking.
+      max_genes:
+        type: [integer, "null"]
+        minimum: 1
+        description: >-
+          Optional limit on rows written per data sheet (per-model DE sheets,
+          expression sheets, joint Top-N effective cap, LogFC/Padj/CPM profile
+          sheets, Excluded_genes); truncation is recorded in manifests/summary.
+      max_models:
+        type: [integer, "null"]
+        minimum: 1
+        description: >-
+          Optional limit on models included in the joint workbook (configured
+          order); excluded models are listed explicitly in Models/Summary and
+          the manifest.
+      max_formatted_cells:
+        type: integer
+        minimum: 0
+        default: 35000
+        description: >-
+          Cap on per-cell direction-aware log2FC data-bar conditional formats
+          (prevents workbook bloat); truncation is recorded explicitly.
+
   run_manifest:
     type: object
     additionalProperties: false

@@ -119,6 +119,10 @@ class CheckResultsTests(unittest.TestCase):
             write_manifest(model_dir / "modern", "modern_de", "m1", {"de.tsv": "gene\tx\nA\t1\n"})
             write_manifest(model_dir / "de_comparison", "de_comparison", "m1",
                            {"de_method_pairs.tsv": "pair_id\n"})
+            write_manifest(model_dir / "de_excel", "de_excel", "m1",
+                           {"de_excel.xlsx": "xlsx-bytes\n"})
+            write_manifest(res / "de_excel", "de_excel", None,
+                           {"de_excel.xlsx": "joint-xlsx-bytes\n"})
             reports_dir = model_dir / "report"
             reports_dir.mkdir(parents=True)
             (reports_dir / "model_report.html").write_text("<html>ok</html>", encoding="utf-8")
@@ -284,7 +288,7 @@ class CheckResultsTests(unittest.TestCase):
                     "indetails": False, "kegg_viz": False, "enrichment": {},
                     "expression_profiles": {}, "summaries": False,
                     "wgcna": False, "modern_de": True, "enrichplot_viz": False,
-                    "de_comparison": False, "run_manifest": False,
+                    "de_comparison": False, "de_excel": False, "run_manifest": False,
                     "cross_model": True, "annotation_coverage": False,
                     "qc": False, "reports": False, "publication": False, "dashboard": False,
                 },
@@ -392,6 +396,7 @@ class CheckResultsTests(unittest.TestCase):
                     "indetails": False, "kegg_viz": False, "enrichment": {},
                     "expression_profiles": {}, "summaries": False, "wgcna": False,
                     "modern_de": True, "de_comparison": True,
+                    "de_excel": False,
                     "enrichplot_viz": False, "annotation_coverage": False,
                     "qc": False, "reports": False, "run_manifest": False,
                     "cross_model": False, "publication": False, "dashboard": False,

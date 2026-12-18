@@ -13,7 +13,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install test dependencies
-        run: pip install pyyaml openpyxl pandas jsonschema
+        run: pip install pyyaml openpyxl pandas jsonschema xlsxwriter
       - name: Validate repository config
         run: python bin/check_config.py config/config.yaml
       - name: Python unit tests
@@ -27,7 +27,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install Snakemake
-        run: pip install "snakemake>=9,<10" pyyaml pandas openpyxl jsonschema
+        run: pip install "snakemake>=9,<10" pyyaml pandas openpyxl jsonschema xlsxwriter
       - name: Dry-run DAG
         run: snakemake -n --cores 1
 

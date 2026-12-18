@@ -62,6 +62,11 @@ def summary_report_inputs(wildcards=None):
         inputs["gene_lookup_manifest"] = os.path.join(
             RESULTS, "gene_lookup", "gene_lookup.manifest.json"
         )
+
+    if (plan_step_state("de_excel") or {}).get("enabled"):
+        inputs["de_excel_manifest"] = os.path.join(
+            RESULTS, "de_excel", "de_excel.manifest.json"
+        )
     return inputs
 
 

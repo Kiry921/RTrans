@@ -111,6 +111,16 @@ defaults:
     rule: de_comparison
     threads: {default: 1}
     mem_mb: {config_key: resources.de_comparison_mem_mb, default: 4000}
+  de_excel:
+    rule_file: workflow/rules/de_excel.smk
+    rule: de_excel
+    threads: {default: 1}
+    mem_mb: {config_key: resources.de_excel_mem_mb, default: 4000}
+  de_excel_joint:
+    rule_file: workflow/rules/de_excel.smk
+    rule: de_excel_joint
+    threads: {default: 1}
+    mem_mb: {config_key: resources.de_excel_joint_mem_mb, default: 8000}
   enrichplot_viz:
     rule_file: workflow/rules/enrichplot.smk
     rule: enrichplot_viz

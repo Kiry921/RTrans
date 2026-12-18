@@ -477,6 +477,28 @@ for (m in models) {
 if (length(tab)) show_table(do.call(rbind, tab), caption = "Шаги и число валидных файлов из манифестов (шаги текущей конфигурации)")
 ```
 
+## Excel-книги DE и профилей экспрессии (`de_excel`)
+
+```{r de_excel_joint, results='asis'}
+xe_path <- file.path(res, "de_excel", "de_excel.manifest.json")
+if (file.exists(xe_path)) {
+  xe <- tryCatch(jsonlite::fromJSON(xe_path, simplifyVector = FALSE),
+                 error = function(e) NULL)
+  if (!is.null(xe)) {
+    xe_detail <- if (!is.null(xe$status_detail)) as.character(xe$status_detail)[1] else ""
+    xe_thr <- if (is.list(xe$thresholds)) xe$thresholds else list()
+    cat(sprintf("\nСовместная Excel-книга (`de_excel/de_excel.xlsx`, Python/xlsxwriter, без R): статус **%s**%s. Пороги: padj < %s, |log2FC| >= %s. Листы Top-N: %s. Описательные two-sample модели помечены `descriptive; no p-values` и не смешиваются с инференциальными; отсутствующие значения — явные `NA`.\n\n",
+                if (!is.null(xe$status)) as.character(xe$status) else "?",
+                if (nzchar(xe_detail)) paste0(" (", xe_detail, ")") else "",
+                if (!is.null(xe_thr$padj_threshold)) as.character(xe_thr$padj_threshold) else "?",
+                if (!is.null(xe_thr$lfc_threshold)) as.character(xe_thr$lfc_threshold) else "?",
+                if (!is.null(xe$top_n)) paste(vapply(xe$top_n, function(x) if (!is.null(x$sheet_name)) as.character(x$sheet_name) else "?", character(1)), collapse = ", ") else "—"))
+  }
+} else {
+  cat("\nСовместная Excel-книга `de_excel/de_excel.xlsx` отсутствует (шаг не запускался или отключён `steps.de_excel`).\n\n")
+}
+```
+
 ## Межмодельный анализ (`cross_model`)
 
 ```{r cross_model, results='asis'}

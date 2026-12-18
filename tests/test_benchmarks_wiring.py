@@ -11,7 +11,8 @@ EXPECTED_BENCHMARK_RULES = [
     "topgo_enrichment", "kegg_viz", "profile", "summaries",
     "annotation_resources", "wikipathways_gmt", "annotation_coverage", "qc",
     "modern_de_design", "modern_de_de", "modern_de_genesets", "modern_de_plots",
-    "modern_de", "de_comparison", "enrichplot_viz", "cross_model", "gene_lookup", "wgcna",
+    "modern_de", "de_comparison", "de_excel", "de_excel_joint", "enrichplot_viz",
+    "cross_model", "gene_lookup", "wgcna",
     "report_params", "report", "summary_report_params", "summary_report",
     "dashboard", "run_manifest",
 ]

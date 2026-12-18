@@ -18,6 +18,7 @@ dependencies:
   - python=3.12
   - pyyaml
   - openpyxl
+  - xlsxwriter
   - pandas
   - jsonschema
   - quarto=1.11.9

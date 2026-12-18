@@ -269,7 +269,7 @@ def legacy_step_targets():
     targets = []
     for m in MODELS:
         for key, rel in plan_model_manifests(m["slug"]).items():
-            if key in ("modern", "enrichplot", "de_comparison"):
+            if key in ("modern", "enrichplot", "de_comparison", "de_excel"):
                 continue
             targets.append(os.path.join(RESULTS, rel))
     return targets
@@ -311,6 +311,79 @@ def de_comparison_config_b64():
 def de_comparison_targets():
     """Per-model manifests of the enabled de_comparison step."""
     return _plan_manifest_targets("de_comparison")
+
+
+def de_excel_config_b64():
+    """Pass optional `de_excel:` options (top_n/thresholds/limits) to the step."""
+    return base64.b64encode(
+        json.dumps(config.get("de_excel", {}) or {}, ensure_ascii=False,
+                   default=str).encode("utf-8")
+    ).decode("ascii")
+
+
+def de_excel_model_targets():
+    """Per-model de_excel manifests of the enabled de_excel step."""
+    return _plan_manifest_targets("de_excel")
+
+
+def de_excel_joint_targets():
+    """Joint multi-model de_excel manifest target (results/de_excel/)."""
+    state = plan_step_state("de_excel")
+    if state is not None and not state.get("enabled"):
+        return []
+    if state is None and not step_enabled("de_excel", True):
+        return []
+    return [os.path.join(RESULTS, "de_excel", "de_excel.manifest.json")]
+
+
+def de_excel_targets():
+    """All enabled de_excel targets (per-model + joint workbooks)."""
+    return de_excel_model_targets() + de_excel_joint_targets()
+
+
+def de_excel_legacy_inputs():
+    """Explicit legacy CPMs.tsv/prepare manifest inputs (only for legacy organisms)."""
+    if not LEGACY_ENABLED:
+        return {}
+    prep = plan_step_state("prepare")
+    if prep is not None and not prep.get("enabled"):
+        return {}
+    return {
+        "legacy_cpm": norm_smk_path(os.path.join(RESULTS, "CPMs.tsv")),
+        "legacy_prepare_manifest": norm_smk_path(os.path.join(RESULTS, "prepare.manifest.json")),
+    }
+
+
+def de_excel_inputs(wildcards):
+    """Per-model de_excel inputs: active modern manifest + config/samples/plan."""
+    slug = wildcards.model
+    inputs = {
+        "config": norm_smk_path(os.path.join(ROOT, "config", "config.yaml")),
+        "samples": norm_smk_path(os.path.join(ROOT, config["samples"])),
+        "plan": norm_smk_path(ANALYSIS_PLAN_TARGET),
+        "modern": norm_smk_path(os.path.join(
+            RESULTS, "models", slug, "modern", "modern_de.manifest.json"
+        )),
+        "scripts": norm_smk_paths(script_list("step_de_excel.py", "de_excel.py")),
+    }
+    inputs.update(de_excel_legacy_inputs())
+    return inputs
+
+
+def de_excel_joint_inputs(wildcards=None):
+    """Joint de_excel inputs: every active modern manifest + config/samples/plan."""
+    inputs = {
+        "config": norm_smk_path(os.path.join(ROOT, "config", "config.yaml")),
+        "samples": norm_smk_path(os.path.join(ROOT, config["samples"])),
+        "plan": norm_smk_path(ANALYSIS_PLAN_TARGET),
+        "scripts": norm_smk_paths(script_list("step_de_excel.py", "de_excel.py")),
+    }
+    for m in MODELS:
+        inputs["modern_" + m["slug"]] = norm_smk_path(os.path.join(
+            RESULTS, "models", m["slug"], "modern", "modern_de.manifest.json"
+        ))
+    inputs.update(de_excel_legacy_inputs())
+    return inputs
 
 
 def qc_inputs(wildcards=None):
@@ -529,6 +602,7 @@ def pipeline_output_targets():
         + summaries
         + modern_de_targets()
         + de_comparison_targets()
+        + de_excel_targets()
         + enrichplot_targets()
         + cross_model_targets()
         + gene_lookup_targets()

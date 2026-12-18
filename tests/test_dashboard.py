@@ -486,7 +486,7 @@ class DashboardPlanAndWiringTests(unittest.TestCase):
             cfg = base_cfg(models=models, steps={
                 "de_comparison": False, "cross_model": False, "qc": False,
                 "run_manifest": False, "annotation_coverage": False,
-                "gene_lookup": False, "publication": False,
+                "gene_lookup": False, "publication": False, "de_excel": False,
             })
             plan = build_plan(cfg, tmp)
             res = tmp / "results"
