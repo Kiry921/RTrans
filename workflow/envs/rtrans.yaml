@@ -22,6 +22,7 @@ dependencies:
   - r-yaml
   - r-jsonlite
   - r-base64enc
+  - r-r.utils
   - r-data.table
   - r-readxl
   - r-magrittr

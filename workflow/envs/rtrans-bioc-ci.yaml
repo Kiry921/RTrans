@@ -4,6 +4,11 @@ name: rtrans-bioc-ci
 # r-tests environment).  Bioconductor 3.22 packages are pinned to their
 # Bioconda builds for R 4.5; update these pins deliberately and refresh
 # tests/reference/bioc/baseline.json after review.
+#
+# Quarto is pinned together with its Dart Sass/Deno/Pandoc/esbuild runtime:
+# Quarto 1.9.x themes fail with dart-sass >= 2.0 (`color.red()` removed), so
+# keep Quarto 1.11.9 + dart-sass 1.101.0 (the combination validated on the
+# server and in CI).
 channels:
   - conda-forge
   - bioconda
@@ -15,7 +20,11 @@ dependencies:
   - openpyxl
   - pandas
   - jsonschema
-  - quarto=1.9.38
+  - quarto=1.11.9
+  - dart-sass=1.101.0
+  - deno=2.9.8
+  - pandoc=3.10
+  - esbuild=0.28.1
   # --- R / Bioconductor 3.22 (R 4.5) ----------------------------------------
   - r-base=4.5.3
   - r-data.table
@@ -24,6 +33,7 @@ dependencies:
   - r-jsonlite
   - r-yaml
   - r-base64enc
+  - r-r.utils
   - r-knitr=1.52
   - r-rmarkdown=2.32
   # DESeq2 + apeglm, limma/edgeR, WGCNA (r-wgcna is the Bioconda package name)

@@ -74,7 +74,7 @@ class BiocCiWiringTests(unittest.TestCase):
         required = {
             "python", "pyyaml", "openpyxl", "pandas", "jsonschema", "quarto",
             "r-base", "r-data.table", "r-ggplot2", "r-ggrepel", "r-jsonlite",
-            "r-yaml", "r-base64enc", "r-knitr", "r-rmarkdown",
+            "r-yaml", "r-base64enc", "r-r.utils", "r-knitr", "r-rmarkdown",
             "bioconductor-deseq2", "bioconductor-apeglm",
             "bioconductor-limma", "bioconductor-edger", "r-wgcna",
         }
@@ -87,7 +87,8 @@ class BiocCiWiringTests(unittest.TestCase):
             "bioconductor-limma=3.66.0",
             "bioconductor-edger=4.8.2",
             "r-wgcna=1.74",
-            "quarto=1.9.38",
+            "quarto=1.11.9",
+            "dart-sass=1.101.0",
             "r-knitr=1.52",
             "r-rmarkdown=2.32",
         ):

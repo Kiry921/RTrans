@@ -47,6 +47,7 @@ jobs:
             any::jsonlite
             any::yaml
             any::base64enc
+            any::R.utils
       - name: R count_io unit tests
         run: Rscript tests/test_count_io.R
       - name: R modern_de integration tests

@@ -1048,8 +1048,9 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   (каналы `conda-forge`/`bioconda`/`nodefaults`, `r-base=4.5.3`,
   `bioconductor-deseq2=1.50.2`, `bioconductor-apeglm=1.32.0`,
   `bioconductor-limma=3.66.0`, `bioconductor-edger=4.8.2`, `r-wgcna=1.74`,
-  `quarto=1.9.38`, `r-knitr=1.52`, `r-rmarkdown=2.32`, Python 3.12 и
-  CRAN-хелперы), кэширует окружение/загрузки, чинит раскладку Quarto через
+  `quarto=1.11.9`, `dart-sass=1.101.0`, `deno=2.9.8`, `pandoc=3.10`,
+  `esbuild=0.28.1`, `r-r.utils`, `r-knitr=1.52`, `r-rmarkdown=2.32`,
+  Python 3.12 и CRAN-хелперы), кэширует окружение/загрузки, чинит раскладку Quarto через
   `bin/postinstall-quarto-fix.sh "${CONDA_PREFIX}"`, печатает версии
   R/Bioc-пакетов и Quarto, запускает `tests/test_bioc_ci.py`,
   `tests/test_deseq2_shrinkage.R` (apeglm/fallback) и

@@ -759,7 +759,7 @@ status <- tryCatch({
   run_suite()
   0L
 }, error = function(e) {
-  message("FAILED: ", conditionMessage(e))
+  message("Error: Bioconductor integration test FAILED: ", conditionMessage(e))
   tryCatch(write_failure_diagnostics(e), error = function(de) {
     message("Could not write failure diagnostics: ", conditionMessage(de))
   })

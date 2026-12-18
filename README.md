@@ -987,7 +987,8 @@ Snakemake 9 и проверяет DAG; `r-tests` ставит R-пакеты
 Отдельный pinned Linux-job `bioc-integration` (`ubuntu-24.04`, micromamba
 `2.10.0-0`, окружение `workflow/envs/rtrans-bioc-ci.yaml` с закреплёнными
 R 4.5.3 / Bioconductor 3.22: DESeq2 1.50.2, apeglm 1.32.0, limma 3.66.0,
-edgeR 4.8.2, WGCNA 1.74, Quarto 1.9.38) чинит раскладку Quarto
+edgeR 4.8.2, WGCNA 1.74, Quarto 1.11.9 + dart-sass 1.101.0/Deno 2.9.8/Pandoc 3.10,
+R.utils для gzip-TSV) чинит раскладку Quarto
 (`bin/postinstall-quarto-fix.sh`), кэширует окружение и запускает
 `tests/test_bioc_ci.py`, `tests/test_deseq2_shrinkage.R` (apeglm/fallback),
 затем `tests/test_bioc_integration.R`; каталог
