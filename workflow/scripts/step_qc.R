@@ -1753,7 +1753,7 @@ write_manifest(
     n_samples_total = as.integer(n_samples),
     n_samples_preserved = as.integer(n_samples),
     samples_preserved = TRUE,
-    removal_policy = "none; flagged samples and incomplete metadata are retained for review",
+    removal_policy = "none; all samples, including flagged samples and incomplete metadata, are preserved for review",
     samples_flagged = as.list(flagged_samples),
     n_samples_flagged = as.integer(length(flagged_samples)),
     n_genes = as.integer(n_genes),
