@@ -46,6 +46,10 @@ from survival_metadata import (
     parse_samples_tsv,
     validate_survival_rows,
 )
+from time_course_metadata import (
+    resolve_time_course_config,
+    validate_time_course_rows,
+)
 
 REQUIRED_TOP_LEVEL = ["species", "results_dir", "samples", "counts", "models"]
 
@@ -992,6 +996,270 @@ def _validate_survival_config(config, root):
     return errors, checks, warnings, summary
 
 
+def _validate_time_course_config(config, root):
+    """Validate the opt-in `time_course:` block and steps.time_course (issue #23).
+
+    Required metadata: time_column and explicit time_unit.  Record-level
+    problems (missing/invalid time, duplicate sample, duplicate subject x
+    timepoint, missing group/subject/covariate, timepoint outside explicit
+    order) are reported as explicit warnings and excluded; sparse/missing
+    timepoints are explicit warnings too.  Too few valid samples/timepoints or
+    an impossible spline configuration is an error with diagnostics.
+
+    Returns (errors, checks, warnings, summary).
+    """
+    errors = []
+    checks = []
+    warnings = []
+    summary = None
+    steps = config.get("steps")
+    step_flag_present = isinstance(steps, dict) and "time_course" in steps
+    step_flag_val = None
+    if step_flag_present:
+        step_flag_val = steps.get("time_course")
+        if not isinstance(step_flag_val, bool):
+            errors.append("`steps.time_course` must be a boolean")
+    tc = config.get("time_course")
+    if tc is None:
+        if isinstance(step_flag_val, bool) and step_flag_val:
+            errors.append(
+                "`steps.time_course` is true but no `time_course:` configuration block "
+                "is defined; time-course analysis requires explicit time_column and "
+                "time_unit metadata"
+            )
+        checks.append({
+            "name": "time_course_config",
+            "status": "passed" if not errors else "failed",
+            "detail": "not configured (time-course step is opt-in; no implicit time inference)",
+        })
+        return errors, checks, warnings, summary
+    if not isinstance(tc, dict):
+        errors.append("`time_course` must be a mapping")
+        checks.append({"name": "time_course_config", "status": "failed",
+                       "detail": "time_course is not a mapping"})
+        return errors, checks, warnings, summary
+
+    before = len(errors)
+    resolved, struct_errors = resolve_time_course_config(tc, config.get("paired"))
+    errors.extend(struct_errors)
+
+    # samples-table structural checks and record-level validation
+    samples_cfg = config.get("samples")
+    header = None
+    rows = []
+    if isinstance(samples_cfg, str) and samples_cfg.strip():
+        samples_path = _resolve(root, samples_cfg)
+        if samples_path.exists():
+            try:
+                header, rows = parse_samples_tsv(samples_path)
+            except Exception as exc:
+                errors.append(f"cannot read time_course samples file {samples_path}: {exc}")
+    if not errors and header is not None:
+        header_set = set(header)
+        required_cols = [
+            c for c in [
+                resolved.get("time_column"),
+                resolved.get("subject_column"),
+                resolved.get("group_column"),
+            ] if c
+        ]
+        required_cols += list(resolved.get("covariates") or [])
+        missing_cols = [c for c in required_cols if c not in header_set]
+        if missing_cols:
+            errors.append(
+                "`time_course` references column(s) not found in the samples table: "
+                f"{sorted(set(missing_cols))}"
+            )
+        else:
+            reference_levels = resolved.get("reference_levels") or {}
+            col_values = {}
+            for col_name in [
+                c for c in [resolved.get("group_column")] + list(resolved.get("covariates") or [])
+                if c
+            ]:
+                idx = header.index(col_name)
+                vals = [
+                    str(r[idx]).strip() for r in rows
+                    if idx < len(r) and str(r[idx]).strip() != ""
+                ]
+                col_values[col_name] = vals
+            for col_name, ref_level in reference_levels.items():
+                if col_name not in col_values:
+                    continue
+                if str(ref_level).strip() not in col_values[col_name]:
+                    errors.append(
+                        f"`time_course.reference_levels.{col_name}` reference level "
+                        f"{ref_level!r} is not present among values of samples column "
+                        f"{col_name!r}"
+                    )
+            covariates = list(resolved.get("covariates") or [])
+            for cov in covariates:
+                if cov in reference_levels:
+                    continue
+                bad = [v for v in col_values.get(cov, []) if parse_finite_number(v) is None]
+                if bad:
+                    errors.append(
+                        f"`time_course.covariates` column {cov!r} has non-numeric values "
+                        f"(e.g. {bad[0]!r}); add `time_course.reference_levels.{cov}` to "
+                        "treat it as a categorical covariate with an explicit baseline"
+                    )
+            if not errors:
+                meta = validate_time_course_rows(header, rows, resolved)
+                summary = meta["summary"]
+                by_code = {}
+                for issue in meta["issues"]:
+                    by_code.setdefault(issue["code"], []).append(issue)
+                for code in sorted(by_code):
+                    items = by_code[code]
+                    examples = ", ".join(
+                        " ".join(x for x in [
+                            str(it.get("sample") or ""),
+                            (f"[{it.get('timepoint')}]" if it.get("timepoint") else ""),
+                            (f"group={it.get('group')}" if it.get("group") else ""),
+                            (f"[{it.get('field')}]" if it.get("field") else ""),
+                        ] if x).strip() or "?"
+                        for it in items[:3]
+                    )
+                    severity = items[0].get("severity") or "error"
+                    warnings.append({
+                        "code": f"time_course_{code}",
+                        "component": "time_course_metadata",
+                        "severity": "warning" if severity == "warning" else "warning",
+                        "message": (
+                            f"time course metadata: {code} affects {len(items)} item(s) "
+                            + ("(records excluded, never imputed/ordered silently): "
+                               if severity == "error" else "(flagged, not excluded): ")
+                            + examples
+                        ),
+                        "count": len(items),
+                    })
+                min_samples = int(resolved.get("min_samples", 4))
+                min_timepoints = int(resolved.get("min_timepoints", 2))
+                if summary["n_model_valid"] < min_samples:
+                    errors.append(
+                        "time course metadata has too few valid samples after validation: "
+                        f"{summary['n_model_valid']} < time_course.min_samples={min_samples} "
+                        f"(rows={summary['n_rows']}, issues={summary['n_issues']})"
+                    )
+                if summary["n_model_timepoints"] < min_timepoints:
+                    errors.append(
+                        "time course metadata has too few valid timepoints after validation: "
+                        f"{summary['n_model_timepoints']} < time_course.min_timepoints="
+                        f"{min_timepoints} (observed={summary['observed_timepoints']})"
+                    )
+                if resolved.get("trend_model") == "spline":
+                    d = int(resolved.get("spline_df", 3))
+                    if summary["n_model_timepoints"] <= d:
+                        errors.append(
+                            "time course metadata has too few distinct valid timepoints "
+                            f"for trend_model=spline: {summary['n_model_timepoints']} <= "
+                            f"time_course.spline_df={d}"
+                        )
+                if resolved.get("group_column"):
+                    groups = summary.get("groups") or []
+                    if len(groups) < 2:
+                        warnings.append({
+                            "code": "time_course_group_not_testable",
+                            "component": "time_course_metadata",
+                            "message": (
+                                "time_course.group_column is configured but fewer than two "
+                                f"groups remain after validation: {groups}"
+                            ),
+                        })
+                    else:
+                        model_recs = [
+                            r for r in meta["records"] if r.get("included_model")
+                        ]
+                        for g in groups:
+                            g_times = {
+                                r["time_value"] for r in model_recs
+                                if r.get("group") == g and r.get("time_value") is not None
+                            }
+                            if len(g_times) < 2:
+                                warnings.append({
+                                    "code": "time_course_group_insufficient_timepoints",
+                                    "component": "time_course_metadata",
+                                    "message": (
+                                        f"group {g!r} has fewer than two valid timepoints "
+                                        f"({sorted(g_times)}); group-specific trend is not "
+                                        "estimable without silent fallback"
+                                    ),
+                                    "group": g,
+                                })
+                if resolved.get("subject_column") and not summary.get("repeated_measures"):
+                    warnings.append({
+                        "code": "time_course_no_repeated_subjects",
+                        "component": "time_course_metadata",
+                        "message": (
+                            f"subject column '{resolved['subject_column']}' is configured "
+                            "but no subject has observations at >=2 distinct timepoints; "
+                            "within_subject_time_effect is not applicable"
+                        ),
+                    })
+                # keep design role columns out of ordinary expression models
+                role_cols = {
+                    c for c in [
+                        resolved.get("time_column"),
+                        resolved.get("subject_column"),
+                        resolved.get("group_column"),
+                    ] if c
+                }
+                for m in config.get("models") or []:
+                    if not isinstance(m, dict):
+                        continue
+                    try:
+                        preds = _model_predictors(m) or []
+                    except ValueError:
+                        preds = []
+                    overlap = [p for p in preds if p in role_cols]
+                    if overlap:
+                        warnings.append({
+                            "code": "time_course_column_used_as_model_predictor",
+                            "component": "time_course_config",
+                            "message": (
+                                f"model {m.get('slug') or m.get('name')!r} uses time-course "
+                                f"design column(s) {overlap} as ordinary expression-model "
+                                "predictor(s); longitudinal effects should be analysed "
+                                "through the explicit time_course module"
+                            ),
+                            "model": m.get("slug") or m.get("name"),
+                            "columns": overlap,
+                        })
+
+    checks.append({
+        "name": "time_course_config",
+        "status": "failed" if len(errors) > before else "passed",
+        "detail": (
+            "configured: time_column={!r}, time_unit={!r}, trend_model={!r}, "
+            "hypotheses={!r}".format(
+                resolved.get("time_column"), resolved.get("time_unit"),
+                resolved.get("trend_model"), resolved.get("hypotheses"),
+            )
+            + (
+                "; valid_model={}/{} timepoints={} repeated_subjects={}".format(
+                    summary["n_model_valid"], summary["n_rows"],
+                    summary["n_model_timepoints"],
+                    summary["n_repeated_subjects"],
+                ) if summary else ""
+            )
+        ),
+    })
+    if summary is not None:
+        checks.append({
+            "name": "time_course_metadata",
+            "status": "passed" if not summary["n_issues"] else "warning",
+            "detail": (
+                f"rows={summary['n_rows']}, base_valid={summary['n_base_valid']}, "
+                f"model_valid={summary['n_model_valid']}, "
+                f"observed_timepoints={summary['n_observed_timepoints']}, "
+                f"model_timepoints={summary['n_model_timepoints']}, "
+                f"issues={summary['n_issues']} "
+                f"(errors={summary['n_error_issues']}, warnings={summary['n_warning_issues']})"
+            ),
+        })
+    return errors, checks, warnings, summary
+
+
 def validate_schema(config, root, schema_path=None) -> None:
     schema_path = Path(schema_path) if schema_path else Path(root) / "workflow" / "schemas" / "config.schema.yaml"
     if not schema_path.exists():
@@ -1770,6 +2038,8 @@ def _effective_design(config, predictor_selection):
     }
     if config.get("survival") is not None:
         design["survival"] = copy.deepcopy(config.get("survival"))
+    if config.get("time_course") is not None:
+        design["time_course"] = copy.deepcopy(config.get("time_course"))
     if predictor_selection is not None:
         design["predictors"] = {
             "mode": predictor_selection.get("mode"),
@@ -1978,6 +2248,12 @@ def validate_workflow_config(
     errors.extend(survival_errors)
     checks.extend(survival_checks)
     warnings.extend(survival_warnings)
+    time_course_errors, time_course_checks, time_course_warnings, _time_course_summary = (
+        _validate_time_course_config(config, root)
+    )
+    errors.extend(time_course_errors)
+    checks.extend(time_course_checks)
+    warnings.extend(time_course_warnings)
     structure_before = len(errors)
     errors.extend(_validate_models_and_samples(config, root))
     checks.append({

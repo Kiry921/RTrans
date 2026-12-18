@@ -50,7 +50,7 @@
   },
   "profile_source": {
     "path": "workflow/organisms.yaml",
-    "sha256": "a133c171cd53df076043916227fdd8c1bbdc9cdfe6f2fae99bf8953b08c75e7a",
+    "sha256": "0685ae2b96c6a4ae5c8569eb53bcda85bb9a921df7d264ea8f9c4c62a67c3c38",
     "resolved": true,
     "warning": null
   },
@@ -1682,6 +1682,29 @@
         "detail": "no `survival:` configuration block; time-to-event analysis is opt-in and never inferred from follow-up columns"
       }
     },
+    "time_course": {
+      "id": "time_course",
+      "kind": "analysis",
+      "scope": "global",
+      "applicable": true,
+      "enabled": false,
+      "flag": "time_course",
+      "flag_value": false,
+      "flag_source": "default",
+      "manifest_key": null,
+      "depends_on": [],
+      "inputs": [
+        "config/samples.tsv",
+        "config/config.yaml",
+        "counts_data/*.txt"
+      ],
+      "outputs": [],
+      "results_outputs": [],
+      "skip_reason": {
+        "code": "not_configured",
+        "detail": "no `time_course:` configuration block; longitudinal analysis is opt-in and never inferred from sample columns or paired metadata"
+      }
+    },
     "reports": {
       "id": "reports",
       "kind": "reports",
@@ -2339,6 +2362,7 @@
       "prepare"
     ],
     "survival": [],
+    "time_course": [],
     "reports": [
       "de",
       "heatmaps",
@@ -2480,6 +2504,10 @@
     "survival": {
       "code": "not_configured",
       "detail": "no `survival:` configuration block; time-to-event analysis is opt-in and never inferred from follow-up columns"
+    },
+    "time_course": {
+      "code": "not_configured",
+      "detail": "no `time_course:` configuration block; longitudinal analysis is opt-in and never inferred from sample columns or paired metadata"
     }
   },
   "inputs": {
@@ -2535,7 +2563,8 @@
       "max_genes": null,
       "max_models": null
     },
-    "survival": {}
+    "survival": {},
+    "time_course": {}
   },
   "expected_outputs": {
     "model_manifests": {
@@ -2935,7 +2964,7 @@
   "resources": {
     "organism_profiles": {
       "file": "workflow/organisms.yaml",
-      "sha256": "a133c171cd53df076043916227fdd8c1bbdc9cdfe6f2fae99bf8953b08c75e7a",
+      "sha256": "0685ae2b96c6a4ae5c8569eb53bcda85bb9a921df7d264ea8f9c4c62a67c3c38",
       "profile_key": "human",
       "code": "hsa",
       "name": "Homo sapiens",

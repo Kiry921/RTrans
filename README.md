@@ -2225,6 +2225,142 @@ R/Quarto локально могут отсутствовать: R-тест ну
 (`Rscript tests/test_survival.R`) и проверить Snakemake dry-run с реальным
 `survival:`-конфигом.
 
+## Временные ряды / time-course с явными метаданными времени (`time_course`, issue #23)
+
+Longitudinal-анализ — отдельный **opt-in** шаг `time_course` (правило
+`workflow/rules/time_course.smk`, цель `time_course_all`, флаг
+`steps.time_course`, по умолчанию отсутствует/false). Без блока
+`time_course:` план даёт `skip_reasons.time_course.code = not_configured`
+(метаданные времени никогда не выводятся из имён колонок или paired-блока);
+`steps.time_course: false` → `disabled_by_config`; `steps.time_course: true`
+без блока `time_course:` — ошибка валидации. Все обычные legacy/modern шаги
+не меняются.
+
+```yaml
+time_course:
+  time_column: time_days        # обязательная колонка samples.tsv: конечные числа
+  time_unit: days               # обязательная единица: hours|days|weeks|months|years (без конвертации)
+  timepoint_order: [0, 6, 12]   # опционально: строго возрастающий явный порядок; перечисленные, но отсутствующие точки → missing_timepoint
+  subject_column: subject_id    # опционально; при отсутствии явно берётся paired.subject_column (issue #22)
+  subject_effect: fixed         # поддерживается только fixed (без random/mixed моделей)
+  group_column: group           # опционально: group-specific траектории и group_by_time
+  covariates: [age, batch]      # опционально; числовые continuous, категориальные требуют reference_levels
+  reference_levels:
+    batch: B1
+  hypotheses:                   # опционально; по умолчанию все поддерживаемые
+    - time_effect
+    - group_by_time
+    - within_subject_time_effect
+    - timepoint_contrasts
+  trend_model: linear          # linear (по фактическим числовым значениям времени) | spline (natural cubic ns)
+  spline_df: 3                 # для trend_model: spline; требуется достаточно различных точек времени
+  padj_threshold: 0.05
+  lfc_threshold: 1.0
+  ci_level: 0.95               # t-based CI средних траекторий (n >= 2)
+  padj_method: BH
+  min_samples: 4
+  min_samples_per_timepoint: 2 # меньше → sparse_timepoint
+  min_replicates: 2            # меньше в ячейке group × timepoint → sparse_timepoint_group
+  min_timepoints: 2
+  top_genes: 20
+```
+
+**Метаданные и гипотезы.** Время — конечные числа в `time_column`; единицы
+задаются только `time_unit` и не конвертируются. `timepoint_order` должен быть
+строго возрастающим и покрывать все наблюдаемые значения; иначе запись
+исключается с `timepoint_not_in_order`, а перечисленные-но-отсутствующие точки
+помечаются `missing_timepoint`. Повторные наблюдения согласованы с issue #22:
+`time_course.subject_column` имеет приоритет, иначе явно используется
+`paired.subject_column` (`subject_column_source` фиксируется в манифесте;
+конфликт явных значений — ошибка); эффекты субъектов только фиксированные.
+Поддерживаемые гипотезы (явно перечисляются в `hypotheses`, дизайн/статусы —
+в `time_course_design.tsv`):
+
+- `time_effect` — общий тренд (линейный по фактическим значениям времени или
+  natural spline `splines::ns(time, df=spline_df)`), опционально с ковариатами;
+- `group_by_time` — различие трендов каждой группы относительно явной
+  reference-группы (`reference_levels[group_column]` или первая группа);
+- `within_subject_time_effect` — тренд с fixed subject effects (subject
+  dummies); при отсутствии повторных наблюдений — явный `not_applicable`;
+- `timepoint_contrasts` — контрасты каждой последующей наблюдаемой точки
+  против первой упорядоченной (факторная модель).
+
+Гипотезы с отсутствующими предпосылками получают `not_applicable`; явный
+запрос `group_by_time` без `group_column` или `within_subject_time_effect` без
+subject-колонки — ошибка конфигурации. Выражение — `log2(CPM + 1)`
+(CPM = count/library_size×1e6, library_size = сумма валидированных raw counts,
+prior count = 1). Генные OLS-модели используют явные design matrix, partial
+t-тесты (1 df) / partial F-тесты (>1 df), BH FDR внутри семейства каждой
+гипотезы (включая пары gene × contrast). Константные гены —
+`skipped_constant_expression`; rank-deficient/недостаточные дизайны —
+`not_estimable_rank_deficient`/`not_estimable_no_residual_df` и др. с явными
+статусами и NA p-value; тихих пропусков и p-value для описательных
+траекторий нет.
+
+**Валидация и разреженные/пропущенные точки.** Python-зеркало
+`workflow/scripts/time_course_metadata.py` (используется `config_validation.py`
+и тестами) и R-реализация проверяют обязательные `time_column`/`time_unit`,
+конечность времени, принадлежность `timepoint_order`, дубликаты sample и
+subject × timepoint, пропущенные subject/group/covariate, нечисловые
+continuous-ковариаты, коллизии ролей, reference levels и пороги. Проблемы
+записей исключают запись (complete-case, без импутации/NA→0) и попадают в
+`time_course_issues.tsv` + warnings конфигурации/манифеста. Разреженные точки
+(меньше `min_samples_per_timepoint`), ячейки group × timepoint
+(`missing_timepoint_group`/`sparse_timepoint_group`) и запрошенные отсутствующие
+точки (`missing_timepoint`) — предупреждения с явными флагами, без исключения
+записей. Слишком мало валидных образцов/точек времени или невозможно
+построить spline — явная ошибка с диагностикой. Нерегулярные расписания
+моделируются по фактическим числовым значениям времени (равномерность не
+предполагается). При наличии `time_course:` ролевые колонки времени/субъекта/
+группы, используемые как предикторы обычных `models`, дают предупреждение
+`time_course_column_used_as_model_predictor`.
+
+**Результаты (`results/time_course/`).** `time_course_timepoints.tsv`
+(порядок, n, missing/sparse, группы), `time_course_design.tsv` (гипотезы,
+модели, rank/residual df, контрасты, статусы), `time_course_genes.tsv`
+(`gene_id, hypothesis, contrast, model, n_samples, n_timepoints,
+n_coefficients, df_num, df_den, statistic_type, statistic, effect_log2,
+se_log2, p_value, padj, significant, lfc_significant, status, detail`),
+`time_course_trajectories.tsv` (gene × timepoint × group: n, mean, median, SE,
+t-CI, missing/sparse/missing_timepoint/sparse_timepoint флаги),
+`time_course_issues.tsv`, `time_course_methods.tsv`, а также
+`time_course_trajectories.html` (полный офлайн-отчёт с inline SVG
+траекториями, полосами/погрешностями CI, маркировкой sparse/missing и
+таблицами) и его канонический алиас `time_course.html`, `time_course.manifest.json`
+(`files`/`file_sizes`/`status`, `config`, `thresholds`, `metadata_summary`,
+`hypothesis_summary`, `issues`, `warnings`, `counts_validation`,
+`provenance`). HTML не использует внешние CDN/скрипты; все текстовые
+значения экранируются.
+
+**Ограничения:** малые/несбалансированные выборки, разреженные и пропущенные
+точки только помечаются (не импутируются), fixed subject effects не заменяют
+random/mixed модели, between-subject ковариаты, постоянные внутри субъекта,
+коллинеарны subject fixed effects (явный `not_estimable_rank_deficient`),
+модели предполагают независимые ошибки (без повторных измерений ковариации),
+BH FDR контролирует только внутри каждой гипотезы, экстремальные/нерегулярные
+расписания требуют интерпретации с осторожностью; результаты — ассоциации, не
+причинность.
+
+Интеграция: `analysis_plan.py` (шаг `kind=analysis`, `scope=global`, opt-in
+`not_configured`, inputs samples/config/counts), `common.smk`/`Snakefile`
+(`time_course_all`), `bin/check_results.py` (top-manifest `(time_course)` +
+scan/stale/размеры и HTML), `run_manifest.py` (warnings/missing/sparse),
+`reports/summary_report.qmd` (ссылка на отчёт/fallback-текст),
+`workflow/schemas/config.schema.yaml`, `config_validation.py`,
+`benchmarks/resource_defaults.yaml`, снимок `config/analysis_plan.json`.
+Тесты: синтетические фикстуры `tests/fixtures/time_course/`
+(`reference_samples.tsv`/`reference_counts.tsv` — регулярное расписание,
+2 группы, 4 повторно наблюдаемых субъекта, 6 генов с 2 константными;
+`irregular_samples.tsv` — нерегулярные 0/2/11; `sparse_samples.tsv`/`sparse_counts.tsv`
+— sparse/missing точки и ячейки; `validation_samples.tsv` — конфликтные
+записи), `tests/test_time_course.R` (независимые base R `lm`/`model.matrix`
+эталоны для всех гипотез, spline partial F, нерегулярное расписание, CI
+траекторий, rank deficiency, offline HTML, CLI/манифест; в CI `r-tests` как
+`Rscript tests/test_time_course.R`) и `tests/test_time_course_wiring.py`
+(валидация/план/check_results/конвертер/проводка/CI/HTML-escaping).
+R/Quarto локально могут отсутствовать: R-тест нужно прогнать на
+CI/сервере, а dry-run `time_course_all` — с реальным блоком `time_course:`.
+
 ## Лицензия
 
 Оригинальный RTrans не содержал файла лицензии; форк сохраняет это состояние до

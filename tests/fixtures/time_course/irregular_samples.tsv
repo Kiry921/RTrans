@@ -1,0 +1,13 @@
+Sample names	time_days	subject_id	group	age	batch
+A_T0_S1	0	S1	A	40	B1
+A_T0_S2	0	S2	A	50	B2
+A_T6_S1	2	S1	A	40	B1
+A_T6_S2	2	S2	A	50	B2
+A_T12_S1	11	S1	A	40	B1
+A_T12_S2	11	S2	A	50	B2
+B_T0_S3	0	S3	B	45	B1
+B_T0_S4	0	S4	B	55	B2
+B_T6_S3	2	S3	B	45	B1
+B_T6_S4	2	S4	B	55	B2
+B_T12_S3	11	S3	B	45	B1
+B_T12_S4	11	S4	B	55	B2

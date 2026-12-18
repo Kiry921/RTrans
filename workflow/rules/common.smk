@@ -558,6 +558,46 @@ def survival_inputs(wildcards=None):
     }
 
 
+def time_course_config_b64():
+    """Pass explicit `time_course:` + `paired:` metadata to the time_course step.
+
+    `paired` is included so the R step coordinates repeated observations with
+    issue #22 exactly as config_validation.py/analysis_plan do (explicit
+    subject_column or paired.subject_column fallback recorded as source).
+    """
+    payload = {
+        "time_course": config.get("time_course", {}) or {},
+        "paired": config.get("paired", {}) or {},
+    }
+    return base64.b64encode(
+        json.dumps(payload, ensure_ascii=False, default=str).encode("utf-8")
+    ).decode("ascii")
+
+
+def time_course_targets():
+    state = plan_step_state("time_course")
+    if state is not None:
+        if state.get("enabled"):
+            return [os.path.join(RESULTS, "time_course", "time_course.manifest.json")]
+        return []
+    if not step_enabled("time_course", False):
+        return []
+    if not isinstance(config.get("time_course"), dict) or not config.get("time_course"):
+        return []
+    return [os.path.join(RESULTS, "time_course", "time_course.manifest.json")]
+
+
+def time_course_inputs(wildcards=None):
+    return {
+        "config": os.path.join(ROOT, "config", "config.yaml"),
+        "samples": os.path.join(ROOT, config["samples"]),
+        "scripts": script_list(
+            "step_time_course.R", "time_course.R", "time_course_metadata.py",
+            "common.R", "count_io.R"
+        ),
+    }
+
+
 def report_targets():
     state = plan_step_state("reports")
     if state is None or not state.get("enabled"):
@@ -646,6 +686,7 @@ def pipeline_output_targets():
         + wgcna_targets()
         + qc_targets()
         + survival_targets()
+        + time_course_targets()
         + report_targets()
         + publication_targets()
         + dashboard_targets()

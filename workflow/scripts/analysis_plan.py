@@ -338,6 +338,7 @@ def _flag_mapping(cfg):
         ("annotation_coverage", "annotation_coverage", True),
         ("qc", "qc", True),
         ("survival", "survival", False),
+        ("time_course", "time_course", False),
         ("run_manifest", "run_manifest", True),
         ("publication", "publication", True),
     ]:
@@ -674,6 +675,33 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
                 "opt-in and never inferred from follow-up columns"
             )
         skip_reasons["survival"] = _skip(_SKIP_NOT_CONFIGURED, detail)
+
+    # time_course (opt-in explicit longitudinal/time-course module; issue #23).
+    # Requires an explicit `time_course:` block; never inferred from a column
+    # named "time" or from paired metadata alone.
+    flag_path, flag_val, flag_src = flags["time_course"]
+    time_course_cfg = cfg.get("time_course")
+    has_time_course_cfg = isinstance(time_course_cfg, dict) and bool(time_course_cfg)
+    if flag_src == "config" and not flag_val:
+        enabled["time_course"] = False
+        skip_reasons["time_course"] = _skip(
+            _SKIP_DISABLED, f"{flag_path}=false ({flag_src})"
+        )
+    elif has_time_course_cfg:
+        enabled["time_course"] = True
+    else:
+        enabled["time_course"] = False
+        if flag_src == "config" and flag_val:
+            detail = (
+                "steps.time_course=true requires an explicit `time_course:` "
+                "configuration block (time_column, time_unit, ...)"
+            )
+        else:
+            detail = (
+                "no `time_course:` configuration block; longitudinal analysis is "
+                "opt-in and never inferred from sample columns or paired metadata"
+            )
+        skip_reasons["time_course"] = _skip(_SKIP_NOT_CONFIGURED, detail)
 
     # run_manifest (versioned run provenance; organism-independent)
     flag_path, flag_val, flag_src = flags["run_manifest"]
@@ -1032,6 +1060,30 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         outputs_root=[result_root(r) for r in survival_rels],
     )
 
+    # time_course (issue #23: explicit longitudinal/time-course module; opt-in)
+    time_course_rels = [
+        "time_course/time_course.manifest.json",
+        "time_course/time_course.html",
+        "time_course/time_course_trajectories.html",
+        "time_course/time_course_trajectories.tsv",
+        "time_course/time_course_genes.tsv",
+        "time_course/time_course_timepoints.tsv",
+        "time_course/time_course_design.tsv",
+        "time_course/time_course_issues.tsv",
+        "time_course/time_course_methods.tsv",
+    ]
+    time_course_inputs = [samples_in, "config/config.yaml", *counts_inputs]
+    add_step(
+        "time_course",
+        kind="analysis",
+        scope="global",
+        applicable=True,
+        depends_on=[],
+        inputs=time_course_inputs,
+        outputs_results_rel=time_course_rels,
+        outputs_root=[result_root(r) for r in time_course_rels],
+    )
+
     # modern_de stages (issue #9): independently rerunnable design -> DE ->
     # gene sets / plots -> final manifest aggregation.
     def _stage_rels(stage):
@@ -1353,6 +1405,8 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         reports_inputs.append(result_root("gene_lookup/gene_lookup.manifest.json"))
     if enabled.get("survival"):
         reports_inputs.append(result_root("survival/survival.manifest.json"))
+    if enabled.get("time_course"):
+        reports_inputs.append(result_root("time_course/time_course.manifest.json"))
     report_ids = []
     for sid in legacy_step_ids:
         sd = step_defs.get(sid)
@@ -1372,6 +1426,8 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         report_ids.append("gene_lookup")
     if enabled.get("survival"):
         report_ids.append("survival")
+    if enabled.get("time_course"):
+        report_ids.append("time_course")
     model_report_rels = [
         f"models/{slug}/report/model_report.html" for slug in slugs
     ]
@@ -1520,7 +1576,7 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
             "modern_de_design", "modern_de_de", "modern_de_genesets",
             "modern_de_plots", "modern_de", "de_comparison", "de_excel",
             "enrichplot_viz", "cross_model", "gene_lookup", "wgcna", "survival",
-            "reports", "dashboard",
+            "time_course", "reports", "dashboard",
         ]
     )
     run_manifest_deps = [
@@ -1552,7 +1608,7 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         "modern_de_design", "modern_de_de", "modern_de_genesets",
         "modern_de_plots", "modern_de", "de_comparison", "de_excel",
         "enrichplot_viz", "cross_model", "gene_lookup", "wgcna", "survival",
-        "reports", "dashboard", "run_manifest", "publication",
+        "time_course", "reports", "dashboard", "run_manifest", "publication",
     ]
     steps = {sid: step_defs[sid] for sid in step_order if sid in step_defs}
 
@@ -1622,6 +1678,11 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         top_manifests.append({
             "label": "(survival)", "step": "survival",
             "path": "survival/survival.manifest.json",
+        })
+    if enabled.get("time_course"):
+        top_manifests.append({
+            "label": "(time_course)", "step": "time_course",
+            "path": "time_course/time_course.manifest.json",
         })
     if enabled.get("cross_model"):
         top_manifests.append({
@@ -1721,6 +1782,7 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
             "dashboard": copy.deepcopy(cfg.get("dashboard") or {}),
             "de_excel": copy.deepcopy(cfg.get("de_excel") or {}),
             "survival": copy.deepcopy(cfg.get("survival") or {}),
+            "time_course": copy.deepcopy(cfg.get("time_course") or {}),
         },
         "expected_outputs": {
             "model_manifests": model_manifests,

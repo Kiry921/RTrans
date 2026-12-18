@@ -72,6 +72,8 @@ jobs:
         run: Rscript tests/test_cross_model.R
       - name: R survival analysis tests
         run: Rscript tests/test_survival.R
+      - name: R time-course analysis tests
+        run: Rscript tests/test_time_course.R
 
   bioc-integration:
     name: Bioconductor integration and numerical regression (pinned R 4.5 / Bioc 3.22)
