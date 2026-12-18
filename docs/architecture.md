@@ -2014,3 +2014,116 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   Python 3.12, без R) выполнены Python-тесты, `py_compile`, `check_config.py`,
   `snakemake -n`; серверный smoke (Atlant/human, размеры книг и Top-N листов)
   остаётся для CI/сервера.
+
+## 26. P3 issue #25: feasibility-оценка альтернативного сплайсинга (опциональный модуль)
+
+- **Статус/решение**: scoping-этап; production-пайплайн сплайсинга не
+  реализован, основной DAG/`all`/`modern_de_all`/схема конфига/R-код не
+  менялись. Записка: `docs/feasibility/alternative_splicing.md` (индекс
+  `docs/feasibility/README.md`). Решение: **NO-GO для ядра**; **GO
+  (условный) для отдельного опционального модуля `splicing`** за флагом
+  `steps.splicing: false` после расширения annotation cache до
+  exon/transcript-уровня (единый GTF-релиз + checksums, явный отказ для
+  `ensembl.source: none`), отдельного conda-окружения, выбора одного
+  inferential-метода под доступный тип counts и серверной валидации
+  (человек + растение/гриб).
+- **Содержание записки**: сравнение текущих ограничений gene-level стека
+  (`count_io.R`, `annotation_resources.R` исключает `exon`/`CDS`-строки,
+  `annotation.tsv`/organism profiles без транскриптома) с требованиями
+  exon/transcript/junction counts, BAM/FASTQ; идентификаторы
+  транскриптов/экзонов/junction (ориентация 5'→3', version suffix `.N` —
+  только явное выравнивание, не молчаливое снятие); совместимость с
+  organism profiles (human/animal, plants/fungi, custom GTF, `source: none`);
+  сравнение методов rMATS-turbo, SUPPA2, DEXSeq, DRIMSeq, edgeR
+  `diffSplice`, leafcutter, MAJIQ/Whippet (входы, аннотация, статистика,
+  реплики/дизайн, ориентировочные ресурсы, ограничения); proposed
+  outputs/манифест (`splicing.manifest.json`, `diagnostics.json`,
+  `psi/`, `qc/`, `models/<slug>/splicing/`, `report/`), контракт PSI
+  (`inclusion / (inclusion + skipping)`, нулевой знаменатель → явный
+  `null` + `SPLICING_ZERO_DENOMINATOR`), каталог диагностик
+  (`SPLICING_NO_SPLICE_INPUTS`, `SPLICING_MISSING_ANNOTATION`,
+  `SPLICING_MISSING_JUNCTION_COUNTS`, `SPLICING_ID_MISMATCH`,
+  `SPLICING_ID_VERSION_MISMATCH`, `SPLICING_INSUFFICIENT_REPLICATES`,
+  `SPLICING_INVALID_COUNTS`, `SPLICING_NON_INTEGER_COUNTS`,
+  `SPLICING_ANNOTATION_INCONSISTENT`, `SPLICING_INVALID_JUNCTION`,
+  `SPLICING_AMBIGUOUS_EVENT`, `SPLICING_UNSUPPORTED_EVENT_TYPE` и
+  зарезервированные `SPLICING_ORGANISM_ANNOTATION_UNAVAILABLE`,
+  `SPLICING_NO_TRANSCRIPTOME`, `SPLICING_UNSUPPORTED_METHOD`), ограничения
+  (isoform ambiguity, мощность/реплики, annotation version drift, multiple
+  testing) и источники.
+- **Фикстура/валидатор/тесты**: `tests/fixtures/splicing/` — детерминированные
+  синтетические данные (6 образцов = 2 условия × 3 реплики, 2 гена на
+  разных цепях, 2 cassette-exon события, exon/transcript/junction counts,
+  `annotation_exons.tsv`, `junctions.tsv`, `events.tsv`, README с PSI-
+  определением). `workflow/scripts/splicing_feasibility.py` (stdlib, standalone)
+  валидирует контракт/структуру/ID/версии/образцы/целые counts/реплики,
+  считает PSI/средние по условиям/`delta_psi` (фикстура: `status=ok`,
+  `EV1 delta_psi≈-0.667`, `EV2≈+0.702`), пишет JSON (`--report`) и TSV
+  (`--psi-tsv`), печатает каталог диагностик (`--list-diagnostics`), при
+  error возвращает код 1. `tests/test_feasibility_splicing.py` проверяет
+  фикстуру, PSI, нулевой знаменатель (явный `NA`), CLI и мутации
+  неподдерживаемых входов (нет counts/аннотации/junction counts/events,
+  ID/version mismatch, дробные/NA/отрицательные counts, mismatch образцов,
+  мало реплик/условий, несовместимая аннотация/junction/event, дубли
+  образцов, битые таблицы), а также ссылки в README/architecture/docs.
+
+## 27. P3 issue #26: feasibility-оценка multi-omics интеграции и выравнивания образцов
+
+- **Статус/решение**: scoping-этап; полноценный интегратор не реализован,
+  single-assay workflow/конфиг/DAG/R-код не менялись. Записка:
+  `docs/feasibility/multi_omics.md`. Решение: **NO-GO для ядра**; **GO
+  (условный) для отдельного опционального прототипа `multi_omics`** после
+  утверждения канонического реестра образцов, контракта провенанса и
+  одного ограниченного метода интеграции (рекомендуется начать с
+  sample-level concordance/association) с валидацией на фикстуре и
+  серверных данных.
+- **Содержание записки**: sample identity (канонический реестр
+  `sample_id/subject_id/timepoint/condition/batch/aliases`, явный
+  `rna_sample_id` для assay, alias resolution с записью, matched/unmatched,
+  repeated measures, запрет неявного матчинга по subject/timepoint, ошибки
+  при дублях/коллизиях alias/конфликтах метаданных/двойном отображении);
+  assay metadata (`assay_id/assay_type/platform/feature_type/units/
+  processing/batch_variable/matrix_file/sample_sheet/mapping_file`);
+  feature mappings (версия mapping, `mapped/ambiguous/unmapped`, кандидаты
+  для ambiguous, target absent, extra rows, запрет молчаливого выбора);
+  missing-data handling (пропущенный assay/unmatched sample/признак/ячейка,
+  только явный `NA`, маски и overlap-сводки, `imputation=none`,
+  `zero_fill=none`, warning о condition×batch confounding); provenance
+  (`provenance.json`: `rna_run.run_id`, per-assay source_run_id/software/
+  parameters, checksums SHA-256 с нормализацией CRLF→LF, связь с
+  `run_manifest.json`, будущий манифест интеграции); candidate approaches
+  (concordance/ассоциации, CCA/regularized CCA, sPLS/DIABLO/mixOmics,
+  MOFA/MOFA+, ассоциативные/pathway-подходы, network/regression) без
+  выдуманных benchmark-результатов; ограничения (малое n, batch
+  confounding, нормализация, missingness/MNAR, multiple testing,
+  псевдорепликация, causality); критерии валидации (identity, mapping,
+  missing masks, provenance, permutation/negative control, вложенная CV,
+  регресс single-assay); matched/unmatched пример; рекомендация и
+  следующие шаги.
+- **Фикстура/валидатор/тесты**: `tests/fixtures/multi_omics/` —
+  детерминированный синтетический пример: 5 канонических RNA-образцов
+  (`RNA_S1..RNA_S5`), протеомный assay (`P01..P04`, `P_EXT`),
+  `samples.tsv`, `assay_metadata.tsv`, `assay_rna_seq.tsv`,
+  `assay_proteomics.samples.tsv`, `assay_proteomics.tsv`,
+  `feature_mapping_proteomics.tsv` (map-v1.0: 3 mapped, `PROT4` ambiguous
+  `G4|G9`, `PROT5` unmapped), `provenance.json` (6 checksums) и README.
+  Ожидаемо: matched=4 (`P02` через alias `RNA-S2→RNA_S2`), RNA-only=`RNA_S5`
+  (`missing_assay_masks={"RNA_S5":["proteomics"]}`), proteomics-only=`P_EXT`
+  (`rna_sample_id: NA`), linked=3, 2 явных `NA` (`G4/RNA_S5`,
+  `PROT3/P04`) сохранены без импутации/zero-fill, `status=warnings`,
+  0 errors. `workflow/scripts/multi_omics_feasibility.py` (stdlib,
+  standalone) проверяет реестр/алиасы/конфликты, assay metadata, sample
+  sheets/матрицы (колонки, типы, явные `NA`), feature mappings (покрытие,
+  дубли, статусы, версия, target type/absent), batch-confounding,
+  провенанс (наличие/полнота/обязательные checksums/файлы/несовпадение
+  checksum; EOL-независимый SHA-256), формирует alignment/missing-data/
+  feature-отчёт, поддерживает `--report`, `--no-checksum-verify`,
+  `--list-diagnostics`; exit code 1 при error. `tests/test_feasibility_multi_omics.py`
+  проверяет фикстуру, CRLF-независимость checksum, CLI, документацию и
+  мутации (дубли sample_id/assay sample/feature mapping, коллизии alias,
+  отсутствие метаданных, неизвестный ID, пустой `rna_sample_id` vs явный
+  `NA`, конфликты subject/condition, дублирующее отображение, нет matched,
+  batch confounding, mismatch колонок, невалидные ячейки, дубли/отсутствие/
+  невалидность mapping, ambiguous/unmapped/target absent/extra/пустой linked
+  set, отсутствующий/битый/неполный провенанс, отсутствующий checksum/файл,
+  mismatch checksum, один assay, невалидные метаданные assay).

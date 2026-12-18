@@ -1,0 +1,11 @@
+transcript_id	gene_id	exon_id	exon_number	chromosome	start	end	strand
+T1_G1	G1	E1	1	chr1	1000	1200	+
+T1_G1	G1	E2	2	chr1	2000	2200	+
+T1_G1	G1	E3	3	chr1	3000	3200	+
+T2_G1	G1	E1	1	chr1	1000	1200	+
+T2_G1	G1	E3	2	chr1	3000	3200	+
+T1_G2	G2	E4	1	chr2	5000	5200	-
+T1_G2	G2	E5	2	chr2	4000	4200	-
+T1_G2	G2	E6	3	chr2	3000	3200	-
+T2_G2	G2	E4	1	chr2	5000	5200	-
+T2_G2	G2	E6	2	chr2	3000	3200	-

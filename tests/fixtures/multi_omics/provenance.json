@@ -1,0 +1,75 @@
+{
+  "schema_version": 1,
+  "kind": "rtrans_multi_omics_provenance",
+  "provenance_id": "multi-omics-fixture-provenance-1",
+  "rna_run": {
+    "run_id": "run-fixture-rna-1",
+    "pipeline": "RTrans/Snakemake",
+    "config": "config/config.yaml",
+    "commit": "f758ac3"
+  },
+  "assays": [
+    {
+      "assay_id": "rna_seq",
+      "assay_type": "transcriptomics",
+      "platform": "Illumina_NovaSeq",
+      "source_run_id": "run-fixture-rna-1",
+      "matrix_file": "assay_rna_seq.tsv",
+      "sample_sheet": "samples.tsv",
+      "mapping_file": null,
+      "software": {
+        "salmon": "1.10.0",
+        "RTrans": "snakemake"
+      },
+      "parameters": {
+        "quantification": "salmon_quant_v1.10",
+        "units": "log2(TPM+1)"
+      },
+      "data_origin": "synthetic_fixture"
+    },
+    {
+      "assay_id": "proteomics",
+      "assay_type": "proteomics",
+      "platform": "Orbitrap_Exploris_480",
+      "source_run_id": "run-fixture-proteomics-1",
+      "matrix_file": "assay_proteomics.tsv",
+      "sample_sheet": "assay_proteomics.samples.tsv",
+      "mapping_file": "feature_mapping_proteomics.tsv",
+      "software": {
+        "MaxQuant": "2.6.0",
+        "RTrans": "snakemake"
+      },
+      "parameters": {
+        "quantification": "maxlfq_v1.8",
+        "units": "log2(LFQ_intensity)"
+      },
+      "data_origin": "synthetic_fixture"
+    }
+  ],
+  "files": [
+    {
+      "path": "samples.tsv",
+      "sha256": "14b3fc19649404fe9afa59cbb97515810d46232d78e9204f94d42cc5dd10e52f"
+    },
+    {
+      "path": "assay_metadata.tsv",
+      "sha256": "b16c91e663a5589f6743afc320cde51bf678c01a44880bce5bb756eeee4a8e3d"
+    },
+    {
+      "path": "assay_rna_seq.tsv",
+      "sha256": "76ccedbf3652aeadb7342120d113d49caf32dffca84b1be661e088ff32eb76fd"
+    },
+    {
+      "path": "assay_proteomics.samples.tsv",
+      "sha256": "4bc8d3fd3dff5979fd1603ede261786abcddb0d4e99fa32dd8ab5d30932bc813"
+    },
+    {
+      "path": "assay_proteomics.tsv",
+      "sha256": "c144238a0a20bb100cae2d3d6e712dbec841fd9b2a5a4f474b721007663d9f4d"
+    },
+    {
+      "path": "feature_mapping_proteomics.tsv",
+      "sha256": "29a6bf8739877932af440b70d6295238ce00242661f69a5a77b914a89bfb88b2"
+    }
+  ]
+}

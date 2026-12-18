@@ -1,0 +1,6 @@
+feature_id	source_feature_type	target_feature_type	target_feature_id	mapping_status	mapping_version	candidate_target_ids	note
+PROT1	protein_group	gene	G1	mapped	map-v1.0	NA	direct_1to1
+PROT2	protein_group	gene	G2	mapped	map-v1.0	NA	direct_1to1
+PROT3	protein_group	gene	G3	mapped	map-v1.0	NA	direct_1to1
+PROT4	protein_group	gene	NA	ambiguous	map-v1.0	G4|G9	shared_peptide_ambiguity
+PROT5	protein_group	gene	NA	unmapped	map-v1.0	NA	no_gene_mapping

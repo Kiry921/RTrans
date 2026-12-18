@@ -1960,6 +1960,38 @@ offline-отчёт `results/gene_lookup/gene_lookup.html` (без CDN/внешн
   требуются: шаг полностью на Python; на сервере/CI нужно проверить открытие
   `gene_lookup.html` из `file://` в браузере и реальные данные/ссылки.
 
+## Feasibility/scoping-заметки (P3, issues #25 и #26)
+
+Материалы этапа оценки расширений, выходящих за рамки gene-level single-assay
+RNA-seq workflow; основной DAG, `all`/`modern_de_all`, конфиг-схема и R-код
+не изменены. Индекс: [`docs/feasibility/README.md`](docs/feasibility/README.md).
+
+- **Issue #25 — альтернативный сплайсинг как опциональный модуль:**
+  [`docs/feasibility/alternative_splicing.md`](docs/feasibility/alternative_splicing.md)
+  — сравнение входов (exon/transcript/junction counts, BAM/FASTQ,
+  аннотация), идентификаторов/версий и organism profiles, методов
+  (rMATS-turbo, SUPPA2, DEXSeq, DRIMSeq, edgeR `diffSplice`, leafcutter,
+  MAJIQ/Whippet), ресурсных затрат и ограничений; proposed outputs/контракт
+  манифеста, диагностика неподдерживаемых входов и решение (**NO-GO для
+  ядра; GO (условный) для отдельного опционального модуля `splicing`**).
+  Фикстура — `tests/fixtures/splicing/`, standalone-валидатор —
+  `workflow/scripts/splicing_feasibility.py` (PSI из junction counts,
+  `--list-diagnostics`, `--report`, `--psi-tsv`), тесты —
+  `tests/test_feasibility_splicing.py`.
+- **Issue #26 — multi-omics интеграция и выравнивание образцов:**
+  [`docs/feasibility/multi_omics.md`](docs/feasibility/multi_omics.md) —
+  sample identity (реестр образцов, subject/timepoint/batch, алиасы,
+  matched/unmatched/повторные измерения), assay metadata, feature mappings
+  с версиями/ambiguous/unmapped, missing-data handling (только явный `NA`,
+  без zero-fill/импутации по умолчанию), provenance/checksum-требования,
+  candidate approaches (concordance/CCA/sPLS-DIABLO/MOFA+/ассоциативные),
+  ограничения, критерии валидации и решение (**NO-GO для ядра; GO
+  (условный) для отдельного опционального прототипа `multi_omics`**).
+  Matched/unmatched фикстура — `tests/fixtures/multi_omics/`,
+  standalone-валидатор — `workflow/scripts/multi_omics_feasibility.py`
+  (sample/feature alignment, маски пропусков, проверка provenance
+  checksum), тесты — `tests/test_feasibility_multi_omics.py`.
+
 ## Лицензия
 
 Оригинальный RTrans не содержал файла лицензии; форк сохраняет это состояние до

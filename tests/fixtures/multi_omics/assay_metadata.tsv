@@ -1,0 +1,3 @@
+assay_id	assay_type	platform	feature_type	units	processing	batch_variable	matrix_file	sample_sheet	mapping_file
+rna_seq	transcriptomics	Illumina_NovaSeq	gene	log2(TPM+1)	salmon_quant_v1.10	batch	assay_rna_seq.tsv	samples.tsv	NA
+proteomics	proteomics	Orbitrap_Exploris_480	protein_group	log2(LFQ_intensity)	maxlfq_v1.8	batch	assay_proteomics.tsv	assay_proteomics.samples.tsv	feature_mapping_proteomics.tsv
