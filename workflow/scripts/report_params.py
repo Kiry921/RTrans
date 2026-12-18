@@ -91,6 +91,16 @@ def _validate_analysis_plan_summary(obj, kind="model"):
             val = org.get(key)
             if val is not None and (not isinstance(val, str) or _CONTROL_RE.search(val)):
                 raise ValueError(f"Report params: analysis_plan.organism.{key} is invalid")
+    paired = obj.get("paired")
+    if paired is not None:
+        if not isinstance(paired, dict):
+            raise ValueError("Report params: analysis_plan.paired must be an object")
+        for key in ("subject_column", "condition_column", "design", "subject_effect"):
+            val = paired.get(key)
+            if val is not None and (not isinstance(val, str) or _CONTROL_RE.search(val)):
+                raise ValueError(f"Report params: analysis_plan.paired.{key} is invalid")
+        if not isinstance(paired.get("subject_column"), str) or not paired.get("subject_column"):
+            raise ValueError("Report params: analysis_plan.paired.subject_column is required")
     if "model_steps" in obj:
         ms = obj.get("model_steps")
         if not isinstance(ms, list) or not all(isinstance(x, str) and x for x in ms):

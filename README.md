@@ -143,6 +143,15 @@ reports`).
   `confounding_threshold` (0.8), `outlier_z` (3.5), `min_samples` (3),
   `pairing_columns` (список колонок-идентификаторов пар/блоков); фактические
   значения и правила пишутся в `results/qc/qc_thresholds.tsv` и отчёт;
+- `paired` — необязательная декларация paired / repeated-measures дизайна
+  (issue #22): `subject_column` (обязательная колонка `samples.tsv` с
+  непустыми subject ID), `condition_column` (необязательная колонка
+  условия/времени для диагностики пар), `design` (`auto`/`paired`/
+  `repeated_measures`) и `subject_effect` (поддерживается только `fixed`).
+  Модель может задать `paired: true|false`; по умолчанию производная формула
+  получает subject как fixed effect (`~ Subject + Condition`), а явная формула
+  должна включать `subject_column` при `paired: true`. Подробности, допущения
+  и диагностика — в разделе «Paired и repeated-measures дизайны (issue #22)»;
 - `modern_de` — набор современных анализов (`features`: `deseq2`, `limma_voom`,
   `limma_trend`, `fgsea`, `ssgsea`, `gsva`, `plots`) и коллекции генных
   наборов (`gene_sets`). Для животных с `msigdb: true` используется MSigDB
@@ -840,6 +849,144 @@ count-файлы. `workflow/scripts/count_cache.R` (`read_counts_validated_cache
 
 Пороги переопределяются секцией `qc:` в `config.yaml` (схема и
 `config_validation.py` проверяют типы/диапазоны и неизвестные ключи).
+
+### Paired и repeated-measures дизайны (issue #22)
+
+**Задание subject ID и пар.** В `samples.tsv` должна быть явная колонка с
+subject ID (например `Subject`), продублированная (или нет — для оценки
+конфаундинга) для каждого образца; в `config.yaml` задаётся:
+
+```yaml
+paired:
+  subject_column: Subject          # обязательно; непустые ID для всех образцов
+  condition_column: Condition      # необязательно; условие/время внутри субъекта
+  design: auto                     # auto | paired | repeated_measures
+  subject_effect: fixed            # поддерживается только fixed
+models:
+- name: Condition
+  slug: condition
+  formula: "~ Subject + Condition"
+  contrast: {factor: Condition, numerator: treatment, denominator: control}
+  reference_levels: {Condition: control}
+  # paired: true|false             # необязательно (см. ниже)
+```
+
+Для legacy Excel-книги конвертер понимает ключи `Basic parameters`
+`paired subject column`, `paired condition column`, `paired design`,
+`paired subject effect` и необязательную колонку `paired` на листе
+`Model design`. Валидатор (`config_validation.py`) и схема отклоняют
+отсутствующую/пустую колонку subject ID, неизвестные ключи и
+неподдерживаемые значения; `modern_de` дополнительно падает явно на
+пропущенных subject ID (без молчаливого удаления образцов).
+
+**Поддерживаемые дизайны и эффекты.** Субъект моделируется как
+категориальный **фиксированный эффект** (subject blocking) в формуле:
+`~ Subject + Condition`, `~ Subject + Time` и т. п. Парные контрасты
+(`contrast` по условию/времени) оценивают within-subject эффект; subject-
+коэффициенты являются blocking/nuisance-термами и не могут быть выбранным
+эффектом (`coefficient`) или фактором контраста. Поддерживаются:
+
+- complete paired (по 2 наблюдения на субъекта, 2 уровня условия);
+- unbalanced/missing pairs (неполные пары; модель считается на полных
+  строках предикторов, неоценимый/rank-deficient эффект отклоняется явно);
+- repeated measures (>2 наблюдений/уровней времени на субъекта);
+- duplicate observations в ячейке subject × condition (образцы сохраняются
+  как отдельные наблюдения, диагностика флагируется и пишется в манифест).
+
+Явно **не поддерживаются** случайные эффекты и коррелированные блоки
+(limma `duplicateCorrelation`, mixed models): `subject_effect` допускает
+только `fixed`; другие значения отклоняются. DESeq2/limma-voom/limma-trend
+получают одну и ту же design matrix с fixed subject effects; two-sample
+descriptive log2FC-режим (2 образца) для paired-моделей запрещён.
+Если `paired` настроен, а явная формула модели не содержит `subject_column`,
+модель считается непарной, это явно логируется и пишется в манифест
+(`paired.subject_omitted`); `paired: false` подтверждает выбор без
+предупреждения. `paired: true` требует наличия `subject_column` в формуле.
+
+**Диагностика QC (`results/qc/`).** При заданном `paired.subject_column`
+добавляются (существующие `pairing_*`/`design_rank.tsv` колонки не удаляются,
+новые колонки дописываются в конец):
+
+- `paired_design.tsv` — сводка: `subject_column`, `condition_column`
+  (может быть выведена из контраста/единственного не-subject предиктора),
+  `requested_design`, `observed_design`, число субъектов/условий,
+  `min/max_observations_per_subject`, `n_singleton_subjects`,
+  `n_subjects_missing_pair`, `n_missing_pair_cells`, `n_duplicate_cells`,
+  `n_duplicate_samples`, `complete_paired`, `balanced`, `repeated_measures`,
+  `complete_repeated_measures`, `subject_condition_confounded`,
+  `subject_condition_confounding_status`, `design_matches_requested`,
+  `status`, `issues`, `notes`;
+- `paired_subjects.tsv` — по субъектам: наблюдения, условия, пропущенные
+  уровни, дублирующиеся ячейки/образцы, статус
+  (`complete`/`missing_pair`/`duplicate_observation`/`singleton`/...);
+- `paired_confounding.tsv` — для subject × каждая колонка метаданных:
+  доля субъектов с единственным уровнем переменной и доля уровней,
+  привязанных к одному субъекту; `status` = `none`/`partial`/`complete`
+  (complete: все субъекты имеют один уровень переменной, т. е. переменная
+  между-субъектная и алиасится с subject fixed effects при совместном
+  включении; partial: 0 < доля < 1);
+- флаги в `warning_summary.tsv` (category `pairing`): `paired_missing_pair`
+  (по субъекту; порог — есть пропущенные уровни условия),
+  `paired_unbalanced` (сводный), `paired_duplicate_observation`
+  (>1 образца в ячейке subject × condition), `paired_subject_missing`,
+  `paired_condition_missing`, `paired_subject_condition_confounded`
+  (complete: доля = 1), `paired_partial_confounding`
+  (0 < доля < 1, info), `paired_subject_variable_nested` (complete для
+  прочих метаданных, info), `paired_design_mismatch`
+  (`requested_design != observed_design`); в `design_rank.tsv` добавлены
+  `paired`, `subject_column`, `n_subjects`, `subject_effect`,
+  `paired_status`, а для контрастов/коэффициентов проверяется
+  **оценимость (estimability)** (`design_effect_not_estimable`, `effect_status =
+  non_estimable`, если вектор эффекта не лежит в row space design matrix) и
+  `design_paired_spec_invalid`/`paired_subject_omitted`;
+- `qc_thresholds.tsv`, `qc_report.html` и `qc.manifest.json` (`paired`:
+  конфигурация, статус, счётчики, `warning_codes`) фиксируют правила и
+  фактические значения. Диагностика advisory: образцы не удаляются, не
+  импутируются и не агрегируются.
+
+**Манифесты modern_de.** В `stages/modern_de_design.manifest.json` и итоговом
+`modern_de.manifest.json` добавлен блок `paired` (`configured`,
+`subject_column`, `condition_column`, `requested_design`, `observed_design`,
+`subject_effect`, `supported_designs`, `subject_effect_supported`,
+`paired_model`, `subject_included`, `subject_omitted`, `effect_estimable`,
+`two_sample_supported: false`, `status`, счётчики missing/duplicate/
+confounding, `issues`, `notes`, `diagnostic_warnings`) и
+`effect_estimable`; `predictor_info` помечает subject как
+`subject_fixed_effect`. Rank-deficient (в т. ч. из-за subject × condition/
+group конфаундинга), неоценимый контраст/коэффициент, отсутствующий subject
+ID и конфликт `paired: true/false` с формулой — явная ошибка стадии design
+без записи финального манифеста.
+
+**Допущения/интерпретация.** Субъект — fixed blocking factor; inference
+условно на наблюдаемых субъектах и не обобщается на новые субъекты (для
+популяционного вывода нужны random effects, не реализованные здесь).
+Наблюдения предполагаются независимыми условно на subject fixed effect и
+ковариатах; repeated measures с >2 наблюдениями на субъекта используют
+subject fixed effect + фактор условия/времени, без специальной ковариационной
+структуры внутри субъекта. Парный контраст условия/времени оценивается как
+within-subject разность (subject terms сокращаются в contrast vector);
+между-субъектные ковариаты, постоянные внутри субъекта, неоцениваемы
+совместно с subject fixed effects (флагируются как `complete` confounding).
+Пропущенные пары не восстанавливаются: модель использует полные строки
+предикторов, unbalanced-дизайн сохраняет оценимость только при достаточном
+within-subject варьировании; иначе rank deficiency/неоценимость — явная
+ошибка. Ограничения DESeq2/limma: обе платформы получают fixed subject
+effects; limma `duplicateCorrelation`/blocking и DESeq2 random effects не
+реализованы; при большом числе субъектов design matrix растёт
+пропорционально числу субъектов.
+
+**Синтетические фикстуры и независимый reference.** `tests/test_paired_designs.R`
+проверяет complete paired, unbalanced/missing pair, duplicate observations,
+subject × condition confounding и repeated measures: диагностику QC,
+`modern_de` manifests/design state, а design matrix, contrast vector и
+оценки — против независимого base R reference (`stats::model.matrix`,
+ручная within-subject разность, `lm(y ~ Subject + Condition)` и непарная
+`lm(y ~ Condition)`), включая случай, где paired-оценка отличается от
+непарной при несбалансированном пропуске пары, и явный отказ для
+confounded/rank-deficient дизайна. Python-тесты
+(`tests/test_paired_designs.py`) покрывают схему/валидатор, `paired:` в
+`analysis_plan`/`report_params`, конвертер Excel и Snakemake/R-проводку;
+R-тест добавлен в CI job `r-tests`.
 
 ### Сравнение DE-методов (`de_comparison`, цель `de_comparison_all`, `steps.de_comparison`)
 

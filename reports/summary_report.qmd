@@ -454,6 +454,14 @@ if (!is.null(report_params) && !is.null(report_params$analysis_plan)) {
       check.names = FALSE)))
     show_table(ptab, caption = "Шаги, пропущенные планом анализа (skip reasons)")
   }
+  if (!is.null(pl$paired)) {
+    pr <- pl$paired
+    cat(sprintf("\n**Paired/repeated-measures дизайн:** subject_column = `%s`; condition_column = `%s`; design = `%s`; subject_effect = `%s`. Субъекты моделируются как категориальный фиксированный эффект; парные контрасты проверяют within-subject эффекты условия/времени; случайные/блочные эффекты (например, limma duplicateCorrelation) не поддерживаются. Диагностика (missing pairs, дубликаты, конфаундинг субъекта) — в `qc/paired_*.tsv`, `qc/design_rank.tsv` и манифестах modern_de.\n",
+                if (!is.null(pr$subject_column)) as.character(pr$subject_column) else "?",
+                if (!is.null(pr$condition_column)) as.character(pr$condition_column) else "—",
+                if (!is.null(pr$design)) as.character(pr$design) else "auto",
+                if (!is.null(pr$subject_effect)) as.character(pr$subject_effect) else "fixed"))
+  }
 }
 ```
 

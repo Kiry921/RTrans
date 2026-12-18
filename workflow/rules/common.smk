@@ -97,7 +97,8 @@ def model_spec_b64(slug):
     """Pass the per-model design specification (formula/coefficient/contrast/
     reference_levels) from config to the R scripts."""
     m = MODEL_BY_SLUG.get(slug, {"name": SLUG_TO_MODEL.get(slug, slug), "slug": slug})
-    spec = {k: m[k] for k in ("name", "slug", "formula", "coefficient", "contrast", "reference_levels")
+    spec = {k: m[k] for k in ("name", "slug", "formula", "coefficient", "contrast",
+                              "reference_levels", "paired")
             if k in m and m[k] is not None}
     return base64.b64encode(json.dumps(spec, ensure_ascii=False, default=str).encode("utf-8")).decode("ascii")
 
@@ -296,6 +297,13 @@ def qc_config_b64():
     """Pass optional `qc:` thresholds/pairing overrides to the QC step."""
     return base64.b64encode(
         json.dumps(config.get("qc", {}) or {}, ensure_ascii=False, default=str).encode("utf-8")
+    ).decode("ascii")
+
+
+def paired_config_b64():
+    """Pass optional `paired:` study-design metadata to QC and modern_de design."""
+    return base64.b64encode(
+        json.dumps(config.get("paired", {}) or {}, ensure_ascii=False, default=str).encode("utf-8")
     ).decode("ascii")
 
 

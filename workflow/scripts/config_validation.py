@@ -50,7 +50,10 @@ EXPERIMENT_KEYS = frozenset({
     "wgcna_groups",
     "counts",
     "merge_samples_separator",
+    "paired",
 })
+
+_MISSING_TOKENS = {"", "NA", "NAN", "NULL", "N/A"}
 
 # Top-level config keys that record TSV hashes in consistency.files.
 CONSISTENCY_CFG_KEYS = {
@@ -209,6 +212,72 @@ def _fallback_schema_check(config, schema):
         if sep is not None and not isinstance(sep, str):
             errors.append("merge_samples_separator: must be a string or null")
     return errors
+
+
+def _validate_paired_config(config):
+    """Validate optional top-level `paired:` design configuration (issue #22).
+
+    Runs independently of jsonschema so the fallback check rejects the same
+    invalid values.  Only fixed subject effects are supported; random/blocking
+    schemes are rejected explicitly.
+    """
+    errors = []
+    paired = config.get("paired")
+    if paired is None:
+        return errors
+    if not isinstance(paired, dict):
+        errors.append("`paired` must be a mapping (e.g. {subject_column: Subject}) or null")
+        return errors
+    allowed = {"subject_column", "condition_column", "design", "subject_effect"}
+    for key in paired:
+        if key not in allowed:
+            errors.append(f"unknown `paired` configuration key: {key!r}")
+    sc = paired.get("subject_column")
+    if not isinstance(sc, str) or not sc.strip():
+        errors.append("`paired.subject_column` is required and must be a non-empty string")
+    elif sc.strip() in ("Sample names", "File names"):
+        errors.append(
+            f"`paired.subject_column` cannot be the reserved column {sc.strip()!r}; "
+            "use a metadata column with subject IDs"
+        )
+    cc = paired.get("condition_column")
+    if cc is not None and (not isinstance(cc, str) or not cc.strip()):
+        errors.append("`paired.condition_column` must be a non-empty string or null")
+    elif (
+        isinstance(cc, str) and cc.strip() and isinstance(sc, str) and sc.strip()
+        and cc.strip() == sc.strip()
+    ):
+        errors.append("`paired.condition_column` must differ from `paired.subject_column`")
+    design = paired.get("design", "auto")
+    if design is None:
+        design = "auto"
+    if design not in ("auto", "paired", "repeated_measures"):
+        errors.append(
+            "`paired.design` must be one of: auto, paired, repeated_measures "
+            f"(got {design!r})"
+        )
+    se = paired.get("subject_effect", "fixed")
+    if se is None:
+        se = "fixed"
+    if se not in ("fixed",):
+        errors.append(
+            f"`paired.subject_effect`={se!r} is not supported; only 'fixed' subject effects are "
+            "implemented (random/correlated blocking effects such as limma duplicateCorrelation "
+            "are not implemented)"
+        )
+    return errors
+
+
+def upper_missing(value):
+    return not value or value.strip().upper() in _MISSING_TOKENS
+
+
+def _paired_subject_column(paired_cfg):
+    if isinstance(paired_cfg, dict):
+        sc = paired_cfg.get("subject_column")
+        if isinstance(sc, str) and sc.strip():
+            return sc.strip()
+    return None
 
 
 def _validate_qc_config(config):
@@ -476,6 +545,37 @@ def _model_predictors(model):
     return [name] if name else []
 
 
+def _effective_model_predictors(model, paired_cfg):
+    """Static predictor list including the derived paired subject fixed effect.
+
+    Derived formulas get `paired.subject_column` prepended unless the model
+    sets `paired: false`; explicit formulas must be consistent with the model
+    `paired` flag.  Returns None for formulas that cannot be parsed statically.
+    """
+    preds = _model_predictors(model)
+    paired_subject = _paired_subject_column(paired_cfg)
+    if not paired_subject or preds is None:
+        return preds
+    explicit = model.get("formula") is not None
+    mp = model.get("paired")
+    if mp is True:
+        if explicit and paired_subject not in preds:
+            raise ValueError(
+                f"`paired: true` requires subject_column {paired_subject!r} in `formula`"
+            )
+        if not explicit and paired_subject not in preds:
+            return [paired_subject] + list(preds)
+    elif mp is False:
+        if explicit and paired_subject in preds:
+            raise ValueError(
+                f"`paired: false` conflicts with subject_column {paired_subject!r} in `formula`"
+            )
+    else:
+        if not explicit and paired_subject not in preds:
+            return [paired_subject] + list(preds)
+    return preds
+
+
 def _validate_models_and_samples(config, root) -> list:
     errors = []
     models = config.get("models")
@@ -483,6 +583,8 @@ def _validate_models_and_samples(config, root) -> list:
         return ["`models` must be a non-empty list"]
     seen_slugs, seen_names = {}, {}
     slug_re = re.compile(r"^[a-z0-9_]+$")
+    paired_cfg = config.get("paired")
+    paired_subject = _paired_subject_column(paired_cfg)
     for i, m in enumerate(models):
         if not isinstance(m, dict):
             errors.append(f"models[{i}]: must be a mapping")
@@ -507,6 +609,13 @@ def _validate_models_and_samples(config, root) -> list:
         formula = m.get("formula")
         coefficient = m.get("coefficient")
         contrast = m.get("contrast")
+        model_paired = m.get("paired")
+        if model_paired is not None and not isinstance(model_paired, bool):
+            errors.append(f"{where}: `paired` must be true, false or null")
+        if model_paired is True and not paired_subject:
+            errors.append(
+                f"{where}: `paired: true` requires top-level `paired.subject_column` configuration"
+            )
         if formula is not None and (not isinstance(formula, str) or not formula.strip()):
             errors.append(f"{where}: `formula` must be a non-empty string")
         if coefficient is not None and (not isinstance(coefficient, str) or not coefficient.strip()):
@@ -537,8 +646,19 @@ def _validate_models_and_samples(config, root) -> list:
                     if not isinstance(k, str) or not k.strip() or not isinstance(v, str) or not v.strip():
                         errors.append(f"{where}: `reference_levels` entries must map non-empty predictor names to non-empty level names")
                         break
+        contrast_factor_val = None
+        if isinstance(contrast, dict) and isinstance(contrast.get("factor"), str):
+            contrast_factor_val = contrast.get("factor").strip()
+        elif isinstance(contrast, list) and len(contrast) == 3 and isinstance(contrast[0], str):
+            contrast_factor_val = contrast[0].strip()
+        if paired_subject and contrast_factor_val == paired_subject:
+            errors.append(
+                f"{where}: contrast factor cannot be the paired subject_column "
+                f"{paired_subject!r}; paired contrasts must target within-subject "
+                "condition/time predictors"
+            )
         try:
-            preds = _model_predictors(m)
+            preds = _effective_model_predictors(m, paired_cfg)
         except ValueError as exc:
             errors.append(f"{where}: {exc}")
             preds = None
@@ -584,12 +704,48 @@ def _validate_models_and_samples(config, root) -> list:
                     dup = sorted({n for n in names if names.count(n) > 1})
                     if dup:
                         errors.append(f"samples file contains duplicate sample names: {dup[:5]}")
+                    # Paired design metadata: subject column must exist with
+                    # explicit non-missing subject IDs; condition column (when
+                    # configured) must exist.
+                    if isinstance(paired_cfg, dict):
+                        sc = paired_subject
+                        if sc:
+                            if sc not in header:
+                                errors.append(
+                                    f"paired.subject_column {sc!r} not found in samples table: "
+                                    f"{samples_path}"
+                                )
+                            else:
+                                sc_idx = header.index(sc)
+                                missing_subjects = []
+                                for row in rows[1:]:
+                                    if si >= len(row):
+                                        continue
+                                    sample_val = row[si].strip()
+                                    if not sample_val:
+                                        continue
+                                    subj_val = row[sc_idx].strip() if sc_idx < len(row) else ""
+                                    if upper_missing(subj_val):
+                                        missing_subjects.append(sample_val)
+                                if missing_subjects:
+                                    errors.append(
+                                        f"paired.subject_column {sc!r} has missing/invalid subject "
+                                        f"ID(s) for sample(s): {missing_subjects[:10]}"
+                                    )
+                        cc = paired_cfg.get("condition_column")
+                        if isinstance(cc, str) and cc.strip():
+                            cc = cc.strip()
+                            if cc not in header:
+                                errors.append(
+                                    f"paired.condition_column {cc!r} not found in samples table: "
+                                    f"{samples_path}"
+                                )
                     # Check statically known predictors against sample columns.
                     for m in models:
                         if not isinstance(m, dict):
                             continue
                         try:
-                            preds = _model_predictors(m)
+                            preds = _effective_model_predictors(m, paired_cfg)
                         except ValueError:
                             preds = None
                         if not preds:
@@ -1088,7 +1244,7 @@ def _effective_design(config, predictor_selection):
         if not isinstance(m, dict):
             continue
         entry = {"name": m.get("name"), "slug": m.get("slug")}
-        for key in ("formula", "coefficient", "contrast", "reference_levels"):
+        for key in ("formula", "coefficient", "contrast", "reference_levels", "paired"):
             if key in m and m[key] is not None:
                 entry[key] = copy.deepcopy(m[key])
         models.append(entry)
@@ -1107,6 +1263,7 @@ def _effective_design(config, predictor_selection):
         "counts": copy.deepcopy(counts) if isinstance(counts, dict) else counts,
         "models": models,
         "model_count": len(models),
+        "paired": copy.deepcopy(config.get("paired")) if isinstance(config.get("paired"), dict) else None,
     }
     if predictor_selection is not None:
         design["predictors"] = {
@@ -1244,6 +1401,12 @@ def validate_workflow_config(
     sep = config.get("merge_samples_separator", ",")
     if sep is not None and not isinstance(sep, str):
         errors.append("`merge_samples_separator` must be a string or null")
+    paired_before = len(errors)
+    errors.extend(_validate_paired_config(config))
+    checks.append({
+        "name": "paired_config",
+        "status": "failed" if len(errors) > paired_before else "passed",
+    })
     qc_before = len(errors)
     errors.extend(_validate_qc_config(config))
     checks.append({

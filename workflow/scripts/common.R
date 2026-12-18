@@ -686,3 +686,521 @@ install_legacy_plot_wrappers <- function() {
   options(rtrans.legacy.plot.wrappers = TRUE)
   invisible(TRUE)
 }
+
+# ---------------------------------------------------------------------------
+# Paired / repeated-measures study design helpers (issue #22)
+#
+# Supported model: subject IDs are declared explicitly (config `paired:` ->
+# subject_column) and modelled as a categorical fixed effect (subject
+# blocking) in the design formula, e.g. `~ Subject + Condition`.  Random /
+# correlated-block effects (e.g. limma duplicateCorrelation, mixed models) are
+# NOT implemented and are rejected explicitly.  Contrasts target within-
+# subject condition/time effects; subject fixed-effect coefficients are
+# nuisance terms.
+# ---------------------------------------------------------------------------
+paired_config_normalize <- function(x) {
+  inactive <- list(
+    active = FALSE, subject_column = "", condition_column = "",
+    design = "auto", subject_effect = "fixed"
+  )
+  if (is.null(x) || length(x) == 0L) return(inactive)
+  if (!is.list(x) || is.null(names(x))) {
+    stop("`paired` configuration must be a mapping such as `paired: {subject_column: Subject}`")
+  }
+  allowed <- c("subject_column", "condition_column", "design", "subject_effect")
+  unknown <- setdiff(names(x), allowed)
+  if (length(unknown)) {
+    stop("unknown `paired` configuration key(s): ", paste(unknown, collapse = ", "))
+  }
+  sc <- x$subject_column
+  if (is.null(sc) || !is.character(sc) || length(sc) != 1L || !nzchar(trimws(sc))) {
+    stop("`paired.subject_column` is required and must be a non-empty string")
+  }
+  cc <- x$condition_column
+  if (is.null(cc)) cc <- ""
+  if (!is.character(cc) || length(cc) != 1L) {
+    stop("`paired.condition_column` must be a string or null")
+  }
+  cc <- trimws(cc)
+  design <- x$design
+  if (is.null(design) || !length(design)) design <- "auto"
+  design <- tolower(trimws(as.character(design)[1]))
+  if (!(design %in% c("auto", "paired", "repeated_measures"))) {
+    stop("`paired.design` must be one of: auto, paired, repeated_measures")
+  }
+  se <- x$subject_effect
+  if (is.null(se) || !length(se)) se <- "fixed"
+  se <- tolower(trimws(as.character(se)[1]))
+  if (!identical(se, "fixed")) {
+    stop("`paired.subject_effect`='", se, "' is not supported; only fixed subject effects are implemented",
+         " (random/correlated blocking effects such as limma duplicateCorrelation are not implemented)")
+  }
+  list(
+    active = TRUE, subject_column = trimws(sc), condition_column = cc,
+    design = design, subject_effect = se
+  )
+}
+
+paired_config_from_args <- function(args) {
+  raw <- NULL
+  if (!is.null(args[["paired-b64"]])) raw <- decode_json_b64(args[["paired-b64"]])
+  if (is.null(raw)) raw <- list()
+  paired_config_normalize(raw)
+}
+
+normalize_missing_token <- function(v) {
+  v <- trimws(as.character(v))
+  v[is.na(v) | !nzchar(v) | toupper(v) %in% c("NA", "NAN", "NULL", "N/A")] <- NA_character_
+  v
+}
+
+paired_extract_sample_values <- function(samples, sample_ids, paired_cfg,
+                                         error_on_missing_subject = TRUE,
+                                         error_on_missing_condition = FALSE) {
+  if (!isTRUE(paired_cfg$active)) {
+    return(list(
+      subject = NULL, condition = NULL, has_condition = FALSE,
+      condition_column = "", subject_missing = character(),
+      condition_missing = character()
+    ))
+  }
+  if (!(paired_cfg$subject_column %in% colnames(samples))) {
+    stop("paired.subject_column '", paired_cfg$subject_column,
+         "' not found in sample table; available columns: ",
+         paste(colnames(samples), collapse = ", "))
+  }
+  subject <- normalize_missing_token(samples[[paired_cfg$subject_column]])
+  if (length(subject) != length(sample_ids)) {
+    stop("internal error: subject column length does not match sample_ids")
+  }
+  missing_subj_ids <- sample_ids[is.na(subject)]
+  if (isTRUE(error_on_missing_subject) && length(missing_subj_ids)) {
+    stop("Paired design subject_column '", paired_cfg$subject_column,
+         "' has missing/invalid subject ID(s) for sample(s): ",
+         paste(utils::head(missing_subj_ids, 10), collapse = ", "))
+  }
+  condition <- NULL
+  has_cond <- FALSE
+  cond_col <- ""
+  missing_cond_ids <- character()
+  if (nzchar(paired_cfg$condition_column)) {
+    cond_col <- paired_cfg$condition_column
+    if (!(cond_col %in% colnames(samples))) {
+      stop("paired.condition_column '", cond_col,
+           "' not found in sample table; available columns: ",
+           paste(colnames(samples), collapse = ", "))
+    }
+    condition <- normalize_missing_token(samples[[cond_col]])
+    if (length(condition) != length(sample_ids)) {
+      stop("internal error: condition column length does not match sample_ids")
+    }
+    has_cond <- TRUE
+    missing_cond_ids <- sample_ids[is.na(condition)]
+    if (isTRUE(error_on_missing_condition) && length(missing_cond_ids)) {
+      stop("Paired design condition_column '", cond_col,
+           "' has missing/invalid value(s) for sample(s): ",
+           paste(utils::head(missing_cond_ids, 10), collapse = ", "))
+    }
+  }
+  list(
+    subject = subject, condition = condition, has_condition = has_cond,
+    condition_column = cond_col, subject_missing = missing_subj_ids,
+    condition_missing = missing_cond_ids
+  )
+}
+
+paired_empty_subjects_df <- function() {
+  data.frame(
+    subject = character(), n_observations = integer(), n_conditions = integer(),
+    conditions = character(), samples = character(), missing_conditions = character(),
+    duplicate_conditions = character(), duplicate_samples = character(),
+    n_missing_conditions = integer(), n_duplicate_cells = integer(),
+    n_duplicate_samples = integer(), status = character(), notes = character(),
+    stringsAsFactors = FALSE
+  )
+}
+
+paired_empty_confounding_df <- function() {
+  data.frame(
+    subject_column = character(), variable = character(), n_subjects = integer(),
+    n_levels = integer(), n_subjects_single_level = integer(),
+    fraction_subjects_single_level = numeric(), n_levels_single_subject = integer(),
+    fraction_levels_single_subject = numeric(), status = character(),
+    note = character(), stringsAsFactors = FALSE
+  )
+}
+
+paired_empty_summary_df <- function() {
+  data.frame(
+    subject_column = character(), condition_column = character(),
+    requested_design = character(), subject_effect = character(),
+    observed_design = character(), n_samples = integer(),
+    n_missing_subject_ids = integer(), n_missing_condition_ids = integer(),
+    n_subjects = integer(), n_conditions = integer(),
+    min_observations_per_subject = integer(), max_observations_per_subject = integer(),
+    n_singleton_subjects = integer(), n_subjects_missing_pair = integer(),
+    n_missing_pair_cells = integer(), n_duplicate_cells = integer(),
+    n_duplicate_samples = integer(), complete_paired = logical(),
+    balanced = logical(), repeated_measures = logical(),
+    complete_repeated_measures = logical(), subject_condition_confounded = logical(),
+    subject_condition_confounding_status = character(),
+    design_matches_requested = logical(), status = character(), issues = character(),
+    notes = character(), stringsAsFactors = FALSE
+  )
+}
+
+paired_effect_estimable <- function(design, cvec) {
+  if (is.null(design) || is.null(cvec)) return(FALSE)
+  if (!is.matrix(design) || ncol(design) != length(cvec)) return(FALSE)
+  if (anyNA(cvec) || any(!is.finite(as.numeric(cvec)))) return(FALSE)
+  rank_design <- qr(design)$rank
+  rank_ext <- qr(rbind(design, as.numeric(cvec)))$rank
+  isTRUE(rank_ext == rank_design)
+}
+
+paired_diagnose_values <- function(sample_ids, subject, condition = NULL,
+                                   condition_column = "", metadata = NULL,
+                                   paired_cfg) {
+  subject <- normalize_missing_token(subject)
+  subj_col <- if (isTRUE(paired_cfg$active)) paired_cfg$subject_column else "subject"
+  warnings_list <- list()
+  add_pw <- function(code, target = "", metric = "", value = "",
+                     threshold = "", message = "", explanation = "",
+                     severity = "warning") {
+    warnings_list[[length(warnings_list) + 1L]] <<- list(
+      code = as.character(code)[1], target = as.character(target)[1],
+      metric = as.character(metric)[1],
+      value = if (is.null(value) || !length(value)) "" else paste(as.character(value), collapse = ","),
+      threshold = as.character(threshold)[1], message = as.character(message)[1],
+      explanation = as.character(explanation)[1], severity = as.character(severity)[1]
+    )
+    invisible(NULL)
+  }
+
+  miss_subj <- is.na(subject)
+  n_missing_subject <- as.integer(sum(miss_subj))
+  if (n_missing_subject > 0L) {
+    miss_ids <- sample_ids[miss_subj]
+    add_pw(
+      "paired_subject_missing", target = paste(utils::head(miss_ids, 10), collapse = ","),
+      metric = "n_missing_subject_ids", value = n_missing_subject,
+      threshold = "0 missing subject IDs", severity = "warning",
+      message = sprintf("Paired design subject_column '%s' has %d sample(s) with missing/invalid subject ID: %s.",
+                        subj_col, n_missing_subject, paste(utils::head(miss_ids, 10), collapse = ", ")),
+      explanation = "Missing subject IDs cannot be assigned to a subject fixed effect; modern_de fails explicitly and QC preserves samples without imputation."
+    )
+  }
+  keep <- !miss_subj
+  ids <- sample_ids[keep]
+  subj <- as.character(subject[keep])
+  has_cond <- !is.null(condition) && length(condition) == length(sample_ids)
+  cond_col <- if (has_cond) condition_column else ""
+  cond <- if (has_cond) normalize_missing_token(condition)[keep] else NULL
+  missing_cond_ids <- if (has_cond) ids[is.na(cond)] else character()
+  n_missing_cond <- as.integer(length(missing_cond_ids))
+  if (n_missing_cond > 0L) {
+    add_pw(
+      "paired_condition_missing", target = paste(utils::head(missing_cond_ids, 10), collapse = ","),
+      metric = "n_missing_condition_ids", value = n_missing_cond,
+      threshold = "0 missing condition values", severity = "warning",
+      message = sprintf("Paired design condition_column '%s' has %d sample(s) with missing value: %s.",
+                        cond_col, n_missing_cond, paste(utils::head(missing_cond_ids, 10), collapse = ", ")),
+      explanation = "Samples with missing condition values cannot be placed in a subject x condition cell; they remain in QC tables and paired completeness is evaluated on non-missing values."
+    )
+  }
+  subjects <- sort(unique(subj))
+  n_subjects <- as.integer(length(subjects))
+  levels_cond <- if (has_cond) sort(unique(cond[!is.na(cond)])) else character()
+  n_conditions <- as.integer(length(levels_cond))
+
+  subject_rows <- list()
+  for (s in subjects) {
+    idx <- which(subj == s)
+    s_ids <- ids[idx]
+    row <- list(
+      subject = s, n_observations = as.integer(length(idx)),
+      n_conditions = NA_integer_, conditions = "",
+      samples = paste(s_ids, collapse = ";"),
+      missing_conditions = "", duplicate_conditions = "",
+      duplicate_samples = "", n_missing_conditions = NA_integer_,
+      n_duplicate_cells = 0L, n_duplicate_samples = 0L,
+      status = "", notes = ""
+    )
+    if (has_cond) {
+      cv <- cond[idx]
+      tab <- table(cv[!is.na(cv)])
+      obs_levels <- names(tab)
+      row$n_conditions <- as.integer(length(obs_levels))
+      row$conditions <- paste(obs_levels, collapse = ";")
+      dup_levels <- names(tab)[as.integer(tab) > 1L]
+      miss_levels <- setdiff(levels_cond, obs_levels)
+      row$missing_conditions <- paste(miss_levels, collapse = ";")
+      row$n_missing_conditions <- as.integer(length(miss_levels))
+      row$duplicate_conditions <- paste(dup_levels, collapse = ";")
+      row$n_duplicate_cells <- as.integer(length(dup_levels))
+      dup_samples <- character()
+      for (dl in dup_levels) {
+        dl_ids <- s_ids[!is.na(cv) & cv == dl]
+        dup_samples <- c(dup_samples, dl_ids)
+        add_pw(
+          "paired_duplicate_observation",
+          target = paste0(subj_col, "=", s, ":", dl),
+          metric = "n_samples_in_cell", value = length(dl_ids),
+          threshold = "> 1 sample per subject x condition cell", severity = "warning",
+          message = sprintf("Duplicate observation(s) for %s '%s' at condition '%s': %d samples (%s).",
+                            subj_col, s, dl, length(dl_ids), paste(dl_ids, collapse = ", ")),
+          explanation = "Multiple samples in one subject x condition cell are retained as separate observations (not aggregated/removed); review whether they are technical replicates or duplicated metadata."
+        )
+      }
+      row$duplicate_samples <- paste(dup_samples, collapse = ";")
+      row$n_duplicate_samples <- as.integer(length(dup_samples))
+      na_ids <- s_ids[is.na(cv)]
+      if (length(na_ids)) {
+        row$notes <- paste0("samples with missing condition: ", paste(na_ids, collapse = ","))
+      }
+      if (length(miss_levels) && length(levels_cond) >= 2L) {
+        add_pw(
+          "paired_missing_pair", target = paste0(subj_col, "=", s),
+          metric = "missing_condition_levels", value = length(miss_levels),
+          threshold = "> 0 missing condition level(s) within subject", severity = "warning",
+          message = sprintf("Subject '%s' has %d missing condition level(s): %s (observed: %s).",
+                            s, length(miss_levels), paste(miss_levels, collapse = ", "),
+                            if (length(obs_levels)) paste(obs_levels, collapse = ", ") else "none"),
+          explanation = "Incomplete pairs/visits reduce within-subject information; samples are not imputed and the design is reported as unbalanced."
+        )
+      }
+      if (length(dup_levels)) {
+        row$status <- "duplicate_observation"
+      } else if (length(miss_levels) && length(levels_cond) >= 2L) {
+        row$status <- "missing_pair"
+      } else if (length(obs_levels) <= 1L && length(levels_cond) >= 2L) {
+        row$status <- "singleton"
+      } else {
+        row$status <- "complete"
+      }
+    } else {
+      row$status <- if (length(idx) <= 1L) "singleton" else "repeated_subject"
+    }
+    subject_rows[[length(subject_rows) + 1L]] <- as.data.frame(row, stringsAsFactors = FALSE)
+  }
+  subjects_df <- if (length(subject_rows)) do.call(rbind, subject_rows) else paired_empty_subjects_df()
+
+  n_missing_pair_cells <- if (has_cond) as.integer(sum(subjects_df$n_missing_conditions, na.rm = TRUE)) else NA_integer_
+  n_subjects_missing_pair <- if (has_cond) as.integer(sum(subjects_df$n_missing_conditions > 0L, na.rm = TRUE)) else NA_integer_
+  n_duplicate_cells <- if (has_cond) as.integer(sum(subjects_df$n_duplicate_cells, na.rm = TRUE)) else 0L
+  n_duplicate_samples <- if (has_cond) as.integer(sum(subjects_df$n_duplicate_samples, na.rm = TRUE)) else 0L
+  obs_counts <- subjects_df$n_observations
+  n_singleton <- as.integer(sum(obs_counts <= 1L))
+  min_obs <- if (n_subjects) as.integer(min(obs_counts)) else 0L
+  max_obs <- if (n_subjects) as.integer(max(obs_counts)) else 0L
+  repeated_measures <- isTRUE(max_obs > 2L || (has_cond && n_conditions > 2L))
+  observed_design <- if (max_obs <= 1L) {
+    "no_repeats"
+  } else if (repeated_measures) {
+    "repeated_measures"
+  } else {
+    "paired"
+  }
+  complete_paired <- isTRUE(
+    has_cond && n_subjects > 0L && n_conditions == 2L && max_obs == 2L &&
+      min_obs == 2L && n_missing_pair_cells == 0L && n_duplicate_cells == 0L
+  )
+  complete_repeated <- isTRUE(
+    has_cond && n_subjects > 0L && n_conditions >= 2L && repeated_measures &&
+      n_missing_pair_cells == 0L && n_duplicate_cells == 0L
+  )
+  balanced <- isTRUE(
+    n_subjects > 0L && length(unique(obs_counts)) == 1L &&
+      (!has_cond || (n_missing_pair_cells == 0L && n_duplicate_cells == 0L))
+  )
+  if (has_cond && n_subjects_missing_pair > 0L) {
+    add_pw(
+      "paired_unbalanced", target = subj_col, metric = "n_subjects_missing_pair",
+      value = n_subjects_missing_pair,
+      threshold = "> 0 subjects with incomplete condition set", severity = "warning",
+      message = sprintf("%d of %d subject(s) have missing condition levels (%d missing subject x condition cell(s)).",
+                        n_subjects_missing_pair, n_subjects, n_missing_pair_cells),
+      explanation = "The design is unbalanced/missing pairs; complete-case fitting and the design matrix determine which effects remain estimable. No values are imputed."
+    )
+  }
+
+  # ---- subject x metadata confounding / nesting ----------------------------
+  conf_rows <- list()
+  if (!is.null(metadata) && is.data.frame(metadata) && ncol(metadata) > 0L) {
+    meta_keep <- metadata[keep, , drop = FALSE]
+    for (v in colnames(meta_keep)) {
+      vals <- normalize_missing_token(meta_keep[[v]])
+      ok <- !is.na(vals) & nzchar(vals)
+      n_subj_eval <- 0L
+      n_single <- 0L
+      level_to_subjects <- list()
+      for (s in subjects) {
+        vv <- unique(vals[subj == s & ok])
+        if (!length(vv)) next
+        n_subj_eval <- n_subj_eval + 1L
+        if (length(vv) == 1L) n_single <- n_single + 1L
+        for (x in vv) level_to_subjects[[x]] <- unique(c(level_to_subjects[[x]], s))
+      }
+      n_levels <- length(level_to_subjects)
+      n_levels_single <- if (n_levels) as.integer(sum(vapply(level_to_subjects, length, integer(1)) == 1L)) else 0L
+      frac_subj <- if (n_subj_eval) n_single / n_subj_eval else NA_real_
+      frac_levels <- if (n_levels) n_levels_single / n_levels else NA_real_
+      status <- if (n_subj_eval == 0L || n_levels == 0L) {
+        "none"
+      } else if (n_levels < 2L) {
+        "constant"
+      } else if (n_single == n_subj_eval) {
+        "complete"
+      } else if (n_single > 0L) {
+        "partial"
+      } else {
+        "none"
+      }
+      note <- if (status == "constant") "constant variable across non-missing samples" else ""
+      conf_rows[[length(conf_rows) + 1L]] <- data.frame(
+        subject_column = subj_col, variable = v,
+        n_subjects = as.integer(n_subj_eval), n_levels = as.integer(n_levels),
+        n_subjects_single_level = as.integer(n_single),
+        fraction_subjects_single_level = if (is.finite(frac_subj)) as.numeric(frac_subj) else NA_real_,
+        n_levels_single_subject = as.integer(n_levels_single),
+        fraction_levels_single_subject = if (is.finite(frac_levels)) as.numeric(frac_levels) else NA_real_,
+        status = status, note = note, stringsAsFactors = FALSE
+      )
+      if (has_cond && identical(v, cond_col) && status == "complete") {
+        add_pw(
+          "paired_subject_condition_confounded",
+          target = paste0(subj_col, " ~ ", v),
+          metric = "fraction_subjects_single_level", value = round(frac_subj, 4),
+          threshold = "== 1 (every subject observed at a single condition level)", severity = "warning",
+          message = sprintf("Complete subject x condition confounding: every subject is observed at a single level of '%s' (%d/%d subjects).",
+                            v, n_single, n_subj_eval),
+          explanation = "With subject fixed effects, a within-subject condition that never varies within a subject is aliased with the subject terms; the paired contrast is not estimable."
+        )
+      } else if (has_cond && identical(v, cond_col) && status == "partial") {
+        add_pw(
+          "paired_partial_confounding",
+          target = paste0(subj_col, " ~ ", v),
+          metric = "fraction_subjects_single_level", value = round(frac_subj, 4),
+          threshold = "0 < fraction < 1", severity = "info",
+          message = sprintf("Partial subject x condition confounding: %d of %d subject(s) are observed at a single level of '%s' (fraction %.3f).",
+                            n_single, n_subj_eval, v, frac_subj),
+          explanation = "Subjects with a single condition level (missing pairs) contribute no within-subject contrast; the design may still be estimable for complete subjects."
+        )
+      } else if (status == "complete" && n_levels >= 2L) {
+        add_pw(
+          "paired_subject_variable_nested",
+          target = paste0(subj_col, " ~ ", v),
+          metric = "fraction_subjects_single_level", value = round(frac_subj, 4),
+          threshold = "== 1 (variable constant within every subject)", severity = "info",
+          message = sprintf("Variable '%s' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.", v),
+          explanation = "Between-subject metadata cannot be estimated jointly with subject fixed effects; use it only in models without subject blocking or interpret it as subject-level annotation."
+        )
+      } else if (status == "partial") {
+        add_pw(
+          "paired_subject_partial_confounding",
+          target = paste0(subj_col, " ~ ", v),
+          metric = "fraction_subjects_single_level", value = round(frac_subj, 4),
+          threshold = "0 < fraction < 1", severity = "info",
+          message = sprintf("Variable '%s' varies within only part of the subjects (%d/%d subjects have a single level).", v, n_single, n_subj_eval),
+          explanation = "Partial within-subject variation may make subject-adjusted effects weak or non-estimable in subsets of subjects."
+        )
+      }
+    }
+  }
+  conf_df <- if (length(conf_rows)) do.call(rbind, conf_rows) else paired_empty_confounding_df()
+  cond_conf_row <- conf_df[conf_df$variable == cond_col, , drop = FALSE]
+  cond_conf_status <- if (has_cond && nrow(cond_conf_row)) as.character(cond_conf_row$status[1]) else "not_assessed"
+  subj_cond_confounded <- identical(cond_conf_status, "complete")
+
+  design_matches <- isTRUE(
+    paired_cfg$design == "auto" ||
+      (paired_cfg$design == "paired" && observed_design == "paired") ||
+      (paired_cfg$design == "repeated_measures" && observed_design == "repeated_measures")
+  )
+  if (!design_matches) {
+    add_pw(
+      "paired_design_mismatch", target = subj_col, metric = "observed_design",
+      value = observed_design,
+      threshold = sprintf("requested paired.design = %s", paired_cfg$design),
+      severity = "warning",
+      message = sprintf("Requested paired design '%s' does not match observed design '%s' (max observations per subject = %d).",
+                        paired_cfg$design, observed_design, max_obs),
+      explanation = "The configured design declaration is not changed automatically; review paired.design, duplicates and repeated observations."
+    )
+  }
+  issues <- character()
+  if (n_missing_subject > 0L) issues <- c(issues, "missing_subject_ids")
+  if (n_missing_cond > 0L) issues <- c(issues, "missing_condition_values")
+  if (subj_cond_confounded) issues <- c(issues, "subject_condition_confounded")
+  if (has_cond && n_duplicate_cells > 0L) issues <- c(issues, "duplicate_observations")
+  if (has_cond && n_subjects_missing_pair > 0L) issues <- c(issues, "missing_pairs")
+  if (observed_design == "no_repeats") issues <- c(issues, "no_repeated_subjects")
+  if (!design_matches) issues <- c(issues, "design_mismatch")
+  status <- if (n_missing_subject > 0L) {
+    "invalid_subject_ids"
+  } else if (subj_cond_confounded) {
+    "confounded"
+  } else if (has_cond && n_duplicate_cells > 0L) {
+    "duplicate_observations"
+  } else if (has_cond && n_subjects_missing_pair > 0L) {
+    "unbalanced"
+  } else if (observed_design == "no_repeats") {
+    "no_repeats"
+  } else if (!design_matches) {
+    "design_mismatch"
+  } else {
+    "ok"
+  }
+  notes <- character()
+  if (n_subjects == 0L) notes <- c(notes, "no samples with valid subject IDs")
+  if (!has_cond) notes <- c(notes, "no condition/time column configured; missing-pair and duplicate-cell diagnostics not evaluated")
+  if (n_missing_cond > 0L) notes <- c(notes, sprintf("%d sample(s) with missing condition value", n_missing_cond))
+  summary_df <- data.frame(
+    subject_column = subj_col,
+    condition_column = cond_col,
+    requested_design = paired_cfg$design,
+    subject_effect = paired_cfg$subject_effect,
+    observed_design = observed_design,
+    n_samples = as.integer(length(sample_ids)),
+    n_missing_subject_ids = n_missing_subject,
+    n_missing_condition_ids = n_missing_cond,
+    n_subjects = n_subjects,
+    n_conditions = n_conditions,
+    min_observations_per_subject = min_obs,
+    max_observations_per_subject = max_obs,
+    n_singleton_subjects = n_singleton,
+    n_subjects_missing_pair = if (has_cond) n_subjects_missing_pair else NA_integer_,
+    n_missing_pair_cells = n_missing_pair_cells,
+    n_duplicate_cells = n_duplicate_cells,
+    n_duplicate_samples = n_duplicate_samples,
+    complete_paired = complete_paired,
+    balanced = balanced,
+    repeated_measures = repeated_measures,
+    complete_repeated_measures = complete_repeated,
+    subject_condition_confounded = subj_cond_confounded,
+    subject_condition_confounding_status = cond_conf_status,
+    design_matches_requested = design_matches,
+    status = status,
+    issues = paste(issues, collapse = ";"),
+    notes = paste(notes, collapse = "; "),
+    stringsAsFactors = FALSE
+  )
+  list(summary = summary_df, subjects = subjects_df,
+       confounding = conf_df, warnings = warnings_list,
+       condition_column = cond_col)
+}
+
+paired_choose_condition_column <- function(paired_cfg, predictors,
+                                           subject_column = NULL,
+                                           contrast_factor = NULL) {
+  if (!isTRUE(paired_cfg$active)) return("")
+  if (nzchar(paired_cfg$condition_column)) return(paired_cfg$condition_column)
+  if (is.null(subject_column)) subject_column <- paired_cfg$subject_column
+  non_subj <- setdiff(as.character(predictors), subject_column)
+  if (!is.null(contrast_factor) && nzchar(as.character(contrast_factor)[1]) &&
+      contrast_factor %in% non_subj) {
+    return(as.character(contrast_factor)[1])
+  }
+  if (length(non_subj) == 1L) return(non_subj)
+  ""
+}

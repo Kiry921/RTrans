@@ -275,7 +275,7 @@ def resolve_models(cfg):
         if not isinstance(m, dict):
             continue
         entry = {"name": str(m.get("name", "")), "slug": str(m.get("slug", ""))}
-        for key in ("formula", "coefficient", "contrast", "reference_levels"):
+        for key in ("formula", "coefficient", "contrast", "reference_levels", "paired"):
             if key in m and m[key] is not None:
                 entry[key] = copy.deepcopy(m[key])
         models.append(entry)
@@ -1422,6 +1422,7 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
                 "features": resolve_modern_features(cfg),
                 "gene_sets": resolve_modern_gene_sets(cfg, profile),
             },
+            "paired": copy.deepcopy(cfg.get("paired") or {}),
             "cross_model": copy.deepcopy(cfg.get("cross_model") or {}),
         },
         "expected_outputs": {
@@ -1503,6 +1504,17 @@ def plan_report_summary(plan, slug=None):
         "enabled_steps": enabled,
         "skipped_steps": skipped,
     }
+    paired = (plan.get("inputs", {}) or {}).get("paired")
+    if isinstance(paired, dict) and paired.get("subject_column"):
+        out["paired"] = {
+            "subject_column": str(paired.get("subject_column")),
+            "condition_column": (
+                str(paired["condition_column"])
+                if paired.get("condition_column") else None
+            ),
+            "design": str(paired.get("design") or "auto"),
+            "subject_effect": str(paired.get("subject_effect") or "fixed"),
+        }
     if slug is not None:
         out["model_steps"] = list(
             (plan.get("expected_outputs", {}).get("model_manifests", {}) or {}).get(slug, {}).keys()

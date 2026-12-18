@@ -36,6 +36,8 @@ modern_de_design_stage <- function(ctx) {
   slug <- ctx$slug
   samples_abs <- ctx$samples_abs
   model_spec <- ctx$model_spec
+  paired_cfg <- ctx$paired
+  if (is.null(paired_cfg)) paired_cfg <- paired_config_normalize(list())
   org <- ctx$org
   if (is.null(org)) stop("modern_de design stage requires an organism profile")
   out_dir <- ctx$out_dir
@@ -62,12 +64,31 @@ modern_de_design_stage <- function(ctx) {
   }
   rownames(samples) <- sample_ids
 
+  # Paired/repeated-measures metadata (issue #22): validate subject IDs early
+  # (missing/invalid subject IDs fail explicitly, no silent dropping) and read
+  # the optional condition/time column used for pair completeness diagnostics.
+  paired_values_all <- paired_extract_sample_values(
+    samples, sample_ids, paired_cfg,
+    error_on_missing_subject = TRUE,
+    error_on_missing_condition = FALSE
+  )
+
   # Model definition: optional explicit formula / coefficient / contrast /
   # reference_levels from config$models[] (passed as --model-spec-b64); otherwise
   # derive the design formula from the model name as before (single predictor or
   # "A + B" for multi-predictor legacy models).
   formula_explicit <- modern_de_spec_text(model_spec$formula)
   coef_explicit <- modern_de_spec_text(model_spec$coefficient)
+  model_paired_flag <- model_spec$paired
+  if (!is.null(model_paired_flag)) {
+    if (is.list(model_paired_flag)) model_paired_flag <- unlist(model_paired_flag, use.names = FALSE)
+    if (!is.logical(model_paired_flag) || length(model_paired_flag) != 1L || is.na(model_paired_flag)) {
+      stop("Model '", model, "': `paired` must be true, false or null")
+    }
+  }
+  if (isTRUE(model_paired_flag) && !isTRUE(paired_cfg$active)) {
+    stop("Model '", model, "': `paired: true` requires top-level `paired.subject_column` configuration")
+  }
   contrast_raw <- model_spec$contrast
   if (is.list(contrast_raw) && is.null(names(contrast_raw)) && length(contrast_raw) == 3L) {
     contrast_raw <- vapply(contrast_raw, function(x) as.character(x)[1], character(1))
@@ -116,6 +137,52 @@ modern_de_design_stage <- function(ctx) {
     design_formula_display <- paste("~", paste(display_pred, collapse = " + "))
   }
   if (!length(predictors)) stop("Model '", model, "' has no predictors")
+
+  # Paired/repeated-measures resolution: subject IDs are an explicit fixed
+  # effect.  Explicit formulas must include the subject column when paired is
+  # requested; derived formulas get the subject fixed effect prepended unless
+  # the model explicitly opts out with `paired: false`.  No silent omission.
+  paired_model <- FALSE
+  paired_subject_omitted <- FALSE
+  if (isTRUE(paired_cfg$active)) {
+    subj_in <- paired_cfg$subject_column %in% predictors
+    if (!is.null(formula_explicit)) {
+      if (isTRUE(model_paired_flag) && !subj_in) {
+        stop("Model '", model, "': `paired: true` requires subject_column '",
+             paired_cfg$subject_column, "' in the design formula")
+      }
+      if (identical(model_paired_flag, FALSE) && subj_in) {
+        stop("Model '", model, "': `paired: false` conflicts with a formula containing subject_column '",
+             paired_cfg$subject_column, "'")
+      }
+      paired_model <- subj_in
+      paired_subject_omitted <- !subj_in && !identical(model_paired_flag, FALSE)
+    } else {
+      if (!identical(model_paired_flag, FALSE)) {
+        if (!subj_in) {
+          predictors <- unique(c(paired_cfg$subject_column, predictors))
+          display_pred <- vapply(predictors, function(p) if (identical(make.names(p), p)) p else modern_de_bt(p), character(1))
+          design_formula_display <- paste("~", paste(display_pred, collapse = " + "))
+          formula_source <- "derived_paired"
+        }
+        paired_model <- paired_cfg$subject_column %in% predictors
+      } else {
+        paired_model <- paired_cfg$subject_column %in% predictors
+        if (paired_model) {
+          stop("Model '", model, "': `paired: false` conflicts with subject_column '",
+               paired_cfg$subject_column, "' in the derived predictors")
+        }
+      }
+    }
+  } else if (isTRUE(model_paired_flag)) {
+    stop("Model '", model, "': `paired: true` requires top-level `paired.subject_column` configuration")
+  }
+  paired_subject_column <- if (isTRUE(paired_model)) paired_cfg$subject_column else ""
+  if (length(predictors) && paired_cfg$active && !paired_model && isTRUE(paired_subject_omitted)) {
+    log_msg("modern_de", sprintf(
+      "Model '%s' does not include paired subject_column '%s' (model treated as unpaired; set paired: false to silence/confirm)",
+      model, paired_cfg$subject_column))
+  }
   missing_preds <- setdiff(predictors, colnames(samples))
   if (length(missing_preds)) {
     stop("Predictor(s) not found in sample table: ", paste(missing_preds, collapse = ", "))
@@ -158,6 +225,10 @@ modern_de_design_stage <- function(ctx) {
     }
     if (identical(contrast_num, contrast_den)) {
       stop("Model '", model, "': contrast numerator and denominator must differ")
+    }
+    if (isTRUE(paired_model) && identical(contrast_factor, paired_subject_column)) {
+      stop("Model '", model, "': contrast factor cannot be the paired subject_column '",
+           paired_subject_column, "'; paired contrasts must target within-subject condition/time predictors")
     }
     tlabels <- attr(terms(design_formula), "term.labels")
     if (any(grepl(":", tlabels, fixed = TRUE))) {
@@ -208,7 +279,8 @@ modern_de_design_stage <- function(ctx) {
   # configured in `reference_levels`); numeric predictors (incl. 0/1) are scaled
   # by range (like legacy Normalize.predictors) so coefficients correspond to
   # the full observed range.
-  factor_preds <- intersect(unique(c(names(ref_levels), contrast_factor)), predictors)
+  factor_preds <- intersect(unique(c(names(ref_levels), contrast_factor,
+                                     if (isTRUE(paired_model)) paired_subject_column)), predictors)
   meta2 <- as.data.frame(meta, check.names = FALSE)
   colnames(meta2) <- safe_predictors
   predictor_info <- list()
@@ -229,8 +301,11 @@ modern_de_design_stage <- function(ctx) {
       }
       lv <- if (!is.null(ref)) c(ref, setdiff(vals, ref)) else vals
       meta2[[sp]] <- factor(ch, levels = lv)
-      predictor_info[[p]] <- list(type = "factor", levels = as.list(lv),
-                                  reference = if (is.null(ref)) lv[1] else ref)
+      predictor_info[[p]] <- list(
+        type = "factor", levels = as.list(lv),
+        reference = if (is.null(ref)) lv[1] else ref,
+        role = if (isTRUE(paired_model) && identical(p, paired_subject_column)) "subject_fixed_effect" else "predictor"
+      )
     } else if (is.character(v) || is.factor(v)) {
       ch <- trimws(as.character(v))
       vals <- sort(unique(ch[!is.na(ch)]))
@@ -260,11 +335,23 @@ modern_de_design_stage <- function(ctx) {
   }
   design_rank <- qr(design)$rank
   if (design_rank < ncol(design)) {
-    stop(sprintf("Design matrix is rank-deficient for model '%s' (rank %d < %d columns: %s). Check for constant/collinear/aliased predictors.",
-                 model, design_rank, ncol(design), paste(colnames(design), collapse = ", ")))
+    extra_msg <- if (isTRUE(paired_model)) {
+      sprintf(paste0(" Paired design with subject_column '%s': subject fixed effects are aliased with ",
+                     "other predictors (check subject x condition/group confounding, missing pairs or ",
+                     "duplicate metadata)."),
+              paired_subject_column)
+    } else {
+      " Check for constant/collinear/aliased predictors."
+    }
+    stop(sprintf("Design matrix is rank-deficient for model '%s' (rank %d < %d columns: %s).%s",
+                 model, design_rank, ncol(design), paste(colnames(design), collapse = ", "), extra_msg))
   }
   non_int_cols <- setdiff(colnames(design), "(Intercept)")
 
+  if (isTRUE(paired_model) && nrow(meta2) < 3L) {
+    stop("Model '", model, "': paired design with subject_column '", paired_subject_column,
+         "' requires at least 3 complete samples; descriptive two-sample log2FC-only mode is not supported for paired models")
+  }
   two_sample_mode <- nrow(meta2) < 3L
   if (two_sample_mode) {
     if (nrow(meta2) != 2L) {
@@ -337,9 +424,125 @@ modern_de_design_stage <- function(ctx) {
     coef_col <- non_int_cols[1]
     effect_description <- sprintf("coefficient '%s'", coef_col)
   }
-  log_msg("modern_de", sprintf("Design: %s | effect: %s", design_formula_str, effect_description))
+
+  # Subject fixed-effect coefficients are blocking/nuisance terms, not the
+  # tested paired effect; reject them explicitly when the model is paired.
+  subject_dummy_names <- character()
+  if (isTRUE(paired_model)) {
+    subj_safe <- predictor_safe[[paired_subject_column]]
+    smm <- tryCatch(
+      stats::model.matrix(stats::as.formula(paste("~", subj_safe)), data = meta2),
+      error = function(e) NULL
+    )
+    if (!is.null(smm)) subject_dummy_names <- setdiff(colnames(smm), "(Intercept)")
+    if (!is.null(coef_col) && coef_col %in% subject_dummy_names) {
+      stop("Model '", model, "': coefficient '", coef_col,
+           "' is a subject fixed-effect (blocking/nuisance) term; paired effects must target ",
+           "within-subject condition/time predictors via `contrast` or a condition coefficient")
+    }
+  }
+  effect_cv <- NULL
+  if (!is.null(contrast_vec)) {
+    effect_cv <- as.numeric(contrast_vec)
+    names(effect_cv) <- names(contrast_vec)
+  } else if (!is.null(coef_col)) {
+    effect_cv <- stats::setNames(rep(0, ncol(design)), colnames(design))
+    effect_cv[coef_col] <- 1
+  }
+  effect_estimable <- TRUE
+  if (!is.null(effect_cv)) {
+    effect_estimable <- paired_effect_estimable(design, effect_cv)
+    if (!isTRUE(effect_estimable)) {
+      stop("Tested effect (", effect_description, ") is not estimable in the design matrix for model '", model,
+           "' (contrast/coefficient is not in the row space of the design matrix",
+           if (isTRUE(paired_model)) paste0("; paired subject fixed effects with subject_column '", paired_subject_column, "'") else "",
+           ")")
+    }
+  }
+  log_msg("modern_de", sprintf("Design: %s | effect: %s%s", design_formula_str, effect_description,
+                               if (isTRUE(paired_model)) " [paired: subject fixed effect]" else ""))
 
   use_samples <- rownames(meta2)
+
+  # Paired/repeated-measures diagnostics for the samples actually used by this
+  # model (complete predictor rows).  Recorded in the design state and manifests
+  # so downstream stages/reports can audit missing pairs, duplicates and
+  # subject confounding; diagnostics never silently alter samples.
+  paired_diag <- list(
+    summary = paired_empty_summary_df(),
+    subjects = paired_empty_subjects_df(),
+    confounding = paired_empty_confounding_df(),
+    warnings = list(),
+    condition_column = ""
+  )
+  if (isTRUE(paired_cfg$active)) {
+    diag_cond_col <- paired_choose_condition_column(
+      paired_cfg, predictors, paired_subject_column, contrast_factor
+    )
+    diag_cfg <- paired_cfg
+    diag_cfg$condition_column <- diag_cond_col
+    samples_used <- samples[use_samples, , drop = FALSE]
+    meta_diag_cols <- setdiff(
+      colnames(samples_used),
+      c("Sample names", "File names", paired_cfg$subject_column)
+    )
+    metadata_diag <- samples_used[, meta_diag_cols, drop = FALSE]
+    pv <- paired_extract_sample_values(
+      samples_used, use_samples, diag_cfg,
+      error_on_missing_subject = TRUE,
+      error_on_missing_condition = FALSE
+    )
+    paired_diag <- paired_diagnose_values(
+      use_samples,
+      subject = pv$subject,
+      condition = if (isTRUE(pv$has_condition)) pv$condition else NULL,
+      condition_column = pv$condition_column,
+      metadata = metadata_diag,
+      paired_cfg = diag_cfg
+    )
+    for (w in paired_diag$warnings) {
+      log_msg("modern_de", sprintf("Paired diagnostic [%s/%s] %s: %s", w$severity, w$code, w$target, w$message))
+    }
+  }
+  diag_summary_row <- if (nrow(paired_diag$summary)) paired_diag$summary[1, , drop = FALSE] else NULL
+  paired_info <- list(
+    configured = isTRUE(paired_cfg$active),
+    subject_column = if (isTRUE(paired_cfg$active)) paired_cfg$subject_column else "",
+    condition_column = if (isTRUE(paired_cfg$active)) as.character(paired_diag$condition_column) else "",
+    requested_design = if (isTRUE(paired_cfg$active)) paired_cfg$design else "",
+    observed_design = if (!is.null(diag_summary_row)) as.character(diag_summary_row$observed_design) else "",
+    subject_effect = if (isTRUE(paired_model)) paired_cfg$subject_effect else "",
+    subject_effect_supported = list("fixed"),
+    supported_designs = list("paired", "repeated_measures"),
+    paired_model = isTRUE(paired_model),
+    subject_included = isTRUE(paired_model),
+    subject_omitted = isTRUE(paired_subject_omitted),
+    effect_estimable = isTRUE(effect_estimable),
+    two_sample_supported = FALSE,
+    status = if (!is.null(diag_summary_row)) {
+      as.character(diag_summary_row$status)
+    } else if (isTRUE(paired_cfg$active)) "not_assessed" else "not_configured",
+    n_subjects = if (!is.null(diag_summary_row)) as.integer(diag_summary_row$n_subjects) else NA_integer_,
+    n_conditions = if (!is.null(diag_summary_row)) as.integer(diag_summary_row$n_conditions) else NA_integer_,
+    n_missing_pair_cells = if (!is.null(diag_summary_row)) as.integer(diag_summary_row$n_missing_pair_cells) else NA_integer_,
+    n_subjects_missing_pair = if (!is.null(diag_summary_row)) as.integer(diag_summary_row$n_subjects_missing_pair) else NA_integer_,
+    n_duplicate_cells = if (!is.null(diag_summary_row)) as.integer(diag_summary_row$n_duplicate_cells) else NA_integer_,
+    n_duplicate_samples = if (!is.null(diag_summary_row)) as.integer(diag_summary_row$n_duplicate_samples) else NA_integer_,
+    complete_paired = if (!is.null(diag_summary_row)) isTRUE(diag_summary_row$complete_paired) else FALSE,
+    balanced = if (!is.null(diag_summary_row)) isTRUE(diag_summary_row$balanced) else FALSE,
+    repeated_measures = if (!is.null(diag_summary_row)) isTRUE(diag_summary_row$repeated_measures) else FALSE,
+    complete_repeated_measures = if (!is.null(diag_summary_row)) isTRUE(diag_summary_row$complete_repeated_measures) else FALSE,
+    subject_condition_confounded = if (!is.null(diag_summary_row)) isTRUE(diag_summary_row$subject_condition_confounded) else FALSE,
+    subject_condition_confounding_status = if (!is.null(diag_summary_row)) as.character(diag_summary_row$subject_condition_confounding_status) else "",
+    design_matches_requested = if (!is.null(diag_summary_row)) isTRUE(diag_summary_row$design_matches_requested) else TRUE,
+    issues = if (!is.null(diag_summary_row)) as.character(diag_summary_row$issues) else "",
+    notes = if (!is.null(diag_summary_row)) as.character(diag_summary_row$notes) else "",
+    diagnostic_warnings = lapply(paired_diag$warnings, function(w) {
+      list(code = w$code, severity = w$severity, target = w$target,
+           metric = w$metric, value = w$value, threshold = w$threshold,
+           message = w$message)
+    })
+  )
   counts_cfg <- args[["counts-dir"]]
   counts_suffix <- args[["counts-suffix"]]
   counts_table <- args[["counts-table"]]
@@ -487,6 +690,8 @@ modern_de_design_stage <- function(ctx) {
     contrast_factor_safe = contrast_factor_safe,
     coef_col = coef_col,
     effect_description = effect_description,
+    effect_estimable = effect_estimable,
+    paired_info = paired_info,
     two_sample_mode = two_sample_mode,
     counts_mat = counts_mat,
     counts_nz = counts_nz,
@@ -534,6 +739,8 @@ modern_de_design_stage <- function(ctx) {
       } else coef_col,
       contrast = if (!is.null(contrast_info)) contrast_info else NA_character_,
       effect_description = effect_description,
+      effect_estimable = isTRUE(effect_estimable),
+      paired = paired_info,
       counts_validation = counts_validation,
       counts_cache = counts_cache,
       legacy_cpm_alignment = if (!is.null(legacy_cpm_alignment)) legacy_cpm_alignment else NA_character_,

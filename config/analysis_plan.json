@@ -2095,6 +2095,7 @@
         "H"
       ]
     },
+    "paired": {},
     "cross_model": {}
   },
   "expected_outputs": {
