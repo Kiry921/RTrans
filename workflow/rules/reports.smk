@@ -53,6 +53,10 @@ def summary_report_inputs(wildcards=None):
     for m in MODELS:
         for key, path in model_manifests_map(m["slug"]).items():
             inputs[f"dep_{m['slug']}_{key}"] = path
+    if (plan_step_state("cross_model") or {}).get("enabled"):
+        inputs["cross_model_manifest"] = os.path.join(
+            RESULTS, "cross_model", "cross_model.manifest.json"
+        )
     return inputs
 
 

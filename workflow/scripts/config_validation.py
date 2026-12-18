@@ -271,6 +271,67 @@ def _validate_qc_config(config):
     return errors
 
 
+def _validate_cross_model_config(config):
+    """Validate optional `cross_model:` thresholds and steps.cross_model flag.
+
+    Runs independently of jsonschema so the fallback check (when jsonschema is
+    not installed) rejects the same invalid values.
+    """
+    errors = []
+    steps = config.get("steps")
+    if isinstance(steps, dict) and "cross_model" in steps and not isinstance(steps["cross_model"], bool):
+        errors.append("`steps.cross_model` must be a boolean")
+    cm = config.get("cross_model")
+    if cm is None:
+        return errors
+    if not isinstance(cm, dict):
+        errors.append("`cross_model` must be a mapping")
+        return errors
+    allowed = {
+        "padj_threshold", "lfc_threshold", "top_genes", "max_intersections",
+        "min_common_genes", "similarity_method", "cluster_correlation_threshold",
+        "gene_cluster_k",
+    }
+    for key in cm:
+        if key not in allowed:
+            errors.append(f"unknown `cross_model` configuration key: {key!r}")
+    numbers = {
+        "padj_threshold": (0, 1, False),
+        "lfc_threshold": (0, None, False),
+        "cluster_correlation_threshold": (-1, 1, False),
+    }
+    for key, (lower, upper, exclusive_lower) in numbers.items():
+        if key not in cm:
+            continue
+        val = cm[key]
+        if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
+            errors.append(f"`cross_model.{key}` must be a finite number")
+            continue
+        if (exclusive_lower and val <= lower) or (not exclusive_lower and val < lower):
+            errors.append(f"`cross_model.{key}` must be {'>' if exclusive_lower else '>='} {lower}")
+        if upper is not None and val > upper:
+            errors.append(f"`cross_model.{key}` must be <= {upper}")
+    ints = {
+        "top_genes": 1,
+        "max_intersections": 1,
+        "min_common_genes": 1,
+        "gene_cluster_k": 2,
+    }
+    for key, lower in ints.items():
+        if key not in cm:
+            continue
+        val = cm[key]
+        if isinstance(val, bool) or not isinstance(val, int):
+            errors.append(f"`cross_model.{key}` must be an integer")
+        elif val < lower:
+            errors.append(f"`cross_model.{key}` must be >= {lower}")
+    if "similarity_method" in cm:
+        val = cm["similarity_method"]
+        if val not in ("spearman", "pearson"):
+            errors.append("`cross_model.similarity_method` must be 'spearman' or 'pearson'")
+    return errors
+
+
 def validate_schema(config, root, schema_path=None) -> None:
     schema_path = Path(schema_path) if schema_path else Path(root) / "workflow" / "schemas" / "config.schema.yaml"
     if not schema_path.exists():
@@ -1094,6 +1155,12 @@ def validate_workflow_config(
     checks.append({
         "name": "qc_config",
         "status": "failed" if len(errors) > qc_before else "passed",
+    })
+    cm_before = len(errors)
+    errors.extend(_validate_cross_model_config(config))
+    checks.append({
+        "name": "cross_model_config",
+        "status": "failed" if len(errors) > cm_before else "passed",
     })
     structure_before = len(errors)
     errors.extend(_validate_models_and_samples(config, root))

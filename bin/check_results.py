@@ -316,6 +316,14 @@ def main() -> int:
             total_problems += len(probs)
             rows.append(("(annotation_coverage)", "annotation_coverage",
                          n_real, n_listed, probs))
+        cm_dir = res / "cross_model"
+        if cm_dir.exists():
+            n_real, n_listed, probs, _ = check_step_dir(cm_dir, args.allow_empty)
+            cm_html = cm_dir / "cross_model.html"
+            if cm_html.exists():
+                probs = probs + check_html(cm_html)
+            total_problems += len(probs)
+            rows.append(("(cross_model)", "cross_model", n_real, n_listed, probs))
 
     width = max([len("model")] + [len(str(r[0])) for r in rows]) if rows else 10
     print(f"{'model':<{width}}  {'step':<38} {'real':>5} {'manifest':>8}  status")

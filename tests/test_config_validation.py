@@ -159,5 +159,48 @@ class ConfigValidationTests(unittest.TestCase):
                 self.assertIn(needle, str(ctx.exception))
 
 
+    def test_cross_model_config_validation(self):
+        cfg = copy.deepcopy(self.base_cfg)
+        cfg["cross_model"] = {
+            "padj_threshold": 0.1,
+            "lfc_threshold": 0.5,
+            "top_genes": 25,
+            "max_intersections": 10,
+            "min_common_genes": 5,
+            "similarity_method": "pearson",
+            "cluster_correlation_threshold": 0.3,
+            "gene_cluster_k": 3,
+        }
+        cfg["steps"]["cross_model"] = False
+        validate_workflow_config(cfg, ROOT)
+
+        cfg["steps"]["cross_model"] = "yes"
+        with self.assertRaises(ValueError) as ctx:
+            validate_workflow_config(cfg, ROOT)
+        self.assertIn("steps.cross_model", str(ctx.exception))
+
+        invalid_cases = [
+            ("unknown_key", {"unknown": 1}, "unknown"),
+            ("padj_float_ok_but_high", {"padj_threshold": 1.5}, "cross_model.padj_threshold"),
+            ("lfc_negative", {"lfc_threshold": -0.1}, "cross_model.lfc_threshold"),
+            ("top_genes_float", {"top_genes": 2.5}, "cross_model.top_genes"),
+            ("top_genes_low", {"top_genes": 0}, "cross_model.top_genes"),
+            ("max_intersections_low", {"max_intersections": 0}, "cross_model.max_intersections"),
+            ("min_common_genes_low", {"min_common_genes": 0}, "cross_model.min_common_genes"),
+            ("method_bad", {"similarity_method": "kendall"}, "cross_model.similarity_method"),
+            ("cluster_thr_high", {"cluster_correlation_threshold": 1.5},
+             "cross_model.cluster_correlation_threshold"),
+            ("gene_k_low", {"gene_cluster_k": 1}, "cross_model.gene_cluster_k"),
+            ("not_mapping", "fast", "cross_model"),
+        ]
+        for label, value, needle in invalid_cases:
+            with self.subTest(case=label):
+                cfg = copy.deepcopy(self.base_cfg)
+                cfg["cross_model"] = value
+                with self.assertRaises(ValueError) as ctx:
+                    validate_workflow_config(cfg, ROOT)
+                self.assertIn(needle, str(ctx.exception))
+
+
 if __name__ == "__main__":
     unittest.main()

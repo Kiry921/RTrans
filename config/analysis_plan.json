@@ -1115,6 +1115,68 @@
       "results_outputs": [],
       "skip_reason": null
     },
+    "qc": {
+      "id": "qc",
+      "kind": "resource",
+      "scope": "global",
+      "applicable": true,
+      "enabled": true,
+      "flag": "qc",
+      "flag_value": true,
+      "flag_source": "config",
+      "manifest_key": null,
+      "depends_on": [],
+      "inputs": [
+        "config/samples.tsv",
+        "config/config.yaml",
+        "counts_data/*.txt"
+      ],
+      "outputs": [
+        "results/qc/qc.manifest.json",
+        "results/qc/qc_report.html"
+      ],
+      "results_outputs": [
+        "qc/qc.manifest.json",
+        "qc/qc_report.html"
+      ],
+      "skip_reason": null
+    },
+    "annotation_coverage": {
+      "id": "annotation_coverage",
+      "kind": "resource",
+      "scope": "global",
+      "applicable": true,
+      "enabled": true,
+      "flag": "annotation_coverage",
+      "flag_value": true,
+      "flag_source": "config",
+      "manifest_key": null,
+      "depends_on": [
+        "annotation_resources"
+      ],
+      "inputs": [
+        "workflow/organisms.yaml",
+        "config/config.yaml",
+        "resources/annotation_cache/hsa/annotation.manifest.json",
+        "config/samples.tsv",
+        "counts_data/*.txt"
+      ],
+      "outputs": [
+        "results/annotation_coverage/annotation_coverage.manifest.json",
+        "results/annotation_coverage/annotation_coverage.tsv",
+        "results/annotation_coverage/identifier_mapping.tsv",
+        "results/annotation_coverage/resource_versions.tsv",
+        "results/annotation_coverage/annotation_coverage.html"
+      ],
+      "results_outputs": [
+        "annotation_coverage/annotation_coverage.manifest.json",
+        "annotation_coverage/annotation_coverage.tsv",
+        "annotation_coverage/identifier_mapping.tsv",
+        "annotation_coverage/resource_versions.tsv",
+        "annotation_coverage/annotation_coverage.html"
+      ],
+      "skip_reason": null
+    },
     "modern_de": {
       "id": "modern_de",
       "kind": "modern",
@@ -1187,6 +1249,36 @@
         "models/days_to_last_follow_up/enrichplot/enrichplot.manifest.json",
         "models/days_to_recurrence/enrichplot/enrichplot.manifest.json",
         "models/bone_vs_ln/enrichplot/enrichplot.manifest.json"
+      ],
+      "skip_reason": null
+    },
+    "cross_model": {
+      "id": "cross_model",
+      "kind": "modern",
+      "scope": "global",
+      "applicable": true,
+      "enabled": true,
+      "flag": "cross_model",
+      "flag_value": true,
+      "flag_source": "default",
+      "manifest_key": null,
+      "depends_on": [
+        "modern_de"
+      ],
+      "inputs": [
+        "results/models/m1c_vs_m1b/modern/modern_de.manifest.json",
+        "results/models/days_to_last_follow_up/modern/modern_de.manifest.json",
+        "results/models/days_to_recurrence/modern/modern_de.manifest.json",
+        "results/models/bone_vs_ln/modern/modern_de.manifest.json",
+        "config/config.yaml"
+      ],
+      "outputs": [
+        "results/cross_model/cross_model.manifest.json",
+        "results/cross_model/cross_model.html"
+      ],
+      "results_outputs": [
+        "cross_model/cross_model.manifest.json",
+        "cross_model/cross_model.html"
       ],
       "skip_reason": null
     },
@@ -1311,8 +1403,11 @@
     "summaries",
     "annotation_resources",
     "wikipathways_gmt",
+    "qc",
+    "annotation_coverage",
     "modern_de",
     "enrichplot_viz",
+    "cross_model",
     "reports"
   ],
   "dependencies": {
@@ -1440,6 +1535,10 @@
     ],
     "annotation_resources": [],
     "wikipathways_gmt": [],
+    "qc": [],
+    "annotation_coverage": [
+      "annotation_resources"
+    ],
     "modern_de": [
       "annotation_resources",
       "prepare"
@@ -1448,6 +1547,9 @@
       "modern_de",
       "annotation_resources",
       "de"
+    ],
+    "cross_model": [
+      "modern_de"
     ],
     "wgcna": [
       "prepare"
@@ -1525,7 +1627,8 @@
       "gene_sets": [
         "H"
       ]
-    }
+    },
+    "cross_model": {}
   },
   "expected_outputs": {
     "model_manifests": {
@@ -1640,6 +1743,21 @@
         "label": "(summaries)",
         "step": "summaries",
         "path": "summaries/summaries.manifest.json"
+      },
+      {
+        "label": "(annotation_coverage)",
+        "step": "annotation_coverage",
+        "path": "annotation_coverage/annotation_coverage.manifest.json"
+      },
+      {
+        "label": "(qc)",
+        "step": "qc",
+        "path": "qc/qc.manifest.json"
+      },
+      {
+        "label": "(cross_model)",
+        "step": "cross_model",
+        "path": "cross_model/cross_model.manifest.json"
       }
     ],
     "reports": [
@@ -1781,6 +1899,13 @@
       "models/days_to_recurrence/profile_topgo/profile_topgo.manifest.json",
       "models/bone_vs_ln/profile_topgo/profile_topgo.manifest.json",
       "summaries/summaries.manifest.json",
+      "qc/qc.manifest.json",
+      "qc/qc_report.html",
+      "annotation_coverage/annotation_coverage.manifest.json",
+      "annotation_coverage/annotation_coverage.tsv",
+      "annotation_coverage/identifier_mapping.tsv",
+      "annotation_coverage/resource_versions.tsv",
+      "annotation_coverage/annotation_coverage.html",
       "models/m1c_vs_m1b/modern/modern_de.manifest.json",
       "models/days_to_last_follow_up/modern/modern_de.manifest.json",
       "models/days_to_recurrence/modern/modern_de.manifest.json",
@@ -1789,6 +1914,8 @@
       "models/days_to_last_follow_up/enrichplot/enrichplot.manifest.json",
       "models/days_to_recurrence/enrichplot/enrichplot.manifest.json",
       "models/bone_vs_ln/enrichplot/enrichplot.manifest.json",
+      "cross_model/cross_model.manifest.json",
+      "cross_model/cross_model.html",
       "models/m1c_vs_m1b/report/model_report.html",
       "models/days_to_last_follow_up/report/model_report.html",
       "models/days_to_recurrence/report/model_report.html",

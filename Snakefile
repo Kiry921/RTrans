@@ -25,6 +25,7 @@ include: os.path.join(ROOT, "workflow", "rules", "model_steps.smk")
 include: os.path.join(ROOT, "workflow", "rules", "modern_de.smk")
 include: os.path.join(ROOT, "workflow", "rules", "enrichplot.smk")
 include: os.path.join(ROOT, "workflow", "rules", "qc.smk")
+include: os.path.join(ROOT, "workflow", "rules", "cross_model.smk")
 include: os.path.join(ROOT, "workflow", "rules", "wgcna.smk")
 include: os.path.join(ROOT, "workflow", "rules", "reports.smk")
 
@@ -121,6 +122,11 @@ rule qc_all:
         qc_targets()
 
 
+rule cross_model_all:
+    input:
+        cross_model_targets()
+
+
 rule reports_all:
     input:
         report_targets()
@@ -144,4 +150,5 @@ rule all:
         enrichplot_targets(),
         wgcna_targets(),
         qc_targets(),
+        cross_model_targets(),
         report_targets(),

@@ -470,3 +470,37 @@ for (m in models) {
 }
 if (length(tab)) show_table(do.call(rbind, tab), caption = "Шаги и число валидных файлов из манифестов (шаги текущей конфигурации)")
 ```
+
+## Межмодельный анализ (`cross_model`)
+
+```{r cross_model, results='asis'}
+cm_manifest_path <- file.path(res, "cross_model", "cross_model.manifest.json")
+if (file.exists(cm_manifest_path)) {
+  cm <- tryCatch(jsonlite::fromJSON(cm_manifest_path, simplifyVector = FALSE),
+                 error = function(e) NULL)
+  if (!is.null(cm)) {
+    cat(sprintf("\nСтатус межмодельного шага: **%s**. Инференциальных моделей: %s; описательных two-sample: %s; недоступных: %s. Порог значимости: padj &le; %s, |log2FC| &ge; %s. Отдельный отчёт: `cross_model/cross_model.html`.\n\n",
+                if (!is.null(cm$status)) as.character(cm$status) else "?",
+                if (!is.null(cm$n_models_inferential)) as.character(cm$n_models_inferential) else "0",
+                if (!is.null(cm$n_models_descriptive)) as.character(cm$n_models_descriptive) else "0",
+                if (!is.null(cm$n_models_unavailable)) as.character(cm$n_models_unavailable) else "0",
+                if (!is.null(cm$thresholds$padj_threshold)) as.character(cm$thresholds$padj_threshold) else "?",
+                if (!is.null(cm$thresholds$lfc_threshold)) as.character(cm$thresholds$lfc_threshold) else "?"))
+    if (length(cm$warnings)) {
+      wdf <- do.call(rbind, lapply(cm$warnings, function(w) data.frame(
+        `Код` = if (!is.null(w$warning_code)) as.character(w$warning_code) else "",
+        `Уровень` = if (!is.null(w$severity)) as.character(w$severity) else "",
+        `Объект` = if (!is.null(w$target)) as.character(w$target) else "",
+        `Сообщение` = if (!is.null(w$message)) as.character(w$message) else "",
+        check.names = FALSE)))
+      show_table(wdf, caption = "Предупреждения и ограничения cross-model анализа")
+    }
+    if (!is.null(cm$geneset_status)) {
+      cat(sprintf("\nГенные наборы: %s.\n", as.character(cm$geneset_status)))
+    }
+    cat("\nОписательные two-sample сравнения (`two_sample_log2fc_only`) не смешиваются с инференциальными моделями: матрицы, кластеры, similarity-графики и пересечения значимых генов строятся раздельно.\n")
+  }
+} else {
+  cat("\nМанифест `cross_model/cross_model.manifest.json` отсутствует (шаг не запускался или отключён `steps.cross_model`).\n")
+}
+```
