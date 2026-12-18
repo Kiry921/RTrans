@@ -135,6 +135,12 @@ python bin/rtrans-params-to-yaml.py params.xlsx --out-dir config --species arabi
   столбцы-предикторы становятся моделями;
 - явный список `Models to Test` используется как задан.
 
+Результат авто-выбора фиксируется конвертером в `consistency.model_selection`
+(`mode`: `auto_vs`/`auto_all`/`explicit`, `selected`, `excluded`). Отчёт
+валидации (`validate_workflow_config`, вывод `common.smk` при `snakemake -n` и
+`bin/check_config.py`) показывает выбранные и исключённые предикторы, в том
+числе при merged `--configfile`.
+
 Для новых организмов в книгу можно добавить необязательный лист **`Organism`**
 (ключ–значение, вложенные ключи через точку), например:
 
@@ -272,9 +278,31 @@ Condition   ~ Condition + Age   Conditiontreatment  (пусто)          (пу�
   `bin/rtrans-params-to-yaml.py`. Поля дизайна моделей (`formula`,
   `coefficient`, `contrast`, `reference_levels`) можно добавлять в YAML
   вручную — сигнатура списка моделей от этого не меняется.
-- При запуске с `--configfile` (Snakemake объединяет его с базовым
-  `config/config.yaml`) проверка `consistency` базового файла не применяется,
-  чтобы альтернативные конфиги не наследовали чужие хэши.
+- При запуске с `--configfile` (Snakemake рекурсивно объединяет override с
+  базовым `config/config.yaml`) эффективная конфигурация классифицируется:
+  - **resource-only/execution override** (`results_dir`, `log_dir`,
+    `resources`, `steps`, `reports`, ... — без изменения входов/моделей/
+    организма/образцов): base-хэши `consistency` продолжают проверяться для
+    эффективной конфигурации, поэтому правка Excel/TSV или списка моделей
+    по-прежнему даёт ошибку;
+  - **replacement experiment override** (изменены `species`, `organism`,
+    `parameters_file`, `samples`, `models`, `annotations`, `analyses_groups`,
+    `wgcna_groups`, `counts`, `merge_samples_separator`): чужие base-хэши не
+    применяются. Если override сам задаёт `consistency` (например, файл,
+    сгенерированный конвертером), проверяется он; иначе хэш-проверки явно
+    помечаются как `waived` с причиной в отчёте, а эффективные `samples`/
+    модели/ссылки на TSV валидируются напрямую.
+- Отчёт валидации (`validate_workflow_config` возвращает dict; печатается
+  `common.smk` в stderr при старте/dry-run Snakemake и `bin/check_config.py`)
+  фиксирует режим override, эффективный дизайн (организм, counts, таблицы,
+  модели с полями дизайна), выбранные/исключённые предикторы и статус каждой
+  проверки (`passed`/`failed`/`missing`/`waived`). Осознанно отключить
+  hash-проверки можно только явно: `consistency: {waived: true, reason: "..."}`
+  (без причины — ошибка). `bin/check_config.py` поддерживает `--configfile`
+  (повторяемый, с тем же рекурсивным merge) и `--json` для полного отчёта;
+  одиночный `check_config.py path/to/config.yaml` (например,
+  `trial/config.yaml`) валидируется как самостоятельная эффективная
+  конфигурация.
 
 Новые служебные команды/файлы: `bin/check_config.py`,
 `workflow/scripts/config_validation.py`; проверка выполняется и автоматически
@@ -438,7 +466,7 @@ workflow/envs/rtrans.yaml      закреплённое окружение
 workflow/schemas/              JSON-схема config.yaml
 config/                        сконвертированная конфигурация примера
 bin/rtrans-params-to-yaml.py   конвертер Excel → config/
-bin/check_config.py            проверка config.yaml (схема, модели, consistency)
+bin/check_config.py            проверка config.yaml (схема, модели, consistency; --configfile/--json)
 bin/check_results.py           проверка манифестов/файлов/отчётов (--config)
 workflow/scripts/config_validation.py  валидация конфигурации для Snakefile/CLI
 workflow/scripts/count_io.R    валидация/чтение counts (modern_de, WGCNA)

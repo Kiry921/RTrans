@@ -175,4 +175,31 @@ properties:
     additionalProperties: true
     description: >-
       Hashes written by bin/rtrans-params-to-yaml.py to detect drift between
-      the Excel workbook, YAML configuration and generated TSV files.
+      the Excel workbook, YAML configuration and generated TSV files.  With
+      merged --configfile overrides, resource-only overrides keep enforcing
+      these hashes while replacement experiment overrides only use a
+      consistency block defined by the override itself (otherwise checks are
+      explicitly waived in the validation report).  `model_selection` records
+      `_vs_` auto-selection (selected/excluded predictors); `waived: true`
+      with `reason` explicitly documents a manual waiver.
+    properties:
+      converter: {type: string}
+      parameters_file_sha256: {type: string}
+      models_sha256: {type: string}
+      files: {type: object, additionalProperties: true}
+      model_selection:
+        type: object
+        additionalProperties: true
+        properties:
+          mode:
+            type: string
+            enum: [auto_vs, auto_all, explicit]
+          selected:
+            type: array
+            items: {type: string}
+          excluded:
+            type: array
+            items: {type: string}
+      waived: {type: boolean}
+      reason: {type: string}
+      waiver_reason: {type: string}
