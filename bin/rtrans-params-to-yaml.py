@@ -628,6 +628,7 @@ def main():
             "enrichplot_viz": True,
             "annotation_coverage": True,
             "qc": True,
+            "run_manifest": True,
             "reports": True,
         }
     else:
@@ -648,6 +649,7 @@ def main():
             "enrichplot_viz": True,
             "annotation_coverage": True,
             "qc": True,
+            "run_manifest": True,
             "reports": True,
         }
 

@@ -1,10 +1,42 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from openpyxl import Workbook
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+def write_minimal_run_manifest(results_dir, run_id="run-test", artifacts=None):
+    """Write a minimal structurally valid run_manifest.json for check tests."""
+    results_dir = Path(results_dir)
+    results_dir.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "schema_version": 1,
+        "kind": "rtrans_run_manifest",
+        "run_id": run_id,
+        "mode": "new",
+        "status": "completed",
+        "parent_run_id": None,
+        "experiment_fingerprint": "0" * 64,
+        "resolved_config": {},
+        "resolved_config_sha256": "0" * 64,
+        "analysis_plan": {"sha256": "0" * 64},
+        "git": {},
+        "environment": {},
+        "package_versions": {},
+        "annotation_versions": {},
+        "inputs": {},
+        "artifacts": {"files": list(artifacts or [])},
+        "timings": {},
+        "warnings": [],
+        "fallbacks": [],
+    }
+    (results_dir / "run_manifest.json").write_text(
+        json.dumps(payload), encoding="utf-8"
+    )
+    return payload
 
 
 def make_workbook(path, samples_header, sample_rows, basic_pairs=None,

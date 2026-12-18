@@ -7,7 +7,7 @@ from pathlib import Path
 
 import yaml
 
-from helpers import ROOT
+from helpers import ROOT, write_minimal_run_manifest
 
 CHECK = ROOT / "bin" / "check_results.py"
 
@@ -122,6 +122,7 @@ class CheckResultsTests(unittest.TestCase):
             (reports_dir / "model_report.html").write_text("<html>ok</html>", encoding="utf-8")
             (res / "reports").mkdir(parents=True)
             (res / "reports" / "summary_report.html").write_text("<html>ok</html>", encoding="utf-8")
+            write_minimal_run_manifest(res)
 
             cfg = {
                 "species": "human",
@@ -160,6 +161,7 @@ class CheckResultsTests(unittest.TestCase):
             self.assertIn("wgcna/wgcna.manifest.json", r.stdout)
 
             write_manifest(res / "wgcna", "wgcna", None, {"wgcna.tsv": "x\n"})
+            write_minimal_run_manifest(res)
             r = run_check("--results", res, "--config", cfg_path)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
@@ -209,7 +211,9 @@ class CheckResultsTests(unittest.TestCase):
                 },
             }
             cfg_path = tmp / "config.yaml"
+            cfg["results_dir"] = str(res)
             cfg_path.write_text(yaml.safe_dump(cfg), encoding="utf-8")
+            write_minimal_run_manifest(res)
             r = run_check("--results", res, "--config", cfg_path)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 

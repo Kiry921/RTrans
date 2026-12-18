@@ -1,0 +1,2005 @@
+"""Versioned run manifest, provenance capture and artifact integrity checks.
+
+A run manifest records enough information to reproduce and audit an RTrans
+Snakemake run after inputs, software or annotation resources change:
+
+* a unique ``run_id`` and lineage (``parent_run_id``, new run vs resume),
+* the resolved effective configuration and its SHA-256,
+* the analysis plan reference/SHA-256 and an archived snapshot,
+* Git SHA and dirty state (or an explicit ``unavailable`` status),
+* the environment lock (path, SHA-256, content) and runtime versions
+  (Python/R/package versions with explicit unavailable/not-installed status),
+* input checksums and annotation/package versions,
+* SHA-256 checksums for every artifact under ``results_dir``,
+* timings (manifest generation plus Snakemake metadata when available),
+* warnings, fallbacks and skipped-step reasons (validation waivers, plan
+  skip reasons, QC warnings, annotation issues, DESeq2 shrinkage fallback).
+
+Runs are archived under ``<results_dir>/runs/<run_id>/`` (manifest,
+resolved config, analysis plan snapshot, environment lock) and indexed in
+``<results_dir>/runs/index.json``; previous run directories are never
+overwritten by a new run.  ``<results_dir>/runs/active_run.json`` records the
+active run so a retry of an interrupted/incomplete run resumes the same run
+ID, while a new invocation after a completed run creates a new run ID.
+``mode="auto"`` implements that distinction; explicit ``mode="new"`` or
+``mode="resume"`` (optionally with ``run_id``) override it.  A resume with a
+different experiment fingerprint is rejected instead of silently mixing
+results from different experiments.
+
+All functions are independent of Snakemake so they are shared by the
+Snakemake rule (``workflow/rules/run_manifest.smk``), ``bin/check_run.py``
+(integrity verification and optional RO-Crate export) and unit tests.
+"""
+from __future__ import annotations
+
+import argparse
+import copy
+import csv
+import glob
+import hashlib
+import importlib.metadata
+import json
+import os
+import platform
+import secrets
+import shutil
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+RUN_MANIFEST_SCHEMA_VERSION = 1
+RUN_MANIFEST_KIND = "rtrans_run_manifest"
+RUN_MANIFEST_FILENAME = "run_manifest.json"
+RUNS_DIRNAME = "runs"
+INDEX_FILENAME = "index.json"
+ACTIVE_RUN_FILENAME = "active_run.json"
+ARCHIVED_PLAN_FILENAME = "analysis_plan.json"
+ARCHIVED_CONFIG_FILENAME = "resolved_config.json"
+ARCHIVED_ENV_FILENAME = "environment.lock.yaml"
+DEFAULT_ENV_REL = "workflow/envs/rtrans.yaml"
+
+# Key R packages used by workflow scripts.  Versions are queried through
+# packageVersion(); missing packages / missing R are recorded with an explicit
+# status, never as NA.
+R_PACKAGE_NAMES = [
+    "AnnotationDbi",
+    "DESeq2",
+    "DOSE",
+    "GO.db",
+    "GSVA",
+    "ReactomePA",
+    "WGCNA",
+    "apeglm",
+    "base64enc",
+    "clusterProfiler",
+    "data.table",
+    "digest",
+    "edgeR",
+    "enrichplot",
+    "fgsea",
+    "ggplot2",
+    "jsonlite",
+    "limma",
+    "msigdbr",
+    "org.At.tair.db",
+    "org.Hs.eg.db",
+    "org.Sc.sgd.db",
+    "pathview",
+    "topGO",
+    "yaml",
+]
+PYTHON_PACKAGE_NAMES = [
+    "snakemake", "pandas", "numpy", "openpyxl", "xlsxwriter",
+    "pyyaml", "jsonschema", "psutil",
+]
+
+
+# ---------------------------------------------------------------------------
+# Generic helpers
+# ---------------------------------------------------------------------------
+def _default_root() -> Path:
+    return Path(__file__).resolve().parents[2]
+
+
+def _now_iso(moment: datetime | None = None) -> str:
+    moment = moment or datetime.now(timezone.utc)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _abs_path(path, root) -> Path:
+    p = Path(str(path))
+    if not p.is_absolute():
+        p = Path(root) / p
+    return p
+
+
+def _rel_path(path, base) -> str:
+    p = Path(str(path))
+    base = Path(str(base))
+    try:
+        return p.resolve().relative_to(base.resolve()).as_posix()
+    except Exception:
+        try:
+            return p.resolve().as_posix()
+        except Exception:
+            return p.as_posix().replace("\\", "/")
+
+
+def canonical_json(obj: Any) -> str:
+    return json.dumps(obj, ensure_ascii=False, sort_keys=True,
+                      separators=(",", ":"), default=str)
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def sha256_text(text: str) -> str:
+    return sha256_bytes(text.encode("utf-8"))
+
+
+def sha256_file(path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _write_json_atomic(path, payload, indent: int = 2, sort_keys: bool = False) -> Path:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}.{secrets.token_hex(3)}")
+    try:
+        with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+            json.dump(payload, fh, ensure_ascii=False, indent=indent,
+                      sort_keys=sort_keys, default=str)
+            fh.write("\n")
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+    return path
+
+
+def _write_text_atomic(path, text: str) -> Path:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}.{secrets.token_hex(3)}")
+    try:
+        with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+    return path
+
+
+def _read_json(path):
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def _read_json_if_exists(path):
+    try:
+        p = Path(path)
+        if p.exists() and p.is_file():
+            return _read_json(p)
+    except Exception:
+        return None
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Git provenance
+# ---------------------------------------------------------------------------
+def collect_git_info(root) -> dict:
+    """Collect Git SHA and dirty state; explicit unavailable/status on failure.
+
+    Works in normal repositories and in Git worktrees/trial checkouts.  When
+    git is missing or ``root`` is not inside a work tree, returns an explicit
+    unavailable status with a reason instead of pretending there is a SHA.
+    """
+    root = Path(root)
+    info = {
+        "available": False,
+        "status": "unavailable",
+        "sha": None,
+        "dirty": None,
+        "branch": None,
+        "toplevel": None,
+        "is_worktree": None,
+        "git_dir": None,
+        "git_common_dir": None,
+        "dirty_files": None,
+        "dirty_file_count": None,
+        "reason": None,
+    }
+    env = dict(os.environ)
+    env["GIT_OPTIONAL_LOCKS"] = "0"
+
+    def run_git(args):
+        return subprocess.run(
+            ["git", "-C", str(root), *args],
+            capture_output=True, text=True, timeout=20, env=env,
+        )
+
+    try:
+        r = run_git(["rev-parse", "--is-inside-work-tree"])
+    except FileNotFoundError:
+        info["reason"] = "git executable not found"
+        return info
+    except subprocess.TimeoutExpired:
+        info["reason"] = "git invocation timed out"
+        return info
+    except Exception as exc:  # pragma: no cover - platform specific
+        info["reason"] = f"git invocation failed: {exc}"
+        return info
+    if r.returncode != 0 or r.stdout.strip().lower() != "true":
+        detail = (r.stderr or r.stdout or "").strip()
+        info["reason"] = detail or "not inside a git work tree"
+        return info
+
+    info["available"] = True
+    try:
+        top = run_git(["rev-parse", "--show-toplevel"])
+        if top.returncode == 0 and top.stdout.strip():
+            info["toplevel"] = top.stdout.strip()
+        head = run_git(["rev-parse", "HEAD"])
+        if head.returncode == 0 and head.stdout.strip():
+            info["sha"] = head.stdout.strip()
+        else:
+            info["status"] = "no_commit"
+            detail = (head.stderr or "").strip()
+            if detail:
+                info["reason"] = detail
+        branch = run_git(["rev-parse", "--abbrev-ref", "HEAD"])
+        if branch.returncode == 0 and branch.stdout.strip():
+            info["branch"] = branch.stdout.strip()
+        git_dir = run_git(["rev-parse", "--git-dir"])
+        common_dir = run_git(["rev-parse", "--git-common-dir"])
+        if git_dir.returncode == 0:
+            info["git_dir"] = git_dir.stdout.strip()
+        if common_dir.returncode == 0:
+            info["git_common_dir"] = common_dir.stdout.strip()
+        if info["git_dir"] and info["git_common_dir"]:
+            info["is_worktree"] = (
+                os.path.abspath(str(_abs_path(info["git_dir"], root)))
+                != os.path.abspath(str(_abs_path(info["git_common_dir"], root)))
+            )
+        status = run_git(["status", "--porcelain", "--untracked-files=normal"])
+        if status.returncode == 0:
+            lines = [line for line in status.stdout.splitlines() if line.strip()]
+            info["dirty"] = bool(lines)
+            info["dirty_file_count"] = len(lines)
+            info["dirty_files"] = lines[:200]
+            if len(lines) > 200:
+                info["dirty_files_truncated"] = True
+        else:
+            detail = (status.stderr or "").strip()
+            info["reason"] = detail or "git status failed"
+        if info["sha"] is not None:
+            info["status"] = "ok"
+    except Exception as exc:  # pragma: no cover - defensive
+        info["reason"] = f"git provenance collection failed: {exc}"
+    return info
+
+
+# ---------------------------------------------------------------------------
+# Environment lock, runtime and package versions
+# ---------------------------------------------------------------------------
+def _parse_lock_dependencies(text: str) -> list:
+    try:
+        data = yaml.safe_load(text) or {}
+    except Exception:
+        data = None
+    if isinstance(data, dict):
+        deps = data.get("dependencies", [])
+        out = []
+        if isinstance(deps, list):
+            for item in deps:
+                if isinstance(item, str):
+                    s = item.strip()
+                    if s and not s.startswith("#"):
+                        out.append(s)
+                elif isinstance(item, dict):
+                    out.append(json.dumps(item, ensure_ascii=False, sort_keys=True))
+        if out:
+            return out
+    out = []
+    for line in text.splitlines():
+        s = line.strip()
+        if not s or s.startswith("#") or s.endswith(":"):
+            continue
+        if s.startswith("- "):
+            out.append(s[2:].strip())
+    return out
+
+
+def _python_package_versions(names=None) -> dict:
+    names = names or PYTHON_PACKAGE_NAMES
+    versions = {}
+    for name in names:
+        try:
+            versions[name] = {
+                "status": "available",
+                "version": importlib.metadata.version(name),
+            }
+        except importlib.metadata.PackageNotFoundError:
+            versions[name] = {"status": "not_installed", "version": None}
+        except Exception as exc:  # pragma: no cover - metadata edge cases
+            versions[name] = {
+                "status": "unavailable", "version": None,
+                "reason": str(exc),
+            }
+    return versions
+
+
+def _collect_r_versions(timeout: float = 60.0) -> tuple[dict, dict]:
+    rscript = shutil.which("Rscript")
+    if not rscript:
+        reason = "Rscript executable not found"
+        return (
+            {"status": "unavailable", "version": None, "reason": reason},
+            {"status": "unavailable", "packages": {}, "reason": reason},
+        )
+    pkgs_literal = ", ".join(
+        '"' + str(p).replace("\\", "\\\\").replace('"', '\\"') + '"'
+        for p in R_PACKAGE_NAMES
+    )
+    code = (
+        'cat("R\\t", as.character(getRversion()), "\\n", sep=""); '
+        f'for (p in c({pkgs_literal})) {{ '
+        'v <- tryCatch(as.character(packageVersion(p)), '
+        'error = function(e) NA_character_); '
+        'if (is.na(v)) cat("PKG\\t", p, "\\tNOT_INSTALLED\\n", sep="") '
+        'else cat("PKG\\t", p, "\\t", v, "\\n", sep=""); }}'
+    )
+    try:
+        res = subprocess.run(
+            [rscript, "--vanilla", "-e", code],
+            capture_output=True, text=True, timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        reason = f"Rscript packageVersion query timed out after {timeout}s"
+        return (
+            {"status": "unavailable", "version": None, "reason": reason},
+            {"status": "unavailable", "packages": {}, "reason": reason},
+        )
+    except Exception as exc:
+        reason = f"Rscript invocation failed: {exc}"
+        return (
+            {"status": "unavailable", "version": None, "reason": reason},
+            {"status": "unavailable", "packages": {}, "reason": reason},
+        )
+    r_info = {"status": "available", "version": None, "reason": None}
+    packages = {}
+    for line in res.stdout.splitlines():
+        parts = line.split("\t")
+        if len(parts) >= 2 and parts[0] == "R":
+            r_info["version"] = parts[1].strip()
+        elif len(parts) >= 3 and parts[0] == "PKG":
+            name, version = parts[1], parts[2].strip()
+            if version == "NOT_INSTALLED":
+                packages[name] = {"status": "not_installed", "version": None}
+            else:
+                packages[name] = {"status": "available", "version": version}
+    if res.returncode != 0 or r_info["version"] is None:
+        detail = (res.stderr or "").strip()
+        reason = detail or f"Rscript exited with code {res.returncode}"
+        return (
+            {"status": "unavailable", "version": None, "reason": reason},
+            {"status": "unavailable", "packages": {}, "reason": reason},
+        )
+    return r_info, {"status": "available", "packages": packages, "reason": None}
+
+
+def collect_environment(root, env_rel: str = DEFAULT_ENV_REL,
+                        collect_r_packages: bool = True,
+                        rscript_timeout: float = 60.0,
+                        include_content: bool = True) -> dict:
+    """Capture the environment lock and runtime/package versions."""
+    root = Path(root)
+    env_path = _abs_path(env_rel, root)
+    lock = {
+        "path": _rel_path(env_path, root),
+        "available": False,
+        "sha256": None,
+        "size": None,
+        "dependencies": [],
+        "content": None,
+        "reason": None,
+    }
+    if env_path.exists() and env_path.is_file():
+        raw = env_path.read_bytes()
+        text = raw.decode("utf-8", errors="replace")
+        lock.update({
+            "available": True,
+            "sha256": sha256_bytes(raw),
+            "size": len(raw),
+            "dependencies": _parse_lock_dependencies(text),
+            "content": text if include_content else None,
+            "reason": None,
+        })
+    else:
+        lock["reason"] = f"environment lock file not found: {lock['path']}"
+
+    python_info = {
+        "status": "available",
+        "version": platform.python_version(),
+        "implementation": platform.python_implementation(),
+        "executable": sys.executable,
+        "platform": platform.platform(),
+    }
+    py_packages = _python_package_versions()
+    if collect_r_packages:
+        r_info, r_packages = _collect_r_versions(timeout=rscript_timeout)
+    else:
+        r_info = {
+            "status": "not_collected",
+            "version": None,
+            "reason": "R package collection disabled by configuration",
+        }
+        r_packages = {
+            "status": "not_collected",
+            "packages": {},
+            "reason": "R package collection disabled by configuration",
+        }
+    runtime = {
+        "python": python_info,
+        "python_packages": py_packages,
+        "r": r_info,
+        "r_packages": r_packages,
+    }
+    return {
+        "lock": lock,
+        "runtime": runtime,
+        "status": "ok" if lock["available"] else "partial (lock unavailable)",
+    }
+
+
+# ---------------------------------------------------------------------------
+# Workflow code, inputs and annotation versions
+# ---------------------------------------------------------------------------
+_WORKFLOW_CODE_GLOBS = [
+    "Snakefile",
+    "workflow/rules/*.smk",
+    "workflow/scripts/*.py",
+    "workflow/scripts/*.R",
+    "workflow/schemas/*.yaml",
+    "workflow/envs/*.yaml",
+    "workflow/organisms.yaml",
+    "config/organisms.yaml",
+    "reports/*.qmd",
+    "bin/*.py",
+]
+
+
+def collect_workflow_code(root) -> dict:
+    """Hashes of workflow code/config files (SHA-256 + aggregate)."""
+    root = Path(root)
+    seen = {}
+    for pattern in _WORKFLOW_CODE_GLOBS:
+        for match in sorted(glob.glob(str(root / pattern))):
+            p = Path(match)
+            if not p.is_file():
+                continue
+            rel = _rel_path(p, root)
+            if rel not in seen:
+                seen[rel] = {
+                    "path": rel,
+                    "size": p.stat().st_size,
+                    "sha256": sha256_file(p),
+                }
+    files = [seen[k] for k in sorted(seen)]
+    aggregate = sha256_text(canonical_json([
+        {"path": f["path"], "sha256": f["sha256"]} for f in files
+    ]))
+    return {"files": files, "count": len(files), "sha256": aggregate}
+
+
+def _input_entry(root, role: str, path_value, *, config_file: bool = False) -> dict | None:
+    if path_value is None:
+        return None
+    s = str(path_value).strip()
+    if not s or s.lower() == "null":
+        return None
+    p = _abs_path(s, root)
+    rel = _rel_path(p, root)
+    entry = {
+        "role": role,
+        "path": rel,
+        "configured_path": s.replace("\\", "/"),
+        "exists": False,
+        "size": None,
+        "sha256": None,
+    }
+    if p.exists() and p.is_file():
+        entry.update({
+            "exists": True,
+            "size": p.stat().st_size,
+            "sha256": sha256_file(p),
+        })
+    if config_file:
+        entry["source"] = "config_file"
+    return entry
+
+
+def collect_input_snapshot(root, config: dict, plan: dict, config_files=None) -> dict:
+    """SHA-256 snapshot of configured inputs and config files."""
+    root = Path(root)
+    entries = []
+    missing = []
+    seen = set()
+
+    def add(entry):
+        if entry is None:
+            return
+        key = (entry["role"], entry["path"])
+        if key in seen:
+            return
+        seen.add(key)
+        entries.append(entry)
+        if not entry["exists"]:
+            missing.append({"role": entry["role"], "path": entry["path"]})
+
+    for cfg_path in config_files or []:
+        add(_input_entry(root, "config_file", cfg_path, config_file=True))
+    if (root / "config" / "config.yaml").exists():
+        add(_input_entry(root, "config_file", "config/config.yaml", config_file=True))
+
+    for role, key in (
+        ("samples", "samples"),
+        ("parameters_file", "parameters_file"),
+        ("annotations", "annotations"),
+        ("analyses_groups", "analyses_groups"),
+        ("wgcna_groups", "wgcna_groups"),
+    ):
+        add(_input_entry(root, role, config.get(key)))
+
+    counts = config.get("counts") if isinstance(config.get("counts"), dict) else {}
+    if counts.get("table"):
+        add(_input_entry(root, "counts_table", counts.get("table")))
+    else:
+        resolved = (((plan or {}).get("inputs") or {}).get("counts") or {}).get(
+            "resolved_inputs", []
+        )
+        for item in resolved or []:
+            s = str(item)
+            p = _abs_path(s, root)
+            if "*" in s or "?" in s or "[" in s:
+                matches = sorted(glob.glob(str(p)))
+                if matches:
+                    for m in matches:
+                        add(_input_entry(root, "counts", _rel_path(m, root)))
+                else:
+                    pat_rel = _rel_path(p, root)
+                    entries.append({
+                        "role": "counts",
+                        "path": pat_rel,
+                        "configured_path": s.replace("\\", "/"),
+                        "exists": False,
+                        "size": None,
+                        "sha256": None,
+                        "pattern": True,
+                    })
+                    missing.append({"role": "counts", "path": pat_rel, "pattern": True})
+                    seen.add(("counts", pat_rel))
+            else:
+                add(_input_entry(root, "counts", s))
+
+    profile = ((plan or {}).get("profile_source") or {}).get("path")
+    if profile:
+        add(_input_entry(root, "organism_profile", profile))
+
+    res = (plan or {}).get("resources") or {}
+    ann = res.get("annotation") or {}
+    if ann.get("path"):
+        add(_input_entry(root, "annotation_manifest", ann.get("path")))
+    wp = res.get("wikipathways") or {}
+    if wp.get("gmt_file"):
+        add(_input_entry(root, "wikipathways_gmt", wp.get("gmt_file")))
+    if wp.get("meta_file"):
+        add(_input_entry(root, "wikipathways_meta", wp.get("meta_file")))
+
+    entries.sort(key=lambda e: (e["role"], e["path"]))
+    return {
+        "files": entries,
+        "count": len(entries),
+        "missing": missing,
+        "missing_count": len(missing),
+    }
+
+
+def collect_annotation_versions(plan: dict, root) -> dict:
+    """Annotation/profile versions and collection statuses from the plan."""
+    plan = plan or {}
+    resources = plan.get("resources") or {}
+    ann = resources.get("annotation") or {}
+    manifest = ann.get("manifest")
+    collections = {}
+    if isinstance(manifest, dict):
+        raw_collections = manifest.get("collections")
+        if isinstance(raw_collections, dict):
+            for key in sorted(raw_collections):
+                value = raw_collections[key]
+                if isinstance(value, dict):
+                    collections[key] = copy.deepcopy(value)
+                else:
+                    collections[key] = {"status": value}
+    organism = plan.get("organism") or {}
+    return {
+        "organism": {
+            "profile_key": organism.get("profile_key"),
+            "code": organism.get("code"),
+            "name": organism.get("name"),
+            "kingdom": organism.get("kingdom"),
+            "legacy": organism.get("legacy"),
+        },
+        "profile_source": copy.deepcopy(plan.get("profile_source")),
+        "annotation_manifest": {
+            "path": ann.get("path"),
+            "exists": bool(ann.get("exists")),
+            "sha256": ann.get("sha256"),
+            "manifest": copy.deepcopy(manifest) if isinstance(manifest, dict) else None,
+        },
+        "collections": collections,
+        "profile_sources": copy.deepcopy(ann.get("expected_profile_sources") or {}),
+        "wikipathways": copy.deepcopy(resources.get("wikipathways") or {}),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Artifacts, timings, warnings and fallbacks
+# ---------------------------------------------------------------------------
+def _artifact_excluded(rel: str) -> bool:
+    if rel == RUN_MANIFEST_FILENAME:
+        return True
+    if rel == RUNS_DIRNAME or rel.startswith(RUNS_DIRNAME + "/"):
+        return True
+    base = rel.rsplit("/", 1)[-1]
+    if ".tmp." in base or base.endswith(".tmp"):
+        return True
+    return False
+
+
+def collect_artifacts(results_dir) -> dict:
+    """SHA-256 checksums for all files under results_dir (excluding runs/)."""
+    results_dir = Path(results_dir)
+    files = []
+    if results_dir.exists() and results_dir.is_dir():
+        for p in sorted(results_dir.rglob("*")):
+            if not p.is_file():
+                continue
+            rel = p.relative_to(results_dir).as_posix()
+            if _artifact_excluded(rel):
+                continue
+            files.append({
+                "path": rel,
+                "size": p.stat().st_size,
+                "sha256": sha256_file(p),
+            })
+    return {
+        "root": _rel_path(results_dir, results_dir.parent),
+        "count": len(files),
+        "total_size": sum(f["size"] for f in files),
+        "files": files,
+        "excluded": [RUN_MANIFEST_FILENAME, RUNS_DIRNAME + "/**"],
+    }
+
+
+def _collect_snakemake_timings(root) -> dict:
+    """Read step timings from .snakemake/metadata when Snakemake wrote it."""
+    root = Path(root)
+    meta_root = root / ".snakemake" / "metadata"
+    info = {
+        "available": False,
+        "path": ".snakemake/metadata",
+        "reason": None,
+        "jobs": [],
+        "rules": {},
+        "parsed_files": 0,
+        "skipped_files": 0,
+    }
+    if not meta_root.exists() or not meta_root.is_dir():
+        info["reason"] = "Snakemake metadata directory not found"
+        return info
+    jobs = []
+    skipped = 0
+    parsed = 0
+    candidates = sorted(p for p in meta_root.rglob("*") if p.is_file())
+    for p in candidates:
+        try:
+            if p.stat().st_size > 5 * 1024 * 1024:
+                skipped += 1
+                continue
+            raw = p.read_text(encoding="utf-8").strip()
+            if not raw.startswith("{"):
+                skipped += 1
+                continue
+            data = json.loads(raw)
+        except Exception:
+            skipped += 1
+            continue
+        if not isinstance(data, dict):
+            skipped += 1
+            continue
+        parsed += 1
+        start = data.get("starttime")
+        end = data.get("endtime")
+        if start is None and end is None:
+            continue
+        duration = None
+        if isinstance(start, (int, float)) and isinstance(end, (int, float)):
+            duration = float(end) - float(start)
+        rule = data.get("rule")
+        jobs.append({
+            "rule": rule,
+            "jobid": data.get("jobid"),
+            "starttime": start,
+            "endtime": end,
+            "duration_seconds": duration,
+            "outputs": data.get("output") if isinstance(data.get("output"), list)
+            else ([data.get("output")] if data.get("output") else []),
+            "status": data.get("status"),
+        })
+    info["parsed_files"] = parsed
+    info["skipped_files"] = skipped
+    info["jobs"] = jobs
+    if not jobs:
+        info["reason"] = (
+            "no timing records found in Snakemake metadata"
+            if candidates else "Snakemake metadata is empty"
+        )
+        return info
+    rules = {}
+    for job in jobs:
+        rule = job.get("rule") or "<unknown>"
+        dur = job.get("duration_seconds")
+        entry = rules.setdefault(rule, {
+            "rule": rule,
+            "job_count": 0,
+            "total_seconds": 0.0,
+            "max_seconds": 0.0,
+            "durations": [],
+            "timing_missing_jobs": 0,
+        })
+        entry["job_count"] += 1
+        if isinstance(dur, (int, float)):
+            entry["total_seconds"] += max(0.0, float(dur))
+            entry["max_seconds"] = max(entry["max_seconds"], max(0.0, float(dur)))
+            entry["durations"].append(round(max(0.0, float(dur)), 3))
+        else:
+            entry["timing_missing_jobs"] += 1
+    for entry in rules.values():
+        entry["total_seconds"] = round(entry["total_seconds"], 3)
+        entry["max_seconds"] = round(entry["max_seconds"], 3)
+    info["rules"] = {k: rules[k] for k in sorted(rules)}
+    info["available"] = True
+    info["reason"] = None
+    return info
+
+
+def collect_timings(root, results_dir, started_at: str, completed_at: str,
+                    manifest_seconds: float) -> dict:
+    root = Path(root)
+    results_dir = Path(results_dir)
+    snakemake_info = _collect_snakemake_timings(root)
+    artifact_mtimes = []
+    if results_dir.exists():
+        for p in results_dir.rglob("*"):
+            if not p.is_file():
+                continue
+            rel = p.relative_to(results_dir).as_posix()
+            if _artifact_excluded(rel):
+                continue
+            try:
+                artifact_mtimes.append((p.stat().st_mtime, rel))
+            except OSError:
+                pass
+    latest_mtime = max((m for m, _ in artifact_mtimes), default=None)
+    latest_artifact = None
+    if latest_mtime is not None:
+        latest_iso = datetime.fromtimestamp(latest_mtime, tz=timezone.utc).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"
+        )
+        latest_artifact = max(artifact_mtimes, key=lambda x: x[0])[1]
+    else:
+        latest_iso = None
+    return {
+        "started_at": started_at,
+        "completed_at": completed_at,
+        "manifest_generation_seconds": round(float(manifest_seconds), 6),
+        "artifact_mtime_latest": latest_iso,
+        "artifact_mtime_latest_path": latest_artifact,
+        "snakemake": snakemake_info,
+    }
+
+
+def _add_warning(out: list, code: str, source: str, message: str,
+                 severity: str = "warning", **details):
+    entry = {"code": code, "source": source, "severity": severity,
+             "message": message}
+    if details:
+        entry["details"] = details
+    out.append(entry)
+
+
+def _add_fallback(out: list, code: str, source: str, message: str, **details):
+    entry = {"code": code, "source": source, "message": message}
+    if details:
+        entry["details"] = details
+    out.append(entry)
+
+
+def _tsv_rows(path: Path, limit: int | None = None):
+    try:
+        with open(path, "r", encoding="utf-8", newline="") as fh:
+            reader = csv.DictReader(fh, delimiter="\t")
+            rows = []
+            for idx, row in enumerate(reader):
+                if limit is not None and idx >= limit:
+                    break
+                rows.append(row)
+            return rows
+    except Exception:
+        return []
+
+
+def collect_warnings_and_fallbacks(root, config: dict, plan: dict,
+                                   validation_report, results_abs: Path) -> dict:
+    """Collect validation waivers, plan skips, QC/annotation warnings and fallbacks."""
+    root = Path(root)
+    results_abs = Path(results_abs)
+    warnings: list = []
+    fallbacks: list = []
+    plan = plan or {}
+
+    # Analysis plan skip reasons.
+    for sid, reason in sorted((plan.get("skip_reasons") or {}).items()):
+        if isinstance(reason, dict):
+            code = reason.get("code")
+            detail = reason.get("detail")
+        else:
+            code, detail = reason, None
+        _add_warning(
+            warnings, "step_skipped", "analysis_plan",
+            f"step {sid} skipped: {code}" + (f" ({detail})" if detail else ""),
+            severity="info", step=sid, skip_code=code, detail=detail,
+        )
+
+    # Configuration validation report: overrides/waivers/failed checks.
+    if isinstance(validation_report, dict):
+        override = validation_report.get("override") or {}
+        if isinstance(override, dict) and override.get("mode") == "replacement_experiment":
+            _add_warning(
+                warnings, "replacement_experiment_override", "config_validation",
+                "effective experiment replaced by --configfile override "
+                f"({', '.join(str(x) for x in (override.get('experiment_override_files') or []))})",
+                severity="info", mode=override.get("mode"),
+                changed_experiment_keys=override.get("changed_experiment_keys"),
+            )
+        for waiver in validation_report.get("waivers") or []:
+            if isinstance(waiver, dict):
+                scope = waiver.get("scope")
+                reason = waiver.get("reason")
+            else:
+                scope, reason = None, waiver
+            msg = f"validation waiver ({scope}): {reason}"
+            _add_warning(warnings, "validation_waiver", "config_validation", msg,
+                         scope=scope, reason=reason)
+            _add_fallback(fallbacks, "validation_waiver", "config_validation",
+                          msg, scope=scope, reason=reason)
+        for check in validation_report.get("checks") or []:
+            if not isinstance(check, dict):
+                continue
+            status = check.get("status")
+            if status in ("waived", "failed", "missing"):
+                name = check.get("name")
+                detail = check.get("detail")
+                if status == "waived" and any(
+                    isinstance(w, dict) and w.get("scope") == "consistency"
+                    for w in (validation_report.get("waivers") or [])
+                ) and str(name).startswith("consistency"):
+                    # Already represented by the consistency waiver entries.
+                    continue
+                _add_warning(
+                    warnings, f"validation_{status}", "config_validation",
+                    f"validation check {name!r} status={status}" +
+                    (f": {detail}" if detail else ""),
+                    severity="warning" if status != "waived" else "info",
+                    check=name, status=status, detail=detail,
+                )
+
+    # Annotation resource manifest statuses.
+    ann = ((plan.get("resources") or {}).get("annotation") or {})
+    ann_manifest = ann.get("manifest") if isinstance(ann.get("manifest"), dict) else None
+    if ann_manifest:
+        cols = ann_manifest.get("collections")
+        if isinstance(cols, dict):
+            for name in sorted(cols):
+                val = cols[name]
+                status = val.get("status") if isinstance(val, dict) else val
+                if status is None:
+                    continue
+                if not (isinstance(status, str) and status.lower().startswith("ok")):
+                    _add_warning(
+                        warnings, "annotation_resource_status", "annotation_resources",
+                        f"annotation collection {name}: {status}",
+                        collection=name, status=status,
+                        source_url=(val.get("source_url") if isinstance(val, dict) else None),
+                    )
+
+    # Per-model manifests: DESeq2 shrinkage fallback, fractional counts notes.
+    expected_models = ((plan.get("expected_outputs") or {}).get("model_manifests") or {})
+    for slug in sorted(expected_models):
+        rel = (expected_models.get(slug) or {}).get("modern")
+        if not rel:
+            continue
+        manifest = _read_json_if_exists(results_abs / rel)
+        if not isinstance(manifest, dict):
+            continue
+        shrinkage = manifest.get("deseq2_shrinkage")
+        if isinstance(shrinkage, dict) and shrinkage.get("fallback") is True:
+            reason = shrinkage.get("reason") or "unspecified fallback reason"
+            msg = (
+                f"DESeq2 shrinkage fallback for model {slug}: "
+                f"requested={shrinkage.get('requested')}, actual={shrinkage.get('actual') or shrinkage.get('estimate')}; "
+                f"{reason}"
+            )
+            _add_fallback(
+                fallbacks, "deseq2_shrinkage_mle", "modern_de", msg,
+                model=slug, requested=shrinkage.get("requested"),
+                actual=shrinkage.get("actual") or shrinkage.get("estimate"),
+                output_file=shrinkage.get("output_file"), reason=reason,
+            )
+        cv = manifest.get("counts_validation")
+        if isinstance(cv, dict):
+            frac = cv.get("fractional_counts")
+            if isinstance(frac, dict) and (
+                frac.get("policy") == "round" or int(frac.get("n_values") or 0) > 0
+            ) and int(frac.get("n_values") or 0) > 0:
+                _add_warning(
+                    warnings, "fractional_counts_rounded", "modern_de",
+                    f"model {slug}: fractional counts rounded "
+                    f"(n={frac.get('n_values')}, policy={frac.get('policy')})",
+                    model=slug, n_values=frac.get("n_values"),
+                    policy=frac.get("policy"),
+                )
+
+    # QC warnings from qc.manifest.json and warning_summary.tsv.
+    qc_manifest = _read_json_if_exists(results_abs / "qc" / "qc.manifest.json")
+    qc_rows = _tsv_rows(results_abs / "qc" / "warning_summary.tsv")
+    if qc_rows:
+        for row in qc_rows:
+            code = (row.get("warning_code") or "qc_warning").strip()
+            sev = (row.get("severity") or "warning").strip()
+            msg = (row.get("message") or "").strip()
+            _add_warning(
+                warnings, f"qc_{code}", "qc", msg or f"QC warning {code}",
+                severity=sev, target=row.get("target"),
+                category=row.get("category"), metric=row.get("metric"),
+                value=row.get("value"), threshold=row.get("threshold"),
+            )
+    elif isinstance(qc_manifest, dict):
+        by_code = qc_manifest.get("warnings_by_code")
+        if isinstance(by_code, dict):
+            for code in sorted(by_code):
+                _add_warning(
+                    warnings, f"qc_{code}", "qc.manifest",
+                    f"QC warning {code}: count={by_code[code]}",
+                    severity="warning", count=by_code[code],
+                )
+    if isinstance(qc_manifest, dict):
+        flagged = qc_manifest.get("samples_flagged")
+        if flagged:
+            _add_warning(
+                warnings, "qc_flagged_samples", "qc.manifest",
+                "samples flagged for review: " + ", ".join(str(x) for x in flagged),
+                severity="info", samples=list(flagged),
+                removal_policy=qc_manifest.get("removal_policy"),
+            )
+
+    # Annotation coverage unavailable statuses.
+    cov_dir = results_abs / "annotation_coverage"
+    cov_manifest = _read_json_if_exists(cov_dir / "annotation_coverage.manifest.json")
+    if isinstance(cov_manifest, dict):
+        unavailable = cov_manifest.get("unavailable_sources")
+        if unavailable:
+            for name in unavailable:
+                _add_warning(
+                    warnings, "annotation_source_unavailable", "annotation_coverage",
+                    f"annotation source/collection unavailable: {name}",
+                    source_name=name,
+                )
+        iu_status = cov_manifest.get("input_universe_status")
+        if isinstance(iu_status, str) and not iu_status.lower().startswith("ok"):
+            _add_warning(
+                warnings, "annotation_coverage_input_universe", "annotation_coverage",
+                f"annotation coverage input universe status: {iu_status}",
+                status=iu_status, source=cov_manifest.get("input_universe_source"),
+            )
+    cov_rows = _tsv_rows(cov_dir / "annotation_coverage.tsv", limit=500)
+    seen_statuses = set()
+    for row in cov_rows:
+        status = (row.get("status") or "").strip()
+        if not status:
+            continue
+        low = status.lower()
+        if low.startswith("ok") or low.startswith("empty"):
+            continue
+        key = (row.get("source"), row.get("collection"), status)
+        if key in seen_statuses:
+            continue
+        seen_statuses.add(key)
+        _add_warning(
+            warnings, "annotation_coverage_status", "annotation_coverage",
+            f"{row.get('source')}/{row.get('collection')}: {status}",
+            source_name=row.get("source"), collection=row.get("collection"),
+            status=status, status_reason=row.get("status_reason"),
+        )
+
+    summary = {}
+    for entry in warnings:
+        summary[entry["code"]] = summary.get(entry["code"], 0) + 1
+    return {
+        "warnings": warnings,
+        "fallbacks": fallbacks,
+        "warnings_by_code": summary,
+        "warning_count": len(warnings),
+        "fallback_count": len(fallbacks),
+        "skip_reasons": copy.deepcopy(plan.get("skip_reasons") or {}),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Run state: new run vs resume, archives and index
+# ---------------------------------------------------------------------------
+def _runs_paths(results_abs: Path):
+    runs_dir = results_abs / RUNS_DIRNAME
+    return {
+        "runs_dir": runs_dir,
+        "index": runs_dir / INDEX_FILENAME,
+        "active": runs_dir / ACTIVE_RUN_FILENAME,
+    }
+
+
+def _load_index(results_abs: Path) -> dict:
+    path = _runs_paths(results_abs)["index"]
+    data = _read_json_if_exists(path)
+    if not isinstance(data, dict) or not isinstance(data.get("runs"), list):
+        return {"schema_version": 1, "runs": []}
+    return data
+
+
+def _load_active(results_abs: Path):
+    data = _read_json_if_exists(_runs_paths(results_abs)["active"])
+    return data if isinstance(data, dict) else None
+
+
+def _new_run_id(results_abs: Path, index: dict) -> str:
+    existing = {str(r.get("run_id")) for r in index.get("runs", []) if isinstance(r, dict)}
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    for _ in range(100):
+        candidate = f"run-{stamp}-{secrets.token_hex(3)}"
+        if candidate not in existing and not (
+            (results_abs / RUNS_DIRNAME / candidate).exists()
+        ):
+            return candidate
+    raise RuntimeError("Unable to generate a unique run_id")
+
+
+def _make_record(reg: dict, fingerprint: str, artifacts: dict,
+                 warnings: dict, now_iso: str) -> dict:
+    sid = reg["run_id"]
+    return {
+        "run_id": sid,
+        "status": reg["status"],
+        "mode": reg["mode"],
+        "initial_mode": reg.get("initial_mode", reg["mode"]),
+        "parent_run_id": reg.get("parent_run_id"),
+        "resume_count": reg.get("resume_count", 0),
+        "reason": reg.get("reason"),
+        "experiment_fingerprint": fingerprint,
+        "created_at": reg["created_at"],
+        "updated_at": now_iso,
+        "completed_at": reg.get("completed_at"),
+        "archive_dir": f"{RUNS_DIRNAME}/{sid}",
+        "manifest": f"{RUNS_DIRNAME}/{sid}/run_manifest.json",
+        "resolved_config": f"{RUNS_DIRNAME}/{sid}/{ARCHIVED_CONFIG_FILENAME}",
+        "analysis_plan_snapshot": f"{RUNS_DIRNAME}/{sid}/{ARCHIVED_PLAN_FILENAME}",
+        "environment_lock_snapshot": f"{RUNS_DIRNAME}/{sid}/{ARCHIVED_ENV_FILENAME}",
+        "artifact_count": int(artifacts.get("count", 0)),
+        "warning_count": int(warnings.get("warning_count", 0)),
+        "fallback_count": int(warnings.get("fallback_count", 0)),
+    }
+
+
+def register_run(results_abs: Path, fingerprint: str, *, mode: str = "auto",
+                 run_id: str | None = None, status: str = "completed",
+                 now_iso: str | None = None) -> dict:
+    """Resolve new-run vs resume and update index/active run state.
+
+    ``mode='auto'``:
+      * no active run -> new run;
+      * active run incomplete/failed with the same fingerprint -> resume;
+      * active run completed with the same fingerprint -> new run;
+      * active run with a different fingerprint -> new run (old active record
+        gets ``superseded_by``; its archived manifest is not modified).
+    Explicit ``mode='resume'`` (optionally with ``run_id``) always resumes an
+    existing run, but only if the experiment fingerprint matches.  Explicit
+    ``mode='new'`` always creates a new run ID (fails if an existing run_id is
+    reused).
+    """
+    now_iso = now_iso or _now_iso()
+    results_abs = Path(results_abs)
+    paths = _runs_paths(results_abs)
+    index = _load_index(results_abs)
+    runs = index["runs"]
+    by_id = {str(r.get("run_id")): r for r in runs if isinstance(r, dict)}
+    active = _load_active(results_abs)
+    status = str(status)
+    if status not in ("completed", "in_progress", "failed"):
+        raise ValueError("status must be 'completed', 'in_progress' or 'failed'")
+    if mode not in ("auto", "new", "resume"):
+        raise ValueError("mode must be 'auto', 'new' or 'resume'")
+
+    target = None
+    reason = None
+    if mode == "resume":
+        if run_id:
+            target = by_id.get(str(run_id))
+            if target is None:
+                raise ValueError(f"Cannot resume unknown run_id {run_id!r}")
+        elif active and active.get("run_id") in by_id:
+            target = by_id.get(active["run_id"])
+        elif active and active.get("run_id"):
+            target = active
+        else:
+            raise ValueError("Cannot resume: no active run found")
+        if target.get("experiment_fingerprint") != fingerprint:
+            raise ValueError(
+                f"Cannot resume run {target.get('run_id')!r}: experiment fingerprint changed "
+                f"(run={target.get('experiment_fingerprint')}, current={fingerprint}); "
+                "start a new run instead"
+            )
+        reason = "explicit_resume"
+    elif mode == "auto" and run_id:
+        target = by_id.get(str(run_id)) or (
+            active if active and active.get("run_id") == str(run_id) else None
+        )
+        if target is None:
+            raise ValueError(f"Cannot resume unknown run_id {run_id!r}")
+        if target.get("experiment_fingerprint") != fingerprint:
+            raise ValueError(
+                f"Cannot resume run {target.get('run_id')!r}: experiment fingerprint changed "
+                f"(run={target.get('experiment_fingerprint')}, current={fingerprint})"
+            )
+        reason = "explicit_resume"
+    elif mode == "new":
+        if run_id and str(run_id) in by_id:
+            raise ValueError(f"run_id {run_id!r} already exists; use resume mode")
+        reason = "explicit_new_run"
+    else:  # auto without explicit run_id
+        if active and active.get("experiment_fingerprint") == fingerprint:
+            if active.get("status") != "completed":
+                target = by_id.get(active.get("run_id")) or active
+                reason = "resume_incomplete"
+            else:
+                reason = "previous_run_completed"
+        elif active:
+            reason = "experiment_changed"
+        elif runs:
+            reason = "new_run"
+        else:
+            reason = "initial"
+
+    if target is not None:
+        sid = str(target["run_id"])
+        existing = by_id.get(sid, {})
+        created_at = existing.get("created_at") or target.get("created_at") or now_iso
+        reg = {
+            "run_id": sid,
+            "mode": "resume",
+            "initial_mode": existing.get("initial_mode", target.get("initial_mode", "new")),
+            "parent_run_id": existing.get("parent_run_id", target.get("parent_run_id")),
+            "resume_count": int(existing.get("resume_count", target.get("resume_count", 0)) or 0) + 1,
+            "reason": reason,
+            "created_at": created_at,
+            "status": status,
+            "completed_at": now_iso if status == "completed" else existing.get("completed_at"),
+            "superseded_by": None,
+        }
+    else:
+        if run_id:
+            sid = str(run_id)
+            if sid in by_id:
+                raise ValueError(f"run_id {sid!r} already exists; use resume mode")
+        else:
+            sid = _new_run_id(results_abs, index)
+        parent = None
+        if active and active.get("run_id") and str(active.get("run_id")) != sid:
+            parent = str(active.get("run_id"))
+        elif runs:
+            for previous in reversed(runs):
+                if isinstance(previous, dict) and previous.get("run_id") != sid:
+                    parent = str(previous.get("run_id"))
+                    break
+        reg = {
+            "run_id": sid,
+            "mode": "new",
+            "initial_mode": "new",
+            "parent_run_id": parent,
+            "resume_count": 0,
+            "reason": reason,
+            "created_at": now_iso,
+            "status": status,
+            "completed_at": now_iso if status == "completed" else None,
+            "superseded_by": None,
+        }
+        # Mark an older incomplete active run as superseded (archive preserved).
+        if active and active.get("status") != "completed" and active.get("run_id") != sid:
+            old_id = str(active.get("run_id"))
+            old_rec = by_id.get(old_id)
+            if old_rec is not None:
+                old_rec["superseded_by"] = sid
+                old_rec["superseded_at"] = now_iso
+                old_rec["updated_at"] = now_iso
+
+    record = _make_record(reg, fingerprint, {"count": 0},
+                          {"warning_count": 0, "fallback_count": 0}, now_iso)
+    record_idx = None
+    for i, existing in enumerate(runs):
+        if isinstance(existing, dict) and str(existing.get("run_id")) == record["run_id"]:
+            merged = {**existing, **record}
+            for keep in ("superseded_by", "superseded_at"):
+                if keep in existing:
+                    merged[keep] = existing[keep]
+            runs[i] = merged
+            record_idx = i
+            break
+    if record_idx is None:
+        runs.append(record)
+        record_idx = len(runs) - 1
+    paths["runs_dir"].mkdir(parents=True, exist_ok=True)
+    _write_json_atomic(paths["index"], index)
+    _write_json_atomic(paths["active"], runs[record_idx])
+    return {**runs[record_idx], "now_iso": now_iso, "paths": paths}
+
+
+# ---------------------------------------------------------------------------
+# Manifest assembly and writing
+# ---------------------------------------------------------------------------
+def _collect_config_sources(root, config_files) -> list:
+    root = Path(root)
+    out = []
+    seen = set()
+    for raw in config_files or []:
+        p = _abs_path(raw, root)
+        rel = _rel_path(p, root)
+        key = os.path.normcase(str(p.resolve())) if p.exists() else rel
+        if key in seen:
+            continue
+        seen.add(key)
+        entry = {"path": rel, "available": False, "size": None, "sha256": None}
+        if p.exists() and p.is_file():
+            entry.update({
+                "available": True,
+                "size": p.stat().st_size,
+                "sha256": sha256_file(p),
+            })
+        out.append(entry)
+    return out
+
+
+def _runtime_fingerprint(runtime: dict) -> dict:
+    py_pkgs = runtime.get("python_packages") or {}
+    r_pkgs = runtime.get("r_packages") or {}
+    return {
+        "python_version": (runtime.get("python") or {}).get("version"),
+        "r_status": (runtime.get("r") or {}).get("status"),
+        "r_version": (runtime.get("r") or {}).get("version"),
+        "python_packages": {
+            k: (v.get("version") if isinstance(v, dict) else v)
+            for k, v in sorted(py_pkgs.items())
+        },
+        "r_packages": {
+            k: (v.get("version") if isinstance(v, dict) else v)
+            for k, v in sorted((r_pkgs.get("packages") or {}).items())
+        },
+    }
+
+
+def build_run_manifest(root, config=None, results_dir=None, plan=None,
+                       validation_report=None, config_files=None,
+                       options=None, collect_r_packages=None,
+                       rscript_timeout=None) -> dict:
+    """Collect provenance and build the run-manifest context.
+
+    Returns a context dictionary with collected provenance, snapshot payloads
+    and the derived experiment fingerprint/components.
+    """
+    root = Path(root).resolve()
+    config = copy.deepcopy(config or {})
+    options = options or {}
+    if results_dir is None:
+        results_dir = config.get("results_dir", "results")
+    results_abs = _abs_path(results_dir, root)
+    if plan is None:
+        from analysis_plan import build_analysis_plan
+        plan = build_analysis_plan(config, root)
+    plan = copy.deepcopy(plan)
+
+    env_rel = options.get("env_file", DEFAULT_ENV_REL)
+    if collect_r_packages is None:
+        collect_r_packages = options.get("collect_r_packages", True)
+    if rscript_timeout is None:
+        rscript_timeout = options.get("rscript_timeout_seconds", 60.0)
+    env = collect_environment(
+        root, env_rel=env_rel,
+        collect_r_packages=bool(collect_r_packages),
+        rscript_timeout=float(rscript_timeout),
+        include_content=True,
+    )
+    git = collect_git_info(root)
+    code = collect_workflow_code(root)
+    inputs = collect_input_snapshot(root, config, plan, config_files)
+    annotation_versions = collect_annotation_versions(plan, root)
+    config_sources = _collect_config_sources(root, config_files)
+    resolved_config_sha = sha256_text(canonical_json(config))
+    plan_sha = sha256_text(canonical_json(plan))
+    inputs_sha = sha256_text(canonical_json(inputs.get("files") or []))
+    env_sha = sha256_text(canonical_json({
+        "lock_sha256": env["lock"].get("sha256"),
+        "runtime": _runtime_fingerprint(env.get("runtime") or {}),
+    }))
+    components = {
+        "resolved_config_sha256": resolved_config_sha,
+        "analysis_plan_sha256": plan_sha,
+        "inputs_sha256": inputs_sha,
+        "environment_sha256": env_sha,
+        "workflow_code_sha256": code.get("sha256"),
+        "git_sha": git.get("sha"),
+    }
+    fingerprint = sha256_text(canonical_json(components))
+    context = {
+        "root": root,
+        "results_abs": results_abs,
+        "env": env,
+        "git": git,
+        "code": code,
+        "inputs": inputs,
+        "annotation_versions": annotation_versions,
+        "config_sources": config_sources,
+        "resolved_config_sha256": resolved_config_sha,
+        "analysis_plan_sha256": plan_sha,
+        "fingerprint_components": components,
+        "fingerprint": fingerprint,
+        "plan": plan,
+        "config": config,
+    }
+    return context
+
+
+def write_run_manifest(root, config=None, results_dir=None, plan=None,
+                       validation_report=None, config_files=None,
+                       mode: str = "auto", run_id: str | None = None,
+                       status: str = "completed", output_path=None,
+                       options=None, collect_r_packages=None,
+                       rscript_timeout=None) -> dict:
+    """Create/resume a run and write manifest, snapshots and run archives."""
+    import time
+
+    t0 = time.monotonic()
+    started_at = _now_iso()
+    options = options or {}
+    ctx = build_run_manifest(
+        root, config=config, results_dir=results_dir, plan=plan,
+        validation_report=validation_report, config_files=config_files,
+        options=options, collect_r_packages=collect_r_packages,
+        rscript_timeout=rscript_timeout,
+    )
+    root_abs = ctx["root"]
+    results_abs = ctx["results_abs"]
+    results_abs.mkdir(parents=True, exist_ok=True)
+
+    artifacts = collect_artifacts(results_abs)
+    warnings = collect_warnings_and_fallbacks(
+        root_abs, ctx["config"], ctx["plan"], validation_report, results_abs
+    )
+    reg = register_run(
+        results_abs, ctx["fingerprint"], mode=mode, run_id=run_id,
+        status=status, now_iso=started_at,
+    )
+    sid = reg["run_id"]
+    archive_dir = results_abs / RUNS_DIRNAME / sid
+    archive_dir.mkdir(parents=True, exist_ok=True)
+
+    completed_at = _now_iso() if status == "completed" else None
+    updated_at = completed_at or started_at
+    # Snapshot files are written next to the archived manifest.
+    _write_json_atomic(archive_dir / ARCHIVED_CONFIG_FILENAME, ctx["config"],
+                       indent=2, sort_keys=True)
+    _write_json_atomic(archive_dir / ARCHIVED_PLAN_FILENAME, ctx["plan"],
+                       indent=2, sort_keys=True)
+    env_lock = ctx["env"]["lock"]
+    if env_lock.get("available") and env_lock.get("content") is not None:
+        _write_text_atomic(archive_dir / ARCHIVED_ENV_FILENAME, env_lock["content"])
+
+    env_view = copy.deepcopy(ctx["env"])
+    # Content is included in the manifest itself and the archive snapshot; keep
+    # the object compact while preserving the full lock content in both places.
+    env_view["lock"]["archived_snapshot"] = (
+        f"{RUNS_DIRNAME}/{sid}/{ARCHIVED_ENV_FILENAME}"
+        if env_lock.get("available") and env_lock.get("content") is not None else None
+    )
+
+    timings = collect_timings(
+        root_abs, results_abs, started_at, completed_at or _now_iso(),
+        time.monotonic() - t0,
+    )
+    validation_report = validation_report if isinstance(validation_report, dict) else None
+    validation_summary = None
+    if validation_report is not None:
+        validation_summary = {
+            "valid": validation_report.get("valid"),
+            "override": validation_report.get("override"),
+            "waivers": validation_report.get("waivers"),
+            "checks": validation_report.get("checks"),
+            "report": validation_report,
+        }
+
+    manifest = {
+        "schema_version": RUN_MANIFEST_SCHEMA_VERSION,
+        "kind": RUN_MANIFEST_KIND,
+        "run_id": sid,
+        "mode": reg["mode"],
+        "initial_mode": reg.get("initial_mode", reg["mode"]),
+        "status": status,
+        "parent_run_id": reg.get("parent_run_id"),
+        "resume_count": reg.get("resume_count", 0),
+        "reason": reg.get("reason"),
+        "created_at": reg["created_at"],
+        "updated_at": updated_at,
+        "completed_at": completed_at,
+        "experiment_fingerprint": ctx["fingerprint"],
+        "fingerprint_components": ctx["fingerprint_components"],
+        "resolved_config": ctx["config"],
+        "resolved_config_sha256": ctx["resolved_config_sha256"],
+        "config_sources": ctx["config_sources"],
+        "analysis_plan": {
+            "path": "analysis_plan.json",
+            "sha256": ctx["analysis_plan_sha256"],
+            "schema_version": ctx["plan"].get("schema_version"),
+            "snapshot_path": f"{RUNS_DIRNAME}/{sid}/{ARCHIVED_PLAN_FILENAME}",
+            "enabled_steps": ctx["plan"].get("enabled_steps", []),
+            "skip_reasons": ctx["plan"].get("skip_reasons", {}),
+            "model_manifests": (ctx["plan"].get("expected_outputs") or {}).get(
+                "model_manifests", {}
+            ),
+            "top_manifests": (ctx["plan"].get("expected_outputs") or {}).get(
+                "top_manifests", []
+            ),
+            "reports": (ctx["plan"].get("expected_outputs") or {}).get(
+                "reports", []
+            ),
+        },
+        "git": ctx["git"],
+        "environment": env_view,
+        "package_versions": {
+            "python": copy.deepcopy(ctx["env"]["runtime"]["python_packages"]),
+            "r": copy.deepcopy(ctx["env"]["runtime"]["r_packages"]),
+        },
+        "annotation_versions": ctx["annotation_versions"],
+        "software": {
+            "workflow_code_sha256": ctx["code"].get("sha256"),
+            "workflow_code_count": ctx["code"].get("count"),
+            "workflow_code": ctx["code"].get("files"),
+            "manifest_generator": "workflow/scripts/run_manifest.py",
+        },
+        "inputs": ctx["inputs"],
+        "artifacts": artifacts,
+        "timings": timings,
+        "warnings": warnings["warnings"],
+        "warnings_by_code": warnings["warnings_by_code"],
+        "warning_count": warnings["warning_count"],
+        "fallbacks": warnings["fallbacks"],
+        "fallback_count": warnings["fallback_count"],
+        "skip_reasons": warnings["skip_reasons"],
+        "validation": validation_summary,
+        "archive": {
+            "run_dir": f"{RUNS_DIRNAME}/{sid}",
+            "run_manifest": f"{RUNS_DIRNAME}/{sid}/run_manifest.json",
+            "resolved_config": f"{RUNS_DIRNAME}/{sid}/{ARCHIVED_CONFIG_FILENAME}",
+            "analysis_plan": f"{RUNS_DIRNAME}/{sid}/{ARCHIVED_PLAN_FILENAME}",
+            "environment_lock": (
+                f"{RUNS_DIRNAME}/{sid}/{ARCHIVED_ENV_FILENAME}"
+                if env_lock.get("available") and env_lock.get("content") is not None
+                else None
+            ),
+        },
+    }
+
+    if output_path is None:
+        output_path = results_abs / RUN_MANIFEST_FILENAME
+    output_path = Path(output_path)
+    if not output_path.is_absolute():
+        output_path = root_abs / output_path
+    # Archive first, then canonical latest manifest.
+    _write_json_atomic(archive_dir / RUN_MANIFEST_FILENAME, manifest)
+    _write_json_atomic(output_path, manifest)
+
+    # Update index/active records with final artifact/warning counts.
+    paths = _runs_paths(results_abs)
+    index = _load_index(results_abs)
+    final_record = _make_record(
+        {
+            "run_id": sid,
+            "mode": reg["mode"],
+            "initial_mode": reg.get("initial_mode", reg["mode"]),
+            "parent_run_id": reg.get("parent_run_id"),
+            "resume_count": reg.get("resume_count", 0),
+            "reason": reg.get("reason"),
+            "created_at": reg["created_at"],
+            "status": status,
+            "completed_at": completed_at,
+        },
+        ctx["fingerprint"], artifacts, warnings, updated_at,
+    )
+    for i, rec in enumerate(index["runs"]):
+        if isinstance(rec, dict) and str(rec.get("run_id")) == sid:
+            preserved = {
+                k: rec[k] for k in ("superseded_by", "superseded_at")
+                if k in rec
+            }
+            index["runs"][i] = {**rec, **final_record, **{
+                k: v for k, v in preserved.items() if k == "superseded_by"
+            }}
+            break
+    else:
+        index["runs"].append(final_record)
+    _write_json_atomic(paths["index"], index)
+    _write_json_atomic(paths["active"], index["runs"][
+        [r.get("run_id") for r in index["runs"]].index(sid)
+    ])
+    return {
+        "manifest": manifest,
+        "output_path": str(output_path),
+        "archive_dir": str(archive_dir),
+        "index_path": str(paths["index"]),
+        "active_path": str(paths["active"]),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Manifest validation, integrity verification and run loading
+# ---------------------------------------------------------------------------
+def validate_run_manifest(payload) -> dict:
+    """Validate the structural contract of run_manifest.json."""
+    if not isinstance(payload, dict):
+        raise ValueError("Run manifest must be a JSON object")
+    version = payload.get("schema_version")
+    if isinstance(version, bool) or not isinstance(version, int) or version != RUN_MANIFEST_SCHEMA_VERSION:
+        raise ValueError(
+            f"Run manifest schema_version must be integer {RUN_MANIFEST_SCHEMA_VERSION}"
+        )
+    if payload.get("kind") != RUN_MANIFEST_KIND:
+        raise ValueError(f"Run manifest kind must be {RUN_MANIFEST_KIND!r}")
+    run_id = payload.get("run_id")
+    if not isinstance(run_id, str) or not run_id.strip():
+        raise ValueError("Run manifest requires a non-empty string run_id")
+    status = payload.get("status")
+    if status not in ("completed", "in_progress", "failed"):
+        raise ValueError(f"Run manifest status must be completed/in_progress/failed, got {status!r}")
+    fp = payload.get("experiment_fingerprint")
+    if not isinstance(fp, str) or len(fp) != 64:
+        raise ValueError("Run manifest requires a 64-char experiment_fingerprint")
+    for key in (
+        "resolved_config", "analysis_plan", "git", "environment",
+        "package_versions", "annotation_versions", "inputs", "artifacts",
+        "timings", "warnings", "fallbacks",
+    ):
+        if key not in payload:
+            raise ValueError(f"Run manifest is missing required field {key!r}")
+    if not isinstance(payload["resolved_config"], dict):
+        raise ValueError("Run manifest resolved_config must be an object")
+    if not isinstance(payload["analysis_plan"], dict) or not isinstance(
+        payload["analysis_plan"].get("sha256"), str
+    ):
+        raise ValueError("Run manifest analysis_plan must record sha256")
+    if not isinstance(payload["warnings"], list):
+        raise ValueError("Run manifest warnings must be a list")
+    if not isinstance(payload["fallbacks"], list):
+        raise ValueError("Run manifest fallbacks must be a list")
+    artifacts = payload["artifacts"]
+    if not isinstance(artifacts, dict) or not isinstance(artifacts.get("files"), list):
+        raise ValueError("Run manifest artifacts must contain a files list")
+    seen = set()
+    for i, entry in enumerate(artifacts["files"]):
+        if not isinstance(entry, dict):
+            raise ValueError(f"Run manifest artifacts.files[{i}] must be an object")
+        rel = entry.get("path")
+        if not isinstance(rel, str) or not rel.strip():
+            raise ValueError(f"Run manifest artifacts.files[{i}] requires a non-empty path")
+        if rel in seen:
+            raise ValueError(f"Run manifest lists duplicate artifact path {rel!r}")
+        seen.add(rel)
+        sha = entry.get("sha256")
+        if not isinstance(sha, str) or len(sha) != 64:
+            raise ValueError(f"Run manifest artifact {rel!r} requires a 64-char sha256")
+        size = entry.get("size")
+        if isinstance(size, bool) or not isinstance(size, int) or size < 0:
+            raise ValueError(f"Run manifest artifact {rel!r} requires a non-negative integer size")
+    return payload
+
+
+def load_run_manifest(results_dir, run_id: str | None = None,
+                      manifest_path=None) -> dict:
+    """Load canonical or archived run manifest and validate its structure."""
+    results_abs = Path(results_dir)
+    if manifest_path is not None:
+        path = Path(manifest_path)
+    elif run_id:
+        path = results_abs / RUNS_DIRNAME / str(run_id) / RUN_MANIFEST_FILENAME
+    else:
+        path = results_abs / RUN_MANIFEST_FILENAME
+    if not path.exists():
+        raise FileNotFoundError(f"run manifest not found: {path}")
+    payload = _read_json(path)
+    validate_run_manifest(payload)
+    return payload
+
+
+def _safe_artifact_path(results_abs: Path, rel: str) -> Path:
+    p = Path(rel)
+    if p.is_absolute() or any(part == ".." for part in p.parts):
+        raise ValueError(f"unsafe artifact path: {rel!r}")
+    return results_abs / p
+
+
+def verify_manifest_integrity(manifest: dict, results_dir,
+                              check_extras: bool = False) -> dict:
+    """Verify artifacts against recorded SHA-256 and sizes.
+
+    Detects missing files, size changes, and same-size content modifications
+    (SHA-256 differs while the byte size is unchanged).  With
+    ``check_extras=True`` also reports files under ``results_dir`` that are not
+    listed in the manifest (excluding ``run_manifest.json`` and ``runs/``).
+    """
+    validate_run_manifest(manifest)
+    results_abs = Path(results_dir)
+    files = manifest["artifacts"]["files"]
+    result = {
+        "ok": True,
+        "checked": len(files),
+        "unchanged": 0,
+        "missing": [],
+        "size_changed": [],
+        "same_size_modified": [],
+        "extra": [],
+        "problems": [],
+    }
+    listed = set()
+    for entry in files:
+        rel = entry["path"]
+        listed.add(rel)
+        try:
+            fp = _safe_artifact_path(results_abs, rel)
+        except ValueError as exc:
+            result["problems"].append(str(exc))
+            continue
+        if not fp.exists() or fp.is_dir():
+            result["missing"].append({
+                "path": rel, "expected_size": entry["size"],
+                "expected_sha256": entry["sha256"],
+            })
+            result["problems"].append(f"missing artifact: {rel}")
+            continue
+        actual_size = fp.stat().st_size
+        actual_sha = sha256_file(fp)
+        if actual_size != entry["size"]:
+            result["size_changed"].append({
+                "path": rel, "expected_size": entry["size"],
+                "actual_size": actual_size,
+                "expected_sha256": entry["sha256"],
+                "actual_sha256": actual_sha,
+            })
+            result["problems"].append(
+                f"artifact changed size: {rel} "
+                f"(expected {entry['size']}, got {actual_size})"
+            )
+        elif actual_sha != entry["sha256"]:
+            result["same_size_modified"].append({
+                "path": rel, "size": actual_size,
+                "expected_sha256": entry["sha256"],
+                "actual_sha256": actual_sha,
+            })
+            result["problems"].append(
+                f"artifact content modified with same size ({actual_size} bytes): {rel} "
+                f"(expected sha256 {entry['sha256']}, got {actual_sha})"
+            )
+        else:
+            result["unchanged"] += 1
+    if check_extras and results_abs.exists():
+        extras = []
+        for p in sorted(results_abs.rglob("*")):
+            if not p.is_file():
+                continue
+            rel = p.relative_to(results_abs).as_posix()
+            if _artifact_excluded(rel):
+                continue
+            if rel not in listed:
+                extras.append(rel)
+        result["extra"] = extras
+        for rel in extras:
+            result["problems"].append(f"artifact not listed in run manifest: {rel}")
+    result["ok"] = not result["problems"]
+    return result
+
+
+# ---------------------------------------------------------------------------
+# Optional RO-Crate export
+# ---------------------------------------------------------------------------
+_ROCRATE_CONTEXT = "https://w3id.org/ro/crate/1.1/context"
+_ROCRATE_SPEC = "https://w3id.org/ro/crate/1.1"
+
+
+def _detect_encoding(path: Path) -> str:
+    suffix = path.suffix.lower()
+    return {
+        ".json": "application/json",
+        ".yaml": "application/yaml",
+        ".yml": "application/yaml",
+        ".tsv": "text/tab-separated-values",
+        ".csv": "text/csv",
+        ".txt": "text/plain",
+        ".md": "text/markdown",
+        ".html": "text/html",
+        ".png": "image/png",
+        ".pdf": "application/pdf",
+        ".rds": "application/octet-stream",
+    }.get(suffix, "application/octet-stream")
+
+
+def _rocrate_file_entity(out_dir: Path, rel: str, name: str | None = None) -> dict:
+    p = out_dir / rel
+    entity = {
+        "@id": rel,
+        "@type": "File",
+        "name": name or p.name,
+        "encodingFormat": _detect_encoding(p),
+        "contentSize": p.stat().st_size,
+        "sha256": sha256_file(p),
+    }
+    return entity
+
+
+def export_rocrate(manifest: dict, results_dir, out_dir,
+                   include_artifacts: bool = True) -> dict:
+    """Export a minimal valid RO-Crate 1.1 with manifest, config, plan and payload.
+
+    No external dependencies are required.  The output directory contains
+    ``ro-crate-metadata.json``, provenance files (run_manifest.json,
+    resolved_config.json, analysis_plan.json, environment.lock.yaml) and,
+    unless ``include_artifacts=False``, existing artifacts copied under
+    ``artifacts/<relative path>``.  Missing artifacts are recorded as warnings
+    rather than silently dropped.
+    """
+    validate_run_manifest(manifest)
+    results_abs = Path(results_dir)
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    exported = []
+    missing_artifacts = []
+
+    # Core provenance files.
+    _write_json_atomic(out_dir / "run_manifest.json", manifest)
+    exported.append("run_manifest.json")
+    _write_json_atomic(out_dir / "resolved_config.json",
+                       manifest.get("resolved_config") or {},
+                       indent=2, sort_keys=True)
+    exported.append("resolved_config.json")
+
+    plan_payload = None
+    run_id = manifest.get("run_id")
+    archive_plan = results_abs / RUNS_DIRNAME / str(run_id) / ARCHIVED_PLAN_FILENAME
+    if archive_plan.exists():
+        try:
+            plan_payload = _read_json(archive_plan)
+        except Exception:
+            plan_payload = None
+    if plan_payload is None:
+        runtime_plan = results_abs / "analysis_plan.json"
+        if runtime_plan.exists():
+            try:
+                plan_payload = _read_json(runtime_plan)
+            except Exception:
+                plan_payload = None
+    if plan_payload is not None:
+        _write_json_atomic(out_dir / "analysis_plan.json", plan_payload,
+                           indent=2, sort_keys=True)
+        exported.append("analysis_plan.json")
+
+    env_lock = ((manifest.get("environment") or {}).get("lock") or {})
+    if env_lock.get("content"):
+        _write_text_atomic(out_dir / "environment.lock.yaml", env_lock["content"])
+        exported.append("environment.lock.yaml")
+
+    # Artifact payload.
+    if include_artifacts:
+        for entry in manifest["artifacts"]["files"]:
+            rel = entry["path"]
+            try:
+                src = _safe_artifact_path(results_abs, rel)
+            except ValueError:
+                missing_artifacts.append(rel)
+                continue
+            if not src.exists() or not src.is_file():
+                missing_artifacts.append(rel)
+                continue
+            dest_rel = f"artifacts/{rel}"
+            dest = out_dir / dest_rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dest)
+            exported.append(dest_rel)
+
+    files_meta = []
+    for rel in sorted(set(exported)):
+        if (out_dir / rel).is_file():
+            files_meta.append(_rocrate_file_entity(out_dir, rel))
+
+    created = manifest.get("completed_at") or manifest.get("updated_at") or manifest.get("created_at")
+    graph = [
+        {
+            "@id": "ro-crate-metadata.json",
+            "@type": "CreativeWork",
+            "about": {"@id": "./"},
+            "conformsTo": {"@id": _ROCRATE_SPEC},
+            "description": "RO-Crate metadata for an RTrans Snakemake run",
+        },
+        {
+            "@id": "./",
+            "@type": "Dataset",
+            "identifier": run_id,
+            "name": f"RTrans run {run_id}",
+            "description": (
+                "Reproducible RTrans Snakemake run: resolved configuration, "
+                "analysis plan, provenance, checksums and artifacts."
+            ),
+            "datePublished": created,
+            "experimentFingerprint": manifest.get("experiment_fingerprint"),
+            "runStatus": manifest.get("status"),
+            "hasPart": [{"@id": e["@id"]} for e in files_meta],
+        },
+    ]
+    graph.extend(files_meta)
+    metadata = {
+        "@context": _ROCRATE_CONTEXT,
+        "@graph": graph,
+    }
+    metadata_path = _write_json_atomic(out_dir / "ro-crate-metadata.json", metadata)
+    return {
+        "metadata_path": str(metadata_path),
+        "out_dir": str(out_dir),
+        "files": sorted(set(exported)),
+        "missing_artifacts": missing_artifacts,
+    }
+
+
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
+def _load_config_for_cli(args, root: Path) -> tuple[dict, list]:
+    config_path = Path(args.config) if args.config else root / "config" / "config.yaml"
+    if not config_path.is_absolute():
+        config_path = Path.cwd() / config_path
+    if not config_path.exists():
+        raise ValueError(f"config not found: {config_path}")
+    cfg = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
+    if not isinstance(cfg, dict):
+        raise ValueError("config file must contain a YAML mapping")
+    config_files = [str(config_path.resolve())]
+    if args.configfile:
+        scripts_dir = root / "workflow" / "scripts"
+        if str(scripts_dir) not in sys.path:
+            sys.path.insert(0, str(scripts_dir))
+        from config_validation import merge_config_dicts
+        for raw in args.configfile:
+            op = Path(raw)
+            if not op.is_absolute():
+                op = Path.cwd() / op
+            if not op.exists():
+                raise ValueError(f"override config not found: {op}")
+            override = yaml.safe_load(op.read_text(encoding="utf-8")) or {}
+            if not isinstance(override, dict):
+                raise ValueError(f"override config {op} must contain a YAML mapping")
+            cfg = merge_config_dicts(cfg, override)
+            config_files.append(str(op.resolve()))
+    return cfg, config_files
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(
+        description="Write/update the RTrans run manifest and archive the run"
+    )
+    ap.add_argument("--root", default=None, help="Project root (default: repo root)")
+    ap.add_argument("--config", default=None, help="Config YAML (default: <root>/config/config.yaml)")
+    ap.add_argument("--configfile", action="append", default=[],
+                    help="Override YAML merged over --config (repeatable)")
+    ap.add_argument("--results-dir", default=None,
+                    help="Results directory (default: results_dir from config)")
+    ap.add_argument("--out", default=None,
+                    help="Canonical manifest path (default: <results_dir>/run_manifest.json)")
+    ap.add_argument("--mode", choices=["auto", "new", "resume"], default="auto")
+    ap.add_argument("--run-id", default=None, help="Existing run ID to resume/update")
+    ap.add_argument("--status", choices=["completed", "in_progress", "failed"],
+                    default="completed")
+    ap.add_argument("--no-r-packages", action="store_true",
+                    help="Do not query R/Rscript for package versions")
+    ap.add_argument("--no-validation", action="store_true",
+                    help="Do not compute the configuration validation report")
+    ap.add_argument("--json", action="store_true", help="Print result JSON")
+    args = ap.parse_args(argv)
+
+    root = Path(args.root).resolve() if args.root else _default_root()
+    try:
+        cfg, config_files = _load_config_for_cli(args, root)
+        validation_report = None
+        if not args.no_validation:
+            scripts_dir = root / "workflow" / "scripts"
+            if str(scripts_dir) not in sys.path:
+                sys.path.insert(0, str(scripts_dir))
+            from config_validation import validate_workflow_config
+            try:
+                validation_report = validate_workflow_config(
+                    cfg, root,
+                    configfiles=args.configfile or None,
+                    base_config_path=str(root / "config" / "config.yaml"),
+                )
+            except ValueError as exc:
+                report = getattr(exc, "report", None)
+                if report is not None:
+                    validation_report = report
+                    raise
+                validation_report = None
+        cfg_options = cfg.get("run_manifest") if isinstance(cfg.get("run_manifest"), dict) else {}
+        rm_options = dict(cfg_options)
+        if args.no_r_packages:
+            rm_options["collect_r_packages"] = False
+        result = write_run_manifest(
+            root=root,
+            config=cfg,
+            results_dir=args.results_dir,
+            validation_report=validation_report,
+            config_files=config_files,
+            mode=args.mode,
+            run_id=args.run_id,
+            status=args.status,
+            output_path=args.out,
+            options=rm_options,
+        )
+    except Exception as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    manifest = result["manifest"]
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
+    else:
+        print(
+            f"Wrote {result['output_path']} (run_id={manifest['run_id']}, "
+            f"mode={manifest['mode']}, status={manifest['status']}, "
+            f"parent={manifest.get('parent_run_id')}, "
+            f"artifacts={manifest['artifacts']['count']}, "
+            f"warnings={manifest['warning_count']}, fallbacks={manifest['fallback_count']})"
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

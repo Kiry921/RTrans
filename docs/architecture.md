@@ -801,3 +801,84 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   `tests/test_converter.py` (`steps.qc: true`); CI добавлен запуск
   `Rscript tests/test_qc.R`; локально R отсутствует — R-тесты нужно выполнить
   на сервере/CI (Python-тесты, `py_compile`, `check_config` выполнены локально).
+## 14. P1 issue #12: версионируемые запуски, провенанс и целостность артефактов
+
+- **Run manifest (`workflow/scripts/run_manifest.py`, правило
+  `workflow/rules/run_manifest.smk`, цель `run_manifest_all`, флаг
+  `steps.run_manifest` по умолчанию `true`, входит в `all`)**:
+  - `results/run_manifest.json` (`schema_version: 1`,
+    `kind: rtrans_run_manifest`) — `run_id`, `mode`/`initial_mode`,
+    `parent_run_id`, `resume_count`, `status`, `reason`, временные метки;
+    `experiment_fingerprint` + компоненты (SHA-256 `resolved_config`,
+    `analysis_plan`, входов, environment lock/рантайма, кода workflow, Git
+    SHA); полный `resolved_config` (+ SHA-256, `config_sources`);
+    `analysis_plan` (SHA-256, `schema_version`, `enabled_steps`,
+    `skip_reasons`, `model_manifests`/`top_manifests`/`reports`, путь к
+    архивному снимку); `git` (SHA, ветка, dirty state/список файлов,
+    `is_worktree`; при недоступности git/не-репозитории — явный
+    `available: false`/`status: "unavailable"`/`reason`, без фиктивного SHA);
+    `environment` (lock `workflow/envs/rtrans.yaml`: путь, SHA-256, размер,
+    зависимости, содержимое, архивный снимок; runtime — Python, R через
+    `Rscript`, `packageVersion()` для ключевых R-пакетов и
+    `importlib.metadata` для Python; отсутствие R/пакета — явные
+    `unavailable`/`not_installed` с причиной, не `NA`); `package_versions`;
+    `annotation_versions` (профиль, `annotation.manifest.json` с SHA-256 и
+    статусами коллекций, источники профиля, WikiPathways); `inputs`
+    (SHA-256/размеры config/samples/parameters/counts/аннотаций и список
+    отсутствующих); `artifacts` (SHA-256/размеры всех файлов `results/` кроме
+    `run_manifest.json` и `runs/**`); `timings` (время генерации, mtime
+    последнего артефакта и длительности шагов из `.snakemake/metadata`, при
+    отсутствии — явный `available: false`/`reason`); `warnings`/
+    `fallbacks`/`warnings_by_code` (skip_reasons плана, validation
+    waivers/failed/missing и replacement override, статусы аннотаций,
+    `annotation_coverage`, QC `warning_summary.tsv`/manifest, округление
+    дробных counts, DESeq2 shrinkage fallback); `validation` (полный отчёт
+    `validate_workflow_config`); `archive`.
+  - Архив запуска: `results/runs/<run_id>/run_manifest.json`,
+    `resolved_config.json`, `analysis_plan.json`, `environment.lock.yaml`;
+    история в `results/runs/index.json`, активный запуск в
+    `results/runs/active_run.json`. Новый запуск никогда не перезаписывает
+    архив прошлого запуска.
+  - **Resume vs new run**: в `auto`-режиме активный незавершённый/упавший запуск
+    с тем же fingerprint продолжается с тем же `run_id` (`mode: "resume"`,
+    `resume_count++`, причина `resume_incomplete`); после `completed` или при
+    изменившемся fingerprint создаётся новый `run_id` с `parent_run_id`
+    (`previous_run_completed`/`experiment_changed`); прежний незавершённый
+    получает `superseded_by` в индексе без изменения архива. CLI
+    `python workflow/scripts/run_manifest.py --mode auto|new|resume
+    [--run-id ID]`; resume при несовпадении fingerprint отклоняется.
+  - **Проверка целостности**: `bin/check_run.py` загружает канонический или
+    архивный манифест (`--run-id`/`--run-manifest`), проверяет отсутствующие
+    файлы, изменение размера и изменение содержимого при том же размере
+    (сравнение SHA-256, не только размера), опционально лишние файлы
+    (`--check-extras`), выводит `--json` и историю `--list-runs`.
+    `bin/check_results.py --config` дополнительно ожидает
+    `run_manifest.json` при включённом шаге (как top-манифест плана) и
+    проверяет его структуру и SHA-256 артефактов в scan/config режимах; при
+    `steps.run_manifest: false` не ожидает.
+  - **Опциональный RO-Crate export**: `bin/check_run.py --export-rocrate OUT`
+    (`--rocrate`, `--rocrate-skip-artifacts`) без внешних зависимостей пишет
+    `ro-crate-metadata.json` (контекст RO-Crate 1.1, `Dataset` с `hasPart`,
+    `File` с `contentSize`/`sha256`) и payload (`run_manifest.json`,
+    `resolved_config.json`, `analysis_plan.json`, `environment.lock.yaml`,
+    артефакты в `artifacts/<путь>`; отсутствующие перечисляются явно).
+  - **Интеграция**: `analysis_plan.py` (шаг `run_manifest` kind `provenance`,
+    зависимости, `expected_outputs.run_manifest`, top-манифест
+    `(run_manifest)`), `common.smk` (`pipeline_output_targets`,
+    `run_manifest_targets`, `run_manifest_inputs`, `all_targets`,
+    `CONFIG_SOURCES`), `Snakefile` (include правила, `run_manifest_all`,
+    `all`), схема/валидатор (`steps.run_manifest`, секция `run_manifest`:
+    `collect_r_packages`, `rscript_timeout_seconds`, `env_file`), конвертер
+    (`steps.run_manifest: true`), `config/config.yaml`.
+  - **Тесты**: `tests/test_run_manifest.py` (поля провенанса, явные
+    unavailable-статусы git/R/lock, timings из `.snakemake/metadata`,
+    resume vs new run, сохранение прошлых запусков, missing/same-size
+    modified/unchanged/extras, `check_run.py` CLI, RO-Crate, интеграция
+    `check_results.py --config`), `tests/test_run_manifest_wiring.py`
+    (Snakefile/common.smk/схема/конвертер), обновлены
+    `tests/test_analysis_plan.py`, `tests/test_check_results.py`,
+    `tests/test_config_validation.py`, `tests/test_converter.py`.
+  - **Локальная проверка**: Python-тесты, `py_compile`, `check_config.py`
+    выполнены; Snakemake/R на локальной машине отсутствуют — dry-run
+    `snakemake -n --cores 1`, полный `all` и серверные R-тесты нужно
+    выполнить на сервере/CI.

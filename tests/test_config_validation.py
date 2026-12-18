@@ -158,6 +158,41 @@ class ConfigValidationTests(unittest.TestCase):
                     validate_workflow_config(cfg, ROOT)
                 self.assertIn(needle, str(ctx.exception))
 
+    def test_run_manifest_config_validation(self):
+        cfg = copy.deepcopy(self.base_cfg)
+        cfg["run_manifest"] = {
+            "collect_r_packages": False,
+            "rscript_timeout_seconds": 15,
+            "env_file": "workflow/envs/rtrans.yaml",
+        }
+        validate_workflow_config(cfg, ROOT)
+        cfg["steps"]["run_manifest"] = False
+        validate_workflow_config(cfg, ROOT)
+
+        cfg = copy.deepcopy(self.base_cfg)
+        cfg["steps"]["run_manifest"] = "yes"
+        with self.assertRaises(ValueError) as ctx:
+            validate_workflow_config(cfg, ROOT)
+        self.assertIn("steps.run_manifest", str(ctx.exception))
+
+        invalid_cases = [
+            ("not_mapping", "on", "run_manifest"),
+            ("unknown", {"unknown": 1}, "unknown"),
+            ("collect_type", {"collect_r_packages": "no"}, "collect_r_packages"),
+            ("timeout_zero", {"rscript_timeout_seconds": 0}, "rscript_timeout_seconds"),
+            ("timeout_bool", {"rscript_timeout_seconds": True}, "rscript_timeout_seconds"),
+            ("timeout_str", {"rscript_timeout_seconds": "60"}, "rscript_timeout_seconds"),
+            ("env_file", {"env_file": ""}, "env_file"),
+            ("env_file_type", {"env_file": 5}, "env_file"),
+        ]
+        for label, value, needle in invalid_cases:
+            with self.subTest(case=label):
+                cfg = copy.deepcopy(self.base_cfg)
+                cfg["run_manifest"] = value
+                with self.assertRaises(ValueError) as ctx:
+                    validate_workflow_config(cfg, ROOT)
+                self.assertIn(needle, str(ctx.exception))
+
 
 if __name__ == "__main__":
     unittest.main()
