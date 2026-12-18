@@ -306,7 +306,7 @@ assert_true(grepl("Separation rule", html) && grepl("descriptive", html),
 # ---- 3. single model --------------------------------------------------------
 res_one <- file.path(work, "results_one")
 add_model(res_one, "only", "Only model", "deseq2/limma",
-          data.frame(gene_id = c("G1", "G2"), log2FoldChange = c(1.5, -1.2),
+          data.frame(gene_id = c("G1", "G2"), logFC = c(1.5, -1.2),
                      padj = c(0.01, 0.04), stringsAsFactors = FALSE),
           "de_limma_voom.tsv",
           extra = list(contrast = list(factor = "Condition", numerator = "treatment",
