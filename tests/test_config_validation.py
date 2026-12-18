@@ -112,6 +112,52 @@ class ConfigValidationTests(unittest.TestCase):
             ns["resolve_organism_profile"](cfg, str(ROOT))
         self.assertIn("definitely_not_a_profile", str(ctx.exception))
 
+    def test_qc_config_validation(self):
+        # Defaults and valid explicit overrides pass.
+        cfg = copy.deepcopy(self.base_cfg)
+        cfg["qc"] = {
+            "max_genes": 100,
+            "low_library_factor": 0.3,
+            "high_library_factor": 3.0,
+            "low_detected_factor": 0.2,
+            "correlation_threshold": 0.6,
+            "clustering_correlation_threshold": 0.5,
+            "confounding_threshold": 0.85,
+            "outlier_z": 3.0,
+            "min_samples": 4,
+            "pairing_columns": ["Patient"],
+        }
+        validate_workflow_config(cfg, ROOT)
+        cfg["steps"]["qc"] = False
+        validate_workflow_config(cfg, ROOT)
+
+        cfg = copy.deepcopy(self.base_cfg)
+        cfg["steps"]["qc"] = "yes"
+        with self.assertRaises(ValueError) as ctx:
+            validate_workflow_config(cfg, ROOT)
+        self.assertIn("steps.qc", str(ctx.exception))
+
+        invalid_cases = [
+            ("unknown_key", {"unknown": 1}, "unknown"),
+            ("max_genes_float", {"max_genes": 2.5}, "qc.max_genes"),
+            ("max_genes_low", {"max_genes": 1}, "qc.max_genes"),
+            ("low_library_factor", {"low_library_factor": 0}, "qc.low_library_factor"),
+            ("corr_high", {"correlation_threshold": 1.5}, "qc.correlation_threshold"),
+            ("conf_low", {"confounding_threshold": -0.1}, "qc.confounding_threshold"),
+            ("outlier_z", {"outlier_z": 0}, "qc.outlier_z"),
+            ("min_samples", {"min_samples": 0}, "qc.min_samples"),
+            ("pairing_columns_type", {"pairing_columns": "Patient"}, "qc.pairing_columns"),
+            ("pairing_columns_empty", {"pairing_columns": [""]}, "qc.pairing_columns"),
+            ("qc_not_mapping", "fast", "qc"),
+        ]
+        for label, value, needle in invalid_cases:
+            with self.subTest(case=label):
+                cfg = copy.deepcopy(self.base_cfg)
+                cfg["qc"] = value
+                with self.assertRaises(ValueError) as ctx:
+                    validate_workflow_config(cfg, ROOT)
+                self.assertIn(needle, str(ctx.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

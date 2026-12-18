@@ -271,6 +271,34 @@ def modern_de_targets():
             for m in MODELS]
 
 
+def qc_models_b64():
+    """Pass configured model specs (design fields included) to the QC step."""
+    return base64.b64encode(
+        json.dumps(MODELS, ensure_ascii=False, default=str).encode("utf-8")
+    ).decode("ascii")
+
+
+def qc_config_b64():
+    """Pass optional `qc:` thresholds/pairing overrides to the QC step."""
+    return base64.b64encode(
+        json.dumps(config.get("qc", {}) or {}, ensure_ascii=False, default=str).encode("utf-8")
+    ).decode("ascii")
+
+
+def qc_inputs(wildcards=None):
+    return {
+        "samples": os.path.join(ROOT, config["samples"]),
+        "config": os.path.join(ROOT, "config", "config.yaml"),
+        "scripts": script_list("step_qc.R", "common.R", "count_io.R"),
+    }
+
+
+def qc_targets():
+    if not step_enabled("qc", True):
+        return []
+    return [os.path.join(RESULTS, "qc", "qc.manifest.json")]
+
+
 def wgcna_targets():
     if step_enabled("wgcna", False) and config.get("wgcna_groups"):
         return [os.path.join(RESULTS, "wgcna", "wgcna.manifest.json")]

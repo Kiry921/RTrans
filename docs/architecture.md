@@ -117,6 +117,7 @@ docs/                             эта документация
 | KEGG-визуализация | `kegg_viz` | `results/models/<slug>/kegg_viz/kegg_viz.manifest.json` | `KEGG.Pathways.Visualization()` |
 | Expression profiles | `profile` | `results/models/<slug>/profile_<db>/…manifest.json` | `*Expression.Profiles.*()` |
 | Сводные отчёты | `summaries` | `results/summaries.manifest.json` | `Summarize.results.by.Analyses.groups()` |
+| QC эксперимента | `qc` | `results/qc/{library_sizes,pca_coordinates,pca_variance,mds_coordinates,sample_correlations,sample_correlation_summary,sample_clustering,metadata_gaps,sample_metadata_gaps,pairing_summary,pairing_groups,confounding_associations,design_rank,warning_summary,qc_thresholds}.tsv`, `results/qc/plots/*.png`, `results/qc/qc_report.html`, `results/qc/qc.manifest.json` | — (новый modern-шаг) |
 | WGCNA | `wgcna` (позже) | — | `Perform.WGCNA()` |
 
 Целевые правила: `all`, `prepare`, `de_all`, `heatmaps_all`, `indetails_all`,
@@ -319,6 +320,10 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
 - [ ] Этап 5 (после новых тестовых данных): полный прогон `all` на новых данных,
       эталонная сверка со старой версией R/Bioc (солвер старого окружения не
       собрался; проверки — функциональные на современном стеке).
+- [x] Issue #14 (P1): QC эксперимента и диагностика дизайна (`qc`, `qc_all`,
+      `steps.qc` по умолчанию true, `results/qc/*`, `qc_report.html`),
+      `tests/test_qc.R` + Python-тесты; R-прогон на сервере/CI (локально R
+      недоступен).
 
 ## 6. Трек A (визуал/отчёты/раскладка) и Трек B (организмы)
 
@@ -605,3 +610,78 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   `tests/test_deseq2_shrinkage.R` — OK; merged smoke `all` (2 модели) — 12
   шагов, 59 с; манифесты содержат `counts_validation`, `deseq2_shrinkage`,
   `legacy_cpm_alignment` (где применимо).
+
+## 11. P1 issue #14: QC эксперимента и диагностика дизайна
+
+- **Правило/шаг**: `workflow/rules/qc.smk` + `workflow/scripts/step_qc.R`,
+  цель `qc_all`; `steps.qc` добавлен в схему (`steps`) и по умолчанию `true`
+  (конвертер пишет `steps.qc: true` для legacy и не-legacy; отключается
+  `steps.qc: false`). `qc_targets()`/`all` включают `results/qc/qc.manifest.json`
+  (и `qc_report.html`); `bin/check_results.py --config` ожидает
+  `qc/qc.manifest.json` при включённом флаге. `common.smk` передаёт в R
+  `--models-b64` (полные поля дизайна моделей) и `--qc-b64` (пороги из
+  необязательной секции `qc:`); `config_validation.py` проверяет `steps.qc` и
+  `qc.*` независимо от наличия `jsonschema`.
+- **Входы/контракты**: counts читаются через общий `count_io.R`
+  (`read_counts_validated`) с теми же правилами, что `modern_de`/WGCNA: без
+  NA/zero-fill, `counts.fractional_policy` (reject/round, число/примеры
+  округлённых значений в `qc.manifest.json`), `merge_samples_separator` и
+  приоритет direct-file над merged parts; для legacy и non-legacy используется
+  валидированная raw-матрица по `samples`/`counts`.
+- **Метрики и TSV** (`results/qc/`):
+  - `library_sizes.tsv` (library_size, detected_genes count>0, pct,
+    log10_library_size) + флаги `library_size_outlier` (zero/<0.25×/>4× медианы)
+    и `detected_genes_outlier` (<0.25× медианы/zero); пороги `qc.*`
+    переопределяемы;
+  - `pca_coordinates.tsv`/`pca_variance.tsv` (prcomp на top-variable
+    log2(CPM+1), до `qc.max_genes=500`) и `mds_coordinates.tsv` (классический
+    PCoA `cmdscale` по евклидовым расстояниям); корректные `skipped`/`NA` и
+    флаги `low_sample_count`, `insufficient_samples_for_expression_qc`,
+    `insufficient_variable_genes`, `few_variable_genes`; `pca_outlier` по
+    робастному z расстояния до центроида;
+  - `sample_correlations.tsv` (Pearson, NA для нулевой дисперсии не
+    подменяются), `sample_correlation_summary.tsv`, `sample_clustering.tsv`
+    (average-linkage по `1 - Pearson`, разрез `1 - clustering_correlation_threshold`,
+    порядок дендрограммы, ближайший сосед); флаги `low_sample_correlation`,
+    `correlation_undefined`, `singleton_cluster`; PNG в `plots/`;
+  - `metadata_gaps.tsv`/`sample_metadata_gaps.tsv` — пропуски по колонкам и
+    образцам без импутации/удаления; флаги `metadata_missing`,
+    `empty_metadata_column`, `constant_metadata_column`, `incomplete_metadata`;
+  - `pairing_summary.tsv`/`pairing_groups.tsv` — правило: ID-подобное имя
+    (`id/subject/patient/donor/individual/animal/mouse/plant/pair/block/replicate`)
+    или `qc.pairing_columns` + повторяющиеся значения; также повторяющиеся
+    полные профили метаданных; info-флаги `pairing_detected`,
+    `repeated_metadata_profile`;
+  - `confounding_associations.tsv` — все пары метаданных: Spearman
+    (numeric-numeric), Cramer's V (categorical-categorical), correlation ratio
+    eta^2 (mixed); флаги `confounding_strong` (>= `confounding_threshold=0.8`) и
+    `confounding_complete` (>=0.999 или детерминированное/вложенное отображение
+    уровней);
+  - `design_rank.tsv` — по `config$models[]`: formula/derived name,
+    coefficient/contrast/reference_levels, complete predictor rows,
+    `design_rank`/`design_columns`/`residual_df`, `aliased_columns`,
+    `constant_predictors`, `effect_status`; флаги `design_rank_deficient`,
+    `design_constant_predictor`, `design_ambiguous_effect`,
+    `design_predictor_missing`, `design_contrast_invalid`,
+    `design_coefficient_missing`, `design_formula_invalid`,
+    `design_reference_level_missing`, `design_spec_invalid` и info
+    `design_incomplete_cases`; современный валидатор `modern_de` не изменён;
+  - `warning_summary.tsv` — единая таблица (`warning_code`, `severity`,
+    `category`, `target`, `metric`, `value`, `threshold`, `message`,
+    `explanation`, `action`) с явными причинами/порогами и действием «sample
+    preserved for review»; `qc_thresholds.tsv` — все пороги/правила;
+    `qc_report.html` — самодостаточный HTML (все таблицы, base64 PNG,
+    предупреждения, политика сохранения образцов); `qc.manifest.json` —
+    `files`/`file_sizes`, `samples_preserved: true`, `n_samples_preserved`,
+    `samples_flagged`, `counts_validation`, пороги, статусы, `warnings_by_code`.
+- **Тесты**: `tests/test_qc.R` (R-интеграция: неполные метаданные, выбросы
+  библиотеки/корреляций, парность, полный конфаундинг, ранг/алиасинг/
+  константный/неоднозначный/отсутствующий предиктор, сохранение образцов,
+  HTML/TSV/manifest, очистка stale, низкое число образцов, нулевая дисперсия/
+  мало генов, 1 образец, reject/round fractional counts);
+  `tests/test_qc_wiring.py`, `tests/test_check_results.py` (ожидание
+  `qc/qc.manifest.json` по умолчанию и при `steps.qc: false`),
+  `tests/test_config_validation.py` (валидация `steps.qc`/`qc.*`),
+  `tests/test_converter.py` (`steps.qc: true`); CI добавлен запуск
+  `Rscript tests/test_qc.R`; локально R отсутствует — R-тесты нужно выполнить
+  на сервере/CI (Python-тесты, `py_compile`, `check_config` выполнены локально).

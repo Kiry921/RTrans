@@ -33,6 +33,7 @@ class ConverterTests(unittest.TestCase):
                 ["M1c vs M1b", "days to last follow up", "days to recurrence", "Bone vs LN"],
             )
             self.assertTrue(cfg["steps"]["prepare"])
+            self.assertTrue(cfg["steps"]["qc"])
             self.assertEqual(cfg["modern_de"]["gene_sets"], ["H"])
             self.assertIn("consistency", cfg)
             self.assertEqual(cfg["consistency"]["converter"], "rtrans-params-to-yaml.py")
@@ -67,6 +68,7 @@ class ConverterTests(unittest.TestCase):
             self.assertEqual([m["name"] for m in cfg["models"]], ["Atl_vs_Lev_control__root"])
             self.assertEqual(cfg["steps"]["prepare"], False)
             self.assertEqual(cfg["steps"]["modern_de"], True)
+            self.assertEqual(cfg["steps"]["qc"], True)
             self.assertEqual(cfg["modern_de"]["gene_sets"], ["go_bp", "kegg"])
             self.assertEqual(cfg["organism"]["profile"], "custom")
             self.assertEqual(cfg["organism"]["code"], "atlant")

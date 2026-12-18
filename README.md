@@ -43,6 +43,7 @@ snakemake -n --cores 1
 # 4. Шаги по отдельности
 snakemake annotations_all --cores 1         # скачать/обновить кэш аннотаций и TERM2GENE-наборов для организма
 snakemake prepare --cores 1                 # legacy Prepare(): Startup.Data.rds, CPMs.tsv (только legacy-организмы)
+snakemake qc_all --cores 1                  # QC и диагностика дизайна: results/qc/*.tsv, qc_report.html, qc.manifest.json
 snakemake de_all --cores 4                  # legacy DE (edgeR/DESeq2) для всех моделей
 snakemake modern_de_all --cores 4           # DESeq2+apeglm, limma-voom/trend, fgsea, GSVA/ssGSEA, графики (любой организм)
 snakemake enrichplot_all --cores 4          # современный слой ORA + enrichplot (dotplot/cnetplot/emapplot/heatplot, GSEA-графики)
@@ -98,7 +99,15 @@ reports`).
   с просьбой перегенерировать `config/`);
 - `steps` — какие шаги включать (DE, heatmaps, inDetails, обогащение по БД и
   видам classic/trends, expression profiles, KEGG-визуализация, сводные отчёты,
-  WGCNA, modern_de, reports);
+  WGCNA, modern_de, qc, reports). `steps.qc` по умолчанию `true` (QC доступен
+  для всех организмов; отключается `steps.qc: false`);
+- `qc` — необязательные пороги и переопределения QC (см. «QC эксперимента и
+  диагностика дизайна»): `max_genes` (по умолчанию 500), `low_library_factor`
+  (0.25), `high_library_factor` (4), `low_detected_factor` (0.25),
+  `correlation_threshold` (0.5), `clustering_correlation_threshold` (0.5),
+  `confounding_threshold` (0.8), `outlier_z` (3.5), `min_samples` (3),
+  `pairing_columns` (список колонок-идентификаторов пар/блоков); фактические
+  значения и правила пишутся в `results/qc/qc_thresholds.tsv` и отчёт;
 - `modern_de` — набор современных анализов (`features`: `deseq2`, `limma_voom`,
   `limma_trend`, `fgsea`, `ssgsea`, `gsva`, `plots`) и коллекции генных
   наборов (`gene_sets`). Для животных с `msigdb: true` используется MSigDB
@@ -433,6 +442,11 @@ results/
   reports/summary_report.html                            # сводный отчёт (UpSet, fgsea)
   reports/... (для не-модельных тестов — в results_dir)
   summaries/summaries.manifest.json, ...                 # legacy summaries (Essential results и т. п.)
+  qc/library_sizes.tsv, pca_*.tsv, mds_coordinates.tsv,
+  qc/sample_correlations.tsv, sample_clustering.tsv,
+  qc/metadata_gaps.tsv, pairing_*.tsv, confounding_associations.tsv,
+  qc/design_rank.tsv, warning_summary.tsv, qc_thresholds.tsv,
+  qc/plots/*.png, qc_report.html, qc.manifest.json       # QC (steps.qc)
   wgcna/...                                              # WGCNA (если включена)
   .legacy/~ <Model>, results/                            # скрытый scratch legacy-шагов
   .legacy/.locks/                                        # блокировки сериализации legacy-шагов
@@ -467,7 +481,7 @@ snakemake all --until enrichment_all --cores 8
 
 Цели (target-правила): `all`, `prepare`, `de_all`, `heatmaps_all`,
 `indetails_all`, `enrichment_all`, `kegg_viz_all`, `profiles_all`,
-`modern_de_all`, `enrichplot_all`, `wgcna_all`, `reports_all`.
+`modern_de_all`, `enrichplot_all`, `wgcna_all`, `qc_all`, `reports_all`.
 
 Параметры Quarto-отчётов передаются не через длинные Base64-аргументы, а через
 отслеживаемые JSON-файлы (правила `report_params` и
@@ -482,6 +496,72 @@ snakemake all --until enrichment_all --cores 8
 При изменении только манифеста пересобирается отчёт без пересоздания
 JSON-параметров; при ручном рендере без Snakemake сохранён fallback на
 старые параметры.
+
+### QC эксперимента и диагностика дизайна (`qc`, цель `qc_all`, `steps.qc`)
+
+Шаг `workflow/scripts/step_qc.R` (правило `workflow/rules/qc.smk`, по
+умолчанию включён в `all`, отключается `steps.qc: false`) даёт обозримую
+сводку до интерпретации результатов и сохраняет все образцы для ревью (ничего
+не удаляется и не импутируется молча; флаги носят рекомендательный характер):
+
+- **counts**: читаются через общий `count_io.R` (`read_counts_validated`: без
+  NA/zero-fill, политика `counts.fractional_policy`, `merge_samples_separator`,
+  приоритет direct-file) по `samples`/`counts` для любых организмов;
+- **библиотеки/гены**: `library_sizes.tsv` — размер библиотеки, число
+  детектируемых генов (`count > 0`), доля генов, `log10`; флаги
+  `library_size_outlier` (0 или < `low_library_factor` / > `high_library_factor`
+  медианы) и `detected_genes_outlier` (0 или < `low_detected_factor` медианы);
+- **PCA/MDS**: `pca_coordinates.tsv`/`pca_variance.tsv` (prcomp на top-
+  variable log2(CPM+1) генах, до `qc.max_genes`, по умолчанию 500) и
+  `mds_coordinates.tsv` (классический MDS/PCoA `cmdscale` по евклидовым
+  расстояниям); при <2 образцах, <2 вариабельных генах или нулевой дисперсии
+  шаг не падает, пишет `skipped`/`NA` и предупреждения `low_sample_count`,
+  `insufficient_variable_genes`, `few_variable_genes`; флаг `pca_outlier` —
+  робастное z-отклонение расстояния до центроида в PC-пространстве;
+- **корреляции/кластеризация**: `sample_correlations.tsv` (Pearson по
+  выбранным генам, NA для нулевой дисперсии сохраняются),
+  `sample_correlation_summary.tsv` (средняя/медианная/мин/макс, ближайший
+  образец), флаг `low_sample_correlation` (< `correlation_threshold`);
+  `sample_clustering.tsv` — average-linkage иерархическая кластеризация по
+  `1 - Pearson`, разрез на высоте `1 - clustering_correlation_threshold`,
+  `dendrogram_order`, ближайший сосед; флаг `singleton_cluster` для
+  одиночного кластера при `n >= 4`; PNG-графики в `qc/plots/`;
+- **пропуски метаданных**: `metadata_gaps.tsv` (по колонкам: число пропусков,
+  уникальных, тип, константность) и `sample_metadata_gaps.tsv` (по образцам);
+  флаги `metadata_missing`, `empty_metadata_column`,
+  `constant_metadata_column`, `incomplete_metadata`; образцы и метаданные
+  сохраняются как есть;
+- **парность**: правило — кандидатом является колонка с ID-подобным именем
+  (`id|subject|patient|donor|individual|animal|mouse|plant|pair|block|replicate`)
+  или явно указанная в `qc.pairing_columns`, если в ней есть повторяющиеся
+  непустые значения; также сообщаются группы образцов с полностью идентичным
+  профилем метаданных; `pairing_summary.tsv`/`pairing_groups.tsv`, флаги
+  `pairing_detected`/`repeated_metadata_profile` (severity `info`);
+- **конфаундинг**: `confounding_associations.tsv` для всех пар метаданных:
+  Spearman для numeric-numeric, Cramer's V для categorical-categorical,
+  correlation ratio eta^2 для mixed; флаги `confounding_strong` (>= порога
+  `confounding_threshold`, по умолчанию 0.8) и `confounding_complete`
+  (>= 0.999 или детерминированное/вложенное отображение уровней);
+- **ранг дизайна**: `design_rank.tsv` по `config$models[]` (formula / derived
+  name, coefficient, contrast, reference_levels): `model.matrix` на полных
+  строках предикторов, `design_rank`/`design_columns`/`residual_df`,
+  `aliased_columns`, `constant_predictors`, `effect_status`; флаги
+  `design_rank_deficient`, `design_constant_predictor`,
+  `design_ambiguous_effect`, `design_predictor_missing`,
+  `design_contrast_invalid`/`design_coefficient_missing`/`design_formula_invalid`
+  и info `design_incomplete_cases` (в QC все образцы остаются, но дизайн-
+  диагностика, как и модели, считает полные строки);
+- **единая сводка**: `warning_summary.tsv` (`warning_code`, `severity`,
+  `category`, `target`, `metric`, `value`, `threshold`, `message`,
+  `explanation`, `action`) + `qc_thresholds.tsv` и самодостаточный
+  `qc_report.html` (таблицы, встроенные base64 PNG, объяснение каждого флага и
+  правило «preserve samples for review»); `qc.manifest.json` перечисляет все
+  файлы/размеры, `samples_preserved: true`, пороги и статусы. `qc_all` входит
+  в `all`; `bin/check_results.py --config` ожидает `qc/qc.manifest.json`
+  (при `steps.qc: false` не ожидает).
+
+Пороги переопределяются секцией `qc:` в `config.yaml` (схема и
+`config_validation.py` проверяют типы/диапазоны и неизвестные ключи).
 
 ## Тесты и CI
 
@@ -508,13 +588,15 @@ JSON-параметров; при ручном рендере без Snakemake �
 python bin/check_config.py config/config.yaml
 python -m unittest discover -s tests -p "test_*.py" -v
 Rscript tests/test_modern_de.R
+Rscript tests/test_qc.R
 ```
 
 CI-job `python-tests` устанавливает `pyyaml openpyxl pandas jsonschema` и
 запускает проверку конфига + все Python-тесты; `snakemake-dry-run` ставит
 Snakemake 9 и проверяет DAG; `r-tests` ставит R-пакеты
 `data.table`, `ggplot2`, `ggrepel`, `jsonlite`, `yaml`, `base64enc` и
-запускает `tests/test_modern_de.R`.
+запускает `tests/test_modern_de.R`, `tests/test_enrichplot_inputs.R`,
+`tests/test_qc.R` (и другие R-тесты).
 
 ## Структура репозитория
 
@@ -529,7 +611,9 @@ bin/rtrans-params-to-yaml.py   конвертер Excel → config/
 bin/check_config.py            проверка config.yaml (схема, модели, consistency; --configfile/--json)
 bin/check_results.py           проверка манифестов/файлов/отчётов (--config)
 workflow/scripts/config_validation.py  валидация конфигурации для Snakefile/CLI
-workflow/scripts/count_io.R    валидация/чтение counts (modern_de, WGCNA)
+workflow/scripts/count_io.R    валидация/чтение counts (modern_de, WGCNA, qc)
+workflow/scripts/step_qc.R     QC эксперимента и диагностика дизайна моделей
+workflow/rules/qc.smk          правило qc (results/qc/*, qc_report.html, qc.manifest.json)
 tests/                         Python unit-тесты и R-интеграционные тесты
 .github/workflows/ci.yml       CI: тесты, check_config, Snakemake dry-run
 legacy/                        оригинальный код RTrans (справочник)

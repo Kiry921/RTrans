@@ -21,6 +21,7 @@ dependencies:
   - r-optparse
   - r-yaml
   - r-jsonlite
+  - r-base64enc
   - r-data.table
   - r-readxl
   - r-magrittr

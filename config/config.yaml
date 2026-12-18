@@ -56,6 +56,7 @@ steps:
   wgcna: false
   modern_de: true
   enrichplot_viz: true
+  qc: true
   reports: true
 modern_de:
   features:
