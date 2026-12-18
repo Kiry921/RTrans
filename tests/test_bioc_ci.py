@@ -63,6 +63,8 @@ class BiocCiWiringTests(unittest.TestCase):
         for pkg in ("DESeq2", "apeglm", "limma", "WGCNA"):
             self.assertNotIn(f"any::{pkg}", r_tests_text)
         self.assertIn("Rscript tests/test_modern_de.R", r_tests_text)
+        self.assertIn("any::survival", r_tests_text)
+        self.assertIn("Rscript tests/test_survival.R", r_tests_text)
 
     def test_modern_de_stage_split_scripts_and_ci_are_covered(self):
         for rel in (
@@ -97,7 +99,7 @@ class BiocCiWiringTests(unittest.TestCase):
         required = {
             "python", "pyyaml", "openpyxl", "pandas", "jsonschema", "quarto",
             "r-base", "r-data.table", "r-ggplot2", "r-ggrepel", "r-jsonlite",
-            "r-yaml", "r-base64enc", "r-r.utils", "r-knitr", "r-rmarkdown",
+            "r-yaml", "r-base64enc", "r-r.utils", "r-survival", "r-knitr", "r-rmarkdown",
             "bioconductor-deseq2", "bioconductor-apeglm",
             "bioconductor-limma", "bioconductor-edger", "r-wgcna",
         }

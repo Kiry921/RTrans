@@ -1,0 +1,22 @@
+﻿Sample names	time_days	event_status	event_time_days	unit_label	subject_id	group	age	site
+V01	10	1	10	days	SUB1	A	50	S1
+V02	20	0		days	SUB2	B	60	S1
+V03		1	10	days	SUB3	A	55	S1
+V04	abc	0		days	SUB4	B	52	S1
+V05	-5	1	5	days	SUB5	A	48	S1
+V06	0	0		days	SUB6	B	57	S1
+V07	30	9		days	SUB7	A	61	S1
+V08	35			days	SUB8	B	49	S1
+V09	40	1	50	days	SUB9	A	66	S1
+V10	45	0	45	days	SUB10	B	58	S1
+V11	50	1		days	SUB11	A	53	S1
+V12a	55	1	55	days	SUB12	A	47	S1
+V12b	60	0		days	SUB12	B	62	S1
+V14	65	0		months	SUB14	A	50	S1
+V15	70	0		fortnights	SUB15	B	51	S1
+V16	75	0		days	SUB16		44	S1
+V17	80	0		days	SUB17	B		S1
+V18	85	0		days	SUB18	A	abc	S1
+V19	90	0		days		A	60	S1
+V20	95	1	95	days	SUB20	B	67	S1
+V20	100	0		days	SUB21	A	59	S1

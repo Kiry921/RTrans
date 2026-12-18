@@ -1630,3 +1630,105 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   Локально R/Quarto не требуются; на сервере/CI проверить открытие
   `gene_lookup.html` из `file://`, реальные Ensembl/NCBI/UniProt/InterPro
   ссылки на реальных данных и many-model прогон.
+
+## 22. P1 issue #24: анализ выживаемости с явными метаданными событий и цензурирования (`survival`)
+
+- **Проблема и границы:** длительность follow-up не задаёт событие; ordinary
+  модели «экспрессия ~ числовой предиктор» (в т.ч. примеры `days to last
+  follow up`/`days to recurrence` в `config/config.yaml`) не являются
+  time-to-event анализом. Добавлен отдельный opt-in шаг `survival`
+  (`workflow/rules/survival.smk`, `workflow/scripts/step_survival.R`,
+  `workflow/scripts/survival.R`, Python-зеркало валидации
+  `workflow/scripts/survival_metadata.py`), цель `survival_all`, флаг
+  `steps.survival` (по умолчанию `false`/отсутствует). Без блока `survival:`
+  план даёт `skip_reasons.survival.code = not_configured` с пояснением, что
+  time-to-event анализ не выводится из follow-up колонок; существующие
+  `all`/конфиги не меняются. `steps.survival: false` → `disabled_by_config`;
+  `steps.survival: true` без блока `survival:` — ошибка валидации.
+- **Конфигурация (`survival:` в `config.schema.yaml` и
+  `config_validation._validate_survival_config`):** обязательны
+  `time_column`, `time_unit` (`days|weeks|months|years`, без неявной
+  конвертации), `event_column`, `event_codes`, `censor_codes`
+  (непустые, непересекающиеся после канонизации номерных/boolean кодов).
+  Опционально: `event_time_column` (тогда `time_column` — follow-up; для
+  события требуется положительный event_time ≤ follow-up и эффективное время =
+  event_time; для цензурированной записи event_time должен быть пуст, иначе
+  конфликт), `time_unit_column` (построчная единица обязана совпадать с
+  `time_unit`), `subject_column`, `group_column`, `covariates`,
+  `reference_levels` (обязательный baseline для категориальных ковариатов;
+  числовые — непрерывные на 1 единицу), `padj_cutoff` (0.05), `ci_level`
+  (0.95), `ties` (`efron` по умолчанию / `breslow`), `padj_method` (`BH`),
+  `min_samples` (10), `min_events` (5), `top_genes` (20). Схема + независимая
+  проверка (не только jsonschema) отклоняют неизвестные ключи, неверные типы/
+  диапазоны, отсутствующие колонки, нечисловые ковариаты без
+  `reference_levels`, отсутствующий reference level, коллизии ролей колонок
+  (time/event/covariate).
+- **Валидация записей без вывода событий:** `survival_metadata.py` (и
+  зеркально `survival.R`) проверяет: пустые/нечисловые/отрицательные/нулевые
+  времена; неизвестные коды события; конфликты `event_after_followup` и
+  `event_time_for_censored`; `missing_event_time`; дубликаты sample/subject;
+  несовместимые/неизвестные единицы; пропущенные ковариаты (исключают только
+  генный анализ) и группы (исключают только групповой анализ); отсутствующие
+  counts и нулевой library size (исключают только генный анализ). Каждая
+  проблема попадает в `survival_issues.tsv` (row/sample/field/code/severity/
+  detail) и в warnings отчёта/манифеста; записи исключаются (complete-case,
+  без импутации/NA→0), событие берётся **только** из явных
+  `event_codes`/`censor_codes`. Если после исключений валидных образцов/событий
+  меньше `min_samples`/`min_events` или событий нет — явная ошибка (в
+  `check_config.py` и в R-шаге). При наличии `survival:` колонки
+  `time_column`/`event_column`/`event_time_column`, используемые как
+  предикторы в `models`, дают предупреждение
+  `survival_column_used_as_model_predictor`.
+- **Модели и научные допущения:** генные Cox PH модели (`survival::coxph`,
+  right-censored, `ties` явно) для непрерывной экспрессии `log2(CPM + 1)`
+  (CPM = count/library_size×1e6, library_size = сумма валидированных raw counts
+  образца, prior count = 1; расчёт детерминированный, без скрытого выбора
+  edgeR/fallback), опционально с ковариатами; HR/SE/Wald p/CI на 1 единицу
+  log2(CPM+1); BH FDR по всем генам с оценённой моделью и явный `padj_cutoff`;
+  константные гены — `skipped_constant_expression` (NA, не тестируются);
+  ошибки/коллинеарность/неоценимость — явные статусы `error`/`not_estimable`,
+  без фиктивных оценок. `events_per_variable` и флаг `low_epv` (<10,
+  эвристика), перехват convergence warnings, эвристический флаг
+  `separation_suspected` (|β|>15, SE>10 или separation-warning);
+  `cox.zph(transform="km")` для top-генов (`survival_ph_diagnostics.tsv`,
+  alpha 0.05). Опциональный предзаданный `group_column`: Kaplan-Meier медианы
+  и log-rank (`rho=0`) в `survival_group_summary.tsv`/`survival_group_tests.tsv`;
+  при <2 группах/<2 событиях — `not_testable`. Непрерывная экспрессия не
+  дихотомизируется. Допущения (независимое неинформативное цензурирование,
+  отсутствие конкурирующих рисков/левого усечения/time-varying ковариатов,
+  пропорциональные риски, линейность log-hazard, единицы не конвертируются,
+  ассоциации не причинность) записаны в `survival_methods.tsv`,
+  `survival.html` и манифесте.
+- **Выходы/проводка:** `results/survival/{survival.manifest.json,
+  survival.html, survival_samples.tsv, survival_issues.tsv,
+  survival_methods.tsv, survival_covariates.tsv,
+  survival_gene_associations.tsv, survival_top_genes.tsv,
+  survival_ph_diagnostics.tsv, survival_group_summary.tsv,
+  survival_group_tests.tsv}`; manifest (`files`/`file_sizes`/`status`/
+  thresholds/summaries/warnings/counts_validation) проверяется
+  `bin/check_results.py` (`--config` через `analysis_plan` top-manifest
+  `(survival)` и scan-режим, stale/размеры). Интеграция: `analysis_plan.py`
+  (шаг `kind=analysis`, `scope=global`, inputs samples/config/counts,
+  зависимость `reports`/`run_manifest`), `common.smk` (`survival_targets`,
+  `survival_inputs`, `survival_config_b64`, `pipeline_output_targets`),
+  `Snakefile` (`rule survival_all`), `reports.smk`/`summary_report.qmd`
+  (секция со ссылкой на `survival.html` и предупреждениями), `run_manifest.py`
+  (validation/survival warnings), снимок `config/analysis_plan.json`
+  (генерируется CLI; в репозитории `survival` пропущен `not_configured`).
+  Конвертер Excel не создаёт `survival:` (opt-in ручная конфигурация; иначе
+  новый конфиг не мог бы включить шаг); его снимок плана также содержит
+  `not_configured`.
+- **Окружение/CI/тесты:** `r-survival` добавлен в `workflow/envs/rtrans.yaml`
+  и `rtrans-bioc-ci.yaml`, `any::survival` и `Rscript tests/test_survival.R` —
+  в `.github/workflows/ci.yml` (`r-tests`). Новый fixture
+  `tests/fixtures/survival/`: `reference_samples.tsv` + `reference_counts.tsv`
+  (12 образцов, 8 событий/4 цензурировано, 3 вариабельных гена + 2 константных)
+  и `validation_samples.tsv` (21 запись со всеми классами проблем). R-тест
+  сверяет Cox HR/SE/p/CI/BH, age-adjusted HR, категориальный ковариат,
+  log-rank p, KM медианы, PH-диагностику, валидацию конфликтов (без вывода
+  событий) и CLI-контракт с независимо рассчитанными эталонами (допуск 1e-4);
+  Python `tests/test_survival_wiring.py` — нормализацию кодов, валидацию
+  записей/конфига, warning/ошибки, plan skip-reasons/зависимости, конвертер,
+  check_results и env/CI. Локально без R выполнены Python-тесты, `py_compile`,
+  `check_config.py`, `snakemake -n`; R-тесты (`Rscript tests/test_survival.R`)
+  и реальный прогон шага требуют R/CI/сервера.

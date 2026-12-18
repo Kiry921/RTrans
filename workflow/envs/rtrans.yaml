@@ -48,6 +48,7 @@ dependencies:
   - r-openxlsx2
   - r-ashr
   - r-msigdbr
+  - r-survival
   - r-patchwork
   - r-cowplot
   - r-scales

@@ -542,3 +542,42 @@ if (file.exists(gl_manifest_path) && file.exists(gl_html_path)) {
   cat("\nМанифест/HTML `gene_lookup/gene_lookup.manifest.json` / `gene_lookup/gene_lookup.html` отсутствует (шаг не запускался или отключён `steps.gene_lookup`).\n")
 }
 ```
+
+## Анализ выживаемости с явными метаданными событий и цензурирования (`survival`)
+
+```{r survival, results='asis'}
+sv_manifest_path <- file.path(res, "survival", "survival.manifest.json")
+sv_html_path <- file.path(res, "survival", "survival.html")
+if (file.exists(sv_manifest_path) && file.exists(sv_html_path)) {
+  sv <- tryCatch(jsonlite::fromJSON(sv_manifest_path, simplifyVector = FALSE),
+                 error = function(e) NULL)
+  if (!is.null(sv)) {
+    cat(sprintf("\nОтдельный отчёт time-to-event анализа: [survival/survival.html](../survival/survival.html). Статус: **%s**. Единицы времени: %s; колонка времени: `%s`; колонка события: `%s`; явные коды события: %s; явные коды цензурирования: %s. Валидных записей для генного анализа: %s из %s; событий: %s; цензурировано: %s; проблем метаданных: %s. Протестировано генов: %s; значимых по BH FDR &le; %s: %s.\n\n",
+                if (!is.null(sv$status)) as.character(sv$status) else "?",
+                if (!is.null(sv$time_unit)) as.character(sv$time_unit) else "?",
+                if (!is.null(sv$config$time_column)) as.character(sv$config$time_column) else "?",
+                if (!is.null(sv$config$event_column)) as.character(sv$config$event_column) else "?",
+                paste(as.character(unlist(sv$config$event_codes)), collapse = ", "),
+                paste(as.character(unlist(sv$config$censor_codes)), collapse = ", "),
+                if (!is.null(sv$metadata_summary$n_gene_included)) as.character(sv$metadata_summary$n_gene_included) else "?",
+                if (!is.null(sv$metadata_summary$n_rows)) as.character(sv$metadata_summary$n_rows) else "?",
+                if (!is.null(sv$metadata_summary$n_events_gene)) as.character(sv$metadata_summary$n_events_gene) else "?",
+                if (!is.null(sv$metadata_summary$n_censored_gene)) as.character(sv$metadata_summary$n_censored_gene) else "?",
+                if (!is.null(sv$metadata_summary$n_issues)) as.character(sv$metadata_summary$n_issues) else "?",
+                if (!is.null(sv$gene_summary$n_genes_tested)) as.character(sv$gene_summary$n_genes_tested) else "?",
+                if (!is.null(sv$thresholds$padj_cutoff)) as.character(sv$thresholds$padj_cutoff) else "?",
+                if (!is.null(sv$gene_summary$n_significant)) as.character(sv$gene_summary$n_significant) else "?"))
+    cat("\nМодель: раздельные Cox PH модели для каждого гена (log2(CPM+1), HR на 1 единицу, Wald CI и p-value, BH FDR по всем протестированным генам); опциональный групповой log-rank/Kaplan-Meier — только для заранее заданного `group_column`. Статус события выводится только из явных кодов; длительность follow-up никогда не трактуется как событие; конфликтующие/неполные записи исключаются и перечислены в `survival/survival_issues.tsv`. Допущения (пропорциональные риски, независимое цензурирование, отсутствие левого усечения/конкурирующих рисков), диагностика (events-per-variable, сходимость, separation, cox.zph для top-генов), неопределённость (CI) и мультипликативность (BH FDR) описаны в `survival/survival_methods.tsv`, `survival/survival.html` и манифесте. Ассоциации не являются причинными; time-to-event анализ отделён от обычных моделей «экспрессия ~ числовой предиктор».\n\n")
+    if (length(sv$warnings)) {
+      swdf <- do.call(rbind, lapply(sv$warnings, function(w) data.frame(
+        `Код` = if (!is.null(w$code)) as.character(w$code) else "",
+        `Уровень` = if (!is.null(w$severity)) as.character(w$severity) else "",
+        `Сообщение` = if (!is.null(w$message)) as.character(w$message) else "",
+        check.names = FALSE)))
+      show_table(swdf, caption = "Предупреждения и ограничения survival-анализа")
+    }
+  }
+} else {
+  cat("\nМанифест/HTML `survival/survival.manifest.json` / `survival/survival.html` отсутствует (шаг не запускался, не сконфигурирован блок `survival:` или отключён `steps.survival`).\n")
+}
+```

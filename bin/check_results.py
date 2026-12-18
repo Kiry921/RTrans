@@ -517,6 +517,14 @@ def main() -> int:
                 probs = probs + check_html(gl_html)
             total_problems += len(probs)
             rows.append(("(gene_lookup)", "gene_lookup", n_real, n_listed, probs))
+        sv_dir = res / "survival"
+        if sv_dir.exists():
+            n_real, n_listed, probs, _ = check_step_dir(sv_dir, args.allow_empty)
+            sv_html = sv_dir / "survival.html"
+            if sv_html.exists():
+                probs = probs + check_html(sv_html)
+            total_problems += len(probs)
+            rows.append(("(survival)", "survival", n_real, n_listed, probs))
 
     width = max([len("model")] + [len(str(r[0])) for r in rows]) if rows else 10
     print(f"{'model':<{width}}  {'step':<38} {'real':>5} {'manifest':>8}  status")

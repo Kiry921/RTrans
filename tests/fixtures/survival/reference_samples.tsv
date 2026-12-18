@@ -1,0 +1,13 @@
+﻿Sample names	time_days	event_status	event_time_days	unit_label	subject_id	group	age
+S01	5	1	5	days	SUB01	A	52
+S02	9	0		days	SUB02	B	61
+S03	14	1	14	days	SUB03	A	47
+S04	21	1	21	days	SUB04	B	68
+S05	30	0		days	SUB05	A	55
+S06	38	1	38	days	SUB06	B	72
+S07	47	1	47	days	SUB07	A	44
+S08	55	1	55	days	SUB08	B	59
+S09	66	0		days	SUB09	A	63
+S10	78	1	78	days	SUB10	B	49
+S11	95	1	95	days	SUB11	A	70
+S12	120	0		days	SUB12	B	57

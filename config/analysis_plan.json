@@ -1610,6 +1610,29 @@
         "detail": "wgcna=false (config)"
       }
     },
+    "survival": {
+      "id": "survival",
+      "kind": "analysis",
+      "scope": "global",
+      "applicable": true,
+      "enabled": false,
+      "flag": "survival",
+      "flag_value": false,
+      "flag_source": "default",
+      "manifest_key": null,
+      "depends_on": [],
+      "inputs": [
+        "config/samples.tsv",
+        "config/config.yaml",
+        "counts_data/*.txt"
+      ],
+      "outputs": [],
+      "results_outputs": [],
+      "skip_reason": {
+        "code": "not_configured",
+        "detail": "no `survival:` configuration block; time-to-event analysis is opt-in and never inferred from follow-up columns"
+      }
+    },
     "reports": {
       "id": "reports",
       "kind": "reports",
@@ -1978,6 +2001,7 @@
     "wgcna": [
       "prepare"
     ],
+    "survival": [],
     "reports": [
       "de",
       "heatmaps",
@@ -2062,6 +2086,10 @@
     "wgcna": {
       "code": "disabled_by_config",
       "detail": "wgcna=false (config)"
+    },
+    "survival": {
+      "code": "not_configured",
+      "detail": "no `survival:` configuration block; time-to-event analysis is opt-in and never inferred from follow-up columns"
     }
   },
   "inputs": {
@@ -2095,7 +2123,8 @@
         "H"
       ]
     },
-    "cross_model": {}
+    "cross_model": {},
+    "survival": {}
   },
   "expected_outputs": {
     "model_manifests": {

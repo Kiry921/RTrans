@@ -916,6 +916,38 @@ def collect_warnings_and_fallbacks(root, config: dict, plan: dict,
                     severity="warning" if status != "waived" else "info",
                     check=name, status=status, detail=detail,
                 )
+        for item in validation_report.get("warnings") or []:
+            if isinstance(item, dict):
+                code = str(item.get("code") or "validation_warning")
+                msg = str(item.get("message") or "")
+                extra = {k: v for k, v in item.items() if k not in ("code", "message")}
+            else:
+                code, msg, extra = "validation_warning", str(item), {}
+            _add_warning(
+                warnings, code, str(extra.get("component") or "config_validation"),
+                msg or code, severity="warning", **{
+                    k: v for k, v in extra.items() if k != "component"
+                },
+            )
+
+    # Survival metadata/analysis warnings (explicit issues/diagnostics).
+    survival_manifest = _read_json_if_exists(results_abs / "survival" / "survival.manifest.json")
+    if isinstance(survival_manifest, dict):
+        for item in survival_manifest.get("warnings") or []:
+            if isinstance(item, dict):
+                code = str(item.get("code") or "survival_warning")
+                msg = str(item.get("message") or "")
+                sev = str(item.get("severity") or "warning")
+            else:
+                code, msg, sev = "survival_warning", str(item), "warning"
+            _add_warning(warnings, code, "survival", msg or code, severity=sev)
+        gsum = survival_manifest.get("gene_summary")
+        if isinstance(gsum, dict) and int(gsum.get("n_genes_tested") or 0) == 0:
+            _add_warning(
+                warnings, "survival_no_tested_genes", "survival",
+                "survival step tested zero genes (all skipped/error); see survival_gene_associations.tsv",
+                severity="warning",
+            )
 
     # Annotation resource manifest statuses.
     ann = ((plan.get("resources") or {}).get("annotation") or {})

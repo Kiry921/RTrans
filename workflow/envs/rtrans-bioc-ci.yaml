@@ -35,6 +35,7 @@ dependencies:
   - r-base64enc
   - r-r.utils
   - r-digest
+  - r-survival
   - r-knitr=1.52
   - r-rmarkdown=2.32
   # DESeq2 + apeglm, limma/edgeR, WGCNA (r-wgcna is the Bioconda package name)

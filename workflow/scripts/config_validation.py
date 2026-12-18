@@ -34,6 +34,19 @@ from pathlib import Path
 
 import yaml
 
+from survival_metadata import (
+    SURVIVAL_ALLOWED_KEYS,
+    SURVIVAL_DEFAULTS,
+    SURVIVAL_PADJ_METHODS,
+    SURVIVAL_REQUIRED_KEYS,
+    SURVIVAL_TIES_METHODS,
+    SURVIVAL_TIME_UNITS,
+    normalize_code_list,
+    parse_finite_number,
+    parse_samples_tsv,
+    validate_survival_rows,
+)
+
 REQUIRED_TOP_LEVEL = ["species", "results_dir", "samples", "counts", "models"]
 
 # Keys that define the experiment identity / inputs / model design.  Changing
@@ -419,6 +432,363 @@ def _validate_cross_model_config(config):
         if val not in ("spearman", "pearson"):
             errors.append("`cross_model.similarity_method` must be 'spearman' or 'pearson'")
     return errors
+
+
+def _validate_survival_config(config, root):
+    """Validate the opt-in `survival:` block and steps.survival (issue #24).
+
+    Required metadata: time_column, time_unit, event_column, explicit
+    event_codes and explicit censor_codes.  Event status is never inferred
+    from follow-up duration or column names.  Structural configuration
+    problems are errors; record-level metadata problems are collected by the
+    shared record validator, reported as explicit warnings, and excluded (with
+    an issue table) by the R survival step; no valid records/events or a
+    sample/event count below configured thresholds is an error.
+
+    Returns (errors, checks, warnings, summary).
+    """
+    errors = []
+    checks = []
+    warnings = []
+    summary = None
+    steps = config.get("steps")
+    step_flag_present = isinstance(steps, dict) and "survival" in steps
+    step_flag_val = None
+    if step_flag_present:
+        step_flag_val = steps.get("survival")
+        if not isinstance(step_flag_val, bool):
+            errors.append("`steps.survival` must be a boolean")
+    surv = config.get("survival")
+    if surv is None:
+        if isinstance(step_flag_val, bool) and step_flag_val:
+            errors.append(
+                "`steps.survival` is true but no `survival:` configuration block is "
+                "defined; time-to-event analysis requires explicit time_column, "
+                "time_unit, event_column, event_codes and censor_codes"
+            )
+        checks.append({
+            "name": "survival_config",
+            "status": "passed" if not errors else "failed",
+            "detail": "not configured (survival step is opt-in; no event inference)",
+        })
+        return errors, checks, warnings, summary
+    if not isinstance(surv, dict):
+        errors.append("`survival` must be a mapping")
+        checks.append({"name": "survival_config", "status": "failed",
+                       "detail": "survival is not a mapping"})
+        return errors, checks, warnings, summary
+
+    before = len(errors)
+    for key in surv:
+        if key not in SURVIVAL_ALLOWED_KEYS:
+            errors.append(f"unknown `survival` configuration key: {key!r}")
+    for key in SURVIVAL_REQUIRED_KEYS:
+        if key not in surv or surv.get(key) is None:
+            errors.append(f"`survival.{key}` is required (explicit time-to-event metadata)")
+
+    def _req_str(key):
+        val = surv.get(key)
+        if key in surv and (not isinstance(val, str) or not val.strip()):
+            errors.append(f"`survival.{key}` must be a non-empty string")
+            return None
+        return val.strip() if isinstance(val, str) else None
+
+    time_col = _req_str("time_column")
+    event_col = _req_str("event_column")
+    time_unit_val = surv.get("time_unit")
+    if "time_unit" in surv:
+        if not isinstance(time_unit_val, str) or time_unit_val not in SURVIVAL_TIME_UNITS:
+            errors.append(
+                "`survival.time_unit` must be one of "
+                f"{list(SURVIVAL_TIME_UNITS)}, got {time_unit_val!r} "
+                "(units are never assumed or converted implicitly)"
+            )
+
+    def _opt_str(key):
+        val = surv.get(key)
+        if val is None:
+            return None
+        if not isinstance(val, str) or not val.strip():
+            errors.append(f"`survival.{key}` must be a non-empty string or null")
+            return None
+        return val.strip()
+
+    event_time_col = _opt_str("event_time_column")
+    time_unit_col = _opt_str("time_unit_column")
+    subject_col = _opt_str("subject_column")
+    group_col = _opt_str("group_column")
+
+    # explicit event/censoring codes
+    event_codes = censor_codes = None
+    if "event_codes" in surv:
+        event_codes, err = normalize_code_list(surv.get("event_codes"))
+        if err:
+            errors.append(f"`survival.event_codes` {err}")
+    if "censor_codes" in surv:
+        censor_codes, err = normalize_code_list(surv.get("censor_codes"))
+        if err:
+            errors.append(f"`survival.censor_codes` {err}")
+    if event_codes is not None:
+        if len(set(event_codes)) != len(event_codes):
+            errors.append("`survival.event_codes` contains duplicate codes")
+    if censor_codes is not None:
+        if len(set(censor_codes)) != len(censor_codes):
+            errors.append("`survival.censor_codes` contains duplicate codes")
+    if event_codes and censor_codes:
+        overlap = sorted(set(event_codes) & set(censor_codes))
+        if overlap:
+            errors.append(
+                "`survival.event_codes` and `survival.censor_codes` overlap after "
+                f"normalization: {overlap}; event and censoring coding must be disjoint"
+            )
+
+    # covariates / reference levels
+    covariates = surv.get("covariates", [])
+    if covariates is None:
+        covariates = []
+    if not isinstance(covariates, list) or any(
+        not isinstance(c, str) or not c.strip() for c in covariates
+    ):
+        errors.append("`survival.covariates` must be a list of non-empty column names")
+        covariates = []
+    else:
+        covariates = [c.strip() for c in covariates]
+        if len(set(covariates)) != len(covariates):
+            errors.append("`survival.covariates` contains duplicate column names")
+    reference_levels = surv.get("reference_levels", {})
+    if reference_levels is None:
+        reference_levels = {}
+    if not isinstance(reference_levels, dict):
+        errors.append("`survival.reference_levels` must be a mapping column -> reference level")
+        reference_levels = {}
+    else:
+        for k, v in reference_levels.items():
+            if not isinstance(k, str) or not k.strip() or not isinstance(v, str) or not v.strip():
+                errors.append(
+                    "`survival.reference_levels` entries must map non-empty covariate "
+                    "column names to non-empty level names"
+                )
+        unknown_ref = sorted(k for k in reference_levels if k not in covariates)
+        if unknown_ref:
+            errors.append(
+                "`survival.reference_levels` refers to column(s) not listed in "
+                f"`survival.covariates`: {unknown_ref}"
+            )
+
+    # column role collisions
+    role_cols = {
+        "time_column": time_col,
+        "event_column": event_col,
+        "event_time_column": event_time_col,
+        "time_unit_column": time_unit_col,
+    }
+    seen_roles = {}
+    for role, col in role_cols.items():
+        if not col:
+            continue
+        if col in seen_roles:
+            errors.append(
+                f"`survival.{role}` column {col!r} duplicates "
+                f"`survival.{seen_roles[col]}`; each role must use a distinct column"
+            )
+        else:
+            seen_roles[col] = role
+    for cov in covariates:
+        if cov in seen_roles:
+            errors.append(
+                f"`survival.covariates` must not include time/event column {cov!r} "
+                f"(already used as `survival.{seen_roles[cov]}`); time-to-event "
+                "columns are modelled only through the survival step"
+            )
+
+    # thresholds / analysis options
+    def _finite(key, *, lower=None, upper=None, exclusive_lower=False, integer=False):
+        if key not in surv or surv.get(key) is None:
+            return
+        val = surv.get(key)
+        if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
+            errors.append(f"`survival.{key}` must be a finite number")
+            return
+        if integer and not isinstance(val, int):
+            errors.append(f"`survival.{key}` must be an integer")
+            return
+        if lower is not None:
+            if exclusive_lower and val <= lower:
+                errors.append(f"`survival.{key}` must be > {lower}")
+            elif not exclusive_lower and val < lower:
+                errors.append(f"`survival.{key}` must be >= {lower}")
+        if upper is not None and val > upper:
+            errors.append(f"`survival.{key}` must be <= {upper}")
+
+    _finite("padj_cutoff", lower=0, upper=1, exclusive_lower=True)
+    _finite("ci_level", lower=0, upper=1, exclusive_lower=True)
+    _finite("min_samples", lower=2, integer=True)
+    _finite("min_events", lower=1, integer=True)
+    _finite("top_genes", lower=1, integer=True)
+    if "ties" in surv and surv.get("ties") not in SURVIVAL_TIES_METHODS:
+        errors.append(
+            f"`survival.ties` must be one of {list(SURVIVAL_TIES_METHODS)}"
+        )
+    if "padj_method" in surv and surv.get("padj_method") not in SURVIVAL_PADJ_METHODS:
+        errors.append(
+            f"`survival.padj_method` must be one of {list(SURVIVAL_PADJ_METHODS)}"
+        )
+
+    # samples-table structural checks and record-level validation
+    samples_cfg = config.get("samples")
+    header = None
+    rows = []
+    if isinstance(samples_cfg, str) and samples_cfg.strip():
+        samples_path = _resolve(root, samples_cfg)
+        if samples_path.exists():
+            try:
+                header, rows = parse_samples_tsv(samples_path)
+            except Exception as exc:
+                errors.append(f"cannot read survival samples file {samples_path}: {exc}")
+    if not errors and header is not None:
+        header_set = set(header)
+        required_cols = [c for c in [time_col, event_col, event_time_col,
+                                     time_unit_col, subject_col, group_col] if c]
+        missing_cols = [c for c in required_cols if c not in header_set]
+        missing_cols += [c for c in covariates if c not in header_set]
+        if missing_cols:
+            errors.append(
+                "`survival` references column(s) not found in the samples table: "
+                f"{sorted(set(missing_cols))}"
+            )
+        else:
+            # categorical covariates require an explicit reference level; numeric
+            # covariates must parse as finite numbers (no silent factor coding)
+            col_values = {}
+            for cov in covariates:
+                idx = header.index(cov)
+                vals = [
+                    str(r[idx]).strip() for r in rows
+                    if idx < len(r) and str(r[idx]).strip() != ""
+                ]
+                col_values[cov] = vals
+                if cov in reference_levels:
+                    ref_level = str(reference_levels[cov]).strip()
+                    if ref_level not in vals:
+                        errors.append(
+                            f"`survival.reference_levels.{cov}` reference level "
+                            f"{ref_level!r} is not present among values of samples column "
+                            f"{cov!r}"
+                        )
+                else:
+                    bad = [v for v in vals if parse_finite_number(v) is None]
+                    if bad:
+                        errors.append(
+                            f"`survival.covariates` column {cov!r} has non-numeric values "
+                            f"(e.g. {bad[0]!r}); add `survival.reference_levels.{cov}` to "
+                            "treat it as a categorical covariate with an explicit baseline"
+                        )
+            if not errors:
+                meta = validate_survival_rows(header, rows, surv)
+                summary = meta["summary"]
+                by_code = {}
+                for issue in meta["issues"]:
+                    by_code.setdefault(issue["code"], []).append(issue)
+                for code in sorted(by_code):
+                    items = by_code[code]
+                    examples = ", ".join(
+                        f"{it['sample'] or '?'} ({it['field']})" for it in items[:3]
+                    )
+                    warnings.append({
+                        "code": f"survival_{code}",
+                        "component": "survival_metadata",
+                        "message": (
+                            f"survival metadata: {code} affects {len(items)} record(s) "
+                            f"(excluded at runtime, never inferred): {examples}"
+                        ),
+                        "count": len(items),
+                    })
+                opts = dict(SURVIVAL_DEFAULTS)
+                opts.update({k: surv[k] for k in surv if k not in ("time_column", "event_column")})
+                min_samples = int(opts.get("min_samples", SURVIVAL_DEFAULTS["min_samples"]))
+                min_events = int(opts.get("min_events", SURVIVAL_DEFAULTS["min_events"]))
+                if summary["n_gene_included"] < min_samples:
+                    errors.append(
+                        "survival metadata has too few valid samples after validation: "
+                        f"{summary['n_gene_included']} < survival.min_samples={min_samples} "
+                        f"(rows={summary['n_rows']}, issues={summary['n_issues']})"
+                    )
+                if summary["n_events_gene"] < min_events:
+                    errors.append(
+                        "survival metadata has too few events after validation: "
+                        f"{summary['n_events_gene']} < survival.min_events={min_events} "
+                        "(events are only counted from explicit event_codes; "
+                        "follow-up duration is never treated as an event)"
+                    )
+                if group_col:
+                    group_recs = [
+                        r for r in meta["records"] if r["included_group"]
+                    ]
+                    groups = sorted({r["group"] for r in group_recs if r["group"]})
+                    if len(groups) < 2:
+                        warnings.append({
+                            "code": "survival_group_not_testable",
+                            "component": "survival_metadata",
+                            "message": (
+                                "survival.group_column is configured but fewer than two "
+                                f"groups remain after validation: {groups}"
+                            ),
+                        })
+                # keep time/event columns out of ordinary expression models
+                survival_cols = {
+                    c for c in (time_col, event_col, event_time_col) if c
+                }
+                for m in config.get("models") or []:
+                    if not isinstance(m, dict):
+                        continue
+                    try:
+                        preds = _model_predictors(m) or []
+                    except ValueError:
+                        preds = []
+                    overlap = [p for p in preds if p in survival_cols]
+                    if overlap:
+                        warnings.append({
+                            "code": "survival_column_used_as_model_predictor",
+                            "component": "survival_config",
+                            "message": (
+                                f"model {m.get('slug') or m.get('name')!r} uses survival "
+                                f"column(s) {overlap} as ordinary expression-model "
+                                "predictor(s); time-to-event columns must be analysed "
+                                "through the explicit survival module"
+                            ),
+                            "model": m.get("slug") or m.get("name"),
+                            "columns": overlap,
+                        })
+
+    opts = dict(SURVIVAL_DEFAULTS)
+    opts.update({k: surv[k] for k in surv})
+    checks.append({
+        "name": "survival_config",
+        "status": "failed" if len(errors) > before else "passed",
+        "detail": (
+            "configured: time_column={!r}, time_unit={!r}, event_column={!r}, "
+            "event_codes={!r}, censor_codes={!r}".format(
+                time_col, time_unit_val, event_col, event_codes, censor_codes
+            )
+            + (
+                "; valid_gene={}/{} events={}".format(
+                    summary["n_gene_included"], summary["n_rows"],
+                    summary["n_events_gene"],
+                ) if summary else ""
+            )
+        ),
+    })
+    if summary is not None:
+        checks.append({
+            "name": "survival_metadata",
+            "status": "passed" if not summary["n_issues"] else "warning",
+            "detail": (
+                f"rows={summary['n_rows']}, gene_included={summary['n_gene_included']}, "
+                f"group_included={summary['n_group_included']}, "
+                f"events_gene={summary['n_events_gene']}, issues={summary['n_issues']}"
+            ),
+        })
+    return errors, checks, warnings, summary
 
 
 def validate_schema(config, root, schema_path=None) -> None:
@@ -1108,6 +1478,8 @@ def _effective_design(config, predictor_selection):
         "models": models,
         "model_count": len(models),
     }
+    if config.get("survival") is not None:
+        design["survival"] = copy.deepcopy(config.get("survival"))
     if predictor_selection is not None:
         design["predictors"] = {
             "mode": predictor_selection.get("mode"),
@@ -1169,9 +1541,19 @@ def format_validation_report(report, include_checks=True) -> str:
                 status = chk.get("status")
                 line = "    - {}: {}".format(chk.get("name"), status)
                 detail = chk.get("detail")
-                if detail and status in ("waived", "missing", "failed", "inferred"):
+                if detail and status in ("waived", "missing", "failed", "inferred", "warning"):
                     line += " ({})".format(detail)
                 lines.append(line)
+        report_warnings = report.get("warnings", []) or []
+        if report_warnings:
+            lines.append("  warnings:")
+            for warning in report_warnings:
+                if isinstance(warning, dict):
+                    code = warning.get("code") or "warning"
+                    message = warning.get("message") or ""
+                    lines.append("    - {}: {}".format(code, message))
+                else:
+                    lines.append("    - {}".format(warning))
     waivers = report.get("waivers", []) or []
     if waivers:
         lines.append("  waivers:")
@@ -1274,6 +1656,13 @@ def validate_workflow_config(
         "name": "cross_model_config",
         "status": "failed" if len(errors) > cm_before else "passed",
     })
+    warnings = []
+    survival_errors, survival_checks, survival_warnings, _survival_summary = (
+        _validate_survival_config(config, root)
+    )
+    errors.extend(survival_errors)
+    checks.extend(survival_checks)
+    warnings.extend(survival_warnings)
     structure_before = len(errors)
     errors.extend(_validate_models_and_samples(config, root))
     checks.append({
@@ -1379,6 +1768,7 @@ def validate_workflow_config(
         "effective_design": _effective_design(config, selection),
         "predictor_selection": selection,
         "checks": checks,
+        "warnings": warnings,
         "waivers": waivers,
         "valid": not errors,
     }

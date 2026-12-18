@@ -171,6 +171,7 @@ properties:
       gene_lookup: {type: boolean}
       annotation_coverage: {type: boolean}
       qc: {type: boolean}
+      survival: {type: boolean}
       run_manifest: {type: boolean}
       reports: {type: boolean}
   modern_de:
@@ -308,6 +309,122 @@ properties:
         type: integer
         minimum: 1
         description: Maximum number of intersections displayed in the UpSet plot (full table is not truncated)
+  survival:
+    type: object
+    additionalProperties: false
+    description: >-
+      Opt-in explicit time-to-event configuration (issue #24, step
+      steps.survival / target survival_all).  Time, units, event coding and
+      censoring definitions are mandatory; event status is never inferred
+      from follow-up duration or column names.  Gene-level Cox proportional
+      hazards models associate continuous log2(CPM+1) expression with
+      time-to-event outcomes; optional pre-specified group log-rank/Kaplan-
+      Meier analysis is available via group_column.  Without a `survival:`
+      block the step is skipped with skip reason `not_configured`.
+    required: [time_column, time_unit, event_column, event_codes, censor_codes]
+    properties:
+      time_column:
+        type: string
+        minLength: 1
+        description: >-
+          Sample-table column with the time scale: analysis time (time of
+          event for events, last follow-up/censoring time for censored
+          records), or follow-up time when event_time_column is given.
+      time_unit:
+        type: string
+        enum: [days, weeks, months, years]
+        description: >-
+          Explicit time unit applied to time_column (and event_time_column).
+          Units are never assumed or silently converted.
+      event_column:
+        type: string
+        minLength: 1
+        description: Sample-table column with raw event/censoring codes.
+      event_codes:
+        description: >-
+          Explicit raw value(s) interpreted as an event (e.g. [1] or
+          ["recurrence"]). Must be disjoint from censor_codes.
+        oneOf:
+          - type: [string, number, boolean]
+          - type: array
+            minItems: 1
+            items: {type: [string, number, boolean]}
+      censor_codes:
+        description: >-
+          Explicit raw value(s) interpreted as censored/right-censored
+          (e.g. [0] or ["censored"]). Must be disjoint from event_codes.
+        oneOf:
+          - type: [string, number, boolean]
+          - type: array
+            minItems: 1
+            items: {type: [string, number, boolean]}
+      event_time_column:
+        type: [string, "null"]
+        description: >-
+          Optional column with time of event. When set, time_column is
+          follow-up time; event-coded records require a positive event time
+          <= follow-up (effective time = event time), censored records must
+          have an empty event time (effective time = follow-up). Conflicts
+          are excluded and reported, never resolved silently.
+      time_unit_column:
+        type: [string, "null"]
+        description: >-
+          Optional per-record unit column; each value must agree (after
+          singular/plural normalization) with survival.time_unit.
+      subject_column:
+        type: [string, "null"]
+        description: Optional subject ID column; duplicate subject IDs are excluded/reported.
+      group_column:
+        type: [string, "null"]
+        description: >-
+          Optional pre-specified group column for Kaplan-Meier summaries and
+          log-rank tests (distinct from gene-level Cox associations).
+      covariates:
+        type: array
+        uniqueItems: true
+        items: {type: string, minLength: 1}
+        description: >-
+          Optional adjustment covariates. Numeric columns are continuous per
+          1 unit; categorical columns require an explicit reference level in
+          reference_levels. Missing values exclude the sample from gene
+          models explicitly (no imputation).
+      reference_levels:
+        type: object
+        additionalProperties: {type: string, minLength: 1}
+        description: >-
+          Explicit reference level per categorical covariate (mapping
+          covariate column -> level). Presence forces categorical coding.
+      padj_cutoff:
+        type: number
+        exclusiveMinimum: 0
+        maximum: 1
+        default: 0.05
+      ci_level:
+        type: number
+        exclusiveMinimum: 0
+        maximum: 1
+        default: 0.95
+      ties:
+        type: string
+        enum: [efron, breslow]
+        default: efron
+      padj_method:
+        type: string
+        enum: [BH]
+        default: BH
+      min_samples:
+        type: integer
+        minimum: 2
+        default: 10
+      min_events:
+        type: integer
+        minimum: 1
+        default: 5
+      top_genes:
+        type: integer
+        minimum: 1
+        default: 20
+        description: Number of top genes reported/diagnosed (multiplicity uses all tested genes)
   run_manifest:
     type: object
     additionalProperties: false

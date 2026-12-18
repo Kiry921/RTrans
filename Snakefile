@@ -26,6 +26,7 @@ include: os.path.join(ROOT, "workflow", "rules", "modern_de.smk")
 include: os.path.join(ROOT, "workflow", "rules", "de_comparison.smk")
 include: os.path.join(ROOT, "workflow", "rules", "enrichplot.smk")
 include: os.path.join(ROOT, "workflow", "rules", "qc.smk")
+include: os.path.join(ROOT, "workflow", "rules", "survival.smk")
 include: os.path.join(ROOT, "workflow", "rules", "cross_model.smk")
 include: os.path.join(ROOT, "workflow", "rules", "gene_lookup.smk")
 include: os.path.join(ROOT, "workflow", "rules", "wgcna.smk")
@@ -152,6 +153,11 @@ rule wgcna_all:
 rule qc_all:
     input:
         qc_targets()
+
+
+rule survival_all:
+    input:
+        survival_targets()
 
 
 rule cross_model_all:
