@@ -3,16 +3,61 @@
 Used by the Snakefile at parse time (workflow/rules/common.smk) and by the
 optional CLI bin/check_config.py.  Errors are raised as ValueError with
 actionable messages.
+
+When Snakemake merges additional --configfile overrides over the base
+config/config.yaml, the effective configuration is classified:
+
+* resource-only / execution overrides (results_dir, log_dir, resources,
+  steps, reports, ...) keep the base experiment identity, so the base
+  `consistency` hashes are still enforced against the effective experiment;
+* replacement experiment overrides (species, organism, parameters_file,
+  samples, models, annotations, analyses_groups, wgcna_groups, counts, ...)
+  must not inherit the base converter hashes.  If the override itself defines
+  a `consistency` block it is enforced; otherwise consistency checks are
+  explicitly waived and recorded in the validation report, while the
+  effective samples/models/referenced TSVs are validated directly.
+
+The validation report records the effective design, the status of every
+check (passed/failed/missing/waived) and, when `_vs_` auto-selection is
+active, the selected and excluded predictors.
 """
 from __future__ import annotations
 
+import copy
 import csv
 import hashlib
 import json
+import os
 import re
 from pathlib import Path
 
+import yaml
+
 REQUIRED_TOP_LEVEL = ["species", "results_dir", "samples", "counts", "models"]
+
+# Keys that define the experiment identity / inputs / model design.  Changing
+# any of these via a merged override means the base converter hashes no longer
+# describe the effective experiment.
+EXPERIMENT_KEYS = frozenset({
+    "species",
+    "organism",
+    "parameters_file",
+    "samples",
+    "models",
+    "annotations",
+    "analyses_groups",
+    "wgcna_groups",
+    "counts",
+    "merge_samples_separator",
+})
+
+# Top-level config keys that record TSV hashes in consistency.files.
+CONSISTENCY_CFG_KEYS = {
+    "samples": "samples",
+    "annotations": "annotations",
+    "analyses_groups": "analyses_groups",
+    "wgcna_groups": "wgcna_groups",
+}
 
 
 def file_sha256(path, normalize_newlines: bool = False) -> str:
@@ -51,6 +96,55 @@ def model_list_signature(models) -> str:
 def _resolve(root, path) -> Path:
     p = Path(str(path))
     return p if p.is_absolute() else Path(root) / p
+
+
+def _display_path(path, root) -> str:
+    p = Path(str(path))
+    try:
+        return p.resolve().relative_to(Path(root).resolve()).as_posix()
+    except Exception:
+        return p.as_posix()
+
+
+def _abs_configfile(path, root) -> Path:
+    """Resolve a config file path the way Snakemake/check_config sees it."""
+    p = Path(str(path))
+    if p.is_absolute():
+        return p.resolve()
+    if p.exists():
+        return p.resolve()
+    return (Path(root) / p).resolve()
+
+
+def _same_path(a: Path, b: Path) -> bool:
+    return os.path.normcase(str(a)) == os.path.normcase(str(b))
+
+
+def merge_config_dicts(base, override):
+    """Recursively merge two configuration mappings (override wins).
+
+    Mirrors Snakemake's recursive config merging so check_config.py can
+    reproduce what Snakemake runs with merged --configfile overrides.
+    """
+    if not isinstance(base, dict) or not isinstance(override, dict):
+        return copy.deepcopy(override)
+    out = copy.deepcopy(base)
+    for key, value in override.items():
+        if key in out and isinstance(out[key], dict) and isinstance(value, dict):
+            out[key] = merge_config_dicts(out[key], value)
+        else:
+            out[key] = copy.deepcopy(value)
+    return out
+
+
+def _load_configfile_dict(path: Path):
+    with open(path, "r", encoding="utf-8") as fh:
+        data = yaml.safe_load(fh)
+    if data is None:
+        return {}
+    if not isinstance(data, dict):
+        raise ValueError(f"config file {path} must contain a YAML mapping")
+    return data
 
 
 def _format_jsonschema_errors(errors) -> str:
@@ -117,8 +211,6 @@ def validate_schema(config, root, schema_path=None) -> None:
     schema_path = Path(schema_path) if schema_path else Path(root) / "workflow" / "schemas" / "config.schema.yaml"
     if not schema_path.exists():
         raise ValueError(f"Configuration schema not found: {schema_path}")
-    import yaml
-
     schema = yaml.safe_load(schema_path.read_text(encoding="utf-8")) or {}
     try:
         import jsonschema
@@ -297,46 +389,303 @@ def _validate_models_and_samples(config, root) -> list:
     return errors
 
 
-def check_consistency(config, root) -> list:
-    """Verify Excel/YAML/TSV drift using hashes recorded by the converter."""
+def _sample_predictor_columns(config, root):
+    """Predictor columns from the effective samples table.
+
+    Returns None when the samples file cannot be read (already reported by
+    _validate_models_and_samples).
+    """
+    samples_cfg = config.get("samples")
+    if not samples_cfg:
+        return None
+    samples_path = _resolve(root, samples_cfg)
+    if not samples_path.exists():
+        return None
+    try:
+        with open(samples_path, "r", encoding="utf-8-sig", newline="") as fh:
+            rows = list(csv.reader(fh, delimiter="\t"))
+    except Exception:
+        return None
+    if not rows:
+        return None
+    return [
+        h.strip() for h in rows[0]
+        if h and h.strip() and h.strip() not in ("Sample names", "File names")
+    ]
+
+
+def _expected_consistency_check_names(config) -> list:
+    names = []
+    if config.get("parameters_file"):
+        names.append("consistency.parameters_file_sha256")
+    for cfg_key in CONSISTENCY_CFG_KEYS:
+        if config.get(cfg_key):
+            names.append(f"consistency.files.{cfg_key}")
+    names.append("consistency.models_sha256")
+    return names
+
+
+def _validate_referenced_inputs(config, root, check_parameters_file=True):
+    """Direct validation of effective input tables/workbooks.
+
+    Runs regardless of consistency mode, so a waived/replacement override
+    still validates the effective experiment files directly.
+    """
     errors = []
-    cons = config.get("consistency")
-    if not cons or not isinstance(cons, dict):
-        return errors
+    checks = []
+
+    # Samples file (detailed structural checks are in _validate_models_and_samples).
+    samples_cfg = config.get("samples")
+    if samples_cfg:
+        p = _resolve(root, samples_cfg)
+        if p.exists() and p.is_file():
+            checks.append({"name": "input.samples", "status": "passed", "detail": str(samples_cfg)})
+        else:
+            checks.append({"name": "input.samples", "status": "failed", "detail": f"not found: {p}"})
+
+    for key in ("annotations", "analyses_groups", "wgcna_groups"):
+        cfg_path = config.get(key)
+        if not cfg_path:
+            continue
+        p = _resolve(root, cfg_path)
+        if not p.exists():
+            errors.append(f"`{key}` file not found: {p}")
+            checks.append({"name": f"input.{key}", "status": "failed", "detail": f"not found: {p}"})
+            continue
+        if not p.is_file():
+            errors.append(f"`{key}` path is not a file: {p}")
+            checks.append({"name": f"input.{key}", "status": "failed", "detail": f"not a file: {p}"})
+            continue
+        try:
+            with open(p, "r", encoding="utf-8-sig", newline="") as fh:
+                first_line = fh.readline().strip()
+        except Exception as exc:
+            errors.append(f"cannot read `{key}` file {p}: {exc}")
+            checks.append({"name": f"input.{key}", "status": "failed", "detail": str(exc)})
+            continue
+        if not first_line:
+            errors.append(f"`{key}` file is empty: {p}")
+            checks.append({"name": f"input.{key}", "status": "failed", "detail": f"empty: {p}"})
+        else:
+            checks.append({"name": f"input.{key}", "status": "passed", "detail": str(cfg_path)})
+
+    params_file = config.get("parameters_file")
+    if params_file:
+        p = _resolve(root, params_file)
+        if not p.exists():
+            if check_parameters_file:
+                errors.append(f"`parameters_file` workbook not found: {p}")
+            checks.append({"name": "input.parameters_file", "status": "failed", "detail": f"not found: {p}"})
+        elif not p.is_file():
+            if check_parameters_file:
+                errors.append(f"`parameters_file` path is not a file: {p}")
+            checks.append({"name": "input.parameters_file", "status": "failed", "detail": f"not a file: {p}"})
+        else:
+            checks.append({"name": "input.parameters_file", "status": "passed", "detail": str(params_file)})
+    return errors, checks
+
+
+def _evaluate_predictor_selection(config, root, consistency):
+    """Resolve selected/excluded predictors and validate auto-selection metadata."""
+    errors = []
+    checks = []
+    models = [m for m in (config.get("models") or []) if isinstance(m, dict)]
+    model_names = [str(m.get("name", "")).strip() for m in models]
+    predictors = _sample_predictor_columns(config, root)
+
+    meta = None
+    if isinstance(consistency, dict):
+        meta = consistency.get("model_selection")
+
+    if isinstance(meta, dict) and meta:
+        mode = str(meta.get("mode") or "").strip()
+        selected = [str(x).strip() for x in (meta.get("selected") or [])]
+        excluded = [str(x).strip() for x in (meta.get("excluded") or [])]
+        source = "consistency.model_selection"
+        before = len(errors)
+        if mode not in ("auto_vs", "auto_all", "explicit"):
+            errors.append(
+                f"consistency.model_selection.mode {mode!r} is not one of "
+                "auto_vs, auto_all, explicit"
+            )
+        if predictors is not None:
+            pset, sset, eset = set(predictors), set(selected), set(excluded)
+            unknown_sel = sorted(sset - pset)
+            unknown_exc = sorted(eset - pset)
+            if unknown_sel:
+                errors.append(
+                    f"consistency.model_selection.selected contains predictor(s) not found "
+                    f"in samples table: {unknown_sel}"
+                )
+            if unknown_exc:
+                errors.append(
+                    f"consistency.model_selection.excluded contains column(s) not found "
+                    f"in samples table: {unknown_exc}"
+                )
+            overlap = sorted(sset & eset)
+            if overlap:
+                errors.append(
+                    f"consistency.model_selection lists predictor(s) as both selected and "
+                    f"excluded: {overlap}"
+                )
+            missing_cols = sorted(pset - (sset | eset))
+            if missing_cols:
+                errors.append(
+                    "consistency.model_selection does not classify all predictor columns "
+                    f"from the samples table (missing): {missing_cols}"
+                )
+            if mode == "auto_vs":
+                vs_cols = {c for c in predictors if "_vs_" in c}
+                missing_vs = sorted(vs_cols - sset)
+                excluded_vs = sorted(vs_cols & eset)
+                if missing_vs:
+                    errors.append(
+                        "consistency.model_selection is marked auto_vs but does not select "
+                        f"all `_vs_` predictor columns: {missing_vs}"
+                    )
+                if excluded_vs:
+                    errors.append(
+                        "consistency.model_selection is marked auto_vs but excludes `_vs_` "
+                        f"predictor columns: {excluded_vs}"
+                    )
+        if set(model_names) != set(selected):
+            errors.append(
+                "consistency.model_selection.selected predictors differ from configured model "
+                f"names; metadata={selected}, models={model_names}"
+            )
+        status = "failed" if len(errors) > before else "passed"
+        detail = f"mode={mode}; selected={selected}; excluded={excluded}"
+        checks.append({"name": "predictor_selection", "status": status, "detail": detail})
+        selection = {
+            "mode": mode,
+            "selected_predictors": selected,
+            "excluded_predictors": excluded,
+            "source": source,
+        }
+    elif predictors is not None:
+        vs_cols = [c for c in predictors if "_vs_" in c]
+        if vs_cols and set(model_names) == set(vs_cols):
+            mode = "auto_vs"
+            selected = list(vs_cols)
+            excluded = [c for c in predictors if c not in vs_cols]
+        elif set(model_names) == set(predictors):
+            mode = "auto_all"
+            selected = list(predictors)
+            excluded = []
+        else:
+            mode = "explicit_or_unrecorded"
+            selected = list(model_names)
+            excluded = [c for c in predictors if c not in model_names]
+        selection = {
+            "mode": mode,
+            "selected_predictors": selected,
+            "excluded_predictors": excluded,
+            "source": "inferred_from_samples_and_models",
+            "inferred": True,
+        }
+        checks.append({
+            "name": "predictor_selection",
+            "status": "inferred",
+            "detail": "no consistency.model_selection metadata; derived selected/excluded "
+                      f"predictors from samples/models (mode={mode})",
+        })
+    else:
+        selection = None
+        if model_names:
+            checks.append({
+                "name": "predictor_selection",
+                "status": "missing",
+                "detail": "cannot read samples table to resolve predictor columns",
+            })
+
+    return selection, errors, checks
+
+
+def _evaluate_consistency(config, root, cons):
+    """Verify Excel/YAML/TSV drift using hashes recorded by the converter.
+
+    Returns (errors, checks) where checks records per-check status
+    (passed/failed/missing).
+    """
+    errors = []
+    checks = []
+    if not isinstance(cons, dict):
+        return errors, checks
     params_file = config.get("parameters_file")
     expected_xlsx = cons.get("parameters_file_sha256")
-    if params_file and expected_xlsx:
-        xlsx_path = _resolve(root, params_file)
-        if not xlsx_path.exists():
+    if expected_xlsx:
+        if not params_file:
             errors.append(
-                f"source workbook not found: {xlsx_path} (referenced by config `parameters_file`); "
-                "upload the workbook or remove the `consistency` block if the configuration is maintained manually"
+                "consistency records `parameters_file_sha256` but config has no "
+                "`parameters_file`; re-run the converter or remove the consistency block"
             )
-        elif file_sha256(xlsx_path) != expected_xlsx:
-            errors.append(
-                f"source workbook has changed since config generation: {xlsx_path}; "
-                "re-run bin/rtrans-params-to-yaml.py to regenerate config/samples/params TSVs"
-            )
+            checks.append({
+                "name": "consistency.parameters_file_sha256",
+                "status": "failed",
+                "detail": "config has no parameters_file",
+            })
+        else:
+            xlsx_path = _resolve(root, params_file)
+            if not xlsx_path.exists():
+                errors.append(
+                    f"source workbook not found: {xlsx_path} (referenced by config `parameters_file`); "
+                    "upload the workbook or remove the `consistency` block if the configuration is maintained manually"
+                )
+                checks.append({
+                    "name": "consistency.parameters_file_sha256",
+                    "status": "failed",
+                    "detail": f"workbook not found: {xlsx_path}",
+                })
+            elif file_sha256(xlsx_path) != expected_xlsx:
+                errors.append(
+                    f"source workbook has changed since config generation: {xlsx_path}; "
+                    "re-run bin/rtrans-params-to-yaml.py to regenerate config/samples/params TSVs"
+                )
+                checks.append({
+                    "name": "consistency.parameters_file_sha256",
+                    "status": "failed",
+                    "detail": f"sha256 mismatch: {xlsx_path}",
+                })
+            else:
+                checks.append({
+                    "name": "consistency.parameters_file_sha256",
+                    "status": "passed",
+                    "detail": str(params_file),
+                })
+    elif params_file:
+        checks.append({
+            "name": "consistency.parameters_file_sha256",
+            "status": "missing",
+            "detail": "no parameters_file_sha256 recorded in consistency",
+        })
+
     files = cons.get("files")
     if isinstance(files, dict):
-        cfg_keys = {
-            "samples": "samples",
-            "annotations": "annotations",
-            "analyses_groups": "analyses_groups",
-            "wgcna_groups": "wgcna_groups",
-        }
         for key, info in files.items():
+            check_name = f"consistency.files.{key}"
             if not isinstance(info, dict):
+                checks.append({
+                    "name": check_name,
+                    "status": "missing",
+                    "detail": "malformed consistency.files entry",
+                })
                 continue
             recorded_path = info.get("path")
             expected_hash = info.get("sha256")
             if not recorded_path or not expected_hash:
+                checks.append({
+                    "name": check_name,
+                    "status": "missing",
+                    "detail": "entry has no path/sha256 recorded",
+                })
                 continue
-            if key in cfg_keys:
-                cfg_path = config.get(cfg_keys[key])
+            before = len(errors)
+            if key in CONSISTENCY_CFG_KEYS:
+                cfg_key = CONSISTENCY_CFG_KEYS[key]
+                cfg_path = config.get(cfg_key)
                 if cfg_path != recorded_path:
                     errors.append(
-                        f"config `{cfg_keys[key]}` path {cfg_path!r} differs from the path recorded "
+                        f"config `{cfg_key}` path {cfg_path!r} differs from the path recorded "
                         f"at conversion time {recorded_path!r}; re-run the converter or remove the "
                         "`consistency` block for manual configuration"
                     )
@@ -349,6 +698,29 @@ def check_consistency(config, root) -> list:
                     "re-run bin/rtrans-params-to-yaml.py (manual edits to generated TSVs break the "
                     "single-source consistency between Excel, YAML and TSV)"
                 )
+            if len(errors) > before:
+                checks.append({
+                    "name": check_name,
+                    "status": "failed",
+                    "detail": str(recorded_path),
+                })
+            else:
+                checks.append({
+                    "name": check_name,
+                    "status": "passed",
+                    "detail": str(recorded_path),
+                })
+
+    # Record configured TSV inputs that have no recorded hash entry.
+    files_dict = files if isinstance(files, dict) else {}
+    for cfg_key in CONSISTENCY_CFG_KEYS:
+        if config.get(cfg_key) and cfg_key not in files_dict:
+            checks.append({
+                "name": f"consistency.files.{cfg_key}",
+                "status": "missing",
+                "detail": "config references a table but no hash is recorded in consistency.files",
+            })
+
     expected_models = cons.get("models_sha256")
     if expected_models:
         actual_models = model_list_signature(config.get("models", []))
@@ -358,18 +730,279 @@ def check_consistency(config, root) -> list:
                 "at conversion time; re-run bin/rtrans-params-to-yaml.py or remove the `consistency` "
                 "block if the experiment is intentionally configured only via YAML/TSV"
             )
+            checks.append({
+                "name": "consistency.models_sha256",
+                "status": "failed",
+                "detail": "model list signature mismatch",
+            })
+        else:
+            checks.append({
+                "name": "consistency.models_sha256",
+                "status": "passed",
+            })
+    else:
+        checks.append({
+            "name": "consistency.models_sha256",
+            "status": "missing",
+            "detail": "no models_sha256 recorded in consistency",
+        })
+    return errors, checks
+
+
+def check_consistency(config, root) -> list:
+    """Verify Excel/YAML/TSV drift using hashes recorded by the converter."""
+    cons = config.get("consistency")
+    if not cons or not isinstance(cons, dict):
+        return []
+    errors, _ = _evaluate_consistency(config, root, cons)
     return errors
 
 
-def validate_workflow_config(config, root, schema_path=None, enforce_consistency: bool = True) -> None:
+def _resolve_override_context(config, root, configfiles, base_config_path, enforce_consistency):
+    """Classify config overrides and select the applicable consistency block."""
+    errors = []
+    base_path = _abs_configfile(base_config_path or os.path.join(root, "config", "config.yaml"), root)
+    normalized = []
+    seen = set()
+    for raw in (configfiles or []):
+        p = _abs_configfile(raw, root)
+        key = os.path.normcase(str(p))
+        if key not in seen:
+            seen.add(key)
+            normalized.append(p)
+    override_files = [p for p in normalized if not _same_path(p, base_path)]
+
+    base_data = None
+    if base_path.exists():
+        try:
+            base_data = _load_configfile_dict(base_path)
+        except Exception:
+            base_data = None
+
+    override_infos = []
+    experiment_override_files = []
+    changed_experiment_keys = []
+    override_data = []
+    for p in override_files:
+        data = {}
+        try:
+            data = _load_configfile_dict(p)
+        except Exception as exc:
+            errors.append(f"cannot read override config file {p}: {exc}")
+        override_data.append((p, data))
+        present_exp_keys = sorted(set(data) & EXPERIMENT_KEYS) if isinstance(data, dict) else []
+        if base_data is not None:
+            # Count only experiment-defining keys whose value actually differs
+            # from the base config; a full config copy that only changes
+            # results_dir/resources still describes the same experiment.
+            exp_keys = [
+                k for k in present_exp_keys
+                if k not in base_data or data.get(k) != base_data.get(k)
+            ]
+        else:
+            exp_keys = present_exp_keys
+        if exp_keys:
+            experiment_override_files.append(p)
+            changed_experiment_keys.extend(exp_keys)
+        override_infos.append({
+            "path": _display_path(p, root),
+            "experiment_keys": exp_keys,
+            "keys": sorted(data.keys()) if isinstance(data, dict) else [],
+        })
+
+    if not override_files:
+        mode = "single_config"
+    elif experiment_override_files:
+        mode = "replacement_experiment"
+    else:
+        mode = "resource_only_overrides"
+
+    applicable_consistency = None
+    consistency_source = None
+    waiver_reason = None
+
+    if not enforce_consistency:
+        waiver_reason = (
+            "consistency enforcement disabled by caller (enforce_consistency=False)"
+        )
+    elif mode in ("single_config", "resource_only_overrides"):
+        applicable_consistency = config.get("consistency")
+        consistency_source = "effective_config"
+    else:
+        # Replacement experiment: never inherit base hashes.  Only use a
+        # consistency block that an override config file itself defines.
+        for p, data in override_data:
+            if isinstance(data, dict) and "consistency" in data:
+                val = data.get("consistency")
+                if isinstance(val, dict):
+                    applicable_consistency = val
+                    consistency_source = _display_path(p, root)
+                else:
+                    applicable_consistency = None
+                    consistency_source = None
+        if applicable_consistency is None:
+            exp_display = ", ".join(_display_path(p, root) for p in experiment_override_files)
+            keys_display = ", ".join(sorted(set(changed_experiment_keys)))
+            waiver_reason = (
+                f"replacement experiment override(s) [{exp_display}] change experiment-defining "
+                f"key(s) [{keys_display}] and do not define their own `consistency` block; "
+                "base consistency hashes were not applied because they may belong to a different "
+                "experiment; effective samples, models and referenced TSVs were validated directly"
+            )
+
+    changed = sorted(set(changed_experiment_keys))
+    ctx = {
+        "mode": mode,
+        "base_configfile": _display_path(base_path, root) if normalized else None,
+        "config_files": [_display_path(p, root) for p in normalized],
+        "override_files": [_display_path(p, root) for p in override_files],
+        "experiment_override_files": [
+            _display_path(p, root) for p in experiment_override_files
+        ],
+        "overrides": override_infos,
+        "changed_experiment_keys": changed,
+        "consistency_source": consistency_source,
+        "applicable_consistency": applicable_consistency,
+        "waiver_reason": waiver_reason,
+    }
+    return errors, ctx
+
+
+def _effective_design(config, predictor_selection):
+    models = []
+    for m in (config.get("models") or []):
+        if not isinstance(m, dict):
+            continue
+        entry = {"name": m.get("name"), "slug": m.get("slug")}
+        for key in ("formula", "coefficient", "contrast", "reference_levels"):
+            if key in m and m[key] is not None:
+                entry[key] = copy.deepcopy(m[key])
+        models.append(entry)
+    counts = config.get("counts")
+    design = {
+        "species": config.get("species"),
+        "organism": copy.deepcopy(config.get("organism")),
+        "results_dir": config.get("results_dir"),
+        "log_dir": config.get("log_dir"),
+        "resources": copy.deepcopy(config.get("resources")),
+        "parameters_file": config.get("parameters_file"),
+        "samples": config.get("samples"),
+        "annotations": config.get("annotations"),
+        "analyses_groups": config.get("analyses_groups"),
+        "wgcna_groups": config.get("wgcna_groups"),
+        "counts": copy.deepcopy(counts) if isinstance(counts, dict) else counts,
+        "models": models,
+        "model_count": len(models),
+    }
+    if predictor_selection is not None:
+        design["predictors"] = {
+            "mode": predictor_selection.get("mode"),
+            "selected": list(predictor_selection.get("selected_predictors") or []),
+            "excluded": list(predictor_selection.get("excluded_predictors") or []),
+        }
+    return design
+
+
+def format_validation_report(report, include_checks=True) -> str:
+    """Human-readable summary of the validation report."""
+    override = report.get("override", {}) or {}
+    lines = ["Config validation report:"]
+    lines.append(f"  override mode: {override.get('mode')}")
+    if override.get("config_files"):
+        lines.append("  config files: " + ", ".join(override["config_files"]))
+    if override.get("changed_experiment_keys"):
+        lines.append(
+            "  experiment-defining override keys: "
+            + ", ".join(override["changed_experiment_keys"])
+        )
+    lines.append(
+        "  consistency source: "
+        + str(override.get("consistency_source") or "none (waived/missing)")
+    )
+    design = report.get("effective_design", {}) or {}
+    lines.append(
+        "  effective design: species={!r}, organism={!r}, samples={!r}, counts={}, "
+        "parameters_file={!r}, models={}".format(
+            design.get("species"),
+            design.get("organism"),
+            design.get("samples"),
+            design.get("counts"),
+            design.get("parameters_file"),
+            design.get("model_count"),
+        )
+    )
+    model_names = [
+        "{} [{}]".format(m.get("name"), m.get("slug"))
+        for m in (design.get("models") or [])
+    ]
+    if model_names:
+        lines.append("  models: " + ", ".join(model_names))
+    selection = report.get("predictor_selection")
+    if selection:
+        lines.append(
+            "  predictors ({}, {}): selected={}; excluded={}".format(
+                selection.get("mode"),
+                selection.get("source"),
+                selection.get("selected_predictors"),
+                selection.get("excluded_predictors"),
+            )
+        )
+    if include_checks:
+        checks = report.get("checks", []) or []
+        if checks:
+            lines.append("  checks:")
+            for chk in checks:
+                status = chk.get("status")
+                line = "    - {}: {}".format(chk.get("name"), status)
+                detail = chk.get("detail")
+                if detail and status in ("waived", "missing", "failed", "inferred"):
+                    line += " ({})".format(detail)
+                lines.append(line)
+    waivers = report.get("waivers", []) or []
+    if waivers:
+        lines.append("  waivers:")
+        for waiver in waivers:
+            lines.append(
+                "    - {}: {}".format(waiver.get("scope"), waiver.get("reason"))
+            )
+    return "\n".join(lines)
+
+
+def validate_workflow_config(
+    config,
+    root,
+    schema_path=None,
+    enforce_consistency: bool = True,
+    configfiles=None,
+    base_config_path=None,
+) -> dict:
     """Run schema, structural and consistency checks; raise ValueError on problems.
 
-    enforce_consistency=False is used when Snakemake merged the base
-    config/config.yaml with an explicit --configfile override: the base
-    converter provenance block then does not describe the overridden experiment.
+    Returns a validation report dict recording override classification, the
+    effective design, predictor selection (selected/excluded when `_vs_`
+    auto-selection metadata is present) and per-check statuses including
+    missing and waived checks.
+
+    configfiles/base_config_path are supplied by common.smk (workflow.configfiles
+    plus ROOT/config/config.yaml) and by bin/check_config.py so merged
+    --configfile overrides can be classified correctly.  Omitting them validates
+    a single effective configuration and enforces its own consistency block.
     """
     validate_schema(config, root, schema_path=schema_path)
+    checks = [{"name": "schema", "status": "passed"}]
     errors = []
+    waivers = []
+
+    ctx_errors, ctx = _resolve_override_context(
+        config, root, configfiles, base_config_path, enforce_consistency
+    )
+    errors.extend(ctx_errors)
+    checks.append({
+        "name": "override_resolution",
+        "status": "failed" if ctx_errors else "passed",
+        "detail": f"mode={ctx.get('mode')}",
+    })
+
     for key in REQUIRED_TOP_LEVEL:
         if key not in config:
             errors.append(f"missing required configuration key: {key!r}")
@@ -392,8 +1025,116 @@ def validate_workflow_config(config, root, schema_path=None, enforce_consistency
     sep = config.get("merge_samples_separator", ",")
     if sep is not None and not isinstance(sep, str):
         errors.append("`merge_samples_separator` must be a string or null")
+    structure_before = len(errors)
     errors.extend(_validate_models_and_samples(config, root))
-    if enforce_consistency:
-        errors.extend(check_consistency(config, root))
+    checks.append({
+        "name": "models_and_samples",
+        "status": "failed" if len(errors) > structure_before else "passed",
+    })
+
+    cons = ctx.get("applicable_consistency")
+    # Direct validation of effective inputs always runs; avoid duplicate
+    # workbook-not-found error when active consistency already checks it.
+    workbook_checked_by_consistency = bool(
+        isinstance(cons, dict)
+        and enforce_consistency
+        and not cons.get("waived", False)
+        and cons.get("parameters_file_sha256")
+    )
+    direct_errors, direct_checks = _validate_referenced_inputs(
+        config, root, check_parameters_file=not workbook_checked_by_consistency
+    )
+    errors.extend(direct_errors)
+    checks.extend(direct_checks)
+
+    if not enforce_consistency:
+        reason = ctx.get("waiver_reason") or (
+            "consistency enforcement disabled by caller (enforce_consistency=False)"
+        )
+        checks.append({"name": "consistency", "status": "waived", "detail": reason})
+        for name in _expected_consistency_check_names(config):
+            checks.append({"name": name, "status": "waived", "detail": reason})
+        waivers.append({"scope": "consistency", "reason": reason})
+    elif ctx.get("mode") == "replacement_experiment" and cons is None:
+        reason = ctx.get("waiver_reason") or (
+            "replacement experiment override does not define its own consistency"
+        )
+        checks.append({"name": "consistency", "status": "waived", "detail": reason})
+        for name in _expected_consistency_check_names(config):
+            checks.append({"name": name, "status": "waived", "detail": reason})
+        waivers.append({"scope": "consistency", "reason": reason})
+    else:
+        if cons is None:
+            checks.append({
+                "name": "consistency",
+                "status": "missing",
+                "detail": "no consistency block configured (manual configuration)",
+            })
+            c_errors, c_checks = _evaluate_consistency(config, root, {})
+            errors.extend(c_errors)
+            checks.extend(c_checks)
+        elif not isinstance(cons, dict):
+            errors.append("`consistency` must be a mapping")
+            checks.append({
+                "name": "consistency",
+                "status": "failed",
+                "detail": "consistency is not a mapping",
+            })
+        elif cons.get("waived") is True:
+            reason = cons.get("reason") or cons.get("waiver_reason")
+            if not isinstance(reason, str) or not reason.strip():
+                errors.append(
+                    "`consistency.waived` is true but no reason is given; set "
+                    "`consistency.reason` (explicit waiver must be documented)"
+                )
+                checks.append({
+                    "name": "consistency.waiver",
+                    "status": "failed",
+                    "detail": "waived without reason",
+                })
+            else:
+                reason = reason.strip()
+                checks.append({
+                    "name": "consistency",
+                    "status": "waived",
+                    "detail": reason,
+                })
+                for name in _expected_consistency_check_names(config):
+                    checks.append({"name": name, "status": "waived", "detail": reason})
+                waivers.append({"scope": "consistency", "reason": reason})
+        else:
+            if cons.get("waived") not in (None, False):
+                errors.append("`consistency.waived` must be a boolean")
+            c_errors, c_checks = _evaluate_consistency(config, root, cons)
+            errors.extend(c_errors)
+            checks.extend(c_checks)
+
+    selection_consistency = cons if isinstance(cons, dict) else None
+    selection, selection_errors, selection_checks = _evaluate_predictor_selection(
+        config, root, selection_consistency
+    )
+    errors.extend(selection_errors)
+    checks.extend(selection_checks)
+
+    report = {
+        "config_files": ctx.get("config_files", []),
+        "override": {
+            "mode": ctx.get("mode"),
+            "base_configfile": ctx.get("base_configfile"),
+            "override_files": ctx.get("override_files", []),
+            "experiment_override_files": ctx.get("experiment_override_files", []),
+            "overrides": ctx.get("overrides", []),
+            "changed_experiment_keys": ctx.get("changed_experiment_keys", []),
+            "consistency_source": ctx.get("consistency_source"),
+        },
+        "effective_design": _effective_design(config, selection),
+        "predictor_selection": selection,
+        "checks": checks,
+        "waivers": waivers,
+        "valid": not errors,
+    }
     if errors:
-        raise ValueError("Configuration validation failed:\n  - " + "\n  - ".join(errors))
+        exc = ValueError("Configuration validation failed:\n  - " + "\n  - ".join(errors))
+        exc.report = report
+        raise exc
+    return report

@@ -450,9 +450,24 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   профиль организма при ошибке больше не откатывается молча на `species`.
 - **Excel/YAML/TSV**: конвертер пишет `consistency` (SHA-256 книги и
   сгенерированных TSV с нормализацией переводов строк + сигнатура списка
-  моделей name/slug); Snakefile/`bin/check_config.py` обнаруживают дрейф.
-  При `--configfile` проверка базового `consistency` не применяется, так как
-  конфиг намеренно переопределён.
+  моделей name/slug + `model_selection` с режимом `auto_vs`/`auto_all`/
+  `explicit` и выбранными/исключёнными предикторами); Snakefile/
+  `bin/check_config.py` обнаруживают дрейф. При merged `--configfile`
+  эффективная конфигурация классифицируется: resource-only/execution override
+  (`results_dir`, `log_dir`, `resources`, `steps`, ...) сохраняет base-hash
+  проверки, поэтому редактирование Excel/TSV не скрывается; replacement
+  experiment override (`species`, `organism`, `parameters_file`, `samples`,
+  `models`, `annotations`, `analyses_groups`, `wgcna_groups`, `counts`, ...)
+  не наследует чужие base-хэши — используется собственный `consistency`
+  override, если он задан, иначе проверки явно `waived` с причиной в
+  возвращаемом validation report (и печатаются `common.smk`/`check_config.py`),
+  а эффективные `samples`/модели/TSV валидируются напрямую. Отчёт содержит
+  эффективный дизайн, статусы всех проверок (`passed`/`failed`/`missing`/
+  `waived`) и выбранные/исключённые предикторы при активной `_vs_`
+  авто-селекции. `bin/check_config.py` поддерживает `--configfile` и `--json`;
+  одиночный конфиг (`trial/config.yaml`) проверяется как самостоятельная
+  конфигурация. Явный ручной waiver — только `consistency.waived: true` +
+  `reason`.
 - **Проверено на сервере**: юнит-сценарии R для counts (mismatch/NA/дубликаты),
   дизайна (простая модель, contrast, multi-predictor без эффекта — ошибка,
   explicit coefficient, numeric предиктор, имена с пробелами, two-sample
@@ -486,15 +501,19 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   включённом шаге. Проверено на Arabidopsis: 13 модулей, 13 файлов,
   `check_results` OK.
 - **Тесты и CI**: добавлены `tests/test_config_validation.py`,
-  `tests/test_converter.py`, `tests/test_check_results.py`,
-  `tests/test_counts_inputs.py` (unittest: приоритет direct-file vs merged
-  parts, default/custom/disabled separator, counts_inputs) и `tests/test_modern_de.R`
-  (интеграционные сценарии `step_modern_de.R` без Bioconductor: дизайн/контраст/
-  ошибки/counts/fractional/reordered/merged samples/legacy CPM/two-sample/очистка
-  stale), `tests/test_count_io.R` (unit-тесты count_io.R и CPM-выравнивания) и
-  `tests/test_deseq2_shrinkage.R` (реальные DESeq2+apeglm: именованный
-  коэффициент → apeglm; контраст без коэффициента → MLE с причиной fallback;
-  запускать в окружении rtrans на сервере).
+  `tests/test_converter.py`, `tests/test_config_merge.py` (merged
+  resource-only/replacement overrides, edited TSV/Excel, явный waiver,
+  `_vs_` auto-selection, check_config CLI), `tests/test_report_params.py`,
+  `tests/test_check_results.py`, `tests/test_counts_inputs.py` (unittest:
+  приоритет direct-file vs merged parts, default/custom/disabled separator,
+  counts_inputs), `tests/test_modern_de.R` (интеграционные сценарии
+  `step_modern_de.R` без Bioconductor: дизайн/контраст/ошибки/counts/
+  fractional/reordered/merged samples/legacy CPM/two-sample/очистка stale),
+  `tests/test_count_io.R` (unit-тесты count_io.R и CPM-выравнивания),
+  `tests/test_enrichplot_inputs.R` и `tests/test_deseq2_shrinkage.R`
+  (реальные DESeq2+apeglm: именованный коэффициент → apeglm; контраст без
+  коэффициента → MLE с причиной fallback; запускать в окружении rtrans на
+  сервере).
   `.github/workflows/ci.yml` запускает Python-тесты + `check_config.py`,
   Snakemake dry-run и R-тесты (CRAN-пакеты data.table, ggplot2, ggrepel,
   jsonlite, yaml, base64enc; `test_count_io.R` и `test_modern_de.R`).

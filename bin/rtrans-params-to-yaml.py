@@ -560,13 +560,16 @@ def main():
         # auto-selection uses only those analysis columns; legacy sheets
         # without "_vs_" keep the old behaviour (all predictor columns).
         if vs_predictors:
+            selection_mode = "auto_vs"
             models = list(vs_predictors)
             skipped = [c for c in predictors if c not in vs_predictors]
             print(f"info: auto models: using {len(vs_predictors)} columns containing '_vs_'; "
                   f"non-analysis columns excluded: {skipped}", file=sys.stderr)
         else:
+            selection_mode = "auto_all"
             models = list(predictors)
     else:
+        selection_mode = "explicit"
         models = []
         # legacy accepts comma/semicolon separated lists and quoted model strings
         for part in re.split(r"[;,]", models_raw):
@@ -582,6 +585,16 @@ def main():
             if m in predictors and m not in models:
                 models.append(m)
     models = list(dict.fromkeys(models))
+    selected_predictors = [m for m in models if m in predictors]
+    excluded_predictors = [c for c in predictors if c not in selected_predictors]
+    model_selection = {
+        "mode": selection_mode,
+        "selected": selected_predictors,
+        "excluded": excluded_predictors,
+    }
+    if selection_mode == "auto_vs":
+        print(f"info: auto models selected predictors: {selected_predictors}; "
+              f"excluded predictors: {excluded_predictors}", file=sys.stderr)
     slugs = unique_slugs(models)
 
     # --- optional model design sheet (explicit formula/coefficient/contrast) ---
@@ -710,6 +723,7 @@ def main():
         "converter": "rtrans-params-to-yaml.py",
         "parameters_file_sha256": file_sha256(args.xlsx),
         "models_sha256": model_list_signature(model_entries),
+        "model_selection": model_selection,
         "files": consistency_files,
     }
 

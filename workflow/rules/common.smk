@@ -14,7 +14,7 @@ SCRIPTS_DIR = os.path.join(WORKFLOW_DIR, "scripts")
 
 if SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, SCRIPTS_DIR)
-from config_validation import validate_workflow_config
+from config_validation import format_validation_report, validate_workflow_config
 
 try:
     from snakemake.exceptions import WorkflowError
@@ -22,21 +22,28 @@ except Exception:  # pragma: no cover - standalone parsing
     WorkflowError = ValueError
 
 # Fail fast on schema violations, unknown config keys, duplicate/invalid
-# models, missing predictors and drift between Excel / YAML / TSV.  When the
-# user explicitly passed --configfile, Snakemake merges it over the base
-# config/config.yaml; in that case the base converter consistency hashes do not
-# describe the overridden experiment and are not enforced.
+# models, missing predictors and drift between Excel / YAML / TSV.  When
+# Snakemake merges --configfile overrides over config/config.yaml, the
+# effective experiment is classified: resource-only/execution overrides still
+# enforce the base consistency hashes, while replacement experiment overrides
+# never apply base hashes (they use their own consistency block if present,
+# otherwise the check is explicitly waived and recorded in the report).
 try:
-    _loaded_cfgfiles = {
+    _loaded_cfgfiles = [
         os.path.abspath(str(p)) for p in list(getattr(workflow, "configfiles", []) or [])
-    }
-    _merged_override = len(_loaded_cfgfiles) > 1
+    ]
 except Exception:
-    _merged_override = False
+    _loaded_cfgfiles = []
 try:
-    validate_workflow_config(config, ROOT, enforce_consistency=not _merged_override)
+    VALIDATION_REPORT = validate_workflow_config(
+        config,
+        ROOT,
+        configfiles=_loaded_cfgfiles,
+        base_config_path=os.path.join(ROOT, "config", "config.yaml"),
+    )
 except ValueError as exc:
     raise WorkflowError(str(exc))
+print(format_validation_report(VALIDATION_REPORT), file=sys.stderr)
 
 RESULTS = config.get("results_dir", "results").rstrip("/")
 LOGS = config.get("log_dir", "logs")

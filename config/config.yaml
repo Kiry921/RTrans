@@ -79,6 +79,14 @@ consistency:
   converter: rtrans-params-to-yaml.py
   parameters_file_sha256: 1804ea35a3614d216246f53bb9df7e1be44dd14ba81c4c0d9a5050efbd0b8f80
   models_sha256: ea3e00aeffa0dd7a586e1fbd4a4307ef2e808c672d0ca98efa4d65df6fc657c3
+  model_selection:
+    mode: auto_all
+    selected:
+    - M1c vs M1b
+    - days to last follow up
+    - days to recurrence
+    - Bone vs LN
+    excluded: []
   files:
     samples:
       path: config/samples.tsv
