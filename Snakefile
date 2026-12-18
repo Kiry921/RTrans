@@ -110,6 +110,26 @@ rule modern_de_all:
         modern_de_targets()
 
 
+rule modern_de_design_all:
+    input:
+        modern_de_stage_targets("design")
+
+
+rule modern_de_de_all:
+    input:
+        modern_de_stage_targets("de")
+
+
+rule modern_de_genesets_all:
+    input:
+        modern_de_stage_targets("genesets")
+
+
+rule modern_de_plots_all:
+    input:
+        modern_de_stage_targets("plots")
+
+
 rule de_comparison_all:
     input:
         de_comparison_targets()

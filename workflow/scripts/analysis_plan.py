@@ -47,6 +47,9 @@ PROFILE_DBS = ["go", "kegg", "reactome", "topgo", "topgo_enriched"]
 MODERN_FEATURES = [
     "deseq2", "limma_voom", "limma_trend", "fgsea", "gsva", "ssgsea", "plots",
 ]
+MODERN_DE_STAGE_IDS = (
+    "modern_de_design", "modern_de_de", "modern_de_genesets", "modern_de_plots",
+)
 
 LEGACY_MODEL_STEPS = ("de", "heatmaps", "indetails", "kegg_viz")
 LEGACY_GLOBAL_STEPS = ("prepare", "summaries")
@@ -432,6 +435,8 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
     log_dir = str(cfg.get("log_dir", "logs") or "logs")
 
     flags = _flag_mapping(cfg)
+    for _sid in MODERN_DE_STAGE_IDS:
+        flags[_sid] = flags["modern_de"]
     enabled = {}
     skip_reasons = {}
 
@@ -481,6 +486,16 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         skip_reasons["modern_de"] = _skip(
             _SKIP_DISABLED, f"{flag_path}=false ({flag_src})"
         )
+    # modern_de stages share the modern_de enable flag and are only disabled
+    # when modern_de itself is disabled by config.
+    for _sid in MODERN_DE_STAGE_IDS:
+        if enabled["modern_de"]:
+            enabled[_sid] = True
+        else:
+            enabled[_sid] = False
+            skip_reasons[_sid] = _skip(
+                _SKIP_DISABLED, skip_reasons["modern_de"]["detail"]
+            )
 
     # de_comparison depends on modern_de (reads declared DE tables only)
     flag_path, flag_val, flag_src = flags["de_comparison"]
@@ -892,7 +907,99 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         outputs_root=[result_root(r) for r in ann_cov_rels],
     )
 
-    # modern_de
+    # modern_de stages (issue #9): independently rerunnable design -> DE ->
+    # gene sets / plots -> final manifest aggregation.
+    def _stage_rels(stage):
+        rels = []
+        outs = []
+        for slug in slugs:
+            for rel in (
+                f"models/{slug}/modern/stages/modern_de_{stage}.manifest.json",
+                f".modern_de_stages/{slug}/{stage}.rds",
+            ):
+                rels.append(rel)
+                outs.append(result_root(rel))
+        return rels, outs
+
+    design_inputs = [samples_in, *counts_inputs, annotation_manifest_in]
+    if legacy_applicable:
+        design_inputs += [
+            result_root("Startup.Data.rds"),
+            result_root("CPMs.tsv"),
+        ]
+    rels, outs = _stage_rels("design")
+    add_step(
+        "modern_de_design",
+        kind="modern",
+        scope="per_model",
+        applicable=True,
+        depends_on=["annotation_resources"] + (["prepare"] if legacy_applicable else []),
+        inputs=design_inputs,
+        outputs_results_rel=rels,
+        outputs_root=outs,
+    )
+
+    rels, outs = _stage_rels("de")
+    de_inputs = []
+    for slug in slugs:
+        de_inputs.extend([
+            result_root(f"models/{slug}/modern/stages/modern_de_design.manifest.json"),
+            result_root(f".modern_de_stages/{slug}/design.rds"),
+        ])
+    add_step(
+        "modern_de_de",
+        kind="modern",
+        scope="per_model",
+        applicable=True,
+        depends_on=["modern_de_design"],
+        inputs=de_inputs,
+        outputs_results_rel=rels,
+        outputs_root=outs,
+    )
+
+    rels, outs = _stage_rels("genesets")
+    genesets_inputs = []
+    for slug in slugs:
+        genesets_inputs.extend([
+            result_root(f"models/{slug}/modern/stages/modern_de_design.manifest.json"),
+            result_root(f".modern_de_stages/{slug}/design.rds"),
+            result_root(f"models/{slug}/modern/stages/modern_de_de.manifest.json"),
+            result_root(f".modern_de_stages/{slug}/de.rds"),
+        ])
+    genesets_inputs.append(annotation_manifest_in)
+    add_step(
+        "modern_de_genesets",
+        kind="modern",
+        scope="per_model",
+        applicable=True,
+        depends_on=["modern_de_design", "modern_de_de"],
+        inputs=genesets_inputs,
+        outputs_results_rel=rels,
+        outputs_root=outs,
+    )
+
+    rels, outs = _stage_rels("plots")
+    plots_inputs = []
+    for slug in slugs:
+        plots_inputs.extend([
+            result_root(f"models/{slug}/modern/stages/modern_de_design.manifest.json"),
+            result_root(f".modern_de_stages/{slug}/design.rds"),
+            result_root(f"models/{slug}/modern/stages/modern_de_de.manifest.json"),
+            result_root(f".modern_de_stages/{slug}/de.rds"),
+        ])
+    add_step(
+        "modern_de_plots",
+        kind="modern",
+        scope="per_model",
+        applicable=True,
+        depends_on=["modern_de_design", "modern_de_de"],
+        inputs=plots_inputs,
+        outputs_results_rel=rels,
+        outputs_root=outs,
+    )
+
+    # modern_de (final manifest / comparison aggregation; backward-compatible
+    # results/models/<slug>/modern/modern_de.manifest.json contract)
     rels = [
         f"models/{slug}/modern/modern_de.manifest.json" for slug in slugs
     ]
@@ -902,12 +1009,18 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
             result_root("Startup.Data.rds"),
             result_root("CPMs.tsv"),
         ]
+    for slug in slugs:
+        for stage in ("design", "de", "genesets", "plots"):
+            modern_inputs.extend([
+                result_root(f"models/{slug}/modern/stages/modern_de_{stage}.manifest.json"),
+                result_root(f".modern_de_stages/{slug}/{stage}.rds"),
+            ])
     add_step(
         "modern_de",
         kind="modern",
         scope="per_model",
         applicable=True,
-        depends_on=["annotation_resources"] + (["prepare"] if legacy_applicable else []),
+        depends_on=list(MODERN_DE_STAGE_IDS),
         inputs=modern_inputs,
         outputs_results_rel=rels,
         outputs_root=[result_root(r) for r in rels],
@@ -1072,7 +1185,9 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         + [f"profile_{db}" for db in PROFILE_DBS]
         + [
             "summaries", "annotation_resources", "wikipathways_gmt", "qc",
-            "annotation_coverage", "modern_de", "de_comparison", "enrichplot_viz",
+            "annotation_coverage",
+            "modern_de_design", "modern_de_de", "modern_de_genesets",
+            "modern_de_plots", "modern_de", "de_comparison", "enrichplot_viz",
             "cross_model", "wgcna", "reports",
         ]
     )
@@ -1101,7 +1216,9 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
     step_order += [f"profile_{db}" for db in PROFILE_DBS]
     step_order += [
         "summaries", "annotation_resources", "wikipathways_gmt",
-        "qc", "annotation_coverage", "modern_de", "de_comparison",
+        "qc", "annotation_coverage",
+        "modern_de_design", "modern_de_de", "modern_de_genesets",
+        "modern_de_plots", "modern_de", "de_comparison",
         "enrichplot_viz", "cross_model", "wgcna", "reports", "run_manifest",
     ]
     steps = {sid: step_defs[sid] for sid in step_order if sid in step_defs}

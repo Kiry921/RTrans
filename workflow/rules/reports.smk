@@ -33,6 +33,7 @@ def report_inputs(wildcards):
         "config": os.path.join(ROOT, "config", "config.yaml"),
         "template": os.path.join(ROOT, "reports", "model_report.qmd"),
         "params_file": report_params_path(wildcards.model),
+        "scripts": script_list("report_params.py", "analysis_plan.py"),
     }
     for i, (key, path) in enumerate(model_manifests_map(wildcards.model).items()):
         inputs[f"manifest_{i}_{key}"] = path

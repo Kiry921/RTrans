@@ -40,6 +40,9 @@ ENRICHMENT_DBS = ["go", "kegg", "reactome", "disease_ontology", "wikipathways", 
 PROFILE_DBS = ["go", "kegg", "reactome", "topgo", "topgo_enriched"]
 
 
+MODERN_DE_STAGE_NAMES = ("design", "de", "genesets", "plots")
+
+
 def _as_list(value):
     if value is None:
         return []
@@ -48,6 +51,152 @@ def _as_list(value):
     if isinstance(value, list):
         return [str(v) for v in value]
     return [str(value)]
+
+
+def _safe_stage_rel(rel):
+    """Validate a stage-manifest entry as a relative path inside modern/."""
+    s = str(rel)
+    if not s:
+        return None
+    norm = s.replace("\\", "/")
+    if norm.startswith("/") or (len(norm) > 1 and norm[1] == ":"):
+        return None
+    parts = norm.split("/")
+    if any(part in ("", "..", ".") for part in parts):
+        return None
+    return "/".join(parts)
+
+
+def check_modern_stage_manifests(base_dir: Path, final_manifest: dict):
+    """Validate modern/stages/*.manifest.json consistency (issue #9).
+
+    Older/manual modern manifests without a stages/ directory remain valid
+    (backward compatibility); once stage manifests are present, all four
+    stages, their listed files/sizes and the final manifest `stages` block
+    must agree with the modern_de.manifest.json contract.
+    """
+    problems = []
+    stage_dir = base_dir / "stages"
+    declared_stages = final_manifest.get("stages") if isinstance(final_manifest, dict) else None
+    if not stage_dir.exists() and declared_stages is None:
+        return problems
+    if not stage_dir.is_dir():
+        problems.append("modern_de manifest declares stages but stages/ directory is missing")
+        return problems
+    expected = {
+        stage: stage_dir / f"modern_de_{stage}.manifest.json"
+        for stage in MODERN_DE_STAGE_NAMES
+    }
+    expected_names = {p.name for p in expected.values()}
+    for extra_mp in sorted(stage_dir.glob("*.manifest.json")):
+        if extra_mp.name not in expected_names:
+            problems.append(f"unexpected modern_de stage manifest: stages/{extra_mp.name}")
+    final_files = {
+        _safe_stage_rel(x) for x in _as_list(final_manifest.get("files"))
+    }
+    final_files.discard(None)
+    final_slug = final_manifest.get("slug")
+    final_model = final_manifest.get("model")
+    found = {}
+    for stage in MODERN_DE_STAGE_NAMES:
+        mp = expected[stage]
+        if not mp.exists() or not mp.is_file():
+            problems.append(f"modern_de stage manifest missing: stages/{mp.name}")
+            continue
+        try:
+            sm = json.loads(mp.read_text(encoding="utf-8"))
+        except Exception as exc:
+            problems.append(f"cannot parse modern_de stage manifest {mp.name}: {exc}")
+            continue
+        if not isinstance(sm, dict):
+            problems.append(f"modern_de stage manifest {mp.name} must be a JSON object")
+            continue
+        if sm.get("step") != f"modern_de_{stage}" or sm.get("stage") != stage:
+            problems.append(f"modern_de stage manifest {mp.name} has wrong step/stage identifiers")
+        if not isinstance(sm.get("status"), str) or not sm.get("status").strip():
+            problems.append(f"modern_de stage manifest {mp.name} missing status")
+        if final_slug is not None and sm.get("slug") != final_slug:
+            problems.append(f"modern_de stage manifest {mp.name} slug mismatch")
+        if final_model is not None and sm.get("model") != final_model:
+            problems.append(f"modern_de stage manifest {mp.name} model mismatch")
+        sizes = sm.get("file_sizes") if isinstance(sm.get("file_sizes"), dict) else {}
+        stage_files = []
+        for rel in _as_list(sm.get("files")):
+            safe = _safe_stage_rel(rel)
+            if safe is None:
+                problems.append(f"modern_de stage manifest {mp.name} lists unsafe path {rel!r}")
+                continue
+            stage_files.append(safe)
+            fp = base_dir / safe
+            if not fp.exists() or fp.is_dir():
+                problems.append(
+                    f"modern_de stage manifest {mp.name} lists missing file: {rel}"
+                )
+                continue
+            sz_key = rel if rel in sizes else safe
+            if sz_key in sizes:
+                try:
+                    expected_sz = int(float(sizes[sz_key]))
+                    actual_sz = fp.stat().st_size
+                    if actual_sz != expected_sz:
+                        problems.append(
+                            f"modern_de stage manifest {mp.name} file size mismatch: "
+                            f"{rel} ({actual_sz} != {expected_sz})"
+                        )
+                except Exception:
+                    pass
+            if safe not in final_files:
+                problems.append(
+                    f"modern_de stage manifest {mp.name} lists file not declared in "
+                    f"modern_de.manifest.json: {rel}"
+                )
+        found[stage] = (sm, stage_files)
+
+    if declared_stages is None:
+        problems.append("modern_de manifest missing `stages` metadata block")
+        return problems
+    if not isinstance(declared_stages, list):
+        problems.append("modern_de manifest `stages` must be a list")
+        return problems
+    entries = {}
+    for idx, entry in enumerate(declared_stages):
+        if not isinstance(entry, dict):
+            problems.append(f"modern_de manifest stages[{idx}] must be an object")
+            continue
+        st = entry.get("stage")
+        if st not in MODERN_DE_STAGE_NAMES:
+            problems.append(f"modern_de manifest stages[{idx}] has unknown stage {st!r}")
+            continue
+        if st in entries:
+            problems.append(f"modern_de manifest stages has duplicate stage {st!r}")
+        entries[st] = entry
+        expected_manifest = f"stages/modern_de_{st}.manifest.json"
+        if entry.get("manifest") != expected_manifest:
+            problems.append(
+                f"modern_de manifest stages[{idx}].manifest should be {expected_manifest!r}"
+            )
+    if set(entries) != set(MODERN_DE_STAGE_NAMES):
+        problems.append(
+            "modern_de manifest stages must declare "
+            f"{list(MODERN_DE_STAGE_NAMES)}, got {sorted(entries)}"
+        )
+    for stage, entry in entries.items():
+        if stage not in found:
+            continue
+        sm, stage_files = found[stage]
+        declared_files = {
+            _safe_stage_rel(x) for x in _as_list(entry.get("files"))
+        }
+        declared_files.discard(None)
+        if declared_files != set(stage_files):
+            problems.append(
+                f"modern_de manifest stages.{stage}.files differs from stage manifest file list"
+            )
+        if entry.get("status") != sm.get("status"):
+            problems.append(
+                f"modern_de manifest stages.{stage}.status differs from stage manifest status"
+            )
+    return problems
 
 
 def check_manifest_files(manifest_path: Path, base_dir: Path, allow_empty: bool, check_extras: bool = True):
@@ -92,6 +241,8 @@ def check_manifest_files(manifest_path: Path, base_dir: Path, allow_empty: bool,
         )
         if extras:
             problems.append(f"{len(extras)} files not listed in manifest (stale/foreign): e.g. {extras[0]!r}")
+    if manifest.get("step") == "modern_de":
+        problems.extend(check_modern_stage_manifests(base_dir, manifest))
     n_listed_existing = sum(1 for rel in listed if (base_dir / rel).exists() and not (base_dir / rel).is_dir())
     if not real_files:
         status = str(manifest.get("status", ""))

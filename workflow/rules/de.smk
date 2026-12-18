@@ -6,6 +6,7 @@ rule de:
         parameters = os.path.join(ROOT, config["parameters_file"]),
         samples = os.path.join(ROOT, config["samples"]),
         scripts = script_list("step_de.R", "common.R", "annotation.R", "plot_utils.R"),
+        legacy = legacy_method_scripts(),
     output:
         tsv = os.path.join(RESULTS, "models", "{model}", "de", "de_results.tsv"),
         rds = os.path.join(RESULTS, "models", "{model}", "de", "de_results.rds"),

@@ -125,10 +125,13 @@ docs/                             эта документация
 
 ## 4. Новые возможности (независимо от legacy-кода)
 
-### 4.1 `modern_de` (правило `modern_de`, цель `modern_de_all`)
+### 4.1 `modern_de` (правила `modern_de_*`, цели `modern_de*_all`; стадии issue #9)
 
-Скрипт `workflow/scripts/step_modern_de.R` читает `results/CPMs.tsv`, таблицу
-образцов и исходные counts; строит дизайн по модели (`~` / `+` поддерживаются,
+Скрипт `workflow/scripts/step_modern_de.R` (совместимый монолитный CLI-вход)
+и набор стадий `modern_de_design` → `modern_de_de` →
+`modern_de_genesets` / `modern_de_plots` → `modern_de` (подробности —
+раздел 18) читают `results/CPMs.tsv`, таблицу образцов и исходные counts;
+строят дизайн по модели (`~` / `+` поддерживаются,
 непрерывные предикторы масштабируются на диапазон, как в legacy). Выходы в
 `results/models/<slug>/modern/`:
 
@@ -1124,3 +1127,83 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   R-скриптов выполнены; фактический прогон
   `Rscript tests/test_bioc_integration.R` и Quarto-рендеринг нужно выполнить
   на сервере/в CI (job `bioc-integration`).
+
+## 18. P1 issue #9: стадии `modern_de` с независимым перезапуском
+
+- **Границы стадий и файлы.** Монолитный `step_modern_de.R` разбит на
+  переиспользуемые функции/скрипты:
+  - `modern_de_design` (`step_modern_de_design.R` +
+    `modern_de_design_impl.R`): samples/модельный дизайн/эффект, строгая
+    валидация counts, CPM (`cpm_matrix.tsv` или legacy `CPMs.tsv` alignment),
+    кэш аннотации; состояние `.modern_de_stages/<slug>/design.rds`,
+    манифест `modern/stages/modern_de_design.manifest.json`.
+  - `modern_de_de` (`step_modern_de_de.R` + `modern_de_de_impl.R`): DESeq2 +
+    apeglm/MLE, limma-voom, limma-trend и two-sample descriptive
+    `de_log2fc_only.tsv`; читает только design state; состояние `de.rds` +
+    `stages/modern_de_de.manifest.json`.
+  - `modern_de_genesets` (`step_modern_de_genesets.R` +
+    `modern_de_genesets_impl.R`): fgsea, GSVA, ssGSEA по design + DE state
+    (ранжирование по каноническим DE-таблицам); состояние `genesets.rds` +
+    `stages/modern_de_genesets.manifest.json` (включая `collections` и
+    явные `skipped (...)` для two-sample/недоступных коллекций).
+  - `modern_de_plots` (`step_modern_de_plots.R` + `modern_de_plots_impl.R`):
+    volcano/MA и two-sample log2fc графики; читает только design + DE state
+    (не gene sets); очищает только `modern/plots/`; состояние `plots.rds` +
+    `stages/modern_de_plots.manifest.json`.
+  - `modern_de` (`step_modern_de_manifest.R` + `modern_de_manifest_impl.R`):
+    проверяет наличие/согласованность stage-состояний и stage-манифестов и
+    пишет обратно совместимый `modern/modern_de.manifest.json` (прежние
+    поля/эффекты/метки/`skipped`-статусы/`files` + блок `stages`).
+  - `modern_de_shared.R` — общая stage-инфраструктура (CLI-контекст,
+    state/manifest-пути/запись, проверка пакетов, очистка owned-файлов),
+    `source`-ится всеми стадиями; stage-специфичные алгоритмы вынесены в
+    отдельные `*_impl.R`, поэтому правка plot-кода не входит во входы
+    design/DE/gene-set правил.
+  - `step_modern_de.R` сохранён как монолитный backward-compatible CLI
+    (исходные `--features`, `--counts-table`, `--model-spec-b64`,
+    `--samples`, `--organism-profile-b64`, ...): очищает `modern/` и
+    вызывает те же stage-функции in-process, выдавая те же файлы/манифест;
+    это сохраняет `tests/test_modern_de.R`, `tests/test_bioc_integration.R`,
+    `tests/test_deseq2_shrinkage.R` и численные baseline.
+- **Snakemake DAG и зависимости.** `workflow/rules/modern_de.smk` содержит
+  правила `modern_de_design`, `modern_de_de`, `modern_de_genesets`,
+  `modern_de_plots`, `modern_de`; `Snakefile` — цели `modern_de_all` и
+  `modern_de_design_all`/`modern_de_de_all`/`modern_de_genesets_all`/
+  `modern_de_plots_all`. Каждое правило объявляет точный `script_list`
+  реально `source`-имых R-хелперов/impl-файлов и upstream stage-состояния:
+  design зависит от samples/counts/annotation/Prepare (для legacy), DE — от
+  design state/manifest, gene sets — от design+DE+annotation, plots — от
+  design+DE (без gene sets), финальный `modern_de` — от всех stage-состояний/
+  манифестов и config. `modern_de_design` не зависит от фича-параметров
+  `features`/`gene_sets`, поэтому смена DE-метода/plot-кода не пересчитывает
+  дизайн/CPM.
+- **Хелперы, legacy-код и шаблоны.** R-хелперы (`common.R`, `annotation.R`,
+  `count_io.R`, `modern_de_shared.R`, stage impl) объявлены в `input`
+  соответствующих правил; legacy RTrans methods
+  (`legacy/RTrans_main_scripts/RTrans.methods*.R`, `legacy_method_scripts()`)
+  объявлены зависимостями legacy-правил `prepare`/`de`/`model_steps`/
+  `summaries`; читаемый `annotation.R` legacy RefSeq
+  `<code>.Ensembl.Genes.Info.txt` (если существует) — вход design-стадии;
+  `reports/model_report.qmd`/`summary_report.qmd` и хелперы
+  `report_params.py`/`analysis_plan.py` объявлены во входах report-правил и
+  `report_params`/`summary_report_params`.
+- **План и проверка результатов.** `analysis_plan.py` регистрирует шаги
+  `modern_de_design`, `modern_de_de`, `modern_de_genesets`,
+  `modern_de_plots`, `modern_de` с зависимостями и результатами
+  (`modern/stages/*.manifest.json`, `.modern_de_stages/<slug>/*.rds`);
+  `expected_outputs.model_manifests`/`top_manifests`/`reports` не изменены
+  (совместимость отчётов/`check_results --config`). `bin/check_results.py`
+  при наличии `modern/stages/` проверяет все 4 stage-манифеста (step/stage/
+  model/slug/status, наличие и размеры перечисленных файлов, подмножество
+  финального `files`, совпадение с блоком `stages` финального манифеста) и
+  остаётся совместимым со старыми манифестами без `stages/`.
+- **Тесты и документация.** Python: `tests/test_modern_de_stages.py` (план,
+  DAG/скрипты/шаблоны/legacy-зависимости, stage-манифесты в `check_results`),
+  добавлена проверка в `tests/test_bioc_ci.py`; R:
+  `tests/test_modern_de_stages.R` (паритет staged vs monolithic, two-sample,
+  skipped/missing, неизменность design/DE при перезапуске plots), запуск
+  добавлен в CI `r-tests`. `config/analysis_plan.json` перегенерирован;
+  README обновлён (раздел «Стадии modern_de (issue #9)»). Локально (Windows,
+  без R/Snakemake) выполнены Python-тесты, `py_compile`, `check_config.py` и
+  статическая проверка R; `Rscript tests/test_modern_de*.R`,
+  `snakemake -n` и smoke на сервере/в CI остаются обязательными.

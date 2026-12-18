@@ -64,6 +64,29 @@ class BiocCiWiringTests(unittest.TestCase):
             self.assertNotIn(f"any::{pkg}", r_tests_text)
         self.assertIn("Rscript tests/test_modern_de.R", r_tests_text)
 
+    def test_modern_de_stage_split_scripts_and_ci_are_covered(self):
+        for rel in (
+            "workflow/scripts/modern_de_shared.R",
+            "workflow/scripts/modern_de_design_impl.R",
+            "workflow/scripts/modern_de_de_impl.R",
+            "workflow/scripts/modern_de_genesets_impl.R",
+            "workflow/scripts/modern_de_plots_impl.R",
+            "workflow/scripts/modern_de_manifest_impl.R",
+            "workflow/scripts/step_modern_de_design.R",
+            "workflow/scripts/step_modern_de_de.R",
+            "workflow/scripts/step_modern_de_genesets.R",
+            "workflow/scripts/step_modern_de_plots.R",
+            "workflow/scripts/step_modern_de_manifest.R",
+            "tests/test_modern_de_stages.R",
+        ):
+            self.assertTrue((ROOT / rel).exists(), rel)
+        ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        self.assertIn("Rscript tests/test_modern_de.R", ci)
+        self.assertIn("Rscript tests/test_modern_de_stages.R", ci)
+        # The monolithic CLI test entrypoint stays unchanged.
+        r_test = (ROOT / "tests" / "test_modern_de.R").read_text(encoding="utf-8")
+        self.assertIn("step_modern_de.R", r_test)
+
     def test_pinned_bioc_environment_file(self):
         env_path = ROOT / "workflow" / "envs" / "rtrans-bioc-ci.yaml"
         env = yaml.safe_load(env_path.read_text(encoding="utf-8"))
