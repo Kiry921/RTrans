@@ -166,7 +166,7 @@ expect_error(
   "disabled separator does not split sample names"
 )
 expect_error(
-  read_counts_validated(c("A,B", "C"), root, merge_dir, ".txt",
+  read_counts_validated(c("A,B", "C"), root, no_direct_dir, ".txt",
                         merge_sep = "null", context = "test"),
   "Counts file not found",
   "null separator treated as disabled"

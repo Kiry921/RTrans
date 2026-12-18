@@ -476,6 +476,16 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   replicated DESeq2/limma + paired two-sample log2FC-only) за 1 мин: 9 задач,
   modern/enrichplot/manifest/отчёты, `check_results.py --config` — OK;
   Quarto-отчёты с новыми манифестами отрендерены и проверены.
+- **Проверка merged-ветки (#5 + #7 + #13 + P0) на сервере**:
+  `tests/test_count_io.R`, `tests/test_modern_de.R`,
+  `tests/test_enrichplot_inputs.R`, `tests/test_deseq2_shrinkage.R` (реальные
+  DESeq2+apeglm) — все OK; Python `unittest` — 35/35 OK; `check_config.py`
+  на сервере с `jsonschema` — OK; merged smoke `all` — 12 шагов, 59 с,
+  `check_results.py --config` — OK; WGCNA non-legacy (Arabidopsis) — 13
+  модулей и 13 файлов, `counts_validation` в манифесте; в
+  `enrichplot_inputs.R` поддержан динамический DESeq2 output
+  (`de_deseq2_apeglm.tsv`/`de_deseq2_mle.tsv`, method key `deseq2_mle` и
+  фактическая метка при MLE-fallback), проверено R-тестом.
 
 ## 8. Доработки после аудита (Model design, WGCNA, тесты/CI, Atlant retest)
 
@@ -590,4 +600,8 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   `de_deseq2_mle.tsv` и фиксирует в манифесте `deseq2_shrinkage` (requested,
   actual, estimate, reason, method_label, output_file). Quarto-отчёты,
   `summary_report` и `enrichplot_viz` используют фактический файл и метку из
-  манифеста.
+  манифеста. Проверено на сервере: `tests/test_count_io.R`,
+  `tests/test_modern_de.R`, `tests/test_enrichplot_inputs.R`,
+  `tests/test_deseq2_shrinkage.R` — OK; merged smoke `all` (2 модели) — 12
+  шагов, 59 с; манифесты содержат `counts_validation`, `deseq2_shrinkage`,
+  `legacy_cpm_alignment` (где применимо).
