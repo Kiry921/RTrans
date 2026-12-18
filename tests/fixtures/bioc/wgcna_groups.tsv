@@ -1,0 +1,9 @@
+Sample names	Condition	Batch
+ctrl_1	control	0
+ctrl_2	control	1
+ctrl_3	control	0
+ctrl_4	control	1
+treat_1	treatment	0
+treat_2	treatment	1
+treat_3	treatment	0
+treat_4	treatment	1

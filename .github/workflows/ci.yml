@@ -61,3 +61,53 @@ jobs:
         run: Rscript tests/test_de_comparison.R
       - name: R cross-model analysis tests
         run: Rscript tests/test_cross_model.R
+
+  bioc-integration:
+    name: Bioconductor integration and numerical regression (pinned R 4.5 / Bioc 3.22)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mamba-org/setup-micromamba@v2
+        with:
+          micromamba-version: "2.10.0-0"
+          environment-file: workflow/envs/rtrans-bioc-ci.yaml
+          init-shell: bash
+          cache-environment: true
+          cache-downloads: true
+          post-cleanup: environment
+      - name: Fix Quarto helper links
+        shell: bash -el {0}
+        run: |
+          ENV_PREFIX="${CONDA_PREFIX:-$(cd "$(dirname "$(command -v Rscript)")/.." && pwd)}"
+          bash bin/postinstall-quarto-fix.sh "$ENV_PREFIX"
+      - name: Show pinned tool and package versions
+        shell: bash -el {0}
+        run: |
+          python --version
+          Rscript --version
+          Rscript -e 'for (p in c("DESeq2", "apeglm", "limma", "edgeR", "WGCNA", "knitr", "rmarkdown")) cat(p, as.character(packageVersion(p)), "\n")'
+          quarto --version
+      - name: Static Bioconductor CI wiring tests
+        shell: bash -el {0}
+        run: python -m unittest discover -s tests -p "test_bioc_ci.py" -v
+      - name: R DESeq2 apeglm shrinkage integration tests
+        shell: bash -el {0}
+        run: Rscript tests/test_deseq2_shrinkage.R
+      - name: Bioconductor integration and numerical regression tests
+        shell: bash -el {0}
+        run: |
+          set -euo pipefail
+          mkdir -p bioc-integration-artifacts
+          RTRANS_BIOC_ARTIFACT_DIR="$PWD/bioc-integration-artifacts" \
+            Rscript tests/test_bioc_integration.R \
+              --artifacts-dir "$PWD/bioc-integration-artifacts" \
+              2>&1 | tee bioc-integration-artifacts/integration.log
+      - name: Archive diagnostics on failure (and success)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bioc-integration-diagnostics-${{ github.run_attempt }}
+          path: bioc-integration-artifacts/
+          if-no-files-found: warn
+          retention-days: 14
