@@ -33,7 +33,8 @@ rule wgcna:
         counts_dir = config.get("counts", {}).get("dir", "counts_data"),
         counts_suffix = config.get("counts", {}).get("suffix", ".txt"),
         counts_table = config.get("counts", {}).get("table") or "null",
-        merge_sep = config.get("merge_samples_separator", ","),
+        merge_sep = merge_samples_separator() or "none",
+        fractional_policy = config.get("counts", {}).get("fractional_policy", "reject"),
         max_genes = config.get("wgcna", {}).get("max_genes", 5000),
         min_module_size = config.get("wgcna", {}).get("min_module_size", 30),
         merge_cut = config.get("wgcna", {}).get("merge_cut_height", 0.25),
@@ -47,5 +48,5 @@ rule wgcna:
     shell:
         """
         mkdir -p {params.logs:q}
-        {params.cmd} --results-dir {params.results_dir:q} --species {params.species:q} --organism-profile-b64 {params.organism_b64:q} --groups {params.groups:q} --samples {params.samples:q} --counts-dir {params.counts_dir:q} --counts-suffix {params.counts_suffix:q} --counts-table {params.counts_table:q} --merge-separator {params.merge_sep:q} --max-genes {params.max_genes} --min-module-size {params.min_module_size} --merge-cut {params.merge_cut} --hub-n {params.hub_n} --threads {threads} > {log:q} 2>&1
+        {params.cmd} --results-dir {params.results_dir:q} --species {params.species:q} --organism-profile-b64 {params.organism_b64:q} --groups {params.groups:q} --samples {params.samples:q} --counts-dir {params.counts_dir:q} --counts-suffix {params.counts_suffix:q} --counts-table {params.counts_table:q} --merge-separator {params.merge_sep:q} --fractional-policy {params.fractional_policy:q} --max-genes {params.max_genes} --min-module-size {params.min_module_size} --merge-cut {params.merge_cut} --hub-n {params.hub_n} --threads {threads} > {log:q} 2>&1
         """

@@ -256,4 +256,40 @@ expect_error(enrichplot_resolve_inputs(d7, "M1", "m1", "ath", requested_method =
              "Unsupported --de-method 'bogus'",
              "unknown requested method must fail")
 
+# DESeq2 explicit MLE fallback (issue #2 + #5 integration): dynamic output file
+# and honest label/key; explicit --de-method deseq2_apeglm resolves to fallback.
+mle_dir <- file.path(work, "deseq2_mle", "modern")
+write_manifest_fixture(
+  mle_dir, model = "M1", slug = "m1", organism = "ath", method = "deseq2/limma",
+  files = c("de_deseq2_mle.tsv"), file_sizes = list("de_deseq2_mle.tsv" = 10),
+  features = c("deseq2"),
+  extra = list(
+    deseq2_output_file = "de_deseq2_mle.tsv",
+    deseq2_shrinkage = list(
+      requested = "apeglm", actual = "MLE", applied = FALSE,
+      estimate = "MLE log2FC (unshrunken)",
+      method_label = "DESeq2 (MLE log2FC; no equivalent apeglm coef)",
+      reason = "no equivalent coefficient", output_file = "de_deseq2_mle.tsv"
+    )
+  )
+)
+mle_de <- file.path(mle_dir, "de_deseq2_mle.tsv")
+writeLines(c("gene_id\tlog2FoldChange\tpadj\tstat", "g1\t1\t0.01\t2"), mle_de)
+# update recorded size to actual
+mf <- jsonlite::fromJSON(file.path(mle_dir, "modern_de.manifest.json"), simplifyVector = FALSE)
+mf$file_sizes <- list(de_deseq2_mle.tsv = file.info(mle_de)$size)
+jsonlite::write_json(mf, file.path(mle_dir, "modern_de.manifest.json"),
+                     auto_unbox = TRUE, pretty = TRUE, null = "null", na = "null")
+r_mle <- enrichplot_resolve_inputs(mle_dir, "M1", "m1", "ath")
+assert_true(identical(r_mle$status, "ok"), "MLE fallback resolution status")
+assert_true(identical(r_mle$method_key, "deseq2_mle"), "MLE fallback method key")
+assert_true(identical(r_mle$de_rel, "de_deseq2_mle.tsv"), "MLE fallback DE file")
+assert_true(grepl("MLE", r_mle$method_label, fixed = TRUE), "MLE fallback method label")
+assert_true(identical(r_mle$de_shrinkage$actual, "MLE"), "MLE fallback shrinkage metadata")
+r_mle_named <- enrichplot_resolve_inputs(mle_dir, "M1", "m1", "ath", requested_method = "deseq2_apeglm")
+assert_true(identical(r_mle_named$de_rel, "de_deseq2_mle.tsv"),
+            "explicit deseq2_apeglm resolves to declared MLE fallback file")
+assert_true(identical(r_mle_named$method_key, "deseq2_mle"),
+            "explicit deseq2_apeglm keeps actual MLE method key")
+
 cat("OK: R enrichplot input resolution tests passed (", work, ")\n", sep = "")

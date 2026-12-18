@@ -229,14 +229,28 @@ for (m in models) {
   modern_mi <- mi[["modern"]]
   modern_dir <- if (!is.null(modern_mi)) modern_mi$dir else file.path(res, "models", slug, "modern")
   modern_files <- mfiles_mi(mi, "modern")
-  d <- if ("de_deseq2_apeglm.tsv" %in% modern_files) {
-    read_tsv_safe(file.path(modern_dir, "de_deseq2_apeglm.tsv"))
+  modern_manifest <- if (!is.null(modern_mi)) modern_mi$manifest else NULL
+  deseq_shrink <- if (!is.null(modern_manifest) && is.list(modern_manifest$deseq2_shrinkage)) {
+    modern_manifest$deseq2_shrinkage
+  } else NULL
+  deseq_label <- if (!is.null(deseq_shrink) && !is.null(deseq_shrink$method_label) &&
+                     nzchar(as.character(deseq_shrink$method_label))) {
+    as.character(deseq_shrink$method_label)
+  } else "DESeq2 + apeglm"
+  deseq_named <- if (!is.null(modern_manifest) && !is.null(modern_manifest$deseq2_output_file) &&
+                     is.character(modern_manifest$deseq2_output_file) &&
+                     nzchar(modern_manifest$deseq2_output_file)) {
+    as.character(modern_manifest$deseq2_output_file)
+  } else character()
+  deseq_file <- intersect(unique(c(deseq_named, "de_deseq2_apeglm.tsv", "de_deseq2_mle.tsv")), modern_files)[1]
+  d <- if (!is.na(deseq_file)) {
+    read_tsv_safe(file.path(modern_dir, deseq_file))
   } else NULL
   if (!is.null(d) && nrow(d)) {
     sig <- d$gene_id[!is.na(d$padj) & d$padj < 0.05 & abs(d$log2FoldChange) >= 1]
     sig_sets[[m$name]] <- sig
     rows[[length(rows) + 1]] <- data.frame(
-      Модель = m$name, Метод = "DESeq2 + apeglm", Генов = nrow(d),
+      Модель = m$name, Метод = deseq_label, Генов = nrow(d),
       `FDR<0.05` = sum(d$padj < 0.05, na.rm = TRUE),
       `FDR<0.05, |log2FC|>=1` = length(sig),
       check.names = FALSE)

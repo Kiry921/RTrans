@@ -8,6 +8,8 @@
 #
 # Supported modern DE methods:
 #   * deseq2_apeglm <- de_deseq2_apeglm.tsv (log2FoldChange/stat)
+#   * deseq2_mle    <- de_deseq2_mle.tsv    (log2FoldChange/stat; explicit
+#     fallback when no equivalent apeglm coefficient exists)
 #   * limma_voom    <- de_limma_voom.tsv    (logFC/t)
 #   * limma_trend   <- de_limma_trend.tsv   (logFC/t)
 #   * descriptive two-sample comparison (manifest method =
@@ -41,6 +43,31 @@ enrichplot_scalar <- function(x) {
   if (is.null(v) || !length(v)) return(NULL)
   s <- trimws(as.character(v[1]))
   if (is.na(s) || !nzchar(s)) NULL else s
+}
+
+enrichplot_deseq2_info <- function(manifest) {
+  shrink <- if (!is.null(manifest$deseq2_shrinkage) && is.list(manifest$deseq2_shrinkage)) {
+    manifest$deseq2_shrinkage
+  } else NULL
+  named <- enrichplot_scalar(manifest$deseq2_output_file)
+  if (is.null(named) && !is.null(shrink)) named <- enrichplot_scalar(shrink$output_file)
+  actual <- if (!is.null(shrink)) enrichplot_scalar(shrink$actual) else NULL
+  applied <- if (!is.null(shrink) && !is.null(shrink$applied)) isTRUE(shrink$applied) else NULL
+  is_mle <- identical(named, "de_deseq2_mle.tsv") ||
+    (!is.null(actual) && identical(toupper(actual), "MLE")) ||
+    identical(applied, FALSE)
+  file <- if (!is.null(named) && nzchar(named)) named else {
+    if (is_mle) "de_deseq2_mle.tsv" else "de_deseq2_apeglm.tsv"
+  }
+  if (!(file %in% c("de_deseq2_apeglm.tsv", "de_deseq2_mle.tsv"))) {
+    stop(sprintf("Unsupported DESeq2 output file declared in manifest: %s", file), call. = FALSE)
+  }
+  label <- if (!is.null(shrink)) enrichplot_scalar(shrink$method_label) else NULL
+  if (is.null(label) || !nzchar(label)) {
+    label <- if (is_mle) "DESeq2 (MLE log2FC; unshrunken)" else "DESeq2 + apeglm"
+  }
+  list(file = file, label = label, is_mle = is_mle,
+       shrinkage = if (!is.null(shrink)) shrink else NULL)
 }
 
 enrichplot_declared_files <- function(manifest) {
@@ -145,13 +172,35 @@ enrichplot_resolve_inputs <- function(modern_dir, model, slug, organism = NULL,
     stop(sprintf("Active modern DE manifest %s has no method field; cannot select a supported DE source",
                  info$path), call. = FALSE)
   }
-  requested <- enrichplot_scalar(requested_method)
+  requested_raw <- enrichplot_scalar(requested_method)
+  requested <- requested_raw
   if (!is.null(requested) && toupper(requested) %in% c("TRUE", "FALSE", "NULL", "NA", "NONE")) {
     requested <- NULL
+    requested_raw <- NULL
   }
-  if (!is.null(requested) && !(requested %in% names(ENRICHPLOT_DE_METHODS))) {
-    stop(sprintf("Unsupported --de-method '%s'. Supported methods: %s",
-                 requested, paste(names(ENRICHPLOT_DE_METHODS), collapse = ", ")), call. = FALSE)
+  # DESeq2 may write de_deseq2_apeglm.tsv or an explicit MLE fallback
+  # (de_deseq2_mle.tsv); the manifest records the actual output and label.
+  deseq_info <- enrichplot_deseq2_info(manifest)
+  deseq_key <- if (isTRUE(deseq_info$is_mle)) "deseq2_mle" else "deseq2_apeglm"
+  dynamic_methods <- c(
+    stats::setNames(list(list(
+      file = deseq_info$file, label = deseq_info$label,
+      lfc_col = "log2FoldChange", stat_col = "stat"
+    )), deseq_key),
+    ENRICHPLOT_DE_METHODS[c("limma_voom", "limma_trend")]
+  )
+  if (!is.null(requested)) {
+    if (identical(requested, "deseq2_apeglm") && !("deseq2_apeglm" %in% names(dynamic_methods)) &&
+        ("deseq2_mle" %in% names(dynamic_methods))) {
+      requested <- "deseq2_mle"
+    } else if (identical(requested, "deseq2_mle") && !("deseq2_mle" %in% names(dynamic_methods)) &&
+               ("deseq2_apeglm" %in% names(dynamic_methods))) {
+      requested <- "deseq2_apeglm"
+    }
+    if (!(requested %in% names(dynamic_methods))) {
+      stop(sprintf("Unsupported --de-method '%s'. Supported methods: %s",
+                   requested_raw, paste(names(dynamic_methods), collapse = ", ")), call. = FALSE)
+    }
   }
 
   fgsea_declared <- declared[grepl("^fgsea_.*\\.tsv$", declared) & !grepl("[/\\\\]", declared)]
@@ -178,6 +227,8 @@ enrichplot_resolve_inputs <- function(modern_dir, model, slug, organism = NULL,
     manifest_path = info$path,
     manifest_method = m_method,
     declared = declared,
+    deseq2_info = deseq_info,
+    de_shrinkage = deseq_info$shrinkage,
     fgsea_declared = fgsea_declared,
     fgsea_rel = fgsea_used,
     fgsea_files = file.path(modern_dir, fgsea_used),
@@ -215,8 +266,8 @@ enrichplot_resolve_inputs <- function(modern_dir, model, slug, organism = NULL,
       "'deseq2/limma' and 'two_sample_log2fc_only'."), m_method, info$path), call. = FALSE)
   }
 
-  candidates <- names(ENRICHPLOT_DE_METHODS)[vapply(
-    ENRICHPLOT_DE_METHODS, function(x) x$file %in% declared, logical(1))]
+  candidates <- names(dynamic_methods)[vapply(
+    dynamic_methods, function(x) x$file %in% declared, logical(1))]
   features <- as.character(unlist(manifest$features, use.names = FALSE))
   features <- features[!is.na(features) & nzchar(features)]
   if (!length(candidates)) {
@@ -225,7 +276,7 @@ enrichplot_resolve_inputs <- function(modern_dir, model, slug, organism = NULL,
       "DE table (%s). Declared files: %s. Configure modern_de.features to include ",
       "deseq2/limma_voom/limma_trend and rerun modern_de."),
       info$path,
-      paste(vapply(ENRICHPLOT_DE_METHODS, function(x) x$file, character(1)), collapse = ", "),
+      paste(vapply(dynamic_methods, function(x) x$file, character(1)), collapse = ", "),
       paste(declared, collapse = ", ")), call. = FALSE)
   }
 
@@ -234,17 +285,17 @@ enrichplot_resolve_inputs <- function(modern_dir, model, slug, organism = NULL,
       stop(sprintf(paste0(
         "Requested DE method '%s' (%s) is not declared in active modern DE manifest %s. ",
         "Declared supported methods: %s"),
-        requested, ENRICHPLOT_DE_METHODS[[requested]]$file, info$path,
+        requested_raw, dynamic_methods[[requested]]$file, info$path,
         paste(candidates, collapse = ", ")), call. = FALSE)
     }
     selected <- requested
-    selection_rule <- sprintf("explicit --de-method %s", requested)
+    selection_rule <- sprintf("explicit --de-method %s", requested_raw)
   } else {
     selected <- candidates[1]
     selection_rule <- sprintf("manifest-declared priority order (%s); selected %s",
-                              paste(names(ENRICHPLOT_DE_METHODS), collapse = " > "), selected)
+                              paste(names(dynamic_methods), collapse = " > "), selected)
   }
-  method_info <- ENRICHPLOT_DE_METHODS[[selected]]
+  method_info <- dynamic_methods[[selected]]
   de_fp <- enrichplot_check_declared_file(
     manifest, modern_dir, method_info$file,
     sprintf("DE table for method '%s'", selected))

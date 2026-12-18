@@ -20,6 +20,8 @@ rule modern_de:
         counts_dir = config.get("counts", {}).get("dir", "counts_data"),
         counts_suffix = config.get("counts", {}).get("suffix", ".txt"),
         counts_table = config.get("counts", {}).get("table") or "null",
+        merge_sep = merge_samples_separator() or "none",
+        fractional_policy = config.get("counts", {}).get("fractional_policy", "reject"),
         features = ",".join(modern_de_features()),
         gene_sets = (",".join(modern_gene_sets()) or "none"),
         tmpdir = os.path.join(ROOT, "resources", "tmp"),
@@ -31,5 +33,5 @@ rule modern_de:
     shell:
         """
         mkdir -p "{params.tmpdir}" "{LOGS}/models/{wildcards.model}"
-        TMPDIR={params.tmpdir:q} {params.cmd} --results-dir {params.results_dir:q} --species {params.species:q} --organism-profile-b64 {params.organism_b64} --model {params.model_name:q} --slug {wildcards.model:q} --model-spec-b64 {params.model_spec_b64:q} --samples {params.samples:q} --counts-dir {params.counts_dir:q} --counts-suffix {params.counts_suffix:q} --counts-table {params.counts_table:q} --features {params.features:q} --gene-sets {params.gene_sets:q} > {log:q} 2>&1
+        TMPDIR={params.tmpdir:q} {params.cmd} --results-dir {params.results_dir:q} --species {params.species:q} --organism-profile-b64 {params.organism_b64} --model {params.model_name:q} --slug {wildcards.model:q} --model-spec-b64 {params.model_spec_b64:q} --samples {params.samples:q} --counts-dir {params.counts_dir:q} --counts-suffix {params.counts_suffix:q} --counts-table {params.counts_table:q} --merge-separator {params.merge_sep:q} --fractional-policy {params.fractional_policy:q} --features {params.features:q} --gene-sets {params.gene_sets:q} > {log:q} 2>&1
         """

@@ -535,6 +535,7 @@ write_manifest(
     de_method = method_used,
     de_lfc_column = lfc_col,
     de_stat_column = stat_col,
+    de_shrinkage = if (!is.null(ep_inputs$de_shrinkage)) ep_inputs$de_shrinkage else NA_character_,
     fgsea_declared = as.list(ep_inputs$fgsea_declared),
     fgsea_used = as.list(ep_inputs$fgsea_rel),
     fgsea_missing = as.list(ep_inputs$fgsea_missing),

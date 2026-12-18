@@ -51,8 +51,11 @@ properties:
     type: boolean
     default: true
   merge_samples_separator:
-    type: string
-    description: Separator inside merged sample names (default ",")
+    type: [string, "null"]
+    description: >-
+      Separator inside merged sample names (default ","); empty string or
+      null disables splitting (direct files only). A direct file
+      `<sample><suffix>` takes precedence over merged parts.
   counts:
     type: object
     required: [dir, suffix]
@@ -61,6 +64,14 @@ properties:
       dir: {type: string, minLength: 1}
       suffix: {type: string, minLength: 1}
       table: {type: [string, "null"]}
+      fractional_policy:
+        type: string
+        enum: [reject, round]
+        default: reject
+        description: >-
+          Handling of non-integer raw counts: "reject" (default, fail loudly)
+          or "round" (round explicitly and record affected values/count in
+          the manifest and log).
   models:
     type: array
     minItems: 1

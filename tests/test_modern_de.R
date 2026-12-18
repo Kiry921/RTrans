@@ -35,11 +35,13 @@ spec_b64 <- function(spec) {
 }
 
 run_modern <- function(work, name, model, samples, counts_dir = NULL,
-                       counts_table = NULL, features = "", model_spec = NULL) {
+                       counts_table = NULL, features = "", model_spec = NULL,
+                       species = "arabidopsis", merge_separator = NULL,
+                       fractional_policy = NULL) {
   res_dir <- file.path(work, paste0("results_", name))
   log_file <- file.path(work, paste0("log_", name, ".txt"))
   args <- c(
-    script, "--root", root, "--results-dir", res_dir, "--species", "arabidopsis",
+    script, "--root", root, "--results-dir", res_dir, "--species", species,
     "--model", model, "--slug", "test", "--samples", samples,
     "--features", features, "--gene-sets", "none"
   )
@@ -47,6 +49,8 @@ run_modern <- function(work, name, model, samples, counts_dir = NULL,
     args <- c(args, "--counts-dir", counts_dir, "--counts-suffix", ".txt")
   }
   if (!is.null(counts_table)) args <- c(args, "--counts-table", counts_table)
+  if (!is.null(merge_separator)) args <- c(args, "--merge-separator", merge_separator)
+  if (!is.null(fractional_policy)) args <- c(args, "--fractional-policy", fractional_policy)
   if (!is.null(model_spec)) args <- c(args, "--model-spec-b64", spec_b64(model_spec))
   qargs <- vapply(args, shQuote, character(1))
   status <- system2(rscript, qargs, stdout = log_file, stderr = log_file)
@@ -236,5 +240,202 @@ assert_true(identical(m$two_sample_groups$numerator, "treatment"), "two-sample n
 assert_true(identical(m$two_sample_groups$denominator, "control"), "two-sample denominator recorded")
 assert_true(file.exists(file.path(run$modern, "de_log2fc_only.tsv")), "log2FC table produced")
 assert_true(file.exists(file.path(run$modern, "plots", "log2fc_only.png")), "log2FC plot produced")
+
+# ---- 9. reordered genes and fractional counts policy -------------------------
+reord_dir <- copy_counts("counts_reordered")
+f_reord <- file.path(reord_dir, "treat_2.txt")
+lines <- readLines(f_reord)
+writeLines(rev(lines), f_reord)
+run <- run_modern(work, "reordered", "Condition", s_design, counts_dir = reord_dir)
+assert_true(run$status == 0, paste("reordered genes run failed:", run$log))
+m <- read_manifest(run)
+assert_true(m$n_genes_input == n_genes, "reordered gene files aligned by ID")
+
+frac_dir <- copy_counts("counts_fractional")
+f_frac <- file.path(frac_dir, "ctrl_1.txt")
+lines <- readLines(f_frac)
+parts <- strsplit(lines[1], "\t", fixed = TRUE)[[1]]
+parts[2] <- "40.25"
+lines[1] <- paste(parts, collapse = "\t")
+writeLines(lines, f_frac)
+
+run <- run_modern(work, "frac_reject", "Condition", s_design, counts_dir = frac_dir)
+assert_true(run$status != 0, "fractional counts must be rejected by default")
+assert_true(grepl("Non-integer", run$log, fixed = TRUE), "fractional reject error expected")
+assert_true(!file.exists(file.path(run$modern, "modern_de.manifest.json")),
+            "failed fractional reject must not write a manifest")
+
+run <- run_modern(work, "frac_round", "Condition", s_design, counts_dir = frac_dir,
+                  fractional_policy = "round")
+assert_true(run$status == 0, paste("fractional round run failed:", run$log))
+m <- read_manifest(run)
+fc <- m$counts_validation$fractional_counts
+assert_true(identical(fc$policy, "round"), "fractional policy recorded in manifest")
+assert_true(as.integer(fc$n_affected) == 1L, "affected fractional count recorded")
+assert_true(length(fc$examples) == 1L && identical(fc$examples[[1]]$gene_id, genes[1]),
+            "fractional example recorded in manifest")
+assert_true(abs(as.numeric(fc$examples[[1]]$value) - 40.25) < 1e-9,
+            "affected fractional value recorded")
+assert_true(grepl("Fractional counts", run$log, fixed = TRUE), "fractional rounding logged")
+
+# ---- 10. merge_samples_separator: default, custom, disabled ------------------
+write_member <- function(dir, name, offset) {
+  vals <- as.integer(round(base + offset + seq_len(n_genes)))
+  write.table(data.frame(genes, vals), file.path(dir, paste0(name, ".txt")),
+              sep = "\t", quote = FALSE, row.names = FALSE, col.names = FALSE)
+}
+samples_merged <- data.frame(
+  "Sample names" = c("A,B", "C,D", "E,F", "G,H"),
+  Condition = c("control", "control", "treatment", "treatment"),
+  check.names = FALSE, stringsAsFactors = FALSE
+)
+write_tsv(samples_merged, file.path(work, "samples_merged.tsv"))
+merged_parts <- file.path(work, "counts_merged_parts")
+dir.create(merged_parts)
+for (k in seq_along(LETTERS[1:8])) {
+  write_member(merged_parts, LETTERS[k], k * 10)
+}
+merged_direct <- file.path(work, "counts_merged_direct")
+dir.create(merged_direct)
+file.copy(list.files(merged_parts, full.names = TRUE), merged_direct)
+for (nm in c("A,B", "C,D", "E,F", "G,H")) {
+  write_member(merged_direct, nm, 5)
+}
+
+# default comma separator joins parts
+run <- run_modern(work, "merged_default", "Condition",
+                  file.path(work, "samples_merged.tsv"), counts_dir = merged_parts)
+assert_true(run$status == 0, paste("default merged separator run failed:", run$log))
+m <- read_manifest(run)
+assert_true(identical(m$counts_validation$merge_separator, ","),
+            "default merge separator recorded")
+assert_true(all(c("A,B", "G,H") %in% unlist(m$samples_used)),
+            "merged sample names preserved in manifest")
+cpm_hdr <- strsplit(readLines(file.path(run$modern, "cpm_matrix.tsv"), n = 1),
+                    "\t", fixed = TRUE)[[1]]
+assert_true(all(c("A,B", "G,H") %in% cpm_hdr), "merged samples present in CPM matrix")
+
+# custom separator "|"
+samples_pipe <- samples_merged
+samples_pipe[["Sample names"]] <- gsub(",", "|", samples_merged[["Sample names"]], fixed = TRUE)
+write_tsv(samples_pipe, file.path(work, "samples_pipe.tsv"))
+run <- run_modern(work, "merged_pipe", "Condition",
+                  file.path(work, "samples_pipe.tsv"), counts_dir = merged_parts,
+                  merge_separator = "|")
+assert_true(run$status == 0, paste("custom separator run failed:", run$log))
+m <- read_manifest(run)
+assert_true(identical(m$counts_validation$merge_separator, "|"),
+            "custom separator recorded in manifest")
+run <- run_modern(work, "merged_pipe_wrong", "Condition",
+                  file.path(work, "samples_pipe.tsv"), counts_dir = merged_parts)
+assert_true(run$status != 0, "default separator must not split custom '|' names")
+assert_true(grepl("Counts file not found", run$log, fixed = TRUE),
+            "missing direct file for custom separator names expected")
+
+# disabled separator (""): direct composite-name files only
+run <- run_modern(work, "merged_disabled_direct", "Condition",
+                  file.path(work, "samples_merged.tsv"), counts_dir = merged_direct,
+                  merge_separator = "")
+assert_true(run$status == 0, paste("disabled separator direct-file run failed:", run$log))
+m <- read_manifest(run)
+assert_true(identical(m$counts_validation$merge_separator, ""),
+            "disabled separator recorded in manifest")
+run <- run_modern(work, "merged_disabled_parts", "Condition",
+                  file.path(work, "samples_merged.tsv"), counts_dir = merged_parts,
+                  merge_separator = "")
+assert_true(run$status != 0, "disabled separator must not split composite sample names")
+assert_true(grepl("Counts file not found", run$log, fixed = TRUE),
+            "disabled separator requires direct file")
+
+# direct file coexisting with parts: direct wins (values differ from sum)
+run <- run_modern(work, "merged_both_direct", "Condition",
+                  file.path(work, "samples_merged.tsv"), counts_dir = merged_direct)
+assert_true(run$status == 0, paste("direct+parts run failed:", run$log))
+
+# missing part file
+samples_missing_part <- samples_merged
+samples_missing_part[["Sample names"]][4] <- "G,Z"
+write_tsv(samples_missing_part, file.path(work, "samples_missing_part.tsv"))
+run <- run_modern(work, "merged_missing_part", "Condition",
+                  file.path(work, "samples_missing_part.tsv"), counts_dir = merged_parts)
+assert_true(run$status != 0, "missing merged part must fail")
+assert_true(grepl("not found", run$log, fixed = TRUE), "missing part error expected")
+
+# mismatched gene IDs between parts
+bad_part <- file.path(work, "counts_bad_part")
+dir.create(bad_part)
+file.copy(list.files(merged_parts, full.names = TRUE), bad_part)
+lines <- readLines(file.path(bad_part, "B.txt"))
+writeLines(lines[-length(lines)], file.path(bad_part, "B.txt"))
+run <- run_modern(work, "merged_mismatch_geneparts", "Condition",
+                  file.path(work, "samples_merged.tsv"), counts_dir = bad_part)
+assert_true(run$status != 0, "mismatched gene IDs across merged parts must fail")
+assert_true(grepl("different gene sets", run$log, fixed = TRUE),
+            "mismatched gene IDs message expected")
+
+# ---- 11. legacy CPM alignment (human profile + results/CPMs.tsv) -------------
+cpm_genes <- genes[1:20]
+write_cpms <- function(res_dir, cpm_mat, cpm_genes, samples) {
+  dir.create(res_dir, recursive = TRUE, showWarnings = FALSE)
+  con <- file(file.path(res_dir, "CPMs.tsv"), open = "wt")
+  on.exit(close(con), add = TRUE)
+  writeLines(paste(samples, collapse = "\t"), con)
+  for (i in seq_along(cpm_genes)) {
+    writeLines(paste(c(cpm_genes[i], as.character(cpm_mat[i, ])),
+                     collapse = "\t"), con)
+  }
+}
+cpm_values <- matrix(seq_len(length(cpm_genes) * 6), nrow = length(cpm_genes),
+                     dimnames = list(cpm_genes, samples_design[["Sample names"]]))
+s_human <- file.path(work, "samples_human.tsv")
+write_tsv(samples_design, s_human)
+# legacy CPM branch: extra raw genes filtered and reported
+res_human <- file.path(work, "results_human_ok")
+write_cpms(res_human, cpm_values, cpm_genes, samples_design[["Sample names"]])
+run <- run_modern(work, "human_ok", "Condition", s_human, counts_dir = counts_dir,
+                  species = "human")
+assert_true(run$status == 0, paste("legacy CPM alignment run failed:", run$log))
+m <- read_manifest(run)
+assert_true(as.integer(m$n_genes_input) == length(cpm_genes), "CPM gene universe used")
+assert_true(as.integer(m$legacy_cpm_alignment$n_extra_raw_genes_filtered) == n_genes - length(cpm_genes),
+            "extra raw genes filtered and reported in manifest")
+assert_true(grepl("extra raw genes filtered", run$log, fixed = TRUE),
+            "extra raw genes filtering logged")
+assert_true(m$legacy_cpm_alignment$n_missing_cpm_genes == 0L,
+            "no missing CPM genes recorded for valid alignment")
+
+# missing CPM gene in raw counts must be rejected (no silent zero row)
+cpm_genes_missing <- cpm_genes
+cpm_genes_missing[length(cpm_genes_missing)] <- "MISSING_GENE"
+res_missing_gene <- file.path(work, "results_human_missing_gene")
+write_cpms(res_missing_gene, cpm_values, cpm_genes_missing, samples_design[["Sample names"]])
+run <- run_modern(work, "human_missing_gene", "Condition", s_human, counts_dir = counts_dir,
+                  species = "human")
+assert_true(run$status != 0, "CPM gene missing from raw counts must fail")
+assert_true(grepl("missing from raw counts", run$log, fixed = TRUE) &&
+              grepl("MISSING_GENE", run$log, fixed = TRUE),
+            "missing CPM ID reported in error")
+
+# duplicate/ambiguous CPM gene IDs rejected
+cpm_genes_dup <- cpm_genes
+cpm_genes_dup[length(cpm_genes_dup)] <- cpm_genes_dup[1]
+res_dup_gene <- file.path(work, "results_human_dup_gene")
+write_cpms(res_dup_gene, cpm_values, cpm_genes_dup, samples_design[["Sample names"]])
+run <- run_modern(work, "human_dup_gene", "Condition", s_human, counts_dir = counts_dir,
+                  species = "human")
+assert_true(run$status != 0, "duplicate CPM gene IDs must fail")
+assert_true(grepl("Duplicate gene IDs", run$log, fixed = TRUE),
+            "duplicate CPM gene error expected")
+
+# duplicate CPM sample IDs rejected
+dup_samples <- samples_design[["Sample names"]]
+dup_samples[2] <- dup_samples[1]
+res_dup_sample <- file.path(work, "results_human_dup_sample")
+write_cpms(res_dup_sample, cpm_values, cpm_genes, dup_samples)
+run <- run_modern(work, "human_dup_sample", "Condition", s_human, counts_dir = counts_dir,
+                  species = "human")
+assert_true(run$status != 0, "duplicate CPM sample IDs must fail")
+assert_true(grepl("Duplicate/ambiguous sample IDs", run$log, fixed = TRUE),
+            "duplicate CPM sample error expected")
 
 cat("OK: R modern_de tests passed (", work, ")\n", sep = "")
