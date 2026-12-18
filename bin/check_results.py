@@ -153,7 +153,9 @@ def expected_from_config(cfg):
         mp = {}
         if modern_enabled:
             mp["modern"] = f"models/{slug}/modern/modern_de.manifest.json"
-        if enrichplot_enabled:
+        # enrichplot_viz reads inputs only from the active modern_de manifest,
+        # so it is expected only when modern_de is also enabled.
+        if modern_enabled and enrichplot_enabled:
             mp["enrichplot"] = f"models/{slug}/enrichplot/enrichplot.manifest.json"
         if _step_flag(steps, "de", True):
             mp["de"] = f"models/{slug}/de/de.manifest.json"

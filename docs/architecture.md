@@ -173,12 +173,45 @@ modern_de:
 ### 4.3a `enrichplot_viz` — современный слой визуализации обогащения
 
 Правило `enrichplot_viz` (скрипт `workflow/scripts/step_enrichplot_viz.R`, цель
-`enrichplot_all`, флаг `steps.enrichplot_viz`) работает независимо от legacy и
-читает значимые гены из `results/models/<slug>/modern/de_deseq2_apeglm.tsv`
-(fallback — limma-voom). Для малых контрастов строгий список
-(FDR<0.05 и |log2FC|≥1, по умолчанию <150 генов) расширяется топ-300 генами по
-`padj`, чтобы ORA-панели оставались информативными; фактические числа
-записываются в `ora_summary.tsv` и манифест.
+`enrichplot_all`, флаг `steps.enrichplot_viz`) работает независимо от legacy.
+Входы читаются **исключительно** из активного
+`results/models/<slug>/modern/modern_de.manifest.json` (хелпер
+`workflow/scripts/enrichplot_inputs.R`); сканирование каталога `modern/` по
+маскам `de_*.tsv`/`fgsea_*.tsv` не выполняется:
+
+- манифест обязателен и проверяется на соответствие текущим `model`, `slug` и
+  организму, а также на `step = modern_de` и наличие поля `method`; отсутствие
+  манифеста (например, `steps.modern_de: false`) или несовпадение — ошибка без
+  подхвата старых файлов;
+- поддерживаемые методы DE выбираются только среди файлов, перечисленных в
+  `files` манифеста: `deseq2_apeglm` (`de_deseq2_apeglm.tsv`,
+  `log2FoldChange/stat`), `limma_voom` (`de_limma_voom.tsv`, `logFC/t`),
+  `limma_trend` (`de_limma_trend.tsv`, `logFC/t`). Порядок приоритета
+  `deseq2_apeglm > limma_voom > limma_trend` (или явный `--de-method`);
+  выбранный метод, кандидаты и правило выбора пишутся в
+  `enrichplot.manifest.json` (`de_method_key`, `de_candidates`,
+  `de_selection_rule`, `de_lfc_column`, `de_stat_column`);
+- отсутствие объявленного файла DE или несовпадение его размера с
+  `file_sizes` — ошибка; если манифест не объявляет ни одной поддерживаемой
+  DE-таблицы, ошибка объясняет несовместимую конфигурацию
+  (`modern_de.features`);
+- `method = two_sample_log2fc_only` (descriptive comparison) даёт явный
+  `skipped (descriptive comparison (two-sample log2FC only; no inferential
+  p-values); ORA and GSEA are not applicable)` с записью причины в
+  `enrichplot.manifest.json`; ORA/GSEA не запускаются;
+- fgsea-таблицы для GSEA-графиков берутся только из `files` активного
+  манифеста (`fgsea_*.tsv`); ранжирование для running-ES строится по
+  выбранной активной DE-таблице (колонка `stat` или `t`), а не по повторному
+  чтению файлов из каталога. Отсутствующие/изменённые объявленные fgsea-файлы
+  фиксируются в манифесте (`fgsea_missing`, `fgsea_changed`) и не заменяются
+  посторонними файлами;
+- правило `enrichplot_viz` всегда зависит от `modern_de.manifest.json` и не
+  включается в цели/reports/`check_results --config`, если `steps.modern_de`
+  отключён (несовместимая конфигурация explainable skip на уровне DAG).
+
+Для малых контрастов строгий список (FDR<0.05 и |log2FC|≥1, по умолчанию <150
+генов) расширяется топ-300 генами по `padj`, чтобы ORA-панели оставались
+информативными; фактические числа записываются в `ora_summary.tsv` и манифест.
 
 Анализы выполняются на актуальных данных:
 - GO BP — `clusterProfiler::enrichGO` + `org.*.eg.db`;
@@ -357,7 +390,8 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
 - `enrichplot_viz`: `enricher()` по коллекциям профиля; ReactomePA/DOSE/
   MSigDB Hallmark — только если включены в `special_sets` профиля; иначе
   строки `skipped (not applicable for organism)`; GSEA-графики строятся по
-  топ-3 путям из всех `fgsea_*.tsv`.
+  топ-3 путям только из `fgsea_*.tsv`, объявленных в активном
+  `modern_de.manifest.json`, с ранжированием по выбранной DE-таблице.
 - Проверка: на сервере в `/local/klimovKA/rtrans_tests/<organism>/` созданы
   синтетические наборы (6 образцов, 1300 генов, up/down-термины из реальных
   коллекций) и конфиги; полный `all` прошёл для Arabidopsis, Medicago, Linum,
@@ -459,3 +493,30 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   модельных + сводный отчёт; `check_results.py --config` — все 268 строк OK;
   старые результаты в `drought_atlant/results` не затронуты.
   Логи: `retest/logs/`, основной лог: `retest/run.log`.
+
+## 9. P1 issue #5: enrichplot читает входы только из активного DE-манифеста
+
+- Добавлен `workflow/scripts/enrichplot_inputs.R`: чтение/валидация активного
+  `modern_de.manifest.json` (`step`, `model`, `slug`, `organism`, `method`),
+  выбор поддерживаемого DE-источника только среди объявленных `files`
+  (`deseq2_apeglm`, `limma_voom`, `limma_trend`; явный `--de-method`),
+  проверка наличия и `file_sizes` объявленных артефактов, descriptive-skip
+  для `two_sample_log2fc_only`; fgsea-файлы ограничены объявленными
+  `fgsea_*.tsv` (порядок: `fgsea_H.tsv` первым).
+- `step_enrichplot_viz.R` больше не сканирует `modern/` и не выбирает
+  `de_*.tsv` по `file.exists()`; GSEA-статистика берётся из выбранной
+  активной DE-таблицы. В `enrichplot.manifest.json` пишутся
+  `de_manifest`, `de_manifest_method`, `de_source_rel`, `de_method_key`,
+  `de_candidates`, `de_selection_rule`, `fgsea_declared/used/missing/changed`,
+  `gsea_status`, `skip_reason` (для descriptive skip).
+- DAG/отчёты/проверка: `enrichplot.smk` всегда зависит от
+  `modern_de.manifest.json`; `enrichplot_targets()`, `model_manifests_map()` и
+  `bin/check_results.py --config` не планируют/не ожидают enrichplot при
+  выключенном `modern_de` (несовместимая конфигурация не подхватывает старые
+  результаты из переиспользованного `results/`).
+- Тесты: `tests/test_enrichplot_inputs.R` (повторно используемый каталог,
+  отключённый DE/нет манифеста, устаревший/невалидный манифест,
+  limma-trend-only, отсутствующие/изменённые артефакты, descriptive
+  two-sample, неподдерживаемые конфигурации, явный выбор метода) и
+  `tests/test_check_results.py` (ожидания enrichplot при выключенном
+  `modern_de`).

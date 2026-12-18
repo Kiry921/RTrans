@@ -22,6 +22,7 @@ root <- normalizePath(.argv[.root_idx + 1L], winslash = "/", mustWork = TRUE)
 source(file.path(root, "workflow", "scripts", "common.R"))
 source(file.path(root, "workflow", "scripts", "annotation.R"))
 source(file.path(root, "workflow", "scripts", "plot_utils.R"))
+source(file.path(root, "workflow", "scripts", "enrichplot_inputs.R"))
 args <- parse_cli(.argv)
 
 results_dir <- args[["results-dir"]]
@@ -46,56 +47,99 @@ out_file <- function(name) {
   file.path(out_dir, name)
 }
 
+log_msg("enrichplot_viz", sprintf("Model '%s' (slug=%s), organism=%s", model, slug, org$code))
+if (length(removed_stale)) {
+  log_msg("enrichplot_viz", sprintf("Removed %d stale output entries from %s", length(removed_stale), out_dir))
+}
+
+# ---- resolve active DE inputs strictly from modern_de.manifest.json ----------
+modern_dir <- file.path(results_abs, "models", slug, "modern")
+ep_inputs <- tryCatch(
+  enrichplot_resolve_inputs(
+    modern_dir, model = model, slug = slug, organism = org$code,
+    requested_method = args[["de-method"]]
+  ),
+  error = function(e) {
+    stop(sprintf("enrichplot_viz: cannot use active modern DE manifest: %s",
+                 conditionMessage(e)), call. = FALSE)
+  }
+)
+log_msg("enrichplot_viz", sprintf(
+  "Active DE manifest: %s (method=%s, selection=%s; fgsea declared=%d, usable=%d)",
+  ep_inputs$manifest_path, ep_inputs$manifest_method, ep_inputs$selection_rule,
+  length(ep_inputs$fgsea_declared), length(ep_inputs$fgsea_files)))
+if (length(ep_inputs$fgsea_missing)) {
+  log_msg("enrichplot_viz", sprintf("WARNING: declared fgsea files missing on disk (ignored, no directory scan): %s",
+                                    paste(ep_inputs$fgsea_missing, collapse = ", ")))
+}
+if (length(ep_inputs$fgsea_changed)) {
+  log_msg("enrichplot_viz", sprintf("WARNING: declared fgsea files changed size vs manifest (ignored): %s",
+                                    paste(ep_inputs$fgsea_changed, collapse = ", ")))
+}
+
+if (identical(ep_inputs$status, "skipped")) {
+  log_msg("enrichplot_viz", sprintf("Skipping enrichment: %s", ep_inputs$reason))
+  empty_summary <- data.frame(database = character(), n_sig_input = integer(),
+                              n_universe = integer(), n_terms = integer(),
+                              status = character(), stringsAsFactors = FALSE)
+  utils::write.table(empty_summary, out_file("ora_summary.tsv"), sep = "\t",
+                     quote = FALSE, row.names = FALSE, col.names = TRUE)
+  write_manifest(
+    file.path(out_dir, "enrichplot.manifest.json"),
+    step = "enrichplot_viz",
+    model = model,
+    files = as.list(produced),
+    extra = list(
+      slug = slug,
+      organism = org$code,
+      status = sprintf("skipped (%s)", ep_inputs$reason),
+      skip_reason = ep_inputs$reason,
+      de_manifest = ep_inputs$manifest_path,
+      de_manifest_method = ep_inputs$manifest_method,
+      de_selection_rule = ep_inputs$selection_rule,
+      de_source = ep_inputs$de_file,
+      de_source_rel = ep_inputs$de_rel,
+      de_method_key = ep_inputs$method_key,
+      de_method = ep_inputs$method_label,
+      fgsea_declared = as.list(ep_inputs$fgsea_declared),
+      fgsea_used = as.list(character()),
+      gsea_status = "skipped (descriptive comparison; no inferential DE table)"
+    )
+  )
+  log_msg("enrichplot_viz", "Done: skipped (descriptive comparison)")
+  quit(save = "no", status = 0)
+}
+
 need <- c("clusterProfiler", "enrichplot", "ggplot2", "data.table", "stringr")
 for (p in need) if (!requireNamespace(p, quietly = TRUE)) stop("Package required but not installed: ", p)
 suppressPackageStartupMessages({
   library(clusterProfiler); library(enrichplot); library(ggplot2)
   library(data.table); library(stringr)
 })
-log_msg("enrichplot_viz", sprintf("Model '%s' (slug=%s), organism=%s", model, slug, org$code))
-if (length(removed_stale)) {
-  log_msg("enrichplot_viz", sprintf("Removed %d stale output entries from %s", length(removed_stale), out_dir))
-}
 
-# ---- load DE results ---------------------------------------------------------
-modern_dir <- file.path(results_abs, "models", slug, "modern")
-de_file <- file.path(modern_dir, "de_deseq2_apeglm.tsv")
-lfc_col <- "log2FoldChange"
-method_used <- "DESeq2 + apeglm"
-if (!file.exists(de_file)) {
-  de_file <- file.path(modern_dir, "de_limma_voom.tsv")
-  lfc_col <- "logFC"
-  method_used <- "limma-voom"
-}
-if (!file.exists(de_file)) {
-  lfc_only <- file.path(modern_dir, "de_log2fc_only.tsv")
-  if (file.exists(lfc_only)) {
-    log_msg("enrichplot_viz", "Only two-sample log2FC table found (no p-values): enrichment skipped for this model")
-    empty_summary <- data.frame(database = character(), n_sig_input = integer(),
-                                n_universe = integer(), n_terms = integer(),
-                                status = character(), stringsAsFactors = FALSE)
-    data.table::fwrite(empty_summary, out_file("ora_summary.tsv"), sep = "\t")
-    write_manifest(
-      file.path(out_dir, "enrichplot.manifest.json"),
-      step = "enrichplot_viz",
-      model = model,
-      files = as.list(produced),
-      extra = list(
-        slug = slug,
-        organism = org$code,
-        status = "skipped (two-sample log2FC only; no inferential DE table)",
-        de_source = lfc_only
-      )
-    )
-    log_msg("enrichplot_viz", "Done: skipped (two-sample log2FC-only model)")
-    quit(save = "no", status = 0)
-  }
-  stop("No modern DE table found in ", modern_dir, "; run modern_de_all first")
-}
+# ---- load active DE results ---------------------------------------------------
+de_file <- ep_inputs$de_file
+lfc_col <- ep_inputs$lfc_col
+stat_col <- ep_inputs$stat_col
+method_key <- ep_inputs$method_key
+method_used <- ep_inputs$method_label
 de <- data.table::fread(de_file, data.table = FALSE, check.names = FALSE, showProgress = FALSE)
+required_cols <- unique(c("gene_id", lfc_col, "padj", stat_col))
+missing_cols <- setdiff(required_cols, names(de))
+if (length(missing_cols)) {
+  stop(sprintf("DE table '%s' declared for method '%s' lacks required column(s): %s",
+               ep_inputs$de_rel, method_key, paste(missing_cols, collapse = ", ")), call. = FALSE)
+}
 de <- de[!is.na(de$gene_id), , drop = FALSE]
+if (!nrow(de)) {
+  stop(sprintf("DE table '%s' declared for method '%s' contains no genes with gene_id",
+               ep_inputs$de_rel, method_key), call. = FALSE)
+}
 if (is.null(de$symbol)) de$symbol <- NA_character_
-log_msg("enrichplot_viz", sprintf("DE source: %s (%s), %d genes", basename(de_file), method_used, nrow(de)))
+log_msg("enrichplot_viz", sprintf(
+  "DE source: %s (%s; selection: %s; candidates: %s), %d genes; lfc=%s, stat=%s",
+  ep_inputs$de_rel, method_used, ep_inputs$selection_rule,
+  paste(ep_inputs$candidates, collapse = " > "), nrow(de), lfc_col, stat_col))
 
 # ---- annotation and identifiers ------------------------------------------------
 ann <- tryCatch(load_modern_annotation(root, org), error = function(e) {
@@ -352,28 +396,31 @@ for (db in names(ORA)) {
   }, error = function(e) { warning(sprintf("heatplot %s: %s", db, conditionMessage(e))); NULL })
 }
 
-# ---- GSEA plots (top fgsea pathways across available collections) ---------------
-fgsea_plot_files <- if (dir.exists(modern_dir)) {
-  fs <- list.files(modern_dir, pattern = "^fgsea_.*\\.tsv$", full.names = TRUE)
-  if (length(fs)) c(fs[basename(fs) == "fgsea_H.tsv"], sort(fs[basename(fs) != "fgsea_H.tsv"])) else character()
-} else character()
+# ---- GSEA plots (top fgsea pathways from active manifest-declared files) --------
+# Only fgsea tables listed in the active modern_de.manifest.json are used, and
+# ranked statistics always come from the selected active DE table.
+fgsea_plot_files <- ep_inputs$fgsea_files
+gsea_status <- if (length(fgsea_plot_files)) {
+  "pending"
+} else if (length(ep_inputs$fgsea_declared)) {
+  "skipped (declared fgsea artifacts missing or changed; no directory scan)"
+} else {
+  "skipped (no fgsea_*.tsv declared in active modern_de.manifest.json)"
+}
 if (length(fgsea_plot_files)) {
-  log_msg("enrichplot_viz", "GSEA plots (running enrichment) ...")
-  tryCatch({
-    voom_file <- file.path(modern_dir, "de_limma_voom.tsv")
-    deseq_file <- file.path(modern_dir, "de_deseq2_apeglm.tsv")
-    stats <- NULL
-    if (file.exists(voom_file)) {
-      d <- data.table::fread(voom_file, data.table = FALSE)
-      stats <- setNames(d$t, d$gene_id)
-    } else if (file.exists(deseq_file)) {
-      d <- data.table::fread(deseq_file, data.table = FALSE)
-      stats <- setNames(d$stat, d$gene_id)
-    }
+  log_msg("enrichplot_viz", sprintf("GSEA plots (running enrichment) from %d declared fgsea table(s) ...",
+                                    length(fgsea_plot_files)))
+  n_gsea_plots <- 0L
+  gsea_status <- tryCatch({
+    stats <- setNames(as.numeric(de[[stat_col]]), de$gene_id)
     stats <- stats[is.finite(stats)]
     stats <- stats[order(-abs(stats))]
     stats <- stats[!duplicated(names(stats))]
     stats <- sort(stats, decreasing = TRUE)
+    if (length(stats) <= 100) {
+      log_msg("enrichplot_viz", sprintf("GSEA plots skipped: only %d finite ranked statistics (need > 100)",
+                                        length(stats)))
+    }
 
     custom_gsea_plot <- function(stats, set_genes, title, subtitle = "") {
       N <- length(stats)
@@ -449,12 +496,23 @@ if (length(fgsea_plot_files)) {
           ), error = function(e) { warning(sprintf("GSEA plot %s: %s", pw, conditionMessage(e))); NULL })
           if (!is.null(p)) {
             fn <- paste0("gsea_", gsub("[^A-Za-z0-9]+", "_", pw))
-            save_ggplot(p, file.path("plots", fn), width = 9, height = 5.5)
+            if (isTRUE(save_ggplot(p, file.path("plots", fn), width = 9, height = 5.5))) {
+              n_gsea_plots <<- n_gsea_plots + 1L
+            }
           }
         }
       }
     }
-  }, error = function(e) warning(sprintf("GSEA plotting block skipped: %s", conditionMessage(e))))
+    if (length(stats) <= 100) {
+      "skipped (fewer than 100 finite ranked statistics)"
+    } else {
+      sprintf("ok (%d plot(s) from %d declared fgsea table(s))",
+              n_gsea_plots, length(fgsea_plot_files))
+    }
+  }, error = function(e) {
+    warning(sprintf("GSEA plotting block skipped: %s", conditionMessage(e)))
+    sprintf("failed (%s)", conditionMessage(e))
+  })
 }
 
 # ---- manifest -------------------------------------------------------------------
@@ -467,8 +525,21 @@ write_manifest(
     slug = slug,
     organism = org$code,
     organism_name = if (is.null(org$name)) "" else as.character(org$name),
+    de_manifest = ep_inputs$manifest_path,
+    de_manifest_method = ep_inputs$manifest_method,
+    de_selection_rule = ep_inputs$selection_rule,
+    de_candidates = as.list(ep_inputs$candidates),
     de_source = de_file,
+    de_source_rel = ep_inputs$de_rel,
+    de_method_key = method_key,
     de_method = method_used,
+    de_lfc_column = lfc_col,
+    de_stat_column = stat_col,
+    fgsea_declared = as.list(ep_inputs$fgsea_declared),
+    fgsea_used = as.list(ep_inputs$fgsea_rel),
+    fgsea_missing = as.list(ep_inputs$fgsea_missing),
+    fgsea_changed = as.list(ep_inputs$fgsea_changed),
+    gsea_status = gsea_status,
     padj_cutoff = padj_cut,
     lfc_cutoff = lfc_cut,
     n_significant_strict = n_sig_strict,

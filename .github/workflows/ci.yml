@@ -49,3 +49,5 @@ jobs:
             any::base64enc
       - name: R modern_de integration tests
         run: Rscript tests/test_modern_de.R
+      - name: R enrichplot input resolution tests
+        run: Rscript tests/test_enrichplot_inputs.R
