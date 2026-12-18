@@ -97,6 +97,16 @@ class ConfigValidationTests(unittest.TestCase):
             validate_workflow_config(cfg, ROOT)
         self.assertIn("merge_samples_separator", str(ctx.exception))
 
+        for mode in ("auto", "on", "off"):
+            cfg = copy.deepcopy(self.base_cfg)
+            cfg["counts"]["cache"] = mode
+            validate_workflow_config(cfg, ROOT)
+        cfg = copy.deepcopy(self.base_cfg)
+        cfg["counts"]["cache"] = "always"
+        with self.assertRaises(ValueError) as ctx:
+            validate_workflow_config(cfg, ROOT)
+        self.assertIn("counts.cache", str(ctx.exception))
+
     def test_unknown_explicit_organism_profile_rejected(self):
         cfg = copy.deepcopy(self.base_cfg)
         cfg["organism"] = "definitely_not_a_profile"

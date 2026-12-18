@@ -11,6 +11,7 @@ counts:
   suffix: .txt
   table: null
   fractional_policy: reject
+  cache: auto
 samples: config/samples.tsv
 annotations: config/annotations.tsv
 wgcna_groups: null

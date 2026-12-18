@@ -1395,3 +1395,119 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   без R/Snakemake) выполнены Python-тесты, `py_compile`, `check_config.py` и
   статическая проверка R; `Rscript tests/test_modern_de*.R`,
   `snakemake -n` и smoke на сервере/в CI остаются обязательными.
+
+## 20. P1 issue #10: общий кэш валидированных raw counts (modern_de, QC, WGCNA)
+
+- **Проблема.** Перекрывающиеся модели, QC и WGCNA повторно парсили и
+  валидировали одни и те же count-файлы (при большом числе моделей это
+  заметная доля времени `modern_de_design`/`qc`). Кэшируется только
+  валидированная сырая матрица (гены × образцы, точные значения/порядок,
+  включая результат `counts.fractional_policy: round`) и отчёт
+  `counts_validation`; дизайн-зависимая фильтрация генов, CPM/нормализация,
+  legacy CPM-выравнивание и аннотация остаются локальными для каждой
+  модели/шага и не разделяются между моделями.
+- **Ключ/фингерпринт (`workflow/scripts/count_cache.R`).** Канонический JSON
+  фингерпринта хешируется SHA-256 (пакет `digest`; при его отсутствии —
+  явный MD5-fallback, алгоритм входит в ключ и манифест). Компоненты:
+  - `cache_schema_version`, `reader_version` (`COUNTS_CACHE_READER_VERSION`,
+    `COUNT_IO_READER_VERSION`) и SHA-256 самих `count_io.R`/`count_cache.R`
+    (при наличии файлов под `root`);
+  - фингерпринты фактически использованных файлов для каждого образца:
+    нормализованный путь, размер, mtime, content hash — с тем же разрешением
+    direct-file/merged parts, что и `read_per_sample_counts_validated`
+    (вынесено в общий `resolve_per_sample_sources()` в `count_io.R`);
+  - упорядоченное отображение образцов (sample → direct/merged части/колонка
+    `counts.table`, порядок частей и файлов), т.е. смена набора/порядка
+    образцов или порядка merged-компонентов меняет ключ;
+  - merge-политика (`separator`, `direct_file_over_merged_parts`),
+    `fractional_policy`, counts config (`dir`/`suffix`/`table`, effective
+    dir/suffix).
+  Любое изменение содержимого/размера/mtime файла, sample mapping, разделителя,
+  политики округления, counts config или версии/кода читателя инвалидирует
+  ключ (content hash ловит даже изменение с тем же размером/mtime).
+- **Хранилище и атомарность.** `resources/cache/counts/<cache_key>/` (в
+  `.gitignore` через `resources/cache/`; не в canonical `results/`, поэтому
+  `check_results.py`/`run_manifest` артефакты не меняются). В записи
+  `matrix.rds` (несжатый RDS со списком `matrix`, `counts_validation`,
+  `cache_key`, `samples`, `genes_sha256`) и `manifest.json` (полный
+  `fingerprint`/`fingerprint_json`, `reader_version`, `count_io_sha256`,
+  `count_cache_sha256`, `hash_algorithm`, `matrix_sha256`, `samples`,
+  `n_genes`/`n_samples`, `genes_sha256`, `fractional_policy`,
+  `counts_validation`, `input_files`/`input_bytes`, `created`, `tool`).
+  Публикация: скрытый `.tmp-<key>-*` в том же хранилище → запись обоих файлов
+  → `file.rename()` каталога в финальный `<key>`; при гонке побеждает один
+  писатель, проигравший удаляет временный каталог и переиспользует готовую
+  запись; `.tmp-*`/`.invalid-*` никогда не читаются как кэш.
+- **Проверка и поведение при повреждении.** При загрузке проверяются ключ,
+  схема, точное совпадение `fingerprint_json`, `reader_version` и hashes
+  читателя, алгоритм, checksum `matrix.rds` (`matrix_sha256`), размеры,
+  точный порядок/имена образцов, checksum порядка генов (`genes_sha256`) и
+  наличие `counts_validation`. Режимы (`counts.cache` в схеме/валидаторе/
+  конвертере и `--counts-cache`/`--no-counts-cache` в CLI):
+  - `auto` (по умолчанию) — при отсутствии записи прямое чтение + публикация
+    (`status: miss`); при повреждённой/неполной записи или ошибке записи —
+    явный `warning()`, статус `fallback` с причиной, прямое валидированное
+    чтение и попытка карантина/перепубликации (повторный вызов снова `hit`);
+  - `"on"` — строгий режим: повреждённая запись или ошибка публикации
+    останавливают шаг явной ошибкой (без молчаливого fallback);
+  - `"off"` — прямое чтение `read_counts_validated` без чтения/записи кэша
+    (`status: disabled`).
+  Значения `"on"`/`"off"` в YAML рекомендуется заключать в кавычки (YAML 1.1
+  трактует unquoted `on`/`off` как boolean; `common.smk`/R-нормализатор
+  обрабатывают и boolean, но схема ожидает строку).
+- **Интеграция.** `modern_de_design` (и монолитный `step_modern_de.R`), `qc`,
+  `wgcna` вызывают `read_counts_validated_cached()`; `count_cache.R` добавлен
+  в `script_list`/DAG-входы этих правил (`common.smk`, `qc.smk`,
+  `modern_de.smk`, `wgcna.smk`) и в `source` stage-скриптов; правила передают
+  `--counts-cache <mode>`. В манифестах (`stages/modern_de_design.manifest.json`,
+  `modern_de.manifest.json`, `qc.manifest.json`, `wgcna.manifest.json`)
+  добавлен блок `counts_cache` (статус `hit`/`miss`/`fallback`/`disabled`/
+  `not_used`, mode, key, путь записи, reader/hash info, `published`,
+  `input_files`/`input_bytes`/`cache_bytes`, размеры, `reason`), в логах —
+  строка `Counts cache: ...`, в `qc_report.html` — статус кэша; legacy WGCNA
+  (`CPMs.tsv`) пишет `status: not_used`. `counts_validation` и все прежние
+  контракты/CPM-legacy alignment сохранены; `run_manifest.py` отражает
+  fallback кэша в `fallbacks` (`counts_cache_fallback`) для modern/QC/WGCNA.
+- **Прямой путь и когда он предпочтительнее.** `counts.cache: "off"` /
+  `--counts-cache off` оставляет прямое валидированное чтение для
+  одноразового запуска, единственного потребителя или непересекающихся
+  (disjoint) моделей с уникальными samples/файлами, где fingerprint-хеширование
+  и запись кэша не окупаются; общий кэш выгоден для overlapping моделей/QC/
+  WGCNA с одинаковым sample mapping. При хите count-файлы повторно не
+  парсятся/не валидируются (читаются только для fingerprint-хешей; для
+  sha256 требуется прочитать содержимое, что дешевле fread+валидации).
+- **Бенчмарк overlapping vs disjoint (issue #10).**
+  `benchmarks/counts_cache_benchmark.py` генерирует детерминированные фикстуры
+  (`overlapping`: все потребители делят samples/counts; `disjoint`: у каждого
+  свои samples/файлы), запускает `benchmarks/counts_cache_benchmark.R` в
+  отдельных R-процессах для режимов `cache` (`auto`) и `direct` (`off`) и
+  измеряет wall/CPU (proc.time), I/O (`/proc/self/io`: rchar/wchar/read_bytes/
+  write_bytes, на не-Linux `NA`), память (VmHWM peak RSS на Linux, иначе `NA`)
+  плюс подпись матрицы для проверки идентичности значений/порядка между
+  режимами. Результаты: `counts_cache_benchmark.tsv`/`counts_cache_summary.tsv`/
+  `counts_cache_comparison.tsv`/`counts_cache_summary.md`/
+  `counts_cache_benchmark.manifest.json` (`status` ok/partial/failed/empty,
+  явные issues и `n_missing_*`; пропуски не заменяются нулём). Локально без R
+  тестируются генерация/суммаризация (`tests/test_counts_cache_benchmark.py`);
+  реальные R-измерения не выдумываются и запускаются на сервере/CI:
+  `python benchmarks/counts_cache_benchmark.py run --out-dir /tmp/rtrans_counts_bench --consumers 9 --samples 8 --genes 300 --disjoint-samples 2`.
+  Дефолты `resources:` не менялись (измерений недостаточно).
+- **Тесты/CI/документация.** R: `tests/test_count_cache.R` (хит/мисс,
+  идентичность значений/порядка/валидации для per-sample/merged/table,
+  инвалидация по содержимому/образцам/разделителю/fractional/reader/counts
+  config, direct-file precedence, атомарная публикация/гонка/скрытые tmp,
+  повреждённый кэш в auto/on, publish failure, bypass off); в
+  `tests/test_modern_de.R`, `tests/test_modern_de_stages.R`, `tests/test_qc.R`,
+  `tests/test_bioc_integration.R` добавлены проверки `counts_cache` в
+  манифестах design/QC/WGCNA и изоляция кэша через `RTRANS_COUNTS_CACHE_DIR`.
+  Python: `tests/test_counts_cache_wiring.py` (схема/валидация/план/правила/
+  скрипты/CI/.gitignore/run_manifest/R-syntax), `tests/test_counts_cache_benchmark.py`
+  (фикстуры/суммаризация/`NA`/статусы/CLI generate без R), обновлены
+  `tests/test_modern_de_stages.py`, `tests/test_config_validation.py`,
+  `tests/test_counts_inputs.py`. CI `r-tests` добавляет `any::digest` и
+  `Rscript tests/test_count_cache.R`; в `workflow/envs/rtrans-bioc-ci.yaml`
+  добавлен `r-digest`. `config/analysis_plan.json` обновлён (`inputs.counts.cache`),
+  `config/config.yaml`/схема/валидатор/конвертер — `counts.cache: auto`.
+  Документация: README (раздел «Кэш валидированных raw counts (issue #10)»),
+  `benchmarks/README.md`. Локально без R выполнены Python-тесты, `py_compile`,
+  `check_config.py`, `snakemake -n`; R-тесты и R-бенчмарк требуют сервера/CI.

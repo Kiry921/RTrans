@@ -147,6 +147,9 @@ compare_tsv_equal <- function(a, b, label, tol = 1e-12) {
 work <- tempfile("rtrans_modern_stage_test_")
 dir.create(work, recursive = TRUE)
 on.exit(unlink(work, recursive = TRUE, force = TRUE), add = TRUE)
+# Keep the shared counts cache isolated from the repository tree.
+Sys.setenv(RTRANS_COUNTS_CACHE_DIR = file.path(work, "counts_cache"))
+on.exit(Sys.unsetenv("RTRANS_COUNTS_CACHE_DIR"), add = TRUE)
 
 # ---- fixtures -----------------------------------------------------------------
 samples_design <- data.frame(
@@ -209,6 +212,12 @@ assert_true(identical(sm_design$step, "modern_de_design"), "design stage step na
 assert_true(identical(sm_design$stage, "design"), "design stage identifier")
 assert_true(identical(sm_design$status, "ok"), "design stage status ok")
 assert_true("cpm_matrix.tsv" %in% as_chr(sm_design$files), "design stage lists cpm_matrix.tsv")
+assert_true(is.list(sm_design$counts_cache) &&
+              as.character(sm_design$counts_cache$status) %in% c("hit", "miss", "fallback"),
+            "design stage manifest records counts_cache status")
+assert_true(is.list(m_stage$counts_cache) &&
+              as.character(m_stage$counts_cache$status) %in% c("hit", "miss", "fallback"),
+            "final modern_de manifest records counts_cache status")
 assert_true(identical(sm_de$step, "modern_de_de"), "de stage step name")
 assert_true(grepl("skipped", sm_de$status, fixed = TRUE), "de stage recorded skipped when no DE features")
 assert_true(identical(sm_genesets$step, "modern_de_genesets"), "genesets stage step name")

@@ -972,6 +972,15 @@ def collect_warnings_and_fallbacks(root, config: dict, plan: dict,
                     model=slug, n_values=frac.get("n_values"),
                     policy=frac.get("policy"),
                 )
+        cache_info = manifest.get("counts_cache")
+        if isinstance(cache_info, dict) and cache_info.get("status") == "fallback":
+            reason = cache_info.get("reason") or "unspecified cache fallback reason"
+            _add_fallback(
+                fallbacks, "counts_cache_fallback", "modern_de",
+                f"model {slug}: validated counts cache fallback ({reason})",
+                model=slug, reason=reason, cache_key=cache_info.get("cache_key"),
+                mode=cache_info.get("mode"),
+            )
 
     # QC warnings from qc.manifest.json and warning_summary.tsv.
     qc_manifest = _read_json_if_exists(results_abs / "qc" / "qc.manifest.json")
@@ -1004,6 +1013,26 @@ def collect_warnings_and_fallbacks(root, config: dict, plan: dict,
                 "samples flagged for review: " + ", ".join(str(x) for x in flagged),
                 severity="info", samples=list(flagged),
                 removal_policy=qc_manifest.get("removal_policy"),
+            )
+        qc_cache = qc_manifest.get("counts_cache")
+        if isinstance(qc_cache, dict) and qc_cache.get("status") == "fallback":
+            reason = qc_cache.get("reason") or "unspecified cache fallback reason"
+            _add_fallback(
+                fallbacks, "counts_cache_fallback", "qc",
+                f"QC validated counts cache fallback ({reason})",
+                reason=reason, cache_key=qc_cache.get("cache_key"),
+                mode=qc_cache.get("mode"),
+            )
+    wgcna_manifest = _read_json_if_exists(results_abs / "wgcna" / "wgcna.manifest.json")
+    if isinstance(wgcna_manifest, dict):
+        wg_cache = wgcna_manifest.get("counts_cache")
+        if isinstance(wg_cache, dict) and wg_cache.get("status") == "fallback":
+            reason = wg_cache.get("reason") or "unspecified cache fallback reason"
+            _add_fallback(
+                fallbacks, "counts_cache_fallback", "wgcna",
+                f"WGCNA validated counts cache fallback ({reason})",
+                reason=reason, cache_key=wg_cache.get("cache_key"),
+                mode=wg_cache.get("mode"),
             )
 
     # Annotation coverage unavailable statuses.

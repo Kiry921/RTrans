@@ -78,6 +78,9 @@ has_warn <- function(w, code, target = NULL) {
 work <- tempfile("rtrans_qc_test_")
 dir.create(work, recursive = TRUE)
 on.exit(unlink(work, recursive = TRUE, force = TRUE), add = TRUE)
+# Keep the shared counts cache isolated from the repository tree.
+Sys.setenv(RTRANS_COUNTS_CACHE_DIR = file.path(work, "counts_cache"))
+on.exit(Sys.unsetenv("RTRANS_COUNTS_CACHE_DIR"), add = TRUE)
 
 # ---- fixture 1: normal + outliers + incomplete metadata + confounding -------
 set.seed(123)
@@ -151,6 +154,9 @@ assert_true(isTRUE(manifest$samples_preserved), "manifest must record samples_pr
 assert_true(identical(as.integer(manifest$n_samples_total), 8L), "n_samples_total recorded")
 assert_true(identical(as.integer(manifest$n_samples_preserved), 8L), "all samples preserved")
 assert_true(length(manifest$files) >= length(expected_files), "manifest lists produced files")
+assert_true(is.list(manifest$counts_cache) &&
+              as.character(manifest$counts_cache$status) %in% c("hit", "miss", "fallback"),
+            "QC manifest records counts_cache status")
 assert_true(grepl("preserved", manifest$removal_policy, ignore.case = TRUE), "removal policy preserved")
 assert_true(length(manifest$samples_flagged) >= 1L, "flagged samples listed in manifest")
 
@@ -268,6 +274,9 @@ writeLines("stale", stale_path)
 run_rerun <- run_qc(work, "main", samples_file, counts_dir, models = models)
 assert_true(run_rerun$status == 0, paste("QC rerun failed:", run_rerun$log))
 assert_true(!file.exists(stale_path), "stale files are removed on QC rerun")
+rerun_manifest <- read_manifest(run_rerun)
+assert_true(identical(as.character(rerun_manifest$counts_cache$status), "hit"),
+            "QC rerun reuses cached validated counts")
 
 # ---- fixture 2: low sample count and few genes ------------------------------
 samples_low <- data.frame("Sample names" = c("L1", "L2"), Condition = c("a", "b"),

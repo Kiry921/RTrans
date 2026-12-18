@@ -734,6 +734,7 @@ def main():
             "suffix": counts_suffix,
             "table": counts_table or None,
             "fractional_policy": "reject",
+            "cache": "auto",
         },
         "samples": samples_cfg_path,
         "annotations": annotations_cfg_path,

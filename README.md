@@ -98,7 +98,14 @@ reports`).
   `null` отключает разбиение) задаёт разделитель составных имён образцов:
   существующий прямой файл `<sample><suffix>` имеет приоритет над суммой
   частей, и это правило одинаково для Snakemake DAG (`counts_inputs`),
-  `modern_de` и WGCNA;
+  `modern_de` и WGCNA. `counts.cache` (`auto` по умолчанию, `"on"`, `"off"`)
+  управляет общим кэшем валидированных raw counts между `modern_de_design`,
+  QC и WGCNA: `auto` читает/публикует кэш и при повреждённом/недоступном
+  кэше явно предупреждает и переходит на прямое чтение, `"on"` требует
+  корректный кэш (ошибка вместо fallback), `"off"` — только прямое чтение
+  (значения `"on"`/`"off"` в YAML лучше брать в кавычки, т.к. YAML 1.1
+  трактует unquoted `on`/`off` как boolean); подробности — в разделе
+  «Кэш валидированных raw counts (issue #10)»;
 - `samples` — таблица образцов (из листа «Sample setup»);
 - `models` — список моделей `{name, slug}` для правил `de`/`enrichment`/…;
   у элемента модели можно явно задать дизайн `formula`, `coefficient` или
@@ -158,7 +165,8 @@ reports`).
   листа «WGCNA groups» в книге параметров включается конвертером). WGCNA
   работает для любых организмов: legacy-организмы берут `results/CPMs.tsv`,
   не-legacy (растения/грибы/дрожжи/custom) — валидированные raw counts по
-  таблице образцов (с современным кэшем аннотаций); правило `wgcna_all`
+  таблице образцов (общий кэш counts или `counts.cache: "off"`, см. issue #10;
+  с современным кэшем аннотаций); правило `wgcna_all`
   включено в `all` при `steps.wgcna: true` и заданном `wgcna_groups`;
 - `parameters_file` — Excel-книга исходного формата: на время гибридной
   миграции `Prepare()` читает из неё расширенные и кастомные листы;
@@ -680,6 +688,79 @@ snakemake all --until enrichment_all --cores 8
 JSON-параметров; при ручном рендере без Snakemake сохранён fallback на
 старые параметры.
 
+### Кэш валидированных raw counts (issue #10)
+
+Перекрывающиеся модели, QC и WGCNA многократно читают и валидируют одни и те же
+count-файлы. `workflow/scripts/count_cache.R` (`read_counts_validated_cached`,
+`counts_cache_build_fingerprint`, `counts_cache_load`, `counts_cache_publish`)
+кэширует **только валидированную сырую матрицу** (гены × образцы, точные
+значения/порядок, включая результат `counts.fractional_policy: round`) и отчёт
+`counts_validation`; дизайн-зависимая фильтрация генов, CPM/нормализация и
+аннотация остаются локальными для каждой модели/шага (design, QC, WGCNA).
+
+- **Ключ кэша** (`cache_key`, SHA-256 от канонического JSON-фингерпринта;
+  SHA-256 через `digest`, при его отсутствии — явный MD5-fallback с записью
+  алгоритма в ключ/манифест): версия схемы кэша + версия читателя
+  (`COUNT_IO_READER_VERSION`, `COUNTS_CACHE_READER_VERSION`) + SHA-256
+  `count_io.R`/`count_cache.R`; фингерпринты фактически использованных
+  count-файлов (нормализованный путь, размер, mtime, content hash) с учётом
+  приоритета direct-file над merged-частями и `merge_samples_separator`;
+  упорядоченное отображение образцов (sample → direct/merged части/колонка
+  `counts.table`, порядок частей и файлов); merge-политика, `fractional_policy`
+  и counts config (`dir`/`suffix`/`table`). Любое изменение файла/образцов/
+  разделителя/политики/читателя инвалидирует ключ.
+- **Хранилище:** `resources/cache/counts/<cache_key>/` (игнорируется git через
+  `resources/cache/`; не попадает в канонический `results/`), файлы
+  `matrix.rds` + `manifest.json` (ключ, полный fingerprint, reader
+  version/hashes, `samples`, `n_genes`/`n_samples`, `genes_sha256`,
+  `matrix_sha256`, `counts_validation`, `fractional_policy`, `created`,
+  `input_files`/`input_bytes`). Запись идёт во временный скрытый каталог в том
+  же хранилище и публикуется атомарным переименованием (`matrix.rds` +
+  `manifest.json` появляются только вместе); при гонке двух процессов
+  проигравший удаляет свой `.tmp-*` и использует готовую запись, а скрытые
+  `.tmp-*`/`.invalid-*` никогда не считаются попаданием.
+- **Проверка при чтении:** ключ/схема/fingerprint/reader hashes, checksum
+  `matrix.rds`, размеры, точный порядок образцов и checksum порядка генов,
+  наличие `counts_validation`. Повреждённый/неполный/нечитаемый кэш:
+  - `counts.cache: auto` (по умолчанию) — явное предупреждение, статус
+    `fallback` с причиной в `counts_cache`-блоке манифеста и лог-строке
+    `Counts cache: ...`, прямое валидированное чтение и попытка
+    карантина/перепубликации;
+  - `counts.cache: "on"` — явная ошибка (без fallback);
+  - `counts.cache: "off"` / `--no-counts-cache` — прямое чтение без обращений к
+    кэшу (`status: disabled`).
+- **Интеграция:** `modern_de_design` (и монолитный `step_modern_de.R`), `qc`,
+  `wgcna` используют `read_counts_validated_cached()`; правило/CLI передают
+  `--counts-cache <mode>`, а `count_cache.R` входит в DAG-входы
+  (`script_list`) этих шагов. В манифестах `stages/modern_de_design.manifest.json`,
+  `modern_de.manifest.json`, `qc.manifest.json`, `wgcna.manifest.json` пишется
+  блок `counts_cache` (`status`: `hit`/`miss`/`fallback`/`disabled`/`not_used`,
+  `mode`, `cache_key`, `cache_entry`, `reader_version`, hashes,
+  `hash_algorithm`, `published`, `input_files`/`input_bytes`/`cache_bytes`,
+  `n_genes`/`n_samples`, `reason`), а `counts_validation`, CPM/legacy-выравнивание
+  и прочие контракты сохранены. Fallback кэша отражается в
+  `run_manifest.json` (`fallbacks`, код `counts_cache_fallback`). При
+  кэш-хите count-файлы не парсятся/не валидируются повторно (вычисляются
+  только fingerprint'ы); кэш не является обязательным артефактом DAG и не
+  добавляет stale-файлов в `results/`.
+- **Прямой путь:** `--counts-cache off` / `counts.cache: "off"` (или прямой
+  вызов `read_counts_validated`) предпочтителен для одноразового запуска,
+  единственного потребителя и непересекающихся (disjoint) моделей с уникальными
+  образцами/файлами, где запись и фингерпринтинг кэша не окупаются; кэш
+  выгоден, когда несколько моделей/шагов делят один sample mapping и файлы.
+  Воспроизводимый бенчмарк overlapping vs disjoint (время, I/O, память):
+  `benchmarks/counts_cache_benchmark.py` + `benchmarks/counts_cache_benchmark.R`
+  (см. `benchmarks/README.md`; требует R на сервере/CI, локально без R можно
+  генерировать фикстуры и проверять суммаризацию Python-тестами).
+- **Тесты:** `tests/test_count_cache.R` (хит/мисс, идентичность значений/
+  порядка для per-sample/merged/table, инвалидация по содержимому/порядку
+  образцов/разделителю/политике/читателю, direct-file precedence, атомарная
+  публикация, повреждённый кэш/fallback/строгий режим, bypass),
+  `tests/test_counts_cache_wiring.py` (схема/конфиг/план/правила/скрипты/CI/
+  .gitignore/R-syntax), `tests/test_counts_cache_benchmark.py`; в существующих
+  R-тестах design/QC/WGCNA добавлены проверки `counts_cache`, а кэш-каталог
+  изолируется через `RTRANS_COUNTS_CACHE_DIR`.
+
 ### QC эксперимента и диагностика дизайна (`qc`, цель `qc_all`, `steps.qc`)
 
 Шаг `workflow/scripts/step_qc.R` (правило `workflow/rules/qc.smk`, по
@@ -687,9 +768,12 @@ JSON-параметров; при ручном рендере без Snakemake �
 сводку до интерпретации результатов и сохраняет все образцы для ревью (ничего
 не удаляется и не импутируется молча; флаги носят рекомендательный характер):
 
-- **counts**: читаются через общий `count_io.R` (`read_counts_validated`: без
-  NA/zero-fill, политика `counts.fractional_policy`, `merge_samples_separator`,
-  приоритет direct-file) по `samples`/`counts` для любых организмов;
+- **counts**: читаются через общий `count_io.R` (`read_counts_validated_cached`
+  / `read_counts_validated`: без NA/zero-fill, политика
+  `counts.fractional_policy`, `merge_samples_separator`, приоритет direct-file;
+  общий кэш валидированных counts с блоком `counts_cache` в манифесте — см.
+  «Кэш валидированных raw counts (issue #10)») по `samples`/`counts` для любых
+  организмов;
 - **библиотеки/гены**: `library_sizes.tsv` — размер библиотеки, число
   детектируемых генов (`count > 0`), доля генов, `log10`; флаги
   `library_size_outlier` (0 или < `low_library_factor` / > `high_library_factor`
@@ -1028,6 +1112,26 @@ Quarto 1.11.9): все три профиля (`descriptive`, `replicated`, `many
 `benchmarks/baselines/measured_baseline.template.yaml` (`status: unmeasured`);
 дефолты `resources:` не изменялись до ревью измерений на реальных данных.
 
+**Бенчмарк кэша counts (issue #10):** `benchmarks/counts_cache_benchmark.py`
+генерирует детерминированные overlapping (общие образцы/файлы у нескольких
+«моделей») и disjoint (у каждой модели свои образцы/файлы) фикстуры, запускает
+`benchmarks/counts_cache_benchmark.R` в отдельных R-процессах для режимов
+`cache` (`counts.cache=auto`) и `direct` (`counts.cache=off`) и пишет в
+`--out-dir` `counts_cache_benchmark.tsv`, `counts_cache_summary.tsv`,
+`counts_cache_comparison.tsv`, `counts_cache_summary.md` и
+`counts_cache_benchmark.manifest.json` (время/CPU, `/proc/self/io` I/O и peak
+RSS на Linux, иначе `NA` с явными счётчиками; подписи матриц для проверки
+идентичности значений/порядка). Команда для сервера:
+
+```bash
+python benchmarks/counts_cache_benchmark.py run \
+  --out-dir /tmp/rtrans_counts_bench \
+  --consumers 9 --samples 8 --genes 300 --disjoint-samples 2
+```
+
+Локально (без R) доступен `generate` и Python-тесты; реальные замеры не
+выдумываются и выполняются на сервере/CI (см. `benchmarks/README.md`).
+
 **Ресурсные дефолты (текущие запрошенные значения, не измерения):**
 
 | Правило(а) | Threads (ключ) | `mem_mb` (ключ) |
@@ -1113,6 +1217,14 @@ key=value`, который задаёт ключи верхнего уровня
   sign disagreements, пересечения/UpSet данные, missing methods/1 метод,
   пороги/HTML/манифест); Python `tests/test_de_comparison_wiring.py` — правило,
   цели, план, схема, отчёты/доки;
+  `tests/test_count_cache.R` — общий кэш валидированных raw counts: ключ/
+  фингерпринт, хиты/миссы, идентичность значений/порядка/валидации для
+  per-sample/merged/table, инвалидация (содержимое, порядок образцов,
+  разделитель, fractional policy, reader version, counts config), direct-file
+  precedence, атомарная публикация, повреждённый кэш (auto fallback/repair,
+  `on` ошибка), bypass `off`; Python `tests/test_counts_cache_wiring.py` и
+  `tests/test_counts_cache_benchmark.py` — схема/валидация/план/правила/
+  скрипты/CI/бенчмарк-фикстуры/суммаризация;
   `tests/test_cross_model.R` — межмодельный шаг: смешанные inferential
   (DESeq2/limma-voom/limma-trend)/descriptive two-sample/недоступные модели,
   `NA`/отсутствующие гены и генсеты, раздельные матрицы и пересечения,
@@ -1140,6 +1252,8 @@ key=value`, который задаёт ключи верхнего уровня
 ```bash
 python bin/check_config.py config/config.yaml
 python -m unittest discover -s tests -p "test_*.py" -v
+Rscript tests/test_count_io.R
+Rscript tests/test_count_cache.R
 Rscript tests/test_modern_de.R
 Rscript tests/test_modern_de_stages.R
 Rscript tests/test_annotation_coverage.R
@@ -1154,8 +1268,9 @@ Rscript tests/bioc/update_baselines.R   # только при намеренно
 CI-job `python-tests` устанавливает `pyyaml openpyxl pandas jsonschema` и
 запускает проверку конфига + все Python-тесты; `snakemake-dry-run` ставит
 Snakemake 9 и проверяет DAG; `r-tests` ставит R-пакеты
-`data.table`, `ggplot2`, `ggrepel`, `jsonlite`, `yaml`, `base64enc` и
-запускает `tests/test_modern_de.R`, `tests/test_modern_de_stages.R`,
+`data.table`, `ggplot2`, `ggrepel`, `jsonlite`, `yaml`, `base64enc`,
+`R.utils`, `digest` и запускает `tests/test_count_io.R`,
+`tests/test_count_cache.R`, `tests/test_modern_de.R`, `tests/test_modern_de_stages.R`,
 `tests/test_enrichplot_inputs.R`,
 `tests/test_annotation_coverage.R`, `tests/test_qc.R`,
 `tests/test_de_comparison.R`, `tests/test_cross_model.R` (и другие R-тесты).
@@ -1190,6 +1305,8 @@ workflow/rules/run_manifest.smk   правило run_manifest/run_manifest_all
 workflow/scripts/analysis_plan.py  единый organism-aware план анализа (analysis_plan.json)
 workflow/scripts/config_validation.py  валидация конфигурации для Snakefile/CLI
 workflow/scripts/count_io.R    валидация/чтение counts (modern_de, WGCNA, qc)
+workflow/scripts/count_cache.R  общий кэш валидированных raw counts (issue #10)
+benchmarks/counts_cache_benchmark.py/.R  бенчмарк overlapping/disjoint кэша counts (#10)
 workflow/scripts/annotation_coverage.R  метрики покрытия/маппинга (issue #15)
 workflow/scripts/step_annotation_coverage.R  CLI-шаг annotation_coverage
 workflow/rules/annotation_coverage.smk  правило отчёта покрытия аннотаций

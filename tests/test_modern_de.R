@@ -68,6 +68,9 @@ read_manifest <- function(run) {
 work <- tempfile("rtrans_modern_test_")
 dir.create(work, recursive = TRUE)
 on.exit(unlink(work, recursive = TRUE, force = TRUE), add = TRUE)
+# Keep the shared counts cache isolated from the repository tree.
+Sys.setenv(RTRANS_COUNTS_CACHE_DIR = file.path(work, "counts_cache"))
+on.exit(Sys.unsetenv("RTRANS_COUNTS_CACHE_DIR"), add = TRUE)
 
 # ---- fixtures -----------------------------------------------------------------
 samples_design <- data.frame(
@@ -149,6 +152,8 @@ assert_true(grepl("Condition", m$design_formula, fixed = TRUE), "design_formula 
 assert_true("Conditiontreatment" %in% unlist(m$design_columns), "design column recorded")
 assert_true(grepl("Conditiontreatment", m$effect_description, fixed = TRUE), "effect_description recorded")
 assert_true(length(m$file_sizes) >= 1, "file_sizes recorded")
+assert_true(!is.null(m$counts_cache) && m$counts_cache$status %in% c("hit", "miss", "fallback"),
+            "counts_cache status recorded in modern_de manifest")
 assert_true(file.exists(file.path(run$modern, "cpm_matrix.tsv")), "cpm_matrix.tsv produced")
 
 writeLines("stale", file.path(run$modern, "stale_old.tsv"))

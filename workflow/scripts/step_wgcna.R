@@ -14,6 +14,7 @@ root <- normalizePath(.argv[.root_idx + 1L], winslash = "/", mustWork = TRUE)
 source(file.path(root, "workflow", "scripts", "common.R"))
 source(file.path(root, "workflow", "scripts", "annotation.R"))
 source(file.path(root, "workflow", "scripts", "count_io.R"))
+source(file.path(root, "workflow", "scripts", "count_cache.R"))
 args <- parse_cli(.argv)
 
 results_dir <- args[["results-dir"]]
@@ -64,6 +65,13 @@ traits <- traits[, -1, drop = FALSE]
 
 # CPM source: legacy Prepare output (CPMs.tsv) when present, otherwise compute
 # CPM from validated raw counts using the sample table (non-legacy organisms).
+counts_cache_mode <- resolve_counts_cache_mode(args, default = "auto")
+counts_cache <- list(
+  status = "not_used",
+  mode = "n/a",
+  enabled = FALSE,
+  reason = "legacy Prepare CPMs.tsv used instead of validated raw counts"
+)
 cpm_file <- file.path(results_abs, "CPMs.tsv")
 if (file.exists(cpm_file)) {
   cpm_source <- "CPMs.tsv"
@@ -89,15 +97,21 @@ if (file.exists(cpm_file)) {
   counts_table <- args[["counts-table"]]
   merge_sep <- normalize_merge_separator(args[["merge-separator"]], default = ",")
   fractional_policy <- normalize_fractional_policy(args[["fractional-policy"]])
-  counts <- read_counts_validated(
+  counts <- read_counts_validated_cached(
     common_samples, root,
     counts_dir = counts_cfg,
     counts_suffix = counts_suffix,
     counts_table = counts_table,
     merge_sep = merge_sep,
     fractional_policy = fractional_policy,
-    context = "wgcna"
+    context = "wgcna",
+    cache_mode = counts_cache_mode
   )
+  counts_cache <- attr(counts, "counts_cache")
+  if (is.null(counts_cache)) {
+    counts_cache <- list(status = "disabled", mode = counts_cache_mode, enabled = FALSE)
+  }
+  log_msg("wgcna", sprintf("Counts cache: %s", counts_cache_log_line(counts_cache)))
   counts_validation <- attr(counts, "counts_validation")
   if (is.null(counts_validation)) {
     counts_validation <- list(fractional_counts = list(policy = fractional_policy, n_affected = 0L,
@@ -317,6 +331,7 @@ write_manifest(
     organism = org$code,
     cpm_source = cpm_source,
     counts_validation = if (exists("counts_validation")) counts_validation else NA_character_,
+    counts_cache = counts_cache,
     samples = as.list(rownames(datExpr)),
     traits = as.list(colnames(traits_num)),
     n_input_genes = nrow(cpm_mat),

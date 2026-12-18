@@ -29,6 +29,7 @@ if (!length(.root_idx) || .root_idx == length(.argv)) stop("--root argument is r
 root <- normalizePath(.argv[.root_idx + 1L], winslash = "/", mustWork = TRUE)
 source(file.path(root, "workflow", "scripts", "common.R"))
 source(file.path(root, "workflow", "scripts", "count_io.R"))
+source(file.path(root, "workflow", "scripts", "count_cache.R"))
 args <- parse_cli(.argv)
 
 results_dir <- if (is.null(args[["results-dir"]])) "results" else as.character(args[["results-dir"]])[1]
@@ -288,16 +289,23 @@ counts_suffix <- args[["counts-suffix"]]
 counts_table <- args[["counts-table"]]
 merge_sep <- normalize_merge_separator(args[["merge-separator"]], default = ",")
 fractional_policy <- normalize_fractional_policy(args[["fractional-policy"]])
+counts_cache_mode <- resolve_counts_cache_mode(args, default = "auto")
 
-counts <- read_counts_validated(
+counts <- read_counts_validated_cached(
   sample_ids, root,
   counts_dir = counts_cfg,
   counts_suffix = counts_suffix,
   counts_table = counts_table,
   merge_sep = merge_sep,
   fractional_policy = fractional_policy,
-  context = "qc"
+  context = "qc",
+  cache_mode = counts_cache_mode
 )
+counts_cache <- attr(counts, "counts_cache")
+if (is.null(counts_cache)) {
+  counts_cache <- list(status = "disabled", mode = counts_cache_mode, enabled = FALSE)
+}
+log_msg("qc", sprintf("Counts cache: %s", counts_cache_log_line(counts_cache)))
 counts_validation <- attr(counts, "counts_validation")
 if (is.null(counts_validation)) {
   counts_validation <- list(fractional_counts = list(policy = fractional_policy, n_affected = 0L,
@@ -1668,6 +1676,12 @@ report_lines <- c(
   sprintf("<p>Organism: <code>%s</code> (%s). Samples: <strong>%d</strong>. Genes: <strong>%d</strong>. Counts source: <code>%s</code>.</p>",
           html_escape(org$code), html_escape(org_name),
           n_samples, n_genes, html_escape(counts_source)),
+  sprintf("<p>Counts cache: <code>%s</code> (mode <code>%s</code>, key <code>%s</code>%s).</p>",
+          html_escape(if (is.null(counts_cache$status)) "unknown" else as_chr1(counts_cache$status)),
+          html_escape(if (is.null(counts_cache$mode)) counts_cache_mode else as_chr1(counts_cache$mode)),
+          html_escape(if (is.null(counts_cache$cache_key)) "" else as_chr1(counts_cache$cache_key)),
+          if (!is.null(counts_cache$reason) && nzchar(as_chr1(counts_cache$reason)))
+            paste0("; reason: ", html_escape(as_chr1(counts_cache$reason))) else ""),
   "<div class=\"preserve\"><strong>Preserve-samples policy:</strong> QC is advisory. All samples (including flagged outliers and samples with incomplete metadata) are preserved in every QC table and are not removed, imputed or relabeled.</div>",
   sprintf("<p>Unified flags: <strong>%d warning(s)</strong>, %d informational note(s). Flagged samples preserved for review: %s.</p>",
           n_warn, n_info,
@@ -1750,6 +1764,7 @@ write_manifest(
     merge_separator = merge_sep,
     fractional_policy = fractional_policy,
     counts_validation = counts_validation,
+    counts_cache = counts_cache,
     n_samples_total = as.integer(n_samples),
     n_samples_preserved = as.integer(n_samples),
     samples_preserved = TRUE,

@@ -158,6 +158,7 @@ class ModernDeStageWiringTests(unittest.TestCase):
         self.assertIn('"common.R"', design_inputs)
         self.assertIn('"annotation.R"', design_inputs)
         self.assertIn('"count_io.R"', design_inputs)
+        self.assertIn('"count_cache.R"', design_inputs)
         self.assertIn('"modern_de_design"', design_inputs)
         self.assertIn("legacy_annotation", design_inputs)
         for forbidden in (
@@ -259,7 +260,7 @@ class ModernDeStageWiringTests(unittest.TestCase):
     def test_r_scripts_source_exact_stage_helpers(self):
         expected = {
             "step_modern_de_design.R": [
-                "common.R", "annotation.R", "count_io.R",
+                "common.R", "annotation.R", "count_io.R", "count_cache.R",
                 "modern_de_shared.R", "modern_de_design_impl.R",
             ],
             "step_modern_de_de.R": [
@@ -276,7 +277,8 @@ class ModernDeStageWiringTests(unittest.TestCase):
                 "common.R", "modern_de_shared.R", "modern_de_manifest_impl.R",
             ],
             "step_modern_de.R": [
-                "common.R", "annotation.R", "count_io.R", "modern_de_shared.R",
+                "common.R", "annotation.R", "count_io.R", "count_cache.R",
+                "modern_de_shared.R",
                 "modern_de_design_impl.R", "modern_de_de_impl.R",
                 "modern_de_genesets_impl.R", "modern_de_plots_impl.R",
                 "modern_de_manifest_impl.R",

@@ -316,7 +316,7 @@ def qc_inputs(wildcards=None):
     return {
         "samples": os.path.join(ROOT, config["samples"]),
         "config": os.path.join(ROOT, "config", "config.yaml"),
-        "scripts": script_list("step_qc.R", "common.R", "count_io.R"),
+        "scripts": script_list("step_qc.R", "common.R", "count_io.R", "count_cache.R"),
     }
 
 
@@ -512,7 +512,7 @@ def modern_de_inputs(wildcards):
         "scripts": norm_smk_paths(script_list(
             "step_modern_de_design.R", "modern_de_shared.R",
             "modern_de_design_impl.R", "common.R", "annotation.R",
-            "count_io.R",
+            "count_io.R", "count_cache.R",
         )),
     }
     deps = ANALYSIS_PLAN.get("dependencies", {}).get("modern_de_design")
@@ -587,6 +587,20 @@ def merge_samples_separator():
     if val is None:
         return ""
     return str(val)
+
+
+def counts_cache_mode():
+    """Configured shared validated-counts cache mode (auto/on/off; default auto)."""
+    counts = config.get("counts", {})
+    if not isinstance(counts, dict):
+        return "auto"
+    val = counts.get("cache", "auto")
+    if val is None or str(val).strip() == "":
+        return "auto"
+    if isinstance(val, bool):
+        # YAML 1.1 loads unquoted on/off as booleans; keep the explicit mode.
+        return "on" if val else "off"
+    return str(val).strip().lower()
 
 
 def split_merged_sample(sample, separator):

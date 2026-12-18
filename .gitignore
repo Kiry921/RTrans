@@ -11,6 +11,7 @@ bioc-integration-artifacts/
 *.RDS
 Rplots.pdf
 resources/annotation_cache/
+resources/cache/
 resources/wikipathways/
 resources/tmp/
 reports/*_files/

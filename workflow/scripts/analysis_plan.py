@@ -1347,6 +1347,7 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
                 "suffix": counts.get("suffix", ".txt"),
                 "table": counts.get("table"),
                 "fractional_policy": counts.get("fractional_policy", "reject"),
+                "cache": counts.get("cache", "auto"),
                 "merge_samples_separator": cfg.get("merge_samples_separator", ","),
                 "resolved_inputs": counts_inputs,
             },

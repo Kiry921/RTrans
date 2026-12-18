@@ -12,6 +12,13 @@
 #   * a direct count file `<sample><suffix>` takes precedence over merged
 #     parts split by merge_sep (same rule in Snakemake counts_inputs).
 
+# Incremented whenever parsing/validation semantics in count_io.R change in a
+# way that can alter validated matrix values or validation reports.  The shared
+# counts cache (count_cache.R) keys entries by this version and by content
+# hashes of count_io.R/count_cache.R.
+COUNT_IO_READER_VERSION <- "1"
+COUNT_IO_MERGE_PRECEDENCE <- "direct_file_over_merged_parts"
+
 validate_gene_ids <- function(ids, source) {
   ids <- as.character(ids)
   if (!length(ids)) stop("No genes found in counts source: ", source)
@@ -176,27 +183,22 @@ read_count_table_validated <- function(tab_path, samples_keep) {
   out
 }
 
-read_per_sample_counts_validated <- function(counts_abs, samples_keep, suffix,
-                                             merge_sep = ",", context = "modern_de") {
-  read_one_file <- function(f) {
-    if (!file.exists(f)) stop("Counts file not found: ", f)
-    d <- data.table::fread(f, header = FALSE, data.table = FALSE, showProgress = FALSE)
-    if (ncol(d) < 2L) stop("Counts file must have at least 2 columns (gene_id, count): ", f)
-    ids <- validate_gene_ids(d[[1]], f)
-    v <- validate_count_vector(d[[2]], f, ids)
-    names(v) <- ids
-    v
-  }
+# Resolve which count file(s) are actually used for every requested sample,
+# mirroring read_per_sample_counts_validated() precedence exactly.  This is
+# shared with the validated-counts cache (count_cache.R) so the cache key is
+# computed over the same direct files / merged parts that a direct read uses.
+resolve_per_sample_sources <- function(counts_abs, samples_keep, suffix,
+                                       merge_sep = ",") {
   merge_sep <- normalize_merge_separator(merge_sep)
-  read_one_sample <- function(sample) {
+  lapply(samples_keep, function(sample) {
     sample <- as.character(sample)
     direct <- file.path(counts_abs, paste0(sample, suffix))
     # Precedence: an existing direct file always wins over merged parts.
     if (file.exists(direct)) {
-      return(read_one_file(direct))
+      return(list(sample = sample, kind = "direct", parts = sample, files = direct))
     }
     if (!nzchar(merge_sep) || !grepl(merge_sep, sample, fixed = TRUE)) {
-      return(read_one_file(direct))
+      return(list(sample = sample, kind = "direct", parts = sample, files = direct))
     }
     parts <- trimws(strsplit(sample, merge_sep, fixed = TRUE)[[1]])
     if (!length(parts) || any(!nzchar(parts))) {
@@ -214,6 +216,28 @@ read_per_sample_counts_validated <- function(counts_abs, samples_keep, suffix,
            paste(missing_files, collapse = ", "),
            if (!file.exists(direct)) paste0(" (direct file '", direct, "' is also absent)") else "")
     }
+    list(sample = sample, kind = "merged", parts = parts, files = files)
+  })
+}
+
+read_per_sample_counts_validated <- function(counts_abs, samples_keep, suffix,
+                                             merge_sep = ",", context = "modern_de") {
+  read_one_file <- function(f) {
+    if (!file.exists(f)) stop("Counts file not found: ", f)
+    d <- data.table::fread(f, header = FALSE, data.table = FALSE, showProgress = FALSE)
+    if (ncol(d) < 2L) stop("Counts file must have at least 2 columns (gene_id, count): ", f)
+    ids <- validate_gene_ids(d[[1]], f)
+    v <- validate_count_vector(d[[2]], f, ids)
+    names(v) <- ids
+    v
+  }
+  sources <- resolve_per_sample_sources(counts_abs, samples_keep, suffix, merge_sep = merge_sep)
+  read_one_sample <- function(src) {
+    if (identical(src$kind, "direct")) {
+      return(read_one_file(src$files))
+    }
+    sample <- src$sample
+    files <- src$files
     vecs <- lapply(files, read_one_file)
     ref_ids <- names(vecs[[1]])
     for (i in seq_along(vecs)[-1]) {
@@ -226,7 +250,7 @@ read_per_sample_counts_validated <- function(counts_abs, samples_keep, suffix,
     names(v) <- ref_ids
     v
   }
-  cols <- lapply(samples_keep, read_one_sample)
+  cols <- lapply(sources, read_one_sample)
   names(cols) <- samples_keep
   combine_count_columns(cols, samples_keep, context = context)
 }

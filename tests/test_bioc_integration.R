@@ -78,6 +78,9 @@ artifacts_dir <- normalizePath(artifacts_dir, winslash = "/", mustWork = TRUE)
 work <- file.path(artifacts_dir, "work")
 if (dir.exists(work)) unlink(work, recursive = TRUE, force = TRUE)
 dir.create(work, recursive = TRUE, showWarnings = FALSE)
+# Isolate the shared validated-counts cache from the repository tree.
+Sys.setenv(RTRANS_COUNTS_CACHE_DIR = file.path(work, "counts_cache"))
+on.exit(Sys.unsetenv("RTRANS_COUNTS_CACHE_DIR"), add = TRUE)
 logs_dir <- file.path(work, "logs")
 dir.create(logs_dir, recursive = TRUE, showWarnings = FALSE)
 reports_out <- file.path(artifacts_dir, "reports")
@@ -613,6 +616,9 @@ run_suite <- function() {
   wgcna_manifest_path <- file.path(wgcna_dir, "wgcna.manifest.json")
   mw <- read_manifest(wgcna_manifest_path)
   assert_true(identical(mw$step, "wgcna"), "WGCNA manifest step recorded")
+  assert_true(is.list(mw$counts_cache) &&
+                as.character(mw$counts_cache$status) %in% c("hit", "miss", "fallback"),
+              "WGCNA manifest records counts_cache status")
   assert_true(all(c("Condition", "Batch") %in% as_chr(mw$traits)),
               "WGCNA traits include Condition and Batch")
   assert_true(as.integer(mw$n_selected_genes) >= thresholds$wgcna_min_selected_genes,
@@ -647,6 +653,9 @@ run_suite <- function() {
   assert_true(!file.exists(file.path(wgcna_dir, "stale_from_previous_run.tsv")),
               "stale WGCNA output removed on repeated run")
   mw_rep <- read_manifest(wgcna_manifest_path)
+  assert_true(is.list(mw_rep$counts_cache) &&
+                identical(as.character(mw_rep$counts_cache$status), "hit"),
+              "WGCNA repeated run hits the shared validated counts cache")
   assert_manifest_files(wgcna_manifest_path, mw_rep, "wgcna repeated")
   for (sf in list.files(wgcna_snapshot, pattern = "\\.tsv$", recursive = TRUE, full.names = FALSE)) {
     compare_tsv(file.path(wgcna_snapshot, sf), file.path(wgcna_dir, sf),
@@ -674,6 +683,9 @@ run_suite <- function() {
   m_plain <- read_manifest(file.path(plain_dir, "modern_de.manifest.json"))
   assert_true(is_null_or_na(m_plain$legacy_cpm_alignment),
               "no legacy CPM alignment recorded when CPMs.tsv is absent")
+  assert_true(is.list(m_plain$counts_cache) &&
+                as.character(m_plain$counts_cache$status) %in% c("hit", "miss", "fallback"),
+              "modern_de manifest records counts_cache status")
 
   res_legacy_cpm <- file.path(work, "results_legacy_cpm")
   dir.create(res_legacy_cpm, recursive = TRUE, showWarnings = FALSE)

@@ -201,6 +201,9 @@ def _fallback_schema_check(config, schema):
         fp = config["counts"].get("fractional_policy")
         if fp is not None and fp not in ("reject", "round"):
             errors.append("counts.fractional_policy: must be 'reject' or 'round'")
+        cache_mode = config["counts"].get("cache")
+        if cache_mode is not None and cache_mode not in ("auto", "on", "off"):
+            errors.append("counts.cache: must be 'auto', 'on' or 'off'")
     if "merge_samples_separator" in config:
         sep = config.get("merge_samples_separator")
         if sep is not None and not isinstance(sep, str):
@@ -1221,6 +1224,11 @@ def validate_workflow_config(
         if fp is not None and fp not in ("reject", "round"):
             errors.append(
                 f"`counts.fractional_policy` must be 'reject' (default) or 'round', got {fp!r}"
+            )
+        cache_mode = counts.get("cache")
+        if cache_mode is not None and cache_mode not in ("auto", "on", "off"):
+            errors.append(
+                f"`counts.cache` must be 'auto' (default), 'on' or 'off', got {cache_mode!r}"
             )
     sep = config.get("merge_samples_separator", ",")
     if sep is not None and not isinstance(sep, str):

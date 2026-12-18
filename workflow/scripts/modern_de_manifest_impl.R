@@ -90,6 +90,7 @@ modern_de_manifest_stage <- function(ctx, design_state, de_state, genesets_state
       deseq2_output_file = if (!is.null(de_state$deseq2_output_file)) de_state$deseq2_output_file else NA_character_,
       deseq2_shrinkage = if (!is.null(deseq2_shrinkage)) deseq2_shrinkage else NA_character_,
       counts_validation = counts_validation,
+      counts_cache = if (!is.null(counts_cache)) counts_cache else NA_character_,
       legacy_cpm_alignment = if (!is.null(legacy_cpm_alignment)) legacy_cpm_alignment else NA_character_,
       contrast = if (!is.null(contrast_info)) contrast_info else NA_character_,
       two_sample_groups = if (!is.null(two_sample_groups)) two_sample_groups else NA_character_,

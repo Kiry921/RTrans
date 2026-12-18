@@ -72,6 +72,17 @@ properties:
           Handling of non-integer raw counts: "reject" (default, fail loudly)
           or "round" (round explicitly and record affected values/count in
           the manifest and log).
+      cache:
+        type: string
+        enum: [auto, "on", "off"]
+        default: auto
+        description: >-
+          Shared validated raw-counts cache under resources/cache/counts/
+          (issue #10): "auto" (default; read/publish cache, fall back to the
+          direct validated read with an explicit warning/status if the cache
+          entry is invalid or cannot be published), "on" (require a valid
+          cache read/publish; fail instead of falling back) or "off" (direct
+          validated read only, no cache reads/writes).
   models:
     type: array
     minItems: 1

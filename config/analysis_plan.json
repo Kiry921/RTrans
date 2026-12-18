@@ -2024,6 +2024,7 @@
       "suffix": ".txt",
       "table": null,
       "fractional_policy": "reject",
+      "cache": "auto",
       "merge_samples_separator": ",",
       "resolved_inputs": [
         "counts_data/*.txt"

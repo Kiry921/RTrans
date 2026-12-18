@@ -345,20 +345,27 @@ modern_de_design_stage <- function(ctx) {
   counts_table <- args[["counts-table"]]
   merge_sep <- normalize_merge_separator(args[["merge-separator"]], default = ",")
   fractional_policy <- normalize_fractional_policy(args[["fractional-policy"]])
+  counts_cache_mode <- resolve_counts_cache_mode(args, default = "auto")
 
   read_counts_full <- function(samples_keep) {
-    read_counts_validated(
+    read_counts_validated_cached(
       samples_keep, root,
       counts_dir = counts_cfg,
       counts_suffix = counts_suffix,
       counts_table = counts_table,
       merge_sep = merge_sep,
       fractional_policy = fractional_policy,
-      context = "modern_de"
+      context = "modern_de",
+      cache_mode = counts_cache_mode
     )
   }
 
   counts_full <- read_counts_full(use_samples)
+  counts_cache <- attr(counts_full, "counts_cache")
+  if (is.null(counts_cache)) {
+    counts_cache <- list(status = "disabled", mode = counts_cache_mode, enabled = FALSE)
+  }
+  log_msg("modern_de", sprintf("Counts cache: %s", counts_cache_log_line(counts_cache)))
   counts_validation <- attr(counts_full, "counts_validation")
   if (is.null(counts_validation)) {
     counts_validation <- list(fractional_counts = list(policy = fractional_policy, n_affected = 0L,
@@ -489,6 +496,7 @@ modern_de_design_stage <- function(ctx) {
     legacy_cpm_available = legacy_cpm_available,
     legacy_cpm_alignment = legacy_cpm_alignment,
     counts_validation = counts_validation,
+    counts_cache = counts_cache,
     counts_cfg = counts_cfg,
     counts_suffix = counts_suffix,
     counts_table = counts_table,
@@ -527,6 +535,7 @@ modern_de_design_stage <- function(ctx) {
       contrast = if (!is.null(contrast_info)) contrast_info else NA_character_,
       effect_description = effect_description,
       counts_validation = counts_validation,
+      counts_cache = counts_cache,
       legacy_cpm_alignment = if (!is.null(legacy_cpm_alignment)) legacy_cpm_alignment else NA_character_,
       counts_source = counts_source,
       n_genes_input = nrow(counts_mat),

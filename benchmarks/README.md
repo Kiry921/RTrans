@@ -165,6 +165,54 @@ These are synthetic-fixture observations for relative scaling, not real-study
 resource requirements; requested `resources:` defaults were kept unchanged.
 The empty template `measured_baseline.template.yaml` remains for future runs.
 
+## Counts cache benchmark: overlapping vs disjoint models (issue #10)
+
+`counts_cache_benchmark.py` + `counts_cache_benchmark.R` measure the shared
+validated raw-counts cache (`workflow/scripts/count_cache.R`) independently of
+the full pipeline stages:
+
+- **overlapping** scenario: all consumers (models/QC/WGCNA-like readers) share
+  the same sample mapping and count files → first consumer misses and
+  publishes the cache entry, subsequent consumers hit it;
+- **disjoint** scenario: every consumer has its own samples and count files →
+  every consumer misses and pays fingerprint/write overhead, so the direct
+  read path (`counts.cache: "off"` / `--counts-cache off`) can be preferable;
+- modes compared: `cache` (`counts.cache=auto`) vs `direct`
+  (`counts.cache=off`), each consumer in a fresh `Rscript` process;
+- metrics: wall/CPU time (`proc.time`), I/O byte counters
+  (`/proc/self/io` on Linux: `rchar`/`wchar`/`read_bytes`/`write_bytes`;
+  `NA` where unavailable), peak RSS (`VmHWM` on Linux; `NA` elsewhere), and a
+  deterministic signature of matrix values/order to verify that cache and
+  direct modes return identical results.
+
+Server / CI command (requires R and the workflow R packages):
+
+```bash
+export PATH=/local/klimovKA/envs/rtrans/bin:$PATH
+python benchmarks/counts_cache_benchmark.py run \
+  --out-dir /tmp/rtrans_counts_bench \
+  --consumers 9 --samples 8 --genes 300 --disjoint-samples 2
+```
+
+Outputs under `--out-dir`:
+
+- `counts_cache_benchmark.tsv` — one row per scenario/mode/consumer;
+- `counts_cache_summary.tsv` — per scenario/mode totals, cache hit/miss/
+  fallback counts, `n_missing_*` counters and `all_matrices_equal`;
+- `counts_cache_comparison.tsv` — cache vs direct elapsed/I/O ratios and
+  `preferred_by_elapsed` / `preferred_by_io` derived only from observed values;
+- `counts_cache_summary.md` — readable tables with explicit `NA`;
+- `counts_cache_benchmark.manifest.json` — status (`ok`/`partial`/`failed`/
+  `empty`), issues, files/sizes, host/platform/R version/parameters/commands.
+
+No numbers are prefilled or committed here; record real server measurements
+separately after review. On Windows/without R only `generate` and the Python
+unit tests (`tests/test_counts_cache_benchmark.py`, fixture generation,
+summarisation, `NA` handling, manifest status) run; they do not claim R
+measurements. The cache is stored in an isolated `--out-dir/cache` directory
+during the benchmark (not in repository `resources/`). `runtime` does not
+change `resources:` defaults (issue #11 policy).
+
 ## Updating measured baselines and documentation
 
 1. Run the three profiles on the server with a fixed `--cores` value (start

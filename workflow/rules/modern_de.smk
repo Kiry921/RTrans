@@ -90,6 +90,7 @@ rule modern_de_design:
         counts_table = config.get("counts", {}).get("table") or "null",
         merge_sep = merge_samples_separator() or "none",
         fractional_policy = config.get("counts", {}).get("fractional_policy", "reject"),
+        counts_cache = counts_cache_mode(),
         tmpdir = os.path.join(ROOT, "resources", "tmp"),
     threads: config.get("resources", {}).get("modern_de_threads", 1)
     resources:
@@ -101,7 +102,7 @@ rule modern_de_design:
     shell:
         """
         mkdir -p "{params.tmpdir}" "{LOGS}/models/{wildcards.model}"
-        TMPDIR={params.tmpdir:q} {params.cmd} --results-dir {params.results_dir:q} --species {params.species:q} --organism-profile-b64 {params.organism_b64} --model {params.model_name:q} --slug {wildcards.model:q} --model-spec-b64 {params.model_spec_b64:q} --samples {params.samples:q} --counts-dir {params.counts_dir:q} --counts-suffix {params.counts_suffix:q} --counts-table {params.counts_table:q} --merge-separator {params.merge_sep:q} --fractional-policy {params.fractional_policy:q} > {log:q} 2>&1
+        TMPDIR={params.tmpdir:q} {params.cmd} --results-dir {params.results_dir:q} --species {params.species:q} --organism-profile-b64 {params.organism_b64} --model {params.model_name:q} --slug {wildcards.model:q} --model-spec-b64 {params.model_spec_b64:q} --samples {params.samples:q} --counts-dir {params.counts_dir:q} --counts-suffix {params.counts_suffix:q} --counts-table {params.counts_table:q} --merge-separator {params.merge_sep:q} --fractional-policy {params.fractional_policy:q} --counts-cache {params.counts_cache:q} > {log:q} 2>&1
         """
 
 

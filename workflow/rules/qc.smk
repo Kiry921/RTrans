@@ -25,6 +25,7 @@ rule qc:
         counts_table = config.get("counts", {}).get("table") or "null",
         merge_sep = merge_samples_separator() or "none",
         fractional_policy = config.get("counts", {}).get("fractional_policy", "reject"),
+        counts_cache = counts_cache_mode(),
         models_b64 = qc_models_b64(),
         qc_b64 = qc_config_b64(),
         tmpdir = os.path.join(ROOT, "resources", "tmp"),
@@ -39,5 +40,5 @@ rule qc:
     shell:
         """
         mkdir -p {params.tmpdir:q} {params.logs:q}
-        TMPDIR={params.tmpdir:q} {params.cmd} --results-dir {params.results_dir:q} --species {params.species:q} --organism-profile-b64 {params.organism_b64:q} --samples {params.samples:q} --counts-dir {params.counts_dir:q} --counts-suffix {params.counts_suffix:q} --counts-table {params.counts_table:q} --merge-separator {params.merge_sep:q} --fractional-policy {params.fractional_policy:q} --models-b64 {params.models_b64:q} --qc-b64 {params.qc_b64:q} > {log:q} 2>&1
+        TMPDIR={params.tmpdir:q} {params.cmd} --results-dir {params.results_dir:q} --species {params.species:q} --organism-profile-b64 {params.organism_b64:q} --samples {params.samples:q} --counts-dir {params.counts_dir:q} --counts-suffix {params.counts_suffix:q} --counts-table {params.counts_table:q} --merge-separator {params.merge_sep:q} --fractional-policy {params.fractional_policy:q} --counts-cache {params.counts_cache:q} --models-b64 {params.models_b64:q} --qc-b64 {params.qc_b64:q} > {log:q} 2>&1
         """

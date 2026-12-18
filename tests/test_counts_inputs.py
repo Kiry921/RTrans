@@ -94,6 +94,18 @@ class CountsInputsTests(unittest.TestCase):
         files = self.ns["counts_inputs"]()
         self.assertEqual(files, [os.path.join(str(self.root), "table/counts.tsv")])
 
+    def test_counts_cache_mode_default_and_overrides(self):
+        cfg = self.ns["config"]
+        self.assertEqual(self.ns["counts_cache_mode"](), "auto")
+        cfg["counts"]["cache"] = "on"
+        self.assertEqual(self.ns["counts_cache_mode"](), "on")
+        cfg["counts"]["cache"] = "OFF"
+        self.assertEqual(self.ns["counts_cache_mode"](), "off")
+        cfg["counts"]["cache"] = None
+        self.assertEqual(self.ns["counts_cache_mode"](), "auto")
+        cfg["counts"]["cache"] = ""
+        self.assertEqual(self.ns["counts_cache_mode"](), "auto")
+
 
 if __name__ == "__main__":
     unittest.main()
