@@ -265,8 +265,6 @@ def modern_de_targets():
 
 
 def wgcna_targets():
-    if not LEGACY_ENABLED:
-        return []
     if step_enabled("wgcna", False) and config.get("wgcna_groups"):
         return [os.path.join(RESULTS, "wgcna", "wgcna.manifest.json")]
     return []
@@ -319,7 +317,7 @@ def modern_de_inputs(wildcards):
     inputs = {
         "samples": os.path.join(ROOT, config["samples"]),
         "annotation": ANNOTATION_MANIFEST,
-        "scripts": script_list("step_modern_de.R", "common.R", "annotation.R"),
+        "scripts": script_list("step_modern_de.R", "common.R", "annotation.R", "count_io.R"),
     }
     if LEGACY_ENABLED:
         inputs["startup"] = os.path.join(RESULTS, "Startup.Data.rds")

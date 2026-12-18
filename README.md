@@ -106,7 +106,11 @@ reports`).
   running-ES GSEA-графики); неприменимые для организма базы попадают в
   `ora_summary.tsv` со статусом `skipped (not applicable for organism)`;
 - `wgcna_groups` + `wgcna` — таблица признаков и параметры WGCNA (при наличии
-  листа «WGCNA groups» в книге параметров включается конвертером);
+  листа «WGCNA groups» в книге параметров включается конвертером). WGCNA
+  работает для любых организмов: legacy-организмы берут `results/CPMs.tsv`,
+  не-legacy (растения/грибы/дрожжи/custom) — валидированные raw counts по
+  таблице образцов (с современным кэшем аннотаций); правило `wgcna_all`
+  включено в `all` при `steps.wgcna: true` и заданном `wgcna_groups`;
 - `parameters_file` — Excel-книга исходного формата: на время гибридной
   миграции `Prepare()` читает из неё расширенные и кастомные листы;
 - `resources` — потоки/память по умолчанию.
@@ -148,6 +152,35 @@ gene_sets              [interpro]
 `workflow/organisms.yaml`; для профилей с `legacy: false` legacy-шаги в
 `config.yaml` автоматически отключаются, а `modern_de.gene_sets` заполняется
 коллекциями профиля. Готовый шаблон книги с листом `Organism` —
+`examples/RTrans.parameters.organisms.xlsx`.
+
+#### Лист `Model design` (дизайн моделей в Excel)
+
+Необязательный лист **`Model design`** позволяет задать явный дизайн
+моделей прямо в книге параметров (конвертер переносит поля в `models[]`
+`config.yaml`, поэтому они не теряются при повторной конвертации).
+Строки, начинающиеся с `#`, — комментарии. Заголовки нечувствительны к
+регистру, пробелам и подчёркиваниям:
+
+| Колонка | Назначение |
+|---|---|
+| `model` | имя модели из `Sample setup` (или её `slug`) |
+| `formula` | R-формула без отклика, например `~ Condition + Age` |
+| `coefficient` | явный коэффициент дизайна (например `Conditiontreatment`) |
+| `contrast` | контраст в YAML/JSON: `{factor: Condition, numerator: treatment, denominator: control}` или список из 3 строк |
+| `contrast_factor`, `contrast_numerator`, `contrast_denominator` | альтернатива `contrast` по отдельным колонкам (заполняются вместе) |
+| `reference_levels` | референсные уровни: `Condition=control; Age=young` или YAML-мэппинг `{Condition: control}` |
+
+Пример строки (коэффициент и контраст взаимно исключают друг друга):
+
+```text
+model       formula             coefficient        contrast_factor  contrast_numerator  contrast_denominator  reference_levels
+Condition   ~ Condition + Age   Conditiontreatment  (пусто)          (пусто)             (пусто)               Condition=control
+```
+
+Неизвестное имя модели, дубликаты строк, неполный контраст или одновременное
+задание `coefficient` и `contrast` останавливают конвертер с понятной ошибкой.
+Готовый лист-шаблон с закомментированными примерами добавлен в
 `examples/RTrans.parameters.organisms.xlsx`.
 
 ### Корректность расчётов и контроль целостности (P0)
@@ -363,6 +396,38 @@ snakemake all --until enrichment_all --cores 8
 `indetails_all`, `enrichment_all`, `kegg_viz_all`, `profiles_all`,
 `modern_de_all`, `enrichplot_all`, `wgcna_all`, `reports_all`.
 
+## Тесты и CI
+
+В репозитории добавлены автотесты и GitHub Actions workflow
+(`.github/workflows/ci.yml`):
+
+- **Python-тесты** (`tests/test_*.py`, стандартный `unittest`):
+  конвертер (фильтрация `_vs_`, `Organism`, лист `Model design`, строгая
+  проверка профиля, ошибки дизайна), валидация конфигурации (схема,
+  дубликаты slug, дрейф `consistency`, явный профиль организма),
+  `check_results.py` (размеры файлов, stale-файлы, ожидаемые манифесты/отчёты,
+  WGCNA);
+- **R-интеграционные тесты** (`tests/test_modern_de.R`): запуск
+  `step_modern_de.R` на синтетических данных без Bioconductor-пакетов —
+  простая модель, контраст/референс, ошибка неоднозначного эффекта, явный
+  коэффициент, имя предиктора с пробелом, несовпадение наборов генов, NA,
+  дубликаты, counts table, two-sample log2FC-only, очистка stale-файлов;
+- **dry-run** Snakemake (`snakemake -n --cores 1`) на конфигурации примера.
+
+Локальный/серверный запуск:
+
+```bash
+python bin/check_config.py config/config.yaml
+python -m unittest discover -s tests -p "test_*.py" -v
+Rscript tests/test_modern_de.R
+```
+
+CI-job `python-tests` устанавливает `pyyaml openpyxl pandas jsonschema` и
+запускает проверку конфига + все Python-тесты; `snakemake-dry-run` ставит
+Snakemake 9 и проверяет DAG; `r-tests` ставит R-пакеты
+`data.table`, `ggplot2`, `ggrepel`, `jsonlite`, `yaml`, `base64enc` и
+запускает `tests/test_modern_de.R`.
+
 ## Структура репозитория
 
 ```
@@ -376,6 +441,9 @@ bin/rtrans-params-to-yaml.py   конвертер Excel → config/
 bin/check_config.py            проверка config.yaml (схема, модели, consistency)
 bin/check_results.py           проверка манифестов/файлов/отчётов (--config)
 workflow/scripts/config_validation.py  валидация конфигурации для Snakefile/CLI
+workflow/scripts/count_io.R    валидация/чтение counts (modern_de, WGCNA)
+tests/                         Python unit-тесты и R-интеграционные тесты
+.github/workflows/ci.yml       CI: тесты, check_config, Snakemake dry-run
 legacy/                        оригинальный код RTrans (справочник)
 examples/                      пример книги параметров
 counts_data/                   пример данных (84 образца, человек)
@@ -436,10 +504,24 @@ docs/architecture.md           аудит, архитектура, журнал 
       терминов/1289 генов, KEGG 159; ORA 9 KEGG), S. cerevisiae (GO 8176
       терминов/6164 гена, KEGG 144, WikiPathways 100; ORA 53 GO BP). Тестовые
       наборы и конфиги: `/local/klimovKA/rtrans_tests/<organism>/` (на сервере).
+- [x] Лист `Model design` в Excel-конвертере (формулы, коэффициенты,
+  контрасты, референсные уровни сохраняются при повторной конвертации);
+  шаблон обновлён.
+- [x] WGCNA для не-legacy организмов: `step_wgcna.R`/`wgcna.smk` считают CPM из
+  валидированных raw counts по `samples`/`counts` (legacy-путь через
+  `CPMs.tsv` сохранён), используют современный кэш аннотаций; проверено на
+  синтетике Arabidopsis (13 модулей, 13 файлов, `check_results` учитывает
+  `wgcna.manifest.json`).
+- [x] Автотесты (`tests/`) и CI workflow (`.github/workflows/ci.yml`):
+  Python unit-тесты, R-интеграционные тесты `step_modern_de.R` и
+  Snakemake dry-run.
+- [x] Полный прогон Atlant по обновлённому коду в новой папке
+  `/local/klimovKA/rtrans_trials/drought_atlant/retest` (88 моделей: 24
+  DESeq2/limma + 64 two-sample log2FC-only; 267 шагов, 2:07 на 32 ядрах;
+  88 отчётов моделей + сводный; `check_results.py --config` — OK).
 - [ ] Сверка с эталонным прогоном старой версии (R 3.6 / Bioc ~3.10): solve
       старого окружения не собрался; проверки — функциональные на современном
       стеке.
-- [ ] Полный прогон `all` на новых тестовых данных (следующий этап).
 
 ## Лицензия
 

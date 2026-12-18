@@ -419,3 +419,43 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   replicated DESeq2/limma + paired two-sample log2FC-only) за 1 мин: 9 задач,
   modern/enrichplot/manifest/отчёты, `check_results.py --config` — OK;
   Quarto-отчёты с новыми манифестами отрендерены и проверены.
+
+## 8. Доработки после аудита (Model design, WGCNA, тесты/CI, Atlant retest)
+
+- **`Model design` в Excel**: конвертер читает одноимённый лист
+  (`model`, `formula`, `coefficient`, `contrast` или
+  `contrast_factor/numerator/denominator`, `reference_levels` в формате
+  `Predictor=level; ...` либо YAML); строки `#` — комментарии; ошибки
+  (неизвестная модель, дубликат, конфликт coefficient/contrast, неполный
+  контраст) останавливают конвертацию. Поля попадают в `models[]`
+  `config.yaml` и переживают повторную конвертацию; шаблон
+  `examples/RTrans.parameters.organisms.xlsx` содержит лист с примерами.
+  Сигнатура `consistency.models_sha256` по-прежнему считается только по
+  `name+slug`, поэтому ручные и Excel-поля дизайна её не ломают.
+- **Modern WGCNA для не-legacy**: валидация/чтение counts вынесены в общий
+  `workflow/scripts/count_io.R` (используется `step_modern_de.R` и
+  `step_wgcna.R`, включая поддержку merged sample names через разделитель);
+  `step_wgcna.R` использует `CPMs.tsv` для legacy и считает CPM из
+  валидированных raw counts по `samples`/`counts` для растений/грибов/дрожжей;
+  аннотация — через `load_modern_annotation()`; манифест фиксирует
+  `organism`, `cpm_source`, `file_sizes`. Правило `wgcna` доступно при
+  `LEGACY_ENABLED=false`, `wgcna_targets()` больше не зависит от legacy;
+  `check_results.py --config` ожидает `wgcna/wgcna.manifest.json` при
+  включённом шаге. Проверено на Arabidopsis: 13 модулей, 13 файлов,
+  `check_results` OK.
+- **Тесты и CI**: добавлены `tests/test_config_validation.py`,
+  `tests/test_converter.py`, `tests/test_check_results.py` (unittest, 15
+  тестов) и `tests/test_modern_de.R` (интеграционные сценарии
+  `step_modern_de.R` без Bioconductor: дизайн/контраст/ошибки/counts/
+  two-sample/очистка stale); локально/на сервере все проходят.
+  `.github/workflows/ci.yml` запускает Python-тесты + `check_config.py`,
+  Snakemake dry-run и R-тесты (CRAN-пакеты data.table, ggplot2, ggrepel,
+  jsonlite, yaml, base64enc).
+- **Полный прогон Atlant**: `/local/klimovKA/rtrans_trials/drought_atlant/retest`
+  (конфиг из `drought_atlant.sample.setup.paired_slices.adapted.xlsx`, 88
+  моделей без метаданных/QC, `gene_sets: [interpro]`): `snakemake all` —
+  267 шагов, 2:07 на 32 ядрах; 24 модели DESeq2+limma (replicated), 64 —
+  two-sample log2FC-only с пропуском enrichplot (статус skipped); 88
+  модельных + сводный отчёт; `check_results.py --config` — все 268 строк OK;
+  старые результаты в `drought_atlant/results` не затронуты.
+  Логи: `retest/logs/`, основной лог: `retest/run.log`.

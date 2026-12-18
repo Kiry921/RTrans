@@ -245,6 +245,186 @@ def find_profile_key(profiles, key):
     return None
 
 
+DESIGN_HEADER_ALIASES = {
+    "model": "model", "model_name": "model", "name": "model", "slug": "model",
+    "formula": "formula", "design_formula": "formula",
+    "coefficient": "coefficient", "coefficient_name": "coefficient", "coef": "coefficient",
+    "contrast": "contrast",
+    "contrast_factor": "contrast_factor", "factor": "contrast_factor",
+    "contrast_numerator": "contrast_numerator", "numerator": "contrast_numerator",
+    "contrast_denominator": "contrast_denominator", "denominator": "contrast_denominator",
+    "reference_levels": "reference_levels", "reference_level": "reference_levels",
+    "reference": "reference_levels",
+}
+
+
+def _norm_header(value):
+    return re.sub(r"[^a-z0-9]+", "_", clean_text(value).lower()).strip("_")
+
+
+def parse_reference_levels_value(text, model_name=""):
+    """Parse 'Predictor=level; Predictor2=level2' or a YAML/JSON mapping."""
+    s = clean_text(text)
+    if not s:
+        return None
+    if s.startswith("{"):
+        try:
+            obj = yaml.safe_load(s)
+        except Exception as exc:
+            raise ValueError(f"Model design ({model_name}): invalid reference_levels mapping: {exc}")
+        if not isinstance(obj, dict) or not obj:
+            raise ValueError(f"Model design ({model_name}): reference_levels must be a non-empty mapping")
+        out = {}
+        for key, value in obj.items():
+            kk = clean_text(key)
+            vv = clean_text(value)
+            if not kk or not vv:
+                raise ValueError(f"Model design ({model_name}): empty predictor/level in reference_levels")
+            out[kk] = vv
+        return out
+    out = {}
+    for part in re.split(r"[;\n]+", s):
+        part = part.strip()
+        if not part:
+            continue
+        if "=" not in part:
+            raise ValueError(
+                f"Model design ({model_name}): reference_levels must look like "
+                f"'Predictor=level; Predictor2=level2' (got {part!r})"
+            )
+        key, value = part.split("=", 1)
+        key = clean_text(key)
+        value = clean_text(value)
+        if not key or not value:
+            raise ValueError(f"Model design ({model_name}): empty predictor/level in reference_levels")
+        out[key] = value
+    return out or None
+
+
+def parse_contrast_value(text, model_name=""):
+    """Parse contrast as YAML/JSON mapping {factor, numerator, denominator} or 3-item list."""
+    s = clean_text(text)
+    if not s:
+        return None
+    try:
+        obj = yaml.safe_load(s)
+    except Exception as exc:
+        raise ValueError(f"Model design ({model_name}): invalid contrast specification: {exc}")
+    if isinstance(obj, dict):
+        if set(obj.keys()) != {"factor", "numerator", "denominator"}:
+            raise ValueError(
+                f"Model design ({model_name}): contrast mapping must have exactly keys "
+                "factor, numerator, denominator"
+            )
+        out = {k: clean_text(obj[k]) for k in ("factor", "numerator", "denominator")}
+    elif isinstance(obj, (list, tuple)) and len(obj) == 3:
+        out = {
+            "factor": clean_text(obj[0]),
+            "numerator": clean_text(obj[1]),
+            "denominator": clean_text(obj[2]),
+        }
+    else:
+        raise ValueError(
+            f"Model design ({model_name}): contrast must be a mapping "
+            f"{{factor, numerator, denominator}} or a 3-item list (got {s!r})"
+        )
+    if not all(out.values()):
+        raise ValueError(f"Model design ({model_name}): contrast factor/numerator/denominator must be non-empty")
+    return out
+
+
+def read_model_design_sheet(wb, models, slugs):
+    """Optional sheet 'Model design': explicit formula/coefficient/contrast/reference_levels.
+
+    Columns (case/space/underscore-insensitive):
+      model | formula | coefficient | contrast |
+      contrast_factor, contrast_numerator, contrast_denominator |
+      reference_levels
+    Rows whose first cell starts with '#' are comments.
+    """
+    if "Model design" not in wb.sheetnames:
+        return {}
+    ws = wb["Model design"]
+    rows = [list(r) for r in ws.iter_rows(values_only=True)]
+    header_map = {}
+    header = None
+    records = []
+    for raw in rows:
+        vals = [clean_text(v) for v in raw]
+        if not any(vals):
+            continue
+        if vals[0].startswith("#"):
+            continue
+        if header is None:
+            header = vals
+            for idx, h in enumerate(header):
+                canon = DESIGN_HEADER_ALIASES.get(_norm_header(h))
+                if canon:
+                    if canon in header_map:
+                        raise ValueError(f"Model design: duplicate column for {canon!r}")
+                    header_map[canon] = idx
+            if "model" not in header_map:
+                raise ValueError("Model design sheet must contain a 'model' (or 'model name') column")
+            continue
+        rec = {canon: (vals[idx] if idx < len(vals) else "") for canon, idx in header_map.items()}
+        rec["model"] = clean_text(rec.get("model", ""))
+        if rec["model"]:
+            records.append(rec)
+
+    slug_to_name = {str(s): str(n) for n, s in zip(models, slugs)}
+    name_set = {str(n) for n in models}
+    out = {}
+    for rec in records:
+        ref = rec["model"]
+        if ref in name_set:
+            name = ref
+        elif ref in slug_to_name:
+            name = slug_to_name[ref]
+        else:
+            raise ValueError(
+                f"Model design: model {ref!r} is not in the configured model list; "
+                f"known models: {', '.join(str(n) for n in models)}"
+            )
+        if name in out:
+            raise ValueError(f"Model design: duplicate rows for model {name!r}")
+        entry = {}
+        formula = clean_text(rec.get("formula", ""))
+        if formula:
+            entry["formula"] = formula
+        coefficient = clean_text(rec.get("coefficient", ""))
+        contrast_text = clean_text(rec.get("contrast", ""))
+        cf = clean_text(rec.get("contrast_factor", ""))
+        cn = clean_text(rec.get("contrast_numerator", ""))
+        cd = clean_text(rec.get("contrast_denominator", ""))
+        contrast = None
+        if contrast_text:
+            if cf or cn or cd:
+                raise ValueError(
+                    f"Model design ({name}): use either 'contrast' or "
+                    "contrast_factor/contrast_numerator/contrast_denominator columns, not both"
+                )
+            contrast = parse_contrast_value(contrast_text, name)
+        elif cf or cn or cd:
+            if not (cf and cn and cd):
+                raise ValueError(
+                    f"Model design ({name}): contrast_factor, contrast_numerator and "
+                    "contrast_denominator must be filled together"
+                )
+            contrast = {"factor": cf, "numerator": cn, "denominator": cd}
+        if coefficient and contrast is not None:
+            raise ValueError(f"Model design ({name}): specify either coefficient or contrast, not both")
+        if coefficient:
+            entry["coefficient"] = coefficient
+        if contrast is not None:
+            entry["contrast"] = contrast
+        refs = parse_reference_levels_value(rec.get("reference_levels", ""), name)
+        if refs:
+            entry["reference_levels"] = refs
+        if entry:
+            out[name] = entry
+    return out
+
+
 def read_organism_sheet(wb):
     """Optional sheet 'Organism' with key/value profile overrides (dotted keys)."""
     if "Organism" not in wb.sheetnames:
@@ -404,6 +584,12 @@ def main():
     models = list(dict.fromkeys(models))
     slugs = unique_slugs(models)
 
+    # --- optional model design sheet (explicit formula/coefficient/contrast) ---
+    try:
+        model_design = read_model_design_sheet(wb, models, slugs)
+    except ValueError as exc:
+        sys.exit(f"error: {exc}")
+
     # --- step flags (derived from Advanced parameters) ---------------------
     def flag(name, default=True):
         return to_bool(find_key(adv_pairs, name, default=default), default)
@@ -510,7 +696,11 @@ def main():
         consistency_files["wgcna_groups"] = {
             "path": wgcna_groups_path,
             "sha256": file_sha256(out / "wgcna_groups.tsv", normalize_newlines=True)}
-    model_entries = [{"name": n, "slug": s} for n, s in zip(models, slugs)]
+    model_entries = []
+    for n, s in zip(models, slugs):
+        entry = {"name": n, "slug": s}
+        entry.update(model_design.get(n, {}))
+        model_entries.append(entry)
     repo_root = Path(__file__).resolve().parent.parent
     try:
         xlsx_cfg_path = args.xlsx.resolve().relative_to(repo_root.resolve()).as_posix()

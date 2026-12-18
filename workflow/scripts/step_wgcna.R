@@ -13,6 +13,7 @@ if (!length(.root_idx) || .root_idx == length(.argv)) stop("--root argument is r
 root <- normalizePath(.argv[.root_idx + 1L], winslash = "/", mustWork = TRUE)
 source(file.path(root, "workflow", "scripts", "common.R"))
 source(file.path(root, "workflow", "scripts", "annotation.R"))
+source(file.path(root, "workflow", "scripts", "count_io.R"))
 args <- parse_cli(.argv)
 
 results_dir <- args[["results-dir"]]
@@ -27,6 +28,7 @@ min_module_size <- if (is.null(args[["min-module-size"]])) 30L else as.integer(a
 merge_cut <- if (is.null(args[["merge-cut"]])) 0.25 else as.numeric(args[["merge-cut"]])
 n_threads <- if (is.null(args[["threads"]])) 1L else as.integer(args[["threads"]])
 n_hub <- if (is.null(args[["hub-n"]])) 10L else as.integer(args[["hub-n"]])
+org <- organism_from_cli(args, root, species)
 
 out_dir <- file.path(results_abs, "wgcna")
 # Remove stale WGCNA outputs from previous runs/configs before writing new ones.
@@ -46,17 +48,56 @@ suppressPackageStartupMessages({ library(WGCNA); library(ggplot2); library(data.
 options(stringsAsFactors = FALSE)
 allowWGCNAThreads(nThreads = n_threads)
 
-log_msg("wgcna", sprintf("Loading CPMs and traits (max genes=%d, minModuleSize=%d, mergeCutHeight=%.2f)",
+log_msg("wgcna", sprintf("Loading traits and CPMs (max genes=%d, minModuleSize=%d, mergeCutHeight=%.2f)",
                          max_genes, min_module_size, merge_cut))
-cpm <- read_cpms_matrix(file.path(results_abs, "CPMs.tsv"))
-cpm_mat <- cpm$mat
-
 traits <- read.delim(groups_abs, check.names = FALSE, stringsAsFactors = FALSE)
 if (ncol(traits) < 2) stop("WGCNA groups table must contain 'Sample names' and at least one trait column")
 rownames(traits) <- as.character(traits[[1]])
 traits <- traits[, -1, drop = FALSE]
-common_samples <- intersect(rownames(traits), colnames(cpm_mat))
-if (length(common_samples) < 5) stop("Fewer than 5 samples match between WGCNA groups and CPMs.tsv")
+
+# CPM source: legacy Prepare output (CPMs.tsv) when present, otherwise compute
+# CPM from validated raw counts using the sample table (non-legacy organisms).
+cpm_file <- file.path(results_abs, "CPMs.tsv")
+if (file.exists(cpm_file)) {
+  cpm_source <- "CPMs.tsv"
+  cpm <- read_cpms_matrix(cpm_file)
+  cpm_mat <- cpm$mat
+  common_samples <- intersect(rownames(traits), colnames(cpm_mat))
+} else {
+  samples_file <- args[["samples"]]
+  if (is.null(samples_file) || !nzchar(samples_file) || samples_file == "null") {
+    stop("--samples is required for WGCNA when results/CPMs.tsv is absent")
+  }
+  samples_abs <- resolve_counts_path(root, samples_file)
+  if (!file.exists(samples_abs)) stop("Sample table not found: ", samples_abs)
+  samples <- read.delim(samples_abs, check.names = FALSE, stringsAsFactors = FALSE)
+  if (!("Sample names" %in% colnames(samples))) stop("Sample table has no 'Sample names' column: ", samples_abs)
+  sample_ids <- trimws(as.character(samples[["Sample names"]]))
+  common_samples <- intersect(rownames(traits), sample_ids)
+  if (length(common_samples) < 5) {
+    stop("Fewer than 5 samples match between WGCNA groups and sample table (", samples_abs, ")")
+  }
+  counts_cfg <- args[["counts-dir"]]
+  counts_suffix <- args[["counts-suffix"]]
+  counts_table <- args[["counts-table"]]
+  merge_sep <- if (is.null(args[["merge-separator"]])) "," else args[["merge-separator"]]
+  if (is.null(merge_sep) || is.na(merge_sep) || identical(merge_sep, "null")) merge_sep <- ","
+  counts <- read_counts_validated(
+    common_samples, root,
+    counts_dir = counts_cfg,
+    counts_suffix = counts_suffix,
+    counts_table = counts_table,
+    merge_sep = merge_sep,
+    context = "wgcna"
+  )
+  cpm_mat <- compute_cpm_matrix(counts, log = FALSE)
+  cpm_source <- if (!is.null(counts_table) && nzchar(counts_table) && counts_table != "null") {
+    counts_table
+  } else if (!is.null(counts_cfg) && nzchar(counts_cfg)) counts_cfg else "counts_data"
+  log_msg("wgcna", sprintf("Computed CPM matrix from raw counts for %s: %d genes x %d samples",
+                           org$code, nrow(cpm_mat), ncol(cpm_mat)))
+}
+if (length(common_samples) < 5) stop("Fewer than 5 samples match between WGCNA groups and expression matrix")
 traits <- traits[common_samples, , drop = FALSE]
 traits_num <- as.data.frame(lapply(traits, function(v) {
   if (is.character(v) || is.factor(v)) {
@@ -213,12 +254,17 @@ gene_assign <- data.frame(
   own_kME = vapply(seq_len(ncol(datExpr)), function(j) kME[j, paste0("kME", module_colors[colnames(datExpr)[j]])], numeric(1)),
   stringsAsFactors = FALSE
 )
-ann <- tryCatch(build_species_annotation(species, root), error = function(e) NULL)
-if (!is.null(ann)) {
-  idx <- match(gene_assign$gene_id, ann$ensembl_gene_id)
-  gene_assign$symbol <- ann$external_gene_name[idx]
+ann <- tryCatch(load_modern_annotation(root, org), error = function(e) {
+  warning("Annotation table unavailable for WGCNA: ", conditionMessage(e))
+  NULL
+})
+if (!is.null(ann) && nrow(ann)) {
+  ann$symbol <- if ("symbol" %in% names(ann)) as.character(ann$symbol) else NA_character_
+  ann$description <- if ("description" %in% names(ann)) as.character(ann$description) else NA_character_
+  idx <- match(gene_assign$gene_id, as.character(ann$gene_id))
+  gene_assign$symbol <- ann$symbol[idx]
   gene_assign$description <- ann$description[idx]
-  gene_assign <- gene_assign[, c("gene_id", "symbol", "module", "module_label", "own_kME", "description")]
+  gene_assign <- gene_assign[, c("gene_id", "symbol", "module", "module_label", "own_kME", "description"), drop = FALSE]
 }
 gene_assign <- gene_assign[order(gene_assign$module, -abs(gene_assign$own_kME)), , drop = FALSE]
 fwrite(gene_assign, out_file("module_assignments.tsv"), sep = "\t")
@@ -245,6 +291,8 @@ write_manifest(
   files = as.list(produced),
   extra = list(
     species = species,
+    organism = org$code,
+    cpm_source = cpm_source,
     samples = as.list(rownames(datExpr)),
     traits = as.list(colnames(traits_num)),
     n_input_genes = nrow(cpm_mat),

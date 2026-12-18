@@ -178,6 +178,8 @@ def expected_from_config(cfg):
         top_manifests.append(("(prepare)", "prepare.manifest.json"))
     if _step_flag(steps, "summaries", True):
         top_manifests.append(("(summaries)", "summaries/summaries.manifest.json"))
+    if _step_flag(steps, "wgcna", False) and cfg.get("wgcna_groups"):
+        top_manifests.append(("(wgcna)", "wgcna/wgcna.manifest.json"))
 
     reports = []
     if reports_enabled:
