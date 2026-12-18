@@ -528,6 +528,35 @@ def dashboard_inputs(wildcards=None):
             inputs[f"global_{step}"] = _plan_result_path(rel)
     return inputs
 
+def survival_config_b64():
+    """Pass the explicit `survival:` configuration to the survival step."""
+    return base64.b64encode(
+        json.dumps(config.get("survival", {}) or {}, ensure_ascii=False, default=str).encode("utf-8")
+    ).decode("ascii")
+
+
+def survival_targets():
+    state = plan_step_state("survival")
+    if state is not None:
+        if state.get("enabled"):
+            return [os.path.join(RESULTS, "survival", "survival.manifest.json")]
+        return []
+    if not step_enabled("survival", False):
+        return []
+    if not isinstance(config.get("survival"), dict) or not config.get("survival"):
+        return []
+    return [os.path.join(RESULTS, "survival", "survival.manifest.json")]
+
+
+def survival_inputs(wildcards=None):
+    return {
+        "config": os.path.join(ROOT, "config", "config.yaml"),
+        "samples": os.path.join(ROOT, config["samples"]),
+        "scripts": script_list(
+            "step_survival.R", "survival.R", "survival_metadata.py", "common.R", "count_io.R"
+        ),
+    }
+
 
 def report_targets():
     state = plan_step_state("reports")
@@ -616,6 +645,7 @@ def pipeline_output_targets():
         + gene_lookup_targets()
         + wgcna_targets()
         + qc_targets()
+        + survival_targets()
         + report_targets()
         + publication_targets()
         + dashboard_targets()

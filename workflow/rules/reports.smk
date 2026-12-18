@@ -67,6 +67,10 @@ def summary_report_inputs(wildcards=None):
         inputs["de_excel_manifest"] = os.path.join(
             RESULTS, "de_excel", "de_excel.manifest.json"
         )
+    if (plan_step_state("survival") or {}).get("enabled"):
+        inputs["survival_manifest"] = os.path.join(
+            RESULTS, "survival", "survival.manifest.json"
+        )
     return inputs
 
 

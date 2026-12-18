@@ -22,6 +22,7 @@ Skip reason codes:
   * ``not_applicable_for_organism`` - legacy step for ``legacy: false`` profile;
   * ``disabled_by_config``          - explicit/default step flag is false;
   * ``missing_prerequisite``        - enabled flag requires another step/input;
+  * ``not_configured``              - opt-in step has no `survival:` block;
   * ``not_required``                - resource rule not needed by enabled steps.
 """
 from __future__ import annotations
@@ -76,6 +77,7 @@ LEGACY_GLOBAL_STEPS = ("prepare", "summaries")
 _SKIP_NOT_APPLICABLE = "not_applicable_for_organism"
 _SKIP_DISABLED = "disabled_by_config"
 _SKIP_PREREQ = "missing_prerequisite"
+_SKIP_NOT_CONFIGURED = "not_configured"
 _SKIP_NOT_REQUIRED = "not_required"
 
 
@@ -335,6 +337,7 @@ def _flag_mapping(cfg):
         ("wgcna", "wgcna", False),
         ("annotation_coverage", "annotation_coverage", True),
         ("qc", "qc", True),
+        ("survival", "survival", False),
         ("run_manifest", "run_manifest", True),
         ("publication", "publication", True),
     ]:
@@ -644,6 +647,33 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         skip_reasons["qc"] = _skip(
             _SKIP_DISABLED, f"{flag_path}=false ({flag_src})"
         )
+
+    # survival (opt-in explicit time-to-event module; issue #24).  Requires an
+    # explicit `survival:` block; never inferred from follow-up columns.
+    flag_path, flag_val, flag_src = flags["survival"]
+    survival_cfg = cfg.get("survival")
+    has_survival_cfg = isinstance(survival_cfg, dict) and bool(survival_cfg)
+    if flag_src == "config" and not flag_val:
+        enabled["survival"] = False
+        skip_reasons["survival"] = _skip(
+            _SKIP_DISABLED, f"{flag_path}=false ({flag_src})"
+        )
+    elif has_survival_cfg:
+        enabled["survival"] = True
+    else:
+        enabled["survival"] = False
+        if flag_src == "config" and flag_val:
+            detail = (
+                "steps.survival=true requires an explicit `survival:` "
+                "configuration block (time_column, time_unit, event_column, "
+                "event_codes, censor_codes)"
+            )
+        else:
+            detail = (
+                "no `survival:` configuration block; time-to-event analysis is "
+                "opt-in and never inferred from follow-up columns"
+            )
+        skip_reasons["survival"] = _skip(_SKIP_NOT_CONFIGURED, detail)
 
     # run_manifest (versioned run provenance; organism-independent)
     flag_path, flag_val, flag_src = flags["run_manifest"]
@@ -976,6 +1006,32 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         outputs_root=[result_root(r) for r in ann_cov_rels],
     )
 
+    # survival (issue #24: explicit time-to-event module; opt-in via `survival:`)
+    survival_rels = [
+        "survival/survival.manifest.json",
+        "survival/survival.html",
+        "survival/survival_samples.tsv",
+        "survival/survival_issues.tsv",
+        "survival/survival_methods.tsv",
+        "survival/survival_covariates.tsv",
+        "survival/survival_gene_associations.tsv",
+        "survival/survival_top_genes.tsv",
+        "survival/survival_ph_diagnostics.tsv",
+        "survival/survival_group_summary.tsv",
+        "survival/survival_group_tests.tsv",
+    ]
+    survival_inputs = [samples_in, "config/config.yaml", *counts_inputs]
+    add_step(
+        "survival",
+        kind="analysis",
+        scope="global",
+        applicable=True,
+        depends_on=[],
+        inputs=survival_inputs,
+        outputs_results_rel=survival_rels,
+        outputs_root=[result_root(r) for r in survival_rels],
+    )
+
     # modern_de stages (issue #9): independently rerunnable design -> DE ->
     # gene sets / plots -> final manifest aggregation.
     def _stage_rels(stage):
@@ -1295,6 +1351,8 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         reports_inputs.append(result_root("cross_model/cross_model.manifest.json"))
     if enabled.get("gene_lookup"):
         reports_inputs.append(result_root("gene_lookup/gene_lookup.manifest.json"))
+    if enabled.get("survival"):
+        reports_inputs.append(result_root("survival/survival.manifest.json"))
     report_ids = []
     for sid in legacy_step_ids:
         sd = step_defs.get(sid)
@@ -1312,6 +1370,8 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         report_ids.append("cross_model")
     if enabled.get("gene_lookup"):
         report_ids.append("gene_lookup")
+    if enabled.get("survival"):
+        report_ids.append("survival")
     model_report_rels = [
         f"models/{slug}/report/model_report.html" for slug in slugs
     ]
@@ -1459,8 +1519,8 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
             "annotation_coverage",
             "modern_de_design", "modern_de_de", "modern_de_genesets",
             "modern_de_plots", "modern_de", "de_comparison", "de_excel",
-            "enrichplot_viz", "cross_model", "gene_lookup", "wgcna", "reports",
-            "dashboard",
+            "enrichplot_viz", "cross_model", "gene_lookup", "wgcna", "survival",
+            "reports", "dashboard",
         ]
     )
     run_manifest_deps = [
@@ -1491,8 +1551,8 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         "qc", "annotation_coverage",
         "modern_de_design", "modern_de_de", "modern_de_genesets",
         "modern_de_plots", "modern_de", "de_comparison", "de_excel",
-        "enrichplot_viz", "cross_model", "gene_lookup", "wgcna", "reports",
-        "dashboard", "run_manifest", "publication",
+        "enrichplot_viz", "cross_model", "gene_lookup", "wgcna", "survival",
+        "reports", "dashboard", "run_manifest", "publication",
     ]
     steps = {sid: step_defs[sid] for sid in step_order if sid in step_defs}
 
@@ -1557,6 +1617,11 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         top_manifests.append({
             "label": "(de_excel)", "step": "de_excel",
             "path": "de_excel/de_excel.manifest.json",
+        })
+    if enabled.get("survival"):
+        top_manifests.append({
+            "label": "(survival)", "step": "survival",
+            "path": "survival/survival.manifest.json",
         })
     if enabled.get("cross_model"):
         top_manifests.append({
@@ -1655,6 +1720,7 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
             "cross_model": copy.deepcopy(cfg.get("cross_model") or {}),
             "dashboard": copy.deepcopy(cfg.get("dashboard") or {}),
             "de_excel": copy.deepcopy(cfg.get("de_excel") or {}),
+            "survival": copy.deepcopy(cfg.get("survival") or {}),
         },
         "expected_outputs": {
             "model_manifests": model_manifests,
