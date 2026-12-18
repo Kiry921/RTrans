@@ -13,7 +13,7 @@ EXPECTED_BENCHMARK_RULES = [
     "modern_de_design", "modern_de_de", "modern_de_genesets", "modern_de_plots",
     "modern_de", "de_comparison", "enrichplot_viz", "cross_model", "wgcna",
     "report_params", "report", "summary_report_params", "summary_report",
-    "run_manifest",
+    "dashboard", "run_manifest",
 ]
 
 

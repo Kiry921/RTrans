@@ -63,6 +63,7 @@ steps:
   qc: true
   run_manifest: true
   reports: true
+  dashboard: true
 modern_de:
   features:
   - deseq2
@@ -76,6 +77,13 @@ modern_de:
   - H
 wikipathways:
   gmt_file: resources/wikipathways/wikipathways-current.gmt
+dashboard:
+  padj_threshold: 0.05
+  lfc_threshold: 1.0
+  max_volcano_points: 1500
+  max_heatmap_genes: 40
+  max_geneset_heatmap_rows: 40
+  max_table_rows: 3000
 resources:
   de_threads: 1
   enrichment_threads: 1

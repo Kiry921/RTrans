@@ -139,7 +139,7 @@ def rule_category(rule: str) -> str:
         return "wgcna"
     if r == "cross_model":
         return "cross_model"
-    if r in ("report", "summary_report", "report_params", "summary_report_params"):
+    if r in ("report", "summary_report", "report_params", "summary_report_params", "dashboard"):
         return "reports"
     if r == "summaries":
         return "summaries"

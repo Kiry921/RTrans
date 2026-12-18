@@ -172,6 +172,7 @@ properties:
       qc: {type: boolean}
       run_manifest: {type: boolean}
       reports: {type: boolean}
+      dashboard: {type: boolean}
   modern_de:
     type: object
     additionalProperties: false
@@ -307,6 +308,48 @@ properties:
         type: integer
         minimum: 1
         description: Maximum number of intersections displayed in the UpSet plot (full table is not truncated)
+  dashboard:
+    type: object
+    additionalProperties: false
+    description: >-
+      Options for the offline interactive dashboard (issue #18; rule
+      `dashboard`, target `dashboard_all`, controlled by steps.dashboard,
+      default true). Defaults for UI thresholds and explicit data caps are
+      recorded in results/dashboard/dashboard.manifest.json; truncation is
+      never silent (total/shown rows and selection strategy are reported in
+      both dashboard_data.json and dashboard.html).
+    properties:
+      padj_threshold:
+        type: number
+        exclusiveMinimum: 0
+        maximum: 1
+        default: 0.05
+        description: Initial volcano/heattable FDR threshold in the UI (descriptive two-sample models have no p-values)
+      lfc_threshold:
+        type: number
+        minimum: 0
+        default: 1.0
+        description: Initial |log2FC| threshold in the UI
+      max_volcano_points:
+        type: integer
+        minimum: 10
+        default: 1500
+        description: Maximum volcano points embedded per model/method (deterministic even stride; total/shown recorded)
+      max_heatmap_genes:
+        type: integer
+        minimum: 2
+        default: 40
+        description: Maximum genes per model method in the linked per-model heatmap and per matrix in cross-model heatmaps
+      max_geneset_heatmap_rows:
+        type: integer
+        minimum: 1
+        default: 40
+        description: Maximum gene-set rows embedded in the cross-model NES heatmap
+      max_table_rows:
+        type: integer
+        minimum: 10
+        default: 3000
+        description: Maximum rows embedded per declared table (total_rows, shown_rows, truncated and selection are recorded)
   run_manifest:
     type: object
     additionalProperties: false

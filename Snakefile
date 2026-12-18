@@ -29,6 +29,7 @@ include: os.path.join(ROOT, "workflow", "rules", "qc.smk")
 include: os.path.join(ROOT, "workflow", "rules", "cross_model.smk")
 include: os.path.join(ROOT, "workflow", "rules", "wgcna.smk")
 include: os.path.join(ROOT, "workflow", "rules", "reports.smk")
+include: os.path.join(ROOT, "workflow", "rules", "dashboard.smk")
 include: os.path.join(ROOT, "workflow", "rules", "run_manifest.smk")
 include: os.path.join(ROOT, "workflow", "rules", "benchmarks.smk")
 
@@ -161,6 +162,11 @@ rule cross_model_all:
 rule reports_all:
     input:
         report_targets()
+
+
+rule dashboard_all:
+    input:
+        dashboard_targets()
 
 
 rule run_manifest_all:

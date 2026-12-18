@@ -427,6 +427,10 @@ def main() -> int:
                 manifest_path, step_dir, args.allow_empty, check_extras=check_extras)
             if check_extras:
                 checked_dirs.add(step_dir.resolve())
+            if label == "(dashboard)":
+                dash_html = step_dir / "dashboard.html"
+                if dash_html.exists():
+                    probs = probs + check_html(dash_html)
             total_problems += len(probs)
             rows.append((label, step_dir.name, n_real, n_listed, probs))
         for label, rel in reports:
@@ -509,6 +513,14 @@ def main() -> int:
                 probs = probs + check_html(cm_html)
             total_problems += len(probs)
             rows.append(("(cross_model)", "cross_model", n_real, n_listed, probs))
+        dash_dir = res / "dashboard"
+        if dash_dir.exists():
+            n_real, n_listed, probs, _ = check_step_dir(dash_dir, args.allow_empty)
+            dash_html = dash_dir / "dashboard.html"
+            if dash_html.exists():
+                probs = probs + check_html(dash_html)
+            total_problems += len(probs)
+            rows.append(("(dashboard)", "dashboard", n_real, n_listed, probs))
 
     width = max([len("model")] + [len(str(r[0])) for r in rows]) if rows else 10
     print(f"{'model':<{width}}  {'step':<38} {'real':>5} {'manifest':>8}  status")

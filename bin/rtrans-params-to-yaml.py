@@ -632,6 +632,7 @@ def main():
             "qc": True,
             "run_manifest": True,
             "reports": True,
+            "dashboard": True,
         }
     else:
         # New organism profiles (plants/fungi/yeast/custom) use only the modern
@@ -655,6 +656,7 @@ def main():
             "qc": True,
             "run_manifest": True,
             "reports": True,
+            "dashboard": True,
         }
 
     # Gene set collections via the shared analysis_plan resolver: MSigDB
@@ -755,6 +757,14 @@ def main():
             "similarity_method": "spearman",
             "cluster_correlation_threshold": 0.5,
             "gene_cluster_k": 4,
+        },
+        "dashboard": {
+            "padj_threshold": 0.05,
+            "lfc_threshold": 1.0,
+            "max_volcano_points": 1500,
+            "max_heatmap_genes": 40,
+            "max_geneset_heatmap_rows": 40,
+            "max_table_rows": 3000,
         },
         "wikipathways": {
             "gmt_file": "resources/wikipathways/wikipathways-current.gmt",

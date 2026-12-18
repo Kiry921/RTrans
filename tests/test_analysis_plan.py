@@ -137,6 +137,7 @@ class AnalysisPlanProfileAndStepsTests(unittest.TestCase):
                 "annotation_coverage/annotation_coverage.manifest.json",
                 "qc/qc.manifest.json",
                 "cross_model/cross_model.manifest.json",
+                "dashboard/dashboard.manifest.json",
                 "run_manifest.json",
             ],
         )
@@ -159,7 +160,7 @@ class AnalysisPlanProfileAndStepsTests(unittest.TestCase):
             "expression_profiles": {"kegg": True},
             "modern_de": True, "enrichplot_viz": False, "reports": True,
             "wgcna": False, "annotation_coverage": False, "qc": False,
-            "run_manifest": False, "cross_model": False,
+            "run_manifest": False, "cross_model": False, "dashboard": False,
         })
         plan2 = plan_for(cfg)
         self.assertFalse(plan2["steps"]["prepare"]["enabled"])
@@ -308,6 +309,7 @@ class AnalysisPlanProfileAndStepsTests(unittest.TestCase):
                 "annotation_coverage/annotation_coverage.manifest.json",
                 "qc/qc.manifest.json",
                 "cross_model/cross_model.manifest.json",
+                "dashboard/dashboard.manifest.json",
                 "run_manifest.json",
             ],
         )
@@ -372,6 +374,7 @@ class AnalysisPlanProfileAndStepsTests(unittest.TestCase):
                 "wgcna/wgcna.manifest.json",
                 "annotation_coverage/annotation_coverage.manifest.json",
                 "qc/qc.manifest.json",
+                "dashboard/dashboard.manifest.json",
                 "run_manifest.json",
             ],
         )
@@ -532,6 +535,7 @@ class AnalysisPlanExportAndCheckResultsTests(unittest.TestCase):
               "annotation_coverage/annotation_coverage.manifest.json"),
              ("(qc)", "qc/qc.manifest.json"),
              ("(cross_model)", "cross_model/cross_model.manifest.json"),
+             ("(dashboard)", "dashboard/dashboard.manifest.json"),
              ("(run_manifest)", "run_manifest.json")],
         )
         self.assertEqual(
@@ -600,6 +604,7 @@ class AnalysisPlanExportAndCheckResultsTests(unittest.TestCase):
                 "counts": {"dir": "counts", "suffix": ".txt", "table": None},
                 "samples": "samples.tsv",
                 "models": [{"name": "M1", "slug": "m1"}],
+                "steps": {"dashboard": False},
                 # legacy flags intentionally omitted (issue #6 reproducer)
             }
             cfg_path = tmp / "config.yaml"
@@ -616,7 +621,8 @@ class AnalysisPlanExportAndCheckResultsTests(unittest.TestCase):
             cfg_custom = copy.deepcopy(cfg)
             cfg_custom["organism"] = {"profile": "custom", "code": "atlant"}
             cfg_custom["steps"] = {"wgcna": True, "modern_de": True,
-                                   "enrichplot_viz": True, "reports": True}
+                                   "enrichplot_viz": True, "reports": True,
+                                   "dashboard": False}
             cfg_custom["wgcna_groups"] = "wgcna_groups.tsv"
             cfg_custom["samples"] = "samples.tsv"
             cfg_path.write_text(yaml.safe_dump(cfg_custom), encoding="utf-8")

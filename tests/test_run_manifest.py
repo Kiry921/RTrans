@@ -593,7 +593,7 @@ class CheckRunAndRocrateTests(unittest.TestCase):
                     "expression_profiles": {}, "summaries": False, "wgcna": False,
                     "modern_de": False, "enrichplot_viz": False,
                     "annotation_coverage": False, "qc": False, "reports": False,
-                    "run_manifest": True,
+                    "dashboard": False, "run_manifest": True,
                 },
             }
             cfg_path = tmp / "config.yaml"

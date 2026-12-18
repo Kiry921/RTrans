@@ -1,0 +1,2561 @@
+"""Offline interactive results dashboard generator (issue #18).
+
+Reads ONLY active manifests declared by the analysis plan and the TSV/JSON
+files declared inside those manifests (never directory scans), and writes:
+
+  * results/dashboard/dashboard.html       self-contained HTML (inline CSS/JS/data,
+                                           no network/CDN/external resources,
+                                           works from file://, static fallback)
+  * results/dashboard/dashboard_data.json  machine-readable compact dataset
+  * results/dashboard/dashboard.manifest.json  files/file_sizes/status/issues
+
+The generator is pure Python (stdlib) and deterministic for a fixed timestamp
+(``created``).  Missing/skipped/NA values are preserved explicitly (never
+zero-filled); descriptive two-sample models are never mixed with inferential
+models.
+"""
+from __future__ import annotations
+
+import argparse
+import copy
+import csv  # noqa: F401  (kept for readers; table parsing is line-based)
+import heapq
+import html
+import json
+import math
+import os
+import re
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+_SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(_SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS_DIR))
+
+DASHBOARD_SCHEMA_VERSION = 1
+DASHBOARD_DIRNAME = "dashboard"
+DASHBOARD_HTML_NAME = "dashboard.html"
+DASHBOARD_DATA_NAME = "dashboard_data.json"
+DASHBOARD_MANIFEST_NAME = "dashboard.manifest.json"
+DASHBOARD_TEMPLATE_NAME = "dashboard_template.html"
+
+DEFAULT_DASHBOARD_OPTIONS = {
+    "padj_threshold": 0.05,
+    "lfc_threshold": 1.0,
+    "max_volcano_points": 1500,
+    "max_heatmap_genes": 40,
+    "max_geneset_heatmap_rows": 40,
+    "max_table_rows": 3000,
+}
+
+_NA_TOKENS = {"", "NA", "NAN", "NULL", "NONE"}
+_NUM_RE = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$")
+_DRIVE_RE = re.compile(r"^[A-Za-z]:")
+
+_METHOD_SPECS = (
+    {
+        "key": "deseq2_apeglm",
+        "file": "de_deseq2_apeglm.tsv",
+        "label": "DESeq2 (apeglm)",
+        "family": "deseq2",
+        "feature": "deseq2",
+        "inferential": True,
+        "lfc_candidates": ("log2FoldChange", "logFC"),
+        "padj_col": "padj",
+        "stat_candidates": ("stat", "t"),
+    },
+    {
+        "key": "deseq2_mle",
+        "file": "de_deseq2_mle.tsv",
+        "label": "DESeq2 (MLE)",
+        "family": "deseq2",
+        "feature": "deseq2",
+        "inferential": True,
+        "lfc_candidates": ("log2FoldChange", "logFC"),
+        "padj_col": "padj",
+        "stat_candidates": ("stat", "t"),
+    },
+    {
+        "key": "limma_voom",
+        "file": "de_limma_voom.tsv",
+        "label": "limma-voom",
+        "family": "limma",
+        "feature": "limma_voom",
+        "inferential": True,
+        "lfc_candidates": ("logFC", "log2FoldChange"),
+        "padj_col": "padj",
+        "stat_candidates": ("t", "stat"),
+    },
+    {
+        "key": "limma_trend",
+        "file": "de_limma_trend.tsv",
+        "label": "limma-trend",
+        "family": "limma",
+        "feature": "limma_trend",
+        "inferential": True,
+        "lfc_candidates": ("logFC", "log2FoldChange"),
+        "padj_col": "padj",
+        "stat_candidates": ("t", "stat"),
+    },
+    {
+        "key": "two_sample_log2fc_only",
+        "file": "de_log2fc_only.tsv",
+        "label": "two-sample log2FC (descriptive)",
+        "family": "two_sample",
+        "feature": "two_sample_log2fc_only",
+        "inferential": False,
+        "lfc_candidates": ("log2FoldChange", "logFC"),
+        "padj_col": None,
+        "stat_candidates": (),
+    },
+)
+_METHOD_ORDER = [m["key"] for m in _METHOD_SPECS]
+_METHOD_BY_KEY = {m["key"]: m for m in _METHOD_SPECS}
+_METHOD_BY_FILE = {m["file"]: m for m in _METHOD_SPECS}
+
+_GLOBAL_TABLE_GROUPS = {
+    "models": "Модели",
+    "de": "DE-таблицы",
+    "genesets": "Генные наборы",
+    "de_comparison": "Сравнение методов DE",
+    "enrichplot": "Enrichplot",
+    "qc": "QC",
+    "cross_model": "Межмодельный анализ",
+    "annotation_coverage": "Покрытие аннотаций",
+    "wgcna": "WGCNA",
+}
+
+
+# ---------------------------------------------------------------------------
+# Options / basic helpers
+# ---------------------------------------------------------------------------
+def normalize_dashboard_options(raw=None):
+    """Validate/fill dashboard options; raises ValueError on invalid input."""
+    opts = dict(DEFAULT_DASHBOARD_OPTIONS)
+    if raw is None:
+        return opts
+    if not isinstance(raw, dict):
+        raise ValueError("`dashboard` options must be a mapping")
+    allowed = set(DEFAULT_DASHBOARD_OPTIONS)
+    for key in raw:
+        if key not in allowed:
+            raise ValueError(f"unknown `dashboard` configuration key: {key!r}")
+    for key, val in raw.items():
+        if key in ("padj_threshold", "lfc_threshold"):
+            if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
+                raise ValueError(f"`dashboard.{key}` must be a finite number")
+            val = float(val)
+            if key == "padj_threshold":
+                if not (0 < val <= 1):
+                    raise ValueError("`dashboard.padj_threshold` must be > 0 and <= 1")
+            else:
+                if val < 0:
+                    raise ValueError("`dashboard.lfc_threshold` must be >= 0")
+            opts[key] = val
+        else:
+            if isinstance(val, bool) or not isinstance(val, int):
+                raise ValueError(f"`dashboard.{key}` must be an integer")
+            lower = {
+                "max_volcano_points": 10,
+                "max_heatmap_genes": 2,
+                "max_geneset_heatmap_rows": 1,
+                "max_table_rows": 10,
+            }[key]
+            if val < lower:
+                raise ValueError(f"`dashboard.{key}` must be >= {lower}")
+            opts[key] = int(val)
+    return opts
+
+
+def _default_root(root=None):
+    if root is None:
+        return Path(__file__).resolve().parents[2]
+    return Path(root)
+
+
+def _as_text(value, limit=None):
+    """Return a scalar string from JSON-ish values (R auto_unbox lists)."""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        if isinstance(value, float) and not math.isfinite(value):
+            return None
+        return str(value)
+    if isinstance(value, (list, tuple)):
+        if not value:
+            return None
+        return _as_text(value[0], limit=limit)
+    if isinstance(value, dict):
+        return None
+    s = str(value)
+    if limit and len(s) > limit:
+        s = s[:limit] + "..."
+    return s
+
+
+def _as_bool(value, default=None):
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        low = value.strip().lower()
+        if low in ("true", "1", "yes"):
+            return True
+        if low in ("false", "0", "no"):
+            return False
+    return default
+
+
+def _as_int(value, default=None):
+    if isinstance(value, bool) or value is None:
+        return default
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and math.isfinite(value) and value == int(value):
+        return int(value)
+    if isinstance(value, str):
+        s = value.strip()
+        if re.match(r"^[+-]?\d+$", s):
+            try:
+                return int(s)
+            except ValueError:
+                return default
+    return default
+
+
+def _as_str_list(value, limit=None):
+    if value is None:
+        return []
+    if isinstance(value, str):
+        items = [value]
+    elif isinstance(value, (list, tuple)):
+        items = []
+        for x in value:
+            if isinstance(x, str):
+                items.append(x)
+            elif x is not None and not isinstance(x, (dict, list, tuple)):
+                items.append(str(x))
+    else:
+        items = [str(value)]
+    items = [x for x in items if x is not None and str(x) != ""]
+    if limit:
+        items = items[:limit]
+    return items
+
+
+def _json_safe(value, depth=0):
+    """Copy JSON-ish value, dropping non-finite numbers and deep structures."""
+    if depth > 6:
+        return None
+    if value is None or isinstance(value, (str, bool)):
+        return value
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(v, depth + 1) for v in value[:500]]
+    if isinstance(value, dict):
+        out = {}
+        for k, v in list(value.items())[:200]:
+            out[str(k)] = _json_safe(v, depth + 1)
+        return out
+    return str(value)
+
+
+def _safe_rel(name):
+    """Validate a manifest-declared relative path (no traversal/absolute)."""
+    if name is None:
+        return None
+    s = str(name).strip().replace("\\", "/")
+    if not s:
+        return None
+    if s.startswith("/") or _DRIVE_RE.match(s):
+        return None
+    parts = s.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        return None
+    return "/".join(parts)
+
+
+def _manifest_file_list(manifest):
+    """Declared file names from a manifest (`files`) as safe relative paths."""
+    raw = manifest.get("files") if isinstance(manifest, dict) else None
+    if isinstance(raw, dict):
+        raw_items = list(raw.keys())
+    elif isinstance(raw, list):
+        raw_items = raw
+    elif isinstance(raw, str):
+        raw_items = [raw]
+    else:
+        raw_items = []
+    out = []
+    seen = set()
+    for item in raw_items:
+        safe = _safe_rel(item)
+        if safe and safe not in seen:
+            seen.add(safe)
+            out.append(safe)
+    return out
+
+
+def _declared_size_problem(manifest, base_dir, rel):
+    if not isinstance(manifest, dict):
+        return None
+    sizes = manifest.get("file_sizes")
+    if not isinstance(sizes, dict):
+        return None
+    key = rel if rel in sizes else None
+    if key is None:
+        return None
+    try:
+        expected = int(float(sizes[key]))
+        actual = (Path(base_dir) / rel).stat().st_size
+    except Exception:
+        return None
+    if actual != expected:
+        return (
+            f"declared file size mismatch for {rel} "
+            f"(actual {actual} != manifest {expected})"
+        )
+    return None
+
+
+def _read_json(path):
+    try:
+        with open(path, "r", encoding="utf-8-sig") as fh:
+            return json.load(fh), None
+    except Exception as exc:
+        return None, str(exc)
+
+
+def _atomic_write_text(path, text):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + f".tmp.{os.getpid()}")
+    try:
+        with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+    return path
+
+
+def _manifest_issue_code(prefix, status):
+    short = str(status or "error")
+    if short.endswith("_manifest"):
+        short = short[: -len("_manifest")]
+    return f"{prefix}_manifest_{short}"
+
+
+def _normalize_cell(token):
+    if token is None:
+        return None
+    s = str(token)
+    if s.strip().upper() in _NA_TOKENS:
+        return None
+    return s
+
+
+def _parse_float(value):
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        f = float(value)
+        return f if math.isfinite(f) else None
+    s = str(value).strip()
+    if s.upper() in ("NA", "NAN", "NULL", "NONE", ""):
+        return None
+    if not _NUM_RE.match(s):
+        return None
+    try:
+        f = float(s)
+    except ValueError:
+        return None
+    return f if math.isfinite(f) else None
+
+
+# ---------------------------------------------------------------------------
+# Table readers
+# ---------------------------------------------------------------------------
+def _empty_table(table_id, label, group, rel=None, status="missing", detail=None):
+    return {
+        "id": table_id,
+        "label": label,
+        "group": group,
+        "path": rel,
+        "status": status,
+        "status_detail": detail,
+        "columns": [],
+        "rows": [],
+        "total_rows": 0,
+        "shown_rows": 0,
+        "truncated": False,
+        "selection": None,
+        "ragged_rows": 0,
+    }
+
+
+def read_table(path, rel, table_id, label, group, max_rows):
+    """Read one TSV table with explicit cap metadata; never crashes."""
+    path = Path(path)
+    if not path.exists() or path.is_dir():
+        return _empty_table(table_id, label, group, rel, "missing",
+                            "declared table file is missing on disk")
+    try:
+        header = None
+        rows = []
+        total = 0
+        ragged = 0
+        with open(path, "r", encoding="utf-8-sig", errors="replace", newline="") as fh:
+            for line in fh:
+                raw = line.rstrip("\r\n")
+                if header is None:
+                    if raw == "":
+                        continue
+                    header = [str(h).strip() for h in raw.split("\t")]
+                    continue
+                if raw == "":
+                    continue
+                total += 1
+                if len(rows) < max_rows:
+                    fields = raw.split("\t")
+                    if len(fields) != len(header):
+                        ragged += 1
+                    vals = []
+                    for i in range(len(header)):
+                        vals.append(_normalize_cell(fields[i]) if i < len(fields) else None)
+                    rows.append(vals)
+                else:
+                    # Count remaining non-empty rows without storing them.
+                    pass
+        if header is None:
+            return _empty_table(table_id, label, group, rel, "empty",
+                                "file is empty (no header)")
+    except Exception as exc:
+        return _empty_table(table_id, label, group, rel, "unreadable",
+                            f"cannot read TSV: {exc}")
+
+    # Note: `total` already includes rows beyond the stored cap because the
+    # reader keeps iterating (without parsing/storing) to count all rows.
+    status = "empty" if total == 0 else "ok"
+    detail = "header only (0 data rows)" if total == 0 else None
+    if ragged:
+        if detail:
+            detail += f"; {ragged} ragged row(s)"
+        else:
+            detail = f"{ragged} ragged row(s)"
+    return {
+        "id": table_id,
+        "label": label,
+        "group": group,
+        "path": rel,
+        "status": status,
+        "status_detail": detail,
+        "columns": header,
+        "rows": rows,
+        "total_rows": total,
+        "shown_rows": len(rows),
+        "truncated": total > len(rows),
+        "selection": "first_rows_in_file_order" if total > len(rows) else "all_rows",
+        "ragged_rows": ragged,
+    }
+
+
+def _table_columns_map(table):
+    return {name: i for i, name in enumerate(table.get("columns") or [])}
+
+
+def _pick_column(colmap, candidates):
+    for name in candidates:
+        if name in colmap:
+            return colmap[name]
+    return None
+
+
+def _cell_at(row, idx):
+    if idx is None or idx < 0 or idx >= len(row):
+        return None
+    return row[idx]
+
+
+# ---------------------------------------------------------------------------
+# Data builders
+# ---------------------------------------------------------------------------
+class DashboardBuilder:
+    def __init__(self, root, results_abs, plan, options, created=None):
+        self.root = Path(root)
+        self.results_abs = Path(results_abs)
+        self.plan = plan or {}
+        self.options = options
+        self.created = created or datetime.now(timezone.utc).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"
+        )
+        self.issues = []
+        self.tables = {}
+        self.table_groups = []
+        self._group_ids = {}
+        self.inputs_read = []
+        self.models = []
+        self.section_statuses = {}
+
+    # ---- issue / table registry ------------------------------------------
+    def add_issue(self, code, severity, target, message):
+        self.issues.append({
+            "code": str(code),
+            "severity": str(severity),
+            "target": str(target or ""),
+            "message": str(message),
+        })
+
+    def register_table(self, table, group):
+        tid = table["id"]
+        self.tables[tid] = table
+        if group not in self._group_ids:
+            self._group_ids[group] = []
+            self.table_groups.append({
+                "id": group,
+                "label": _GLOBAL_TABLE_GROUPS.get(group, group),
+                "tables": self._group_ids[group],
+            })
+        if tid not in self._group_ids[group]:
+            self._group_ids[group].append(tid)
+        return table
+
+    def _read_declared_tsv(self, manifest, base_dir, rel, table_id, label, group):
+        """Read a manifest-declared TSV after size-integrity check."""
+        path = Path(base_dir) / rel
+        size_problem = _declared_size_problem(manifest, base_dir, rel)
+        if size_problem:
+            self.add_issue("manifest_size_mismatch", "error", table_id.replace(".", ":"),
+                           size_problem)
+            table = _empty_table(table_id, label, group, rel, "size_mismatch",
+                                 size_problem)
+            table["columns"] = []
+            return self.register_table(table, group)
+        table = read_table(
+            path, rel, table_id, label, group, self.options["max_table_rows"]
+        )
+        self.register_table(table, group)
+        return table
+
+    # ---- manifest readers -------------------------------------------------
+    def _load_manifest(self, rel, expected_steps, target):
+        rel_safe = _safe_rel(rel)
+        if rel_safe is None:
+            self.add_issue("unsafe_manifest_path", "error", target,
+                           f"unsafe manifest path {rel!r}")
+            return None, None, "invalid_path", f"unsafe manifest path {rel!r}"
+        path = self.results_abs / rel_safe
+        if not path.exists() or path.is_dir():
+            return None, rel_safe, "missing_manifest", "declared manifest is missing on disk"
+        obj, err = _read_json(path)
+        if err is not None:
+            return None, rel_safe, "invalid_manifest", f"cannot parse manifest: {err}"
+        if not isinstance(obj, dict):
+            return None, rel_safe, "invalid_manifest", "manifest is not a JSON object"
+        step = _as_text(obj.get("step"))
+        if step is not None:
+            allowed = (expected_steps,) if isinstance(expected_steps, str) else tuple(expected_steps)
+            if step not in allowed:
+                return (None, rel_safe, "invalid_manifest",
+                        f"manifest step is {step!r}, expected {list(allowed)}")
+        self.inputs_read.append(rel_safe)
+        return obj, rel_safe, "ok", None
+
+    def _manifest_dir(self, rel):
+        p = self.results_abs / rel
+        return p.parent
+
+    # ---- DE method tables / volcano --------------------------------------
+    def _build_methods(self, manifest, modern_rel, model):
+        slug = model["slug"]
+        manifest_dir = self._manifest_dir(modern_rel)
+        declared_files = _manifest_file_list(manifest)
+        declared_set = set(declared_files)
+        features = [f.lower() for f in _as_str_list(manifest.get("features"))]
+        manifest_method = _as_text(manifest.get("method")) or ""
+        two_sample_mode = manifest_method == "two_sample_log2fc_only"
+        deseq2_declared_any = bool(
+            {"de_deseq2_apeglm.tsv", "de_deseq2_mle.tsv"} & declared_set
+        )
+        methods = []
+
+        for spec in _METHOD_SPECS:
+            key = spec["key"]
+            file_name = spec["file"]
+            inferential = bool(spec["inferential"])
+            declared = file_name in declared_set
+            requested = key in features or (two_sample_mode and key == "two_sample_log2fc_only")
+            # DESeq2 outputs are represented by whichever of apeglm/mle exists.
+            if key in ("deseq2_apeglm", "deseq2_mle") and "deseq2" in features:
+                requested = True
+            table_id = f"models.{slug}.de.{key}"
+            entry = {
+                "key": key,
+                "label": spec["label"],
+                "family": spec["family"],
+                "inferential": inferential,
+                "file": None,
+                "declared": declared,
+                "status": "not_run",
+                "status_detail": None,
+                "table_id": None,
+                "volcano": {
+                    "available": False,
+                    "reason": None,
+                    "points": [],
+                    "total_points": 0,
+                    "shown_points": 0,
+                    "truncated": False,
+                    "strategy": "deterministic_even_stride_over_loaded_rows",
+                    "table_truncated": False,
+                    "stats_scope": "loaded_rows",
+                    "missing_lfc": 0,
+                    "missing_padj": 0,
+                    "counts_at_configured_thresholds": {},
+                    "thresholds": {
+                        "padj": self.options["padj_threshold"],
+                        "lfc": self.options["lfc_threshold"],
+                    },
+                },
+            }
+
+            mode_mismatch = (
+                (two_sample_mode and inferential)
+                or (not two_sample_mode and key == "two_sample_log2fc_only"
+                    and manifest_method in ("deseq2/limma", "inferential"))
+            )
+            if mode_mismatch:
+                entry["status"] = "not_applicable"
+                entry["status_detail"] = (
+                    "descriptive two-sample model: inferential DE method not applicable"
+                    if inferential else
+                    "inferential model: two-sample log2FC-only mode not applicable"
+                )
+                methods.append(entry)
+                continue
+
+            if declared:
+                rel = f"{modern_rel.rsplit('/', 1)[0]}/{file_name}"
+                entry["file"] = rel
+                table = self._read_declared_tsv(
+                    manifest, manifest_dir, file_name, table_id,
+                    f"{slug} · {spec['label']}", "de",
+                )
+                entry["table_id"] = table_id
+                if table["status"] not in ("ok", "empty"):
+                    entry["status"] = table["status"]
+                    entry["status_detail"] = table["status_detail"]
+                    self.add_issue(
+                        f"de_table_{table['status']}", "error",
+                        f"{slug}:{key}",
+                        f"{rel}: {table['status_detail']}",
+                    )
+                else:
+                    schema, volc_info = self._prepare_de_volcano(
+                        table, spec, slug, key
+                    )
+                    entry["volcano"] = volc_info["volcano"]
+                    if schema:
+                        entry["status"] = "schema_error"
+                        entry["status_detail"] = schema
+                        self.add_issue(
+                            "de_table_schema", "error", f"{slug}:{key}",
+                            f"{rel}: {schema}",
+                        )
+                    else:
+                        entry["status"] = "ok" if table["status"] == "ok" else "empty"
+                        entry["status_detail"] = table["status_detail"]
+                        if table["status"] == "empty":
+                            entry["volcano"]["available"] = False
+                            entry["volcano"]["reason"] = "DE table has no data rows"
+                        if volc_info.get("issues"):
+                            for msg in volc_info["issues"]:
+                                self.add_issue("de_table_warning", "warning",
+                                               f"{slug}:{key}", msg)
+                methods.append(entry)
+                continue
+
+            if requested:
+                if key in ("deseq2_apeglm", "deseq2_mle") and deseq2_declared_any and not declared:
+                    other = "de_deseq2_mle.tsv" if key == "deseq2_apeglm" else "de_deseq2_apeglm.tsv"
+                    entry["status"] = "not_produced"
+                    entry["status_detail"] = (
+                        f"{file_name} is not declared; DESeq2 output is supplied by "
+                        f"{other} in the active manifest"
+                    )
+                else:
+                    entry["status"] = "not_declared"
+                    entry["status_detail"] = (
+                        f"requested DE output {file_name} is not declared in the "
+                        "active modern_de.manifest.json"
+                    )
+                    self.add_issue("de_table_not_declared", "warning", f"{slug}:{key}",
+                                   entry["status_detail"])
+            else:
+                entry["status"] = "not_run"
+                entry["status_detail"] = "method was not requested in model features"
+            methods.append(entry)
+
+        return methods
+
+    def _prepare_de_volcano(self, table, spec, slug, key):
+        """Derive compact volcano metadata from a loaded DE table."""
+        colmap = _table_columns_map(table)
+        gene_idx = _pick_column(colmap, ("gene_id", "gene", "Gene", "id"))
+        if gene_idx is None and table["columns"]:
+            gene_idx = 0
+        lfc_idx = _pick_column(colmap, spec["lfc_candidates"])
+        padj_idx = _pick_column(colmap, (spec["padj_col"],)) if spec["padj_col"] else None
+        stat_idx = _pick_column(colmap, spec["stat_candidates"])
+        sym_idx = _pick_column(colmap, ("symbol", "gene_symbol", "SYMBOL"))
+        issues = []
+        if gene_idx is None:
+            return "no gene identifier column found", {"volcano": {
+                "available": False, "reason": "no gene identifier column",
+                "points": [], "total_points": 0, "shown_points": 0,
+                "truncated": False, "strategy": "deterministic_even_stride_over_loaded_rows",
+                "table_truncated": bool(table["truncated"]),
+                "stats_scope": "loaded_rows", "missing_lfc": 0, "missing_padj": 0,
+                "counts_at_configured_thresholds": {},
+                "thresholds": {"padj": self.options["padj_threshold"],
+                               "lfc": self.options["lfc_threshold"]},
+            }, "issues": issues}
+        if lfc_idx is None:
+            return (f"required log2FC column missing (expected one of "
+                    f"{list(spec['lfc_candidates'])})"), {"volcano": {
+                        "available": False,
+                        "reason": "log2FC column missing",
+                        "points": [], "total_points": 0, "shown_points": 0,
+                        "truncated": False,
+                        "strategy": "deterministic_even_stride_over_loaded_rows",
+                        "table_truncated": bool(table["truncated"]),
+                        "stats_scope": "loaded_rows", "missing_lfc": 0,
+                        "missing_padj": 0, "counts_at_configured_thresholds": {},
+                        "thresholds": {"padj": self.options["padj_threshold"],
+                                       "lfc": self.options["lfc_threshold"]},
+                    }, "issues": issues}
+
+        points = []
+        missing_lfc = 0
+        missing_padj = 0
+        up = down = nsig = 0
+        n_finite_lfc = 0
+        n_abs_lfc = 0
+        padj_thr = float(self.options["padj_threshold"])
+        lfc_thr = float(self.options["lfc_threshold"])
+        for row in table["rows"]:
+            gene = _as_text(_cell_at(row, gene_idx)) if gene_idx is not None else None
+            if gene is None:
+                gene = ""
+            sym = _as_text(_cell_at(row, sym_idx)) if sym_idx is not None else None
+            lfc = _parse_float(_cell_at(row, lfc_idx))
+            if spec["inferential"]:
+                padj = _parse_float(_cell_at(row, padj_idx)) if padj_idx is not None else None
+                stat = _parse_float(_cell_at(row, stat_idx)) if stat_idx is not None else None
+            else:
+                # Descriptive two-sample model: never fabricate p-values/padj.
+                padj = None
+                stat = None
+            if lfc is None:
+                missing_lfc += 1
+            else:
+                n_finite_lfc += 1
+            if spec["inferential"] and padj is None:
+                missing_padj += 1
+            if lfc is not None:
+                if abs(lfc) >= lfc_thr:
+                    n_abs_lfc += 1
+                if spec["inferential"] and padj is not None:
+                    if padj <= padj_thr and abs(lfc) >= lfc_thr:
+                        if lfc >= 0:
+                            up += 1
+                        else:
+                            down += 1
+                    else:
+                        nsig += 1
+                if spec["inferential"]:
+                    points.append([gene, sym, lfc, padj, stat])
+                else:
+                    points.append([gene, sym, lfc, None, None])
+
+        if spec["inferential"] and padj_idx is None:
+            # Padj column absent: table schema problem for inferential methods.
+            return ("required padj column missing for inferential method",
+                    {"volcano": {
+                        "available": False,
+                        "reason": "padj column missing",
+                        "points": [], "total_points": 0, "shown_points": 0,
+                        "truncated": False,
+                        "strategy": "deterministic_even_stride_over_loaded_rows",
+                        "table_truncated": bool(table["truncated"]),
+                        "stats_scope": "loaded_rows", "missing_lfc": missing_lfc,
+                        "missing_padj": missing_padj,
+                        "counts_at_configured_thresholds": {},
+                        "thresholds": {"padj": padj_thr, "lfc": lfc_thr},
+                    }, "issues": issues})
+
+        capped, is_truncated = _cap_points(
+            points, int(self.options["max_volcano_points"])
+        )
+        n_plot_points = sum(
+            1 for p in points
+            if isinstance(p[2], (int, float)) and math.isfinite(p[2])
+            and isinstance(p[3], (int, float)) and math.isfinite(p[3])
+        ) if spec["inferential"] else 0
+        if not spec["inferential"]:
+            reason = (
+                "descriptive two-sample log2FC-only: no p-values "
+                "(padj is NA/not applicable); volcano plot is not applicable"
+            )
+            available = False
+        else:
+            reason = None
+            available = n_plot_points > 0
+            if not available:
+                reason = "no points with finite padj and log2FC (padj=NA not plotted)"
+        limits = {"padj": padj_thr, "lfc": lfc_thr}
+        if spec["inferential"]:
+            counts = {
+                "pvalues_available": True,
+                "up": up, "down": down, "not_significant": nsig,
+                "n_finite_lfc": n_finite_lfc,
+                "n_abs_lfc_ge_threshold": n_abs_lfc,
+                "missing_lfc": missing_lfc, "missing_padj": missing_padj,
+                "scope": "loaded_rows" if table["truncated"] else "all_rows",
+            }
+        else:
+            counts = {
+                "pvalues_available": False,
+                "up": None, "down": None, "not_significant": None,
+                "n_finite_lfc": n_finite_lfc,
+                "n_abs_lfc_ge_threshold": n_abs_lfc,
+                "missing_lfc": missing_lfc, "missing_padj": None,
+                "scope": "loaded_rows" if table["truncated"] else "all_rows",
+            }
+        if table["truncated"]:
+            issues.append(
+                f"table embedded first {table['shown_rows']} of {table['total_rows']} "
+                "rows (file order); volcano/counts are computed over loaded rows"
+            )
+        return None, {"volcano": {
+            "available": available,
+            "reason": reason,
+            "points": capped,
+            "total_points": len(points),
+            "shown_points": len(capped),
+            "truncated": bool(is_truncated),
+            "strategy": "deterministic_even_stride_over_loaded_rows",
+            "table_truncated": bool(table["truncated"]),
+            "stats_scope": "loaded_rows" if table["truncated"] else "all_rows",
+            "missing_lfc": missing_lfc,
+            "missing_padj": missing_padj,
+            "counts_at_configured_thresholds": counts,
+            "thresholds": limits,
+        }, "issues": issues}
+
+    # ---- genesets ---------------------------------------------------------
+    def _build_genesets(self, manifest, modern_rel, slug):
+        manifest_dir = self._manifest_dir(modern_rel)
+        declared_files = _manifest_file_list(manifest)
+        collections = manifest.get("collections")
+        if not isinstance(collections, list):
+            collections = []
+        collection_status = {}
+        for item in collections:
+            if not isinstance(item, dict):
+                continue
+            analysis = _as_text(item.get("analysis")) or ""
+            collection = _as_text(item.get("collection")) or ""
+            if analysis and collection:
+                collection_status[(analysis, collection)] = {
+                    "status": _as_text(item.get("status")) or "",
+                    "n_sets": _as_int(item.get("n_sets")),
+                    "n_genes": _as_int(item.get("n_genes")),
+                    "source": _as_text(item.get("source")),
+                }
+        entries = []
+        seen = set()
+        # Declared gene-set tables.
+        for rel in declared_files:
+            base = rel.rsplit("/", 1)[-1]
+            m = re.match(r"^(fgsea|gsva|ssgsea)_(.+)\.tsv$", base)
+            if not m:
+                continue
+            kind, collection_raw = m.group(1), m.group(2)
+            collection = collection_raw.replace("_", " ")
+            key = f"{kind}_{collection_raw}"
+            tid = f"models.{slug}.genesets.{key}"
+            label = f"{slug} · {kind} {collection}"
+            table = self._read_declared_tsv(
+                manifest, manifest_dir, rel, tid, label, "genesets"
+            )
+            status_info = collection_status.get((kind, collection_raw)) or \
+                collection_status.get((kind, collection)) or {}
+            status = table["status"]
+            detail = table["status_detail"]
+            if status in ("missing", "unreadable", "size_mismatch"):
+                self.add_issue(f"geneset_table_{status}", "error",
+                               f"{slug}:{key}", f"{rel}: {detail}")
+            entries.append({
+                "key": key,
+                "kind": kind,
+                "collection": collection,
+                "collection_raw": collection_raw,
+                "label": label,
+                "file": f"{modern_rel.rsplit('/', 1)[0]}/{rel}",
+                "declared": True,
+                "status": status if status == "ok" else (status or "empty"),
+                "status_detail": detail,
+                "manifest_status": status_info.get("status"),
+                "n_sets": status_info.get("n_sets"),
+                "n_genes": status_info.get("n_genes"),
+                "table_id": tid if table.get("columns") else None,
+            })
+            seen.add((kind, collection_raw))
+        # Collections reported by the manifest as skipped/empty (no table).
+        for (analysis, collection_raw), info in sorted(collection_status.items()):
+            if (analysis, collection_raw) in seen:
+                continue
+            if info.get("status", "").lower().startswith("ok"):
+                continue
+            key = f"{analysis}_{collection_raw}"
+            collection = collection_raw.replace("_", " ")
+            entries.append({
+                "key": key,
+                "kind": analysis,
+                "collection": collection,
+                "collection_raw": collection_raw,
+                "label": f"{slug} · {analysis} {collection}",
+                "file": None,
+                "declared": False,
+                "status": "skipped",
+                "status_detail": info.get("status") or "skipped",
+                "manifest_status": info.get("status"),
+                "n_sets": info.get("n_sets"),
+                "n_genes": info.get("n_genes"),
+                "table_id": None,
+            })
+        return entries
+
+    # ---- per-model heatmap ------------------------------------------------
+    def _build_heatmap(self, manifest, modern_rel, slug, methods, sample_meta):
+        manifest_dir = self._manifest_dir(modern_rel)
+        declared_files = _manifest_file_list(manifest)
+        max_genes = int(self.options["max_heatmap_genes"])
+        method_genes = {}
+        annotations = {}
+        union = []
+
+        for entry in methods:
+            key = entry["key"]
+            table = self.tables.get(entry.get("table_id")) if entry.get("table_id") else None
+            if not table or table.get("status") not in ("ok", "empty") or not table.get("rows"):
+                method_genes[key] = []
+                continue
+            spec = _METHOD_BY_KEY[key]
+            colmap = _table_columns_map(table)
+            gene_idx = _pick_column(colmap, ("gene_id", "gene", "Gene", "id"))
+            if gene_idx is None:
+                gene_idx = 0
+            lfc_idx = _pick_column(colmap, spec["lfc_candidates"])
+            padj_idx = _pick_column(colmap, (spec["padj_col"],)) if spec["padj_col"] else None
+            sym_idx = _pick_column(colmap, ("symbol", "gene_symbol", "SYMBOL"))
+            ranked = []
+            for row in table["rows"]:
+                gene = _as_text(_cell_at(row, gene_idx))
+                if not gene:
+                    continue
+                sym = _as_text(_cell_at(row, sym_idx)) if sym_idx is not None else None
+                lfc = _parse_float(_cell_at(row, lfc_idx)) if lfc_idx is not None else None
+                padj = _parse_float(_cell_at(row, padj_idx)) if padj_idx is not None else None
+                if spec["inferential"]:
+                    sort_key = (
+                        1 if padj is None else 0,
+                        padj if padj is not None else 1.0,
+                        -abs(lfc) if lfc is not None else 0.0,
+                        gene,
+                    )
+                else:
+                    sort_key = (
+                        1 if lfc is None else 0,
+                        -abs(lfc) if lfc is not None else 0.0,
+                        gene,
+                    )
+                ranked.append((sort_key, gene, sym, lfc, padj))
+            ranked.sort(key=lambda x: x[0])
+            ordered = []
+            seen_gene = set()
+            for _sk, gene, sym, lfc, padj in ranked:
+                if gene in seen_gene:
+                    continue
+                seen_gene.add(gene)
+                ordered.append(gene)
+                ann = annotations.setdefault(gene, {
+                    "symbol": sym,
+                    "methods": {},
+                })
+                if sym and not ann.get("symbol"):
+                    ann["symbol"] = sym
+                ann["methods"][key] = {"log2fc": lfc, "padj": padj}
+                if gene not in union:
+                    union.append(gene)
+                if len(ordered) >= max_genes:
+                    break
+            method_genes[key] = ordered
+
+        union_cap = max_genes * max(1, len([m for m in methods if m.get("status") == "ok"]))
+        truncated_union = len(union) > union_cap
+        union_kept = union[:union_cap]
+        if truncated_union:
+            # Drop annotations for genes not kept so data stays compact.
+            annotations = {g: annotations[g] for g in union_kept if g in annotations}
+
+        heatmap = {
+            "available": False,
+            "reason": None,
+            "samples": [],
+            "gene_values": {},
+            "gene_annotations": annotations,
+            "method_genes": method_genes,
+            "value_transform": "log2(CPM + 1)",
+            "value_source": "cpm_matrix.tsv",
+            "max_genes_per_method": max_genes,
+            "total_genes_union": len(union),
+            "shown_genes_union": len(union_kept),
+            "truncated": bool(truncated_union),
+            "strategy": (
+                "top genes per method by padj/abs(log2FC); union across "
+                "available methods; values from declared cpm_matrix.tsv "
+                "(log2(CPM+1)); missing genes stay null"
+            ),
+            "missing_cpm_genes": [],
+        }
+        cpm_rel = "cpm_matrix.tsv"
+        if cpm_rel not in declared_files:
+            heatmap["reason"] = (
+                "cpm_matrix.tsv is not declared in the active modern_de.manifest.json"
+            )
+            return heatmap
+        cpm_path = manifest_dir / cpm_rel
+        if not cpm_path.exists() or cpm_path.is_dir():
+            heatmap["reason"] = "declared cpm_matrix.tsv is missing on disk"
+            self.add_issue("cpm_matrix_missing", "warning", slug,
+                           heatmap["reason"])
+            return heatmap
+        size_problem = _declared_size_problem(manifest, manifest_dir, cpm_rel)
+        if size_problem:
+            heatmap["reason"] = size_problem
+            self.add_issue("manifest_size_mismatch", "error", slug, size_problem)
+            return heatmap
+        try:
+            header = None
+            values = {}
+            needed = set(union_kept)
+            with open(cpm_path, "r", encoding="utf-8-sig", errors="replace", newline="") as fh:
+                for line in fh:
+                    raw = line.rstrip("\r\n")
+                    if header is None:
+                        if raw == "":
+                            continue
+                        parts = raw.split("\t")
+                        header = [str(h).strip() for h in parts]
+                        continue
+                    if raw == "" or not needed:
+                        continue
+                    parts = raw.split("\t")
+                    gene = _normalize_cell(parts[0]) if parts else None
+                    if gene not in needed:
+                        continue
+                    sample_vals = []
+                    for i in range(1, len(header)):
+                        v = _parse_float(parts[i]) if i < len(parts) else None
+                        if v is None or v < 0:
+                            sample_vals.append(None)
+                        else:
+                            sample_vals.append(round(math.log2(v + 1.0), 5))
+                    values[gene] = sample_vals
+                    if len(values) >= len(needed):
+                        break
+        except Exception as exc:
+            heatmap["reason"] = f"cannot read cpm_matrix.tsv: {exc}"
+            self.add_issue("cpm_matrix_unreadable", "warning", slug,
+                           heatmap["reason"])
+            return heatmap
+        if not header or len(header) < 2:
+            heatmap["reason"] = "cpm_matrix.tsv has no sample columns"
+            return heatmap
+        samples = header[1:]
+        missing = [g for g in union_kept if g not in values]
+        heatmap["samples"] = samples
+        heatmap["gene_values"] = values
+        heatmap["missing_cpm_genes"] = missing
+        heatmap["available"] = bool(samples and union_kept and values)
+        if not union_kept:
+            heatmap["reason"] = "no genes available from DE tables for heatmap"
+        elif not values:
+            heatmap["reason"] = "none of the selected genes were found in cpm_matrix.tsv"
+        if missing:
+            self.add_issue(
+                "heatmap_missing_cpm_genes", "warning", slug,
+                f"{len(missing)} selected gene(s) are absent from cpm_matrix.tsv "
+                f"(cells remain NA): {', '.join(missing[:5])}",
+            )
+        heatmap["sample_annotations"] = {
+            s: (sample_meta.get("rows", {}).get(s) if sample_meta else None)
+            for s in samples
+        } if sample_meta else {}
+        return heatmap
+
+    # ---- per-model de_comparison / enrichplot ----------------------------
+    def _build_de_comparison(self, model_manifests, slug):
+        rel = model_manifests.get("de_comparison")
+        if not rel:
+            detail = self._step_skip_detail("de_comparison") or \
+                "de_comparison is not enabled for this configuration"
+            return {
+                "declared": False, "path": None, "status": "not_run",
+                "status_detail": detail, "manifest_status": None,
+                "summary": {}, "issues": [], "tables": [],
+            }
+        manifest, rel_safe, status, detail = self._load_manifest(
+            rel, ("de_comparison",), f"{slug}:de_comparison"
+        )
+        section = {
+            "declared": True,
+            "path": rel_safe,
+            "status": status,
+            "status_detail": detail,
+            "manifest_status": None,
+            "summary": {},
+            "issues": [],
+            "tables": [],
+        }
+        if manifest is None:
+            section["issues"].append(detail)
+            self.add_issue(_manifest_issue_code("de_comparison", status), "error",
+                           f"{slug}:de_comparison", f"{rel_safe}: {detail}")
+            return section
+        section["manifest_status"] = _as_text(manifest.get("status"))
+        summary = {
+            "status": _as_text(manifest.get("status")),
+            "status_code": _as_text(manifest.get("status_code")),
+            "status_reason": _as_text(manifest.get("status_reason")),
+            "comparison_performed": _as_bool(manifest.get("comparison_performed")),
+            "effect_description": _as_text(manifest.get("effect_description")),
+            "usable_methods": _as_str_list(manifest.get("usable_methods")),
+            "missing_methods": _as_str_list(manifest.get("missing_methods")),
+            "n_methods_candidates": _as_int(manifest.get("n_methods_candidates")),
+            "n_methods_usable": _as_int(manifest.get("n_methods_usable")),
+            "thresholds": _json_safe(manifest.get("thresholds")),
+            "direction_check": _json_safe(manifest.get("direction_check")),
+            "upset_plot_status": _as_text(manifest.get("upset_plot_status")),
+        }
+        section["summary"] = summary
+        declared = _manifest_file_list(manifest)
+        base_dir = self._manifest_dir(rel_safe)
+        for frel in declared:
+            if not frel.lower().endswith(".tsv"):
+                continue
+            stem = re.sub(r"[^A-Za-z0-9_]+", "_", frel.rsplit("/", 1)[-1][:-4])
+            tid = f"models.{slug}.de_comparison.{stem}"
+            self._read_declared_tsv(
+                manifest, base_dir, frel, tid,
+                f"{slug} · de_comparison · {frel.rsplit('/', 1)[-1]}",
+                "de_comparison",
+            )
+            section["tables"].append(tid)
+        if summary.get("status_code") not in (None, "ok"):
+            self.add_issue(
+                "de_comparison_status", "warning", f"{slug}:de_comparison",
+                f"de_comparison status: {summary.get('status') or summary.get('status_code')}",
+            )
+        return section
+
+    def _build_enrichplot(self, model_manifests, slug):
+        rel = model_manifests.get("enrichplot")
+        if not rel:
+            detail = self._step_skip_detail("enrichplot_viz") or \
+                "enrichplot_viz is not enabled for this configuration"
+            return {
+                "declared": False, "path": None, "status": "not_run",
+                "status_detail": detail, "manifest_status": None,
+                "summary": {}, "issues": [], "tables": [],
+            }
+        manifest, rel_safe, status, detail = self._load_manifest(
+            rel, ("enrichplot_viz",), f"{slug}:enrichplot"
+        )
+        section = {
+            "declared": True, "path": rel_safe, "status": status,
+            "status_detail": detail, "manifest_status": None,
+            "summary": {}, "issues": [], "tables": [],
+        }
+        if manifest is None:
+            section["issues"].append(detail)
+            self.add_issue(_manifest_issue_code("enrichplot", status), "error",
+                           f"{slug}:enrichplot", f"{rel_safe}: {detail}")
+            return section
+        section["manifest_status"] = _as_text(manifest.get("status"))
+        section["summary"] = {
+            "status": _as_text(manifest.get("status")),
+            "gsea_status": _as_text(manifest.get("gsea_status")),
+            "de_source_rel": _as_text(manifest.get("de_source_rel")),
+            "de_method_key": _as_text(manifest.get("de_method_key")),
+            "de_method": _as_text(manifest.get("de_method")),
+            "de_selection_rule": _as_text(manifest.get("de_selection_rule")),
+            "n_significant_strict": _as_int(manifest.get("n_significant_strict")),
+            "n_ora_input": _as_int(manifest.get("n_ora_input")),
+            "padj_cutoff": _as_text(manifest.get("padj_cutoff")),
+            "lfc_cutoff": _as_text(manifest.get("lfc_cutoff")),
+            "ora": _json_safe(manifest.get("ora")),
+        }
+        declared = _manifest_file_list(manifest)
+        base_dir = self._manifest_dir(rel_safe)
+        for frel in declared:
+            if not frel.lower().endswith(".tsv"):
+                continue
+            stem = re.sub(r"[^A-Za-z0-9_]+", "_", frel.rsplit("/", 1)[-1][:-4])
+            tid = f"models.{slug}.enrichplot.{stem}"
+            self._read_declared_tsv(
+                manifest, base_dir, frel, tid,
+                f"{slug} · enrichplot · {frel.rsplit('/', 1)[-1]}",
+                "enrichplot",
+            )
+            section["tables"].append(tid)
+        return section
+
+    # ---- model orchestration ---------------------------------------------
+    def _step_skip_detail(self, step_id):
+        reason = (self.plan.get("skip_reasons") or {}).get(step_id)
+        if isinstance(reason, dict):
+            return reason.get("detail") or reason.get("code")
+        step = (self.plan.get("steps") or {}).get(step_id)
+        if isinstance(step, dict) and step.get("skip_reason"):
+            sr = step["skip_reason"]
+            if isinstance(sr, dict):
+                return sr.get("detail") or sr.get("code")
+        return None
+
+    def build_model(self, model, model_manifests, sample_meta):
+        slug = model["slug"]
+        name = model.get("name") or slug
+        modern_rel = model_manifests.get("modern")
+        entry = {
+            "slug": slug,
+            "name": name,
+            "status": "not_run",
+            "status_detail": None,
+            "manifest_declared": bool(modern_rel),
+            "manifest_path": modern_rel,
+            "manifest_status": None,
+            "model_class": "not_run",
+            "method": None,
+            "method_key": None,
+            "method_label": None,
+            "design_formula": None,
+            "coefficient": None,
+            "contrast": None,
+            "effect_description": None,
+            "n_samples_used": None,
+            "n_genes_input": None,
+            "n_genes_tested": None,
+            "features": [],
+            "gene_sets": [],
+            "deseq2_shrinkage": None,
+            "counts_cache_status": None,
+            "counts_validation": None,
+            "methods": [],
+            "primary_method_key": None,
+            "genesets": [],
+            "heatmap": {
+                "available": False,
+                "reason": "modern_de manifest not available",
+                "samples": [],
+                "gene_values": {},
+                "gene_annotations": {},
+                "method_genes": {},
+                "value_transform": "log2(CPM + 1)",
+                "value_source": "cpm_matrix.tsv",
+                "max_genes_per_method": int(self.options["max_heatmap_genes"]),
+                "total_genes_union": 0,
+                "shown_genes_union": 0,
+                "truncated": False,
+                "strategy": None,
+                "missing_cpm_genes": [],
+            },
+            "de_comparison": None,
+            "enrichplot": None,
+            "issues": [],
+            "links": {
+                "model_report": f"../models/{slug}/report/model_report.html",
+                "de_comparison_html": f"../models/{slug}/de_comparison/de_comparison.html",
+                "modern_manifest": (
+                    f"../{modern_rel}" if modern_rel else None
+                ),
+            },
+        }
+        if not modern_rel:
+            detail = self._step_skip_detail("modern_de") or \
+                "modern_de is not enabled for this configuration"
+            entry["status"] = "not_run"
+            entry["status_detail"] = detail
+            entry["model_class"] = "not_run"
+            entry["de_comparison"] = self._build_de_comparison({}, slug)
+            entry["enrichplot"] = self._build_enrichplot({}, slug)
+            self.models.append(entry)
+            return entry
+
+        manifest, rel_safe, status, detail = self._load_manifest(
+            modern_rel, ("modern_de",), slug
+        )
+        if manifest is None:
+            entry["status"] = status
+            entry["status_detail"] = detail
+            entry["model_class"] = "unavailable"
+            entry["issues"].append(detail)
+            self.add_issue(_manifest_issue_code("modern", status), "error", slug,
+                           f"{rel_safe}: {detail}")
+            entry["de_comparison"] = self._build_de_comparison(model_manifests, slug)
+            entry["enrichplot"] = self._build_enrichplot(model_manifests, slug)
+            self.models.append(entry)
+            return entry
+
+        # Basic manifest identity checks (stale manifests are not trusted).
+        m_slug = _as_text(manifest.get("slug"))
+        m_model = _as_text(manifest.get("model"))
+        mismatch = []
+        if m_slug is not None and m_slug != slug:
+            mismatch.append(f"manifest slug {m_slug!r} != configured slug {slug!r}")
+        if m_model is not None and m_model != name:
+            mismatch.append(f"manifest model {m_model!r} != configured model {name!r}")
+        if mismatch:
+            msg = "; ".join(mismatch)
+            entry["status"] = "manifest_mismatch"
+            entry["status_detail"] = msg
+            entry["model_class"] = "unavailable"
+            entry["issues"].append(msg)
+            self.add_issue("modern_manifest_mismatch", "error", slug, msg)
+            entry["de_comparison"] = self._build_de_comparison(model_manifests, slug)
+            entry["enrichplot"] = self._build_enrichplot(model_manifests, slug)
+            self.models.append(entry)
+            return entry
+
+        manifest_status_text = _as_text(manifest.get("status"))
+        entry["manifest_status"] = manifest_status_text
+        method_field = _as_text(manifest.get("method")) or ""
+        features = _as_str_list(manifest.get("features"))
+        samples_used = _as_str_list(manifest.get("samples_used"))
+        shrinkage = manifest.get("deseq2_shrinkage")
+        if isinstance(shrinkage, dict):
+            entry["deseq2_shrinkage"] = {
+                "applied": _as_bool(shrinkage.get("applied")),
+                "actual": _as_text(shrinkage.get("actual")),
+                "fallback": _as_bool(shrinkage.get("fallback")),
+                "reason": _as_text(shrinkage.get("reason")),
+            }
+            if entry["deseq2_shrinkage"].get("fallback") is True:
+                self.add_issue(
+                    "deseq2_shrinkage_fallback", "warning", slug,
+                    "DESeq2 LFC shrinkage fallback: "
+                    + (entry["deseq2_shrinkage"].get("reason") or "unspecified"),
+                )
+        counts_cache = manifest.get("counts_cache")
+        if isinstance(counts_cache, dict):
+            entry["counts_cache_status"] = {
+                "status": _as_text(counts_cache.get("status")),
+                "mode": _as_text(counts_cache.get("mode")),
+                "reason": _as_text(counts_cache.get("reason")),
+            }
+            if entry["counts_cache_status"].get("status") == "fallback":
+                self.add_issue(
+                    "counts_cache_fallback", "warning", slug,
+                    "validated counts cache fallback: "
+                    + (entry["counts_cache_status"].get("reason") or "unspecified"),
+                )
+        cval = manifest.get("counts_validation")
+        if isinstance(cval, dict):
+            frac = cval.get("fractional_counts")
+            entry["counts_validation"] = {
+                "fractional_policy": _as_text(cval.get("fractional_policy")) or
+                (_as_text(frac.get("policy")) if isinstance(frac, dict) else None),
+                "fractional_affected": (
+                    _as_int(frac.get("n_affected")) if isinstance(frac, dict) else None
+                ),
+                "merge_separator": _as_text(cval.get("merge_separator")),
+            }
+        entry.update({
+            "method": method_field or None,
+            "design_formula": _as_text(manifest.get("design_formula") or
+                                       manifest.get("design_formula_used")),
+            "coefficient": _as_text(manifest.get("coefficient")),
+            "contrast": _json_safe(manifest.get("contrast")),
+            "effect_description": _as_text(manifest.get("effect_description")),
+            "n_samples_used": (
+                _as_int(manifest.get("n_samples_used"))
+                if manifest.get("n_samples_used") is not None
+                else (len(samples_used) if samples_used else None)
+            ),
+            "n_genes_input": _as_int(manifest.get("n_genes_input")),
+            "n_genes_tested": _as_int(manifest.get("n_genes_tested")),
+            "features": features,
+            "gene_sets": _as_str_list(manifest.get("gene_sets")),
+        })
+
+        methods = self._build_methods(manifest, rel_safe, entry)
+        entry["methods"] = methods
+        entry["genesets"] = self._build_genesets(manifest, rel_safe, slug)
+        entry["heatmap"] = self._build_heatmap(manifest, rel_safe, slug, methods, sample_meta)
+        entry["de_comparison"] = self._build_de_comparison(model_manifests, slug)
+        entry["enrichplot"] = self._build_enrichplot(model_manifests, slug)
+
+        ok_methods = [m for m in methods if m["status"] == "ok"]
+        declared_methods = [m for m in methods if m["declared"]]
+        declared_or_ok = declared_methods or ok_methods
+        if any(m["inferential"] for m in declared_or_ok):
+            model_class = "inferential"
+        elif any(m["key"] == "two_sample_log2fc_only" for m in declared_or_ok):
+            model_class = "descriptive"
+        else:
+            model_class = "unavailable"
+        entry["model_class"] = model_class
+
+        # Primary method selection (linked selection default).
+        primary = None
+        if model_class == "descriptive":
+            if any(m["key"] == "two_sample_log2fc_only" and m["status"] == "ok" for m in methods):
+                primary = "two_sample_log2fc_only"
+        else:
+            ds_out = _as_text(manifest.get("deseq2_output_file"))
+            if ds_out:
+                spec = _METHOD_BY_FILE.get(ds_out)
+                if spec and any(m["key"] == spec["key"] and m["status"] == "ok"
+                                for m in methods):
+                    primary = spec["key"]
+            if primary is None:
+                for key in _METHOD_ORDER:
+                    if any(m["key"] == key and m["status"] == "ok" for m in methods):
+                        primary = key
+                        break
+        if primary is None and ok_methods:
+            primary = ok_methods[0]["key"]
+        elif primary is None and not ok_methods:
+            for key in _METHOD_ORDER:
+                if key in method_field or key.split("_")[0] in features:
+                    primary = key
+                    break
+        entry["primary_method_key"] = primary
+        primary_entry = next((m for m in methods if m["key"] == primary), None)
+        if primary_entry:
+            entry["method_key"] = primary_entry["key"]
+            entry["method_label"] = primary_entry["label"]
+        elif model_class == "unavailable":
+            entry["method_key"] = None
+            entry["method_label"] = None
+
+        # Model-level issues for missing/unreadable requested methods.
+        for m in methods:
+            if m["status"] in ("missing", "unreadable", "size_mismatch", "schema_error", "not_declared"):
+                msg = f"{m['label']}: {m['status']} ({m.get('status_detail') or ''})"
+                entry["issues"].append(msg)
+
+        status_low = (manifest_status_text or "").lower()
+        if status_low.startswith("skipped"):
+            entry["status"] = "skipped"
+            entry["status_detail"] = manifest_status_text
+        elif status_low.startswith("empty"):
+            entry["status"] = "empty"
+            entry["status_detail"] = manifest_status_text
+        elif any(m["status"] in ("missing", "unreadable", "size_mismatch", "schema_error")
+                 for m in methods):
+            entry["status"] = "partial"
+            entry["status_detail"] = "one or more declared DE tables are unavailable/invalid"
+        else:
+            entry["status"] = "ok"
+            entry["status_detail"] = manifest_status_text
+        self.models.append(entry)
+        return entry
+
+    # ---- global sections --------------------------------------------------
+    def _top_manifest_paths(self):
+        out = {}
+        for item in (self.plan.get("expected_outputs", {}) or {}).get("top_manifests", []) or []:
+            if isinstance(item, dict) and item.get("step") and item.get("path"):
+                out[str(item["step"])] = str(item["path"])
+        return out
+
+    def _build_global_section(self, section_id, expected_steps, top_paths, default_rel, group):
+        step = (self.plan.get("steps") or {}).get(section_id)
+        enabled = None
+        if isinstance(step, dict):
+            enabled = bool(step.get("enabled"))
+        rel = top_paths.get(section_id) or default_rel
+        section = {
+            "declared": False,
+            "path": rel,
+            "status": "not_run",
+            "status_detail": None,
+            "manifest_status": None,
+            "summary": {},
+            "issues": [],
+            "tables": [],
+        }
+        if enabled is False:
+            section["status_detail"] = self._step_skip_detail(section_id) or \
+                f"{section_id} is disabled by configuration"
+            self.section_statuses[section_id] = section["status"]
+            return section
+        section["declared"] = True
+        manifest, rel_safe, status, detail = self._load_manifest(
+            rel, expected_steps, section_id
+        )
+        section["path"] = rel_safe
+        section["status"] = status
+        section["status_detail"] = detail
+        if manifest is None:
+            section["issues"].append(detail)
+            self.add_issue(_manifest_issue_code(section_id, status), "error", section_id,
+                           f"{rel_safe}: {detail}")
+            self.section_statuses[section_id] = section["status"]
+            return section
+        section["manifest_status"] = _as_text(manifest.get("status"))
+        base_dir = self._manifest_dir(rel_safe)
+        declared = _manifest_file_list(manifest)
+        if section_id == "summaries":
+            # Legacy summary outputs have arbitrary formats; keep manifest
+            # status/file count only (no TSV parsing/preview).
+            section["tables"] = []
+        else:
+            for frel in declared:
+                if not frel.lower().endswith(".tsv"):
+                    continue
+                stem = re.sub(r"[^A-Za-z0-9_]+", "_", frel.rsplit("/", 1)[-1][:-4])
+                tid = f"{section_id}.{stem}"
+                self._read_declared_tsv(
+                    manifest, base_dir, frel, tid,
+                    f"{section_id} · {frel.rsplit('/', 1)[-1]}", group,
+                )
+                section["tables"].append(tid)
+        self._fill_global_summary(section_id, manifest, section)
+        self.section_statuses[section_id] = section["status"]
+        return section
+
+    def _fill_global_summary(self, section_id, manifest, section):
+        summary = {"status": _as_text(manifest.get("status"))}
+        if section_id == "qc":
+            summary.update({
+                "organism": _as_text(manifest.get("organism")),
+                "organism_name": _as_text(manifest.get("organism_name")),
+                "species": _as_text(manifest.get("species")),
+                "n_samples_total": _as_int(manifest.get("n_samples_total")),
+                "n_samples_preserved": _as_int(manifest.get("n_samples_preserved")),
+                "n_samples_flagged": _as_int(manifest.get("n_samples_flagged")),
+                "samples_flagged": _as_str_list(manifest.get("samples_flagged")),
+                "removal_policy": _as_text(manifest.get("removal_policy")),
+                "n_genes": _as_int(manifest.get("n_genes")),
+                "n_variable_genes": _as_int(manifest.get("n_variable_genes")),
+                "n_genes_selected": _as_int(manifest.get("n_genes_selected")),
+                "pca_status": _as_text(manifest.get("pca_status")),
+                "mds_status": _as_text(manifest.get("mds_status")),
+                "clustering_status": _as_text(manifest.get("clustering_status")),
+                "warning_count": _as_int(manifest.get("warning_count")),
+                "warnings_by_code": _json_safe(manifest.get("warnings_by_code")),
+                "thresholds": _json_safe(manifest.get("thresholds")),
+                "counts_cache": _json_safe(manifest.get("counts_cache")),
+                "design_status": _json_safe(manifest.get("design_status")),
+            })
+            # Warning rows in warning_summary.tsv surface as non-fatal issues.
+            wtab = self.tables.get("qc.warning_summary")
+            if wtab and wtab.get("status") == "ok" and wtab.get("rows"):
+                cols = _table_columns_map(wtab)
+                code_i = _pick_column(cols, ("warning_code", "code"))
+                sev_i = _pick_column(cols, ("severity",))
+                tgt_i = _pick_column(cols, ("target", "scope"))
+                msg_i = _pick_column(cols, ("message",))
+                for row in wtab["rows"][:100]:
+                    msg = _as_text(_cell_at(row, msg_i)) or "QC warning"
+                    sev = (_as_text(_cell_at(row, sev_i)) or "warning").lower()
+                    severity = "warning" if sev in ("warning", "error") else "info"
+                    section["issues"].append(msg)
+                    self.add_issue(
+                        _as_text(_cell_at(row, code_i)) or "qc_warning",
+                        severity,
+                        _as_text(_cell_at(row, tgt_i)) or "qc",
+                        msg,
+                    )
+        elif section_id == "cross_model":
+            summary.update({
+                "n_models_configured": _as_int(manifest.get("n_models_configured")),
+                "n_models_inferential": _as_int(manifest.get("n_models_inferential")),
+                "n_models_descriptive": _as_int(manifest.get("n_models_descriptive")),
+                "n_models_unavailable": _as_int(manifest.get("n_models_unavailable")),
+                "thresholds": _json_safe(manifest.get("thresholds")),
+                "model_classes": _json_safe(manifest.get("model_classes")),
+                "geneset_status": _as_text(manifest.get("geneset_status")),
+                "similarity_status": _json_safe(manifest.get("similarity_status")),
+                "cluster_status": _json_safe(manifest.get("cluster_status")),
+                "intersection_status": _as_text(manifest.get("intersection_status")),
+                "gene_cluster_status": _as_text(manifest.get("gene_cluster_status")),
+                "descriptive_separated": _as_bool(manifest.get("descriptive_separated")),
+                "n_verified": _as_int(manifest.get("n_verified")),
+                "n_unverified": _as_int(manifest.get("n_unverified")),
+            })
+            warnings = manifest.get("warnings")
+            if isinstance(warnings, list):
+                for w in warnings[:100]:
+                    if not isinstance(w, dict):
+                        continue
+                    sev_raw = (_as_text(w.get("severity")) or "warning").lower()
+                    severity = "error" if sev_raw == "error" else (
+                        "warning" if sev_raw == "warning" else "info"
+                    )
+                    msg = _as_text(w.get("message")) or ""
+                    if msg:
+                        section["issues"].append(msg)
+                        self.add_issue(
+                            _as_text(w.get("warning_code")) or "cross_model_warning",
+                            severity, _as_text(w.get("target")) or "cross_model", msg,
+                        )
+        elif section_id == "annotation_coverage":
+            for key in (
+                "organism", "code", "name", "n_annotation_genes",
+                "n_annotation_rows", "input_universe_status", "input_universe_genes",
+                "profile_gene_sets", "unavailable_sources",
+            ):
+                if key in manifest:
+                    summary[key] = _json_safe(manifest.get(key))
+            unavail = manifest.get("unavailable_sources")
+            if isinstance(unavail, list):
+                for item in unavail[:100]:
+                    section["issues"].append(str(item))
+        elif section_id == "wgcna":
+            for key in ("status", "n_samples", "n_genes", "soft_threshold",
+                        "n_modules", "organism", "groups_source"):
+                if key in manifest:
+                    summary[key] = _json_safe(manifest.get(key))
+        elif section_id == "summaries":
+            summary["n_files"] = len(declared)
+            summary["files_preview"] = declared[:50]
+        section["summary"] = summary
+
+    def _build_cross_model_heatmaps(self, cross_section, top_paths):
+        result = {}
+        default_heatmaps = {
+            "gene_effect_inferential": {
+                "id": "gene_effect_inferential",
+                "label": "log2FC эффекты генов (inferential)",
+                "available": False, "reason": "cross_model manifest not available",
+                "rows": [], "cols": [], "values": [],
+                "total_rows": 0, "shown_rows": 0, "truncated": False,
+                "strategy": "top rows by maximum absolute value across columns",
+                "value_label": "log2FC", "col_annotations": [],
+            },
+            "gene_effect_descriptive": {
+                "id": "gene_effect_descriptive",
+                "label": "log2FC эффекты генов (descriptive two-sample)",
+                "available": False, "reason": "cross_model manifest not available",
+                "rows": [], "cols": [], "values": [],
+                "total_rows": 0, "shown_rows": 0, "truncated": False,
+                "strategy": "top rows by maximum absolute value across columns",
+                "value_label": "log2FC", "col_annotations": [],
+            },
+            "geneset_nes": {
+                "id": "geneset_nes",
+                "label": "Gene-set NES (fgsea, inferential)",
+                "available": False, "reason": "cross_model manifest not available",
+                "rows": [], "cols": [], "values": [],
+                "total_rows": 0, "shown_rows": 0, "truncated": False,
+                "strategy": "top rows by maximum absolute value across columns",
+                "value_label": "NES", "col_annotations": [],
+            },
+        }
+        if not cross_section.get("declared") or cross_section.get("status") != "ok":
+            reason = cross_section.get("status_detail") or \
+                "cross_model outputs are not available"
+            for hm in default_heatmaps.values():
+                hm["reason"] = reason
+            return default_heatmaps
+        rel = cross_section.get("path")
+        manifest, rel_safe, status, detail = self._load_manifest(
+            rel, ("cross_model",), "cross_model"
+        )
+        if manifest is None:
+            for hm in default_heatmaps.values():
+                hm["reason"] = detail or "cross_model manifest not available"
+            return default_heatmaps
+        base_dir = self._manifest_dir(rel_safe)
+        declared = set(_manifest_file_list(manifest))
+        # Column annotations from model_summary table / configured models.
+        summary_rows = {}
+        mtab = self.tables.get("cross_model.model_summary")
+        if mtab and mtab.get("columns"):
+            cols = _table_columns_map(mtab)
+            for row in mtab.get("rows", []):
+                name = _as_text(_cell_at(row, cols.get("model")))
+                slug = _as_text(_cell_at(row, cols.get("slug")))
+                info = {
+                    "model_class": _as_text(_cell_at(row, cols.get("model_class"))),
+                    "method": _as_text(_cell_at(row, cols.get("method"))),
+                    "method_key": _as_text(_cell_at(row, cols.get("method_key"))),
+                    "manifest_status": _as_text(_cell_at(row, cols.get("manifest_status"))),
+                }
+                if name:
+                    summary_rows[name] = info
+                if slug:
+                    summary_rows[slug] = info
+        for m in self.models:
+            summary_rows.setdefault(m["name"], {
+                "model_class": m["model_class"], "method": m["method"],
+                "method_key": m["method_key"],
+            })
+            summary_rows.setdefault(m["slug"], {
+                "model_class": m["model_class"], "method": m["method"],
+                "method_key": m["method_key"],
+            })
+
+        matrix_specs = (
+            ("gene_effect_inferential", "gene_effect_matrix_inferential.tsv",
+             "log2FC", int(self.options["max_heatmap_genes"])),
+            ("gene_effect_descriptive", "gene_effect_matrix_descriptive.tsv",
+             "log2FC", int(self.options["max_heatmap_genes"])),
+            ("geneset_nes", "geneset_nes_matrix.tsv",
+             "NES", int(self.options["max_geneset_heatmap_rows"])),
+        )
+        for hm_id, filename, value_label, max_rows in matrix_specs:
+            hm = default_heatmaps[hm_id]
+            if filename not in declared:
+                hm["reason"] = f"{filename} is not declared in the active cross_model manifest"
+                continue
+            fpath = base_dir / filename
+            if not fpath.exists() or fpath.is_dir():
+                hm["reason"] = f"declared {filename} is missing on disk"
+                self.add_issue("cross_model_matrix_missing", "warning",
+                               f"cross_model:{hm_id}", hm["reason"])
+                continue
+            size_problem = _declared_size_problem(manifest, base_dir, filename)
+            if size_problem:
+                hm["reason"] = size_problem
+                self.add_issue("manifest_size_mismatch", "error",
+                               f"cross_model:{hm_id}", size_problem)
+                continue
+            data, reason = _read_matrix_heatmap(fpath, max_rows, value_label)
+            hm.update(data)
+            if reason:
+                hm["reason"] = reason
+                continue
+            hm["available"] = bool(hm["cols"] and hm["rows"])
+            if not hm["available"]:
+                hm["reason"] = "matrix has no usable numeric rows"
+            else:
+                hm["reason"] = None
+            col_ann = []
+            for col in hm["cols"]:
+                info = summary_rows.get(col)
+                col_ann.append(info or {})
+            hm["col_annotations"] = col_ann
+            rel_matrix = f"../cross_model/{filename}"
+            hm["path"] = rel_matrix
+        return default_heatmaps
+
+    # ---- main assembly ----------------------------------------------------
+    def build(self):
+        plan = self.plan
+        models = [m for m in (plan.get("models") or []) if isinstance(m, dict)]
+        model_manifests = (plan.get("expected_outputs", {}) or {}).get(
+            "model_manifests", {}
+        ) or {}
+        sample_meta = self._read_sample_metadata()
+        for m in models:
+            slug = m.get("slug")
+            self.build_model(m, model_manifests.get(slug) or {}, sample_meta)
+
+        # Models overview table.
+        overview_cols = [
+            "model", "slug", "model_class", "status", "manifest_status",
+            "method_key", "method_label", "effect_description", "design_formula",
+            "n_samples_used", "n_genes_tested", "features", "gene_sets",
+            "de_methods_ok", "genesets_ok", "status_detail",
+        ]
+        overview_rows = []
+        for m in self.models:
+            methods_ok = [x["key"] for x in m["methods"] if x["status"] == "ok"]
+            genesets_ok = [x["collection"] for x in m["genesets"] if x["status"] == "ok"]
+            overview_rows.append([
+                m["name"], m["slug"], m["model_class"], m["status"],
+                m["manifest_status"], m["method_key"], m["method_label"],
+                m["effect_description"], m["design_formula"],
+                (str(m["n_samples_used"]) if m["n_samples_used"] is not None else None),
+                (str(m["n_genes_tested"]) if m["n_genes_tested"] is not None else None),
+                ", ".join(m["features"]) if m["features"] else None,
+                ", ".join(m["gene_sets"]) if m["gene_sets"] else None,
+                ", ".join(methods_ok) if methods_ok else None,
+                ", ".join(genesets_ok) if genesets_ok else None,
+                m["status_detail"],
+            ])
+        self.register_table({
+            "id": "models.overview",
+            "label": "Модели (обзор)",
+            "group": "models",
+            "path": None,
+            "status": "ok" if self.models else "empty",
+            "status_detail": None if self.models else "no configured models",
+            "columns": overview_cols,
+            "rows": overview_rows,
+            "total_rows": len(overview_rows),
+            "shown_rows": len(overview_rows),
+            "truncated": False,
+            "selection": "all_rows",
+            "ragged_rows": 0,
+        }, "models")
+
+        top_paths = self._top_manifest_paths()
+        qc = self._build_global_section("qc", ("qc",), top_paths,
+                                        "qc/qc.manifest.json", "qc")
+        cross_model = self._build_global_section(
+            "cross_model", ("cross_model",), top_paths,
+            "cross_model/cross_model.manifest.json", "cross_model",
+        )
+        annotation_coverage = self._build_global_section(
+            "annotation_coverage", ("annotation_coverage",), top_paths,
+            "annotation_coverage/annotation_coverage.manifest.json",
+            "annotation_coverage",
+        )
+        wgcna = self._build_global_section(
+            "wgcna", ("wgcna",), top_paths,
+            "wgcna/wgcna.manifest.json", "wgcna",
+        )
+        summaries = self._build_global_section(
+            "summaries", ("summaries",), top_paths,
+            "summaries/summaries.manifest.json", "summaries",
+        )
+        cross_model["heatmaps"] = self._build_cross_model_heatmaps(
+            cross_model, top_paths
+        )
+        cross_model["links"] = {"html": "../cross_model/cross_model.html"}
+
+        # Plan steps overview.
+        steps_rows = []
+        step_order = list((plan.get("steps") or {}).keys())
+        for sid in step_order:
+            step = plan["steps"].get(sid) or {}
+            if not isinstance(step, dict):
+                continue
+            skip = step.get("skip_reason") if isinstance(step.get("skip_reason"), dict) else {}
+            steps_rows.append([
+                sid,
+                "true" if step.get("enabled") else "false",
+                step.get("kind"),
+                step.get("scope"),
+                step.get("flag"),
+                ", ".join(step.get("depends_on") or []) or None,
+                skip.get("code"),
+                skip.get("detail"),
+            ])
+
+        n_inferential = sum(1 for m in self.models if m["model_class"] == "inferential")
+        n_descriptive = sum(1 for m in self.models if m["model_class"] == "descriptive")
+        n_unavailable = sum(
+            1 for m in self.models
+            if m["model_class"] in ("unavailable", "not_run")
+        )
+        has_errors = any(i["severity"] == "error" for i in self.issues)
+        has_any = bool(self.models) or any(
+            s.get("declared") for s in (qc, cross_model, annotation_coverage, wgcna, summaries)
+        )
+        if not has_any:
+            overall_status = "empty"
+        elif has_errors:
+            overall_status = "partial"
+        else:
+            overall_status = "ok"
+
+        links = {
+            "summary_report": "../reports/summary_report.html",
+            "cross_model_html": "../cross_model/cross_model.html",
+            "qc_html": "../qc/qc_report.html",
+            "annotation_coverage_html": "../annotation_coverage/annotation_coverage.html",
+            "data_json": "dashboard_data.json",
+            "model_reports": {m["slug"]: m["links"]["model_report"] for m in self.models},
+            "de_comparison_html": {
+                m["slug"]: m["links"]["de_comparison_html"] for m in self.models
+            },
+        }
+
+        payload = {
+            "schema_version": DASHBOARD_SCHEMA_VERSION,
+            "generated_at": self.created,
+            "title": "RTrans results dashboard",
+            "organism": {
+                "profile_key": (plan.get("organism") or {}).get("profile_key"),
+                "code": (plan.get("organism") or {}).get("code"),
+                "name": (plan.get("organism") or {}).get("name"),
+                "legacy": _as_bool((plan.get("organism") or {}).get("legacy")),
+            },
+            "options": dict(self.options),
+            "overview": {
+                "status": overall_status,
+                "n_models": len(self.models),
+                "n_inferential": n_inferential,
+                "n_descriptive": n_descriptive,
+                "n_unavailable": n_unavailable,
+                "steps": [
+                    {
+                        "id": sid,
+                        "enabled": bool((plan["steps"].get(sid) or {}).get("enabled")),
+                        "kind": (plan["steps"].get(sid) or {}).get("kind"),
+                        "scope": (plan["steps"].get(sid) or {}).get("scope"),
+                        "flag": (plan["steps"].get(sid) or {}).get("flag"),
+                        "depends_on": list((plan["steps"].get(sid) or {}).get("depends_on") or []),
+                        "skip_reason": (plan["steps"].get(sid) or {}).get("skip_reason"),
+                    }
+                    for sid in step_order if isinstance(plan["steps"].get(sid), dict)
+                ],
+                "steps_table_columns": [
+                    "step", "enabled", "kind", "scope", "flag",
+                    "depends_on", "skip_code", "skip_detail",
+                ],
+                "steps_table_rows": steps_rows,
+                "issues": self.issues,
+            },
+            "models": self.models,
+            "tables": self.tables,
+            "table_groups": self.table_groups,
+            "qc": qc,
+            "cross_model": cross_model,
+            "annotation_coverage": annotation_coverage,
+            "wgcna": wgcna,
+            "summaries": summaries,
+            "samples_metadata": sample_meta or {"columns": [], "rows": {}},
+            "links": links,
+            "inputs_read": sorted(set(self.inputs_read)),
+            "caveats": [
+                "Only active manifests declared by analysis_plan.json and the "
+                "TSV/JSON files declared inside those manifests are read; "
+                "directory scans/stale files are never used.",
+                "Missing/skipped/NA values are reported explicitly and never "
+                "zero-filled; descriptive two-sample models (two_sample_log2fc_only) "
+                "are kept separate from inferential models and have no p-values/volcano.",
+                "Embedded tables/volcano points/heatmaps are capped (see data-caps "
+                "and truncation metadata per table/method); full source TSVs remain "
+                "in results/.",
+            ],
+            "data_caps": {
+                "max_volcano_points": self.options["max_volcano_points"],
+                "max_heatmap_genes": self.options["max_heatmap_genes"],
+                "max_geneset_heatmap_rows": self.options["max_geneset_heatmap_rows"],
+                "max_table_rows": self.options["max_table_rows"],
+            },
+        }
+        return payload
+
+    def _read_sample_metadata(self):
+        samples_rel = (self.plan.get("inputs") or {}).get("samples")
+        if not samples_rel:
+            return None
+        rel = _safe_rel(samples_rel)
+        if rel is None:
+            return None
+        path = self.root / rel
+        if not path.exists() or path.is_dir():
+            return None
+        try:
+            header = None
+            rows = []
+            with open(path, "r", encoding="utf-8-sig", errors="replace", newline="") as fh:
+                for line in fh:
+                    raw = line.rstrip("\r\n")
+                    if raw == "":
+                        continue
+                    parts = raw.split("\t")
+                    if header is None:
+                        header = [str(h).strip() for h in parts]
+                        continue
+                    vals = [_normalize_cell(parts[i]) if i < len(parts) else None
+                            for i in range(len(header))]
+                    rows.append(vals)
+        except Exception:
+            return None
+        if not header:
+            return None
+        sample_idx = 0
+        for i, h in enumerate(header):
+            if h.strip().lower() in ("sample names", "sample", "sample_name", "sample_id"):
+                sample_idx = i
+                break
+        other_cols = [h for i, h in enumerate(header) if i != sample_idx]
+        out_rows = {}
+        for row in rows:
+            sample = _as_text(_cell_at(row, sample_idx))
+            if not sample:
+                continue
+            out_rows[sample] = {
+                h: _cell_at(row, header.index(h)) for h in other_cols
+            }
+        self.inputs_read.append(rel)
+        return {"columns": other_cols, "rows": out_rows}
+
+
+# ---------------------------------------------------------------------------
+# Numeric data readers for plots
+# ---------------------------------------------------------------------------
+def _cap_points(points, max_points):
+    n = len(points)
+    if n <= max_points:
+        return points, False
+    if max_points <= 1:
+        return points[:1], True
+    idx = []
+    last = -1
+    for i in range(max_points):
+        k = int(round(i * (n - 1) / (max_points - 1)))
+        k = max(0, min(n - 1, k))
+        if k == last:
+            continue
+        idx.append(k)
+        last = k
+    # Fill any rounding gaps deterministically while preserving order.
+    if len(idx) < max_points:
+        chosen = set(idx)
+        for k in range(n):
+            if k not in chosen:
+                idx.append(k)
+                chosen.add(k)
+                if len(idx) >= max_points:
+                    break
+        idx.sort()
+    return [points[k] for k in idx[:max_points]], True
+
+
+def _read_matrix_heatmap(path, max_rows, value_label):
+    """Stream a numeric matrix TSV and keep the top rows by max |value|.
+
+    Returns (heatmap_dict, reason_or_None).  Missing/non-finite cells stay
+    null; rows with no finite value are not treated as zero.
+    """
+    base = {
+        "rows": [], "cols": [], "values": [],
+        "total_rows": 0, "shown_rows": 0, "truncated": False,
+        "strategy": "top rows by maximum absolute value across columns",
+        "value_label": value_label,
+    }
+    try:
+        header = None
+        heap = []  # (score, -counter stable, counter, label, values)
+        counter = 0
+        total = 0
+        with open(path, "r", encoding="utf-8-sig", errors="replace", newline="") as fh:
+            for line in fh:
+                raw = line.rstrip("\r\n")
+                if header is None:
+                    if raw == "":
+                        continue
+                    header = [str(h).strip() for h in raw.split("\t")]
+                    continue
+                if raw == "":
+                    continue
+                total += 1
+                parts = raw.split("\t")
+                label = _as_text(_normalize_cell(parts[0])) if parts else ""
+                if label is None:
+                    label = ""
+                vals = []
+                score = 0.0
+                has_finite = False
+                for i in range(1, len(header)):
+                    v = _parse_float(parts[i]) if i < len(parts) else None
+                    vals.append(v)
+                    if v is not None:
+                        has_finite = True
+                        if abs(v) > score:
+                            score = abs(v)
+                if not has_finite:
+                    score = 0.0
+                counter += 1
+                item = (score, -counter, label, vals)
+                if len(heap) < max_rows:
+                    heapq.heappush(heap, item)
+                elif heap and score > heap[0][0]:
+                    heapq.heapreplace(heap, item)
+        if header is None or len(header) < 2:
+            return base, "matrix file is empty or has no model columns"
+        if total == 0:
+            return base, "matrix has no data rows"
+        kept = sorted(heap, key=lambda x: (-x[0], -x[1]))
+        base["cols"] = header[1:]
+        base["rows"] = [x[2] for x in kept]
+        base["values"] = [x[3] for x in kept]
+        base["total_rows"] = total
+        base["shown_rows"] = len(kept)
+        base["truncated"] = total > len(kept)
+        return base, None
+    except Exception as exc:
+        return base, f"cannot read matrix TSV: {exc}"
+
+
+# ---------------------------------------------------------------------------
+# Static fallback HTML
+# ---------------------------------------------------------------------------
+def _html_text(value):
+    if value is None:
+        return "NA"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return html.escape(str(value), quote=True)
+
+
+def _static_table(columns, rows, caption, max_rows=None, note=None):
+    shown = rows if max_rows is None else rows[:max_rows]
+    out = ['<div class="static-table-wrap"><table>']
+    if caption:
+        out.append(f"<caption>{_html_text(caption)}</caption>")
+    out.append("<thead><tr>" + "".join(
+        f'<th scope="col">{_html_text(c)}</th>' for c in columns
+    ) + "</tr></thead><tbody>")
+    for row in shown:
+        cells = []
+        for v in row:
+            cls = ' class="na"' if v is None else ""
+            cells.append(f"<td{cls}>{_html_text(v)}</td>")
+        out.append("<tr>" + "".join(cells) + "</tr>")
+    if not shown:
+        out.append(f'<tr><td colspan="{max(1, len(columns))}" class="na">'
+                   "Нет строк</td></tr>")
+    out.append("</tbody></table>")
+    if note:
+        out.append(f'<p class="note">{_html_text(note)}</p>')
+    elif max_rows is not None and len(rows) > max_rows:
+        out.append(
+            f'<p class="note">Показано {max_rows} из {len(rows)} строк; '
+            "полные данные — в интерактивном режиме и dashboard_data.json.</p>"
+        )
+    out.append("</div>")
+    return "".join(out)
+
+
+def _render_static_fallback(payload):
+    ov = payload["overview"]
+    opts = payload["options"]
+    parts = ['<div id="static-fallback" class="static-fallback">',
+             '<p class="static-banner"><strong>Статическая версия (без JavaScript).</strong> '
+             'Интерактивные поиск/фильтр/сортировка/экспорт, volcano и zoomable heatmap '
+             'доступны при включённом JavaScript; ниже — предрендеренные данные.</p>']
+    org = payload.get("organism") or {}
+    parts.append(
+        "<p>Организм: <code>"
+        + _html_text(org.get("profile_key") or org.get("code") or "?")
+        + "</code>. Статус: <strong>"
+        + _html_text(ov.get("status"))
+        + "</strong>. Моделей: <strong>"
+        + _html_text(ov.get("n_models"))
+        + "</strong> (inferential: "
+        + _html_text(ov.get("n_inferential"))
+        + ", descriptive two-sample: "
+        + _html_text(ov.get("n_descriptive"))
+        + ", unavailable/not_run: "
+        + _html_text(ov.get("n_unavailable"))
+        + "). Порог UI: padj &le; "
+        + _html_text(opts.get("padj_threshold"))
+        + ", |log2FC| &ge; "
+        + _html_text(opts.get("lfc_threshold"))
+        + ". Лимиты встраивания: volcano points "
+        + _html_text(opts.get("max_volcano_points"))
+        + ", heatmap genes "
+        + _html_text(opts.get("max_heatmap_genes"))
+        + ", table rows "
+        + _html_text(opts.get("max_table_rows"))
+        + ".</p>"
+    )
+    parts.append('<nav class="static-nav" aria-label="Статические разделы">'
+                 '<a href="#static-models">Модели</a> '
+                 '<a href="#static-methods">Методы DE</a> '
+                 '<a href="#static-de">DE-таблицы (превью)</a> '
+                 '<a href="#static-global">QC / cross-model</a> '
+                 '<a href="#static-steps">Шаги плана</a> '
+                 '<a href="#static-links">Ссылки</a></nav>')
+
+    issues = ov.get("issues") or []
+    parts.append('<section id="static-issues"><h2>Предупреждения и ошибки</h2>')
+    if issues:
+        parts.append('<ul class="issues">')
+        for it in issues[:100]:
+            parts.append(
+                '<li class="sev-' + _html_text(it.get("severity")) + '">'
+                + '<code>' + _html_text(it.get("code")) + '</code> '
+                + '[' + _html_text(it.get("target")) + '] '
+                + _html_text(it.get("message")) + '</li>'
+            )
+        if len(issues) > 100:
+            parts.append(f'<li>… ещё {len(issues) - 100} записей (см. manifest)</li>')
+        parts.append('</ul>')
+    else:
+        parts.append('<p class="na">Нет предупреждений/ошибок.</p>')
+    parts.append('</section>')
+
+    # Models table.
+    model_rows = []
+    for m in payload.get("models") or []:
+        methods_ok = [x["key"] for x in m.get("methods") or [] if x.get("status") == "ok"]
+        model_rows.append([
+            m.get("name"), m.get("slug"), m.get("model_class"), m.get("status"),
+            m.get("method_label"), m.get("effect_description"),
+            m.get("design_formula"), m.get("n_samples_used"),
+            m.get("n_genes_tested"),
+            ", ".join(methods_ok) if methods_ok else None,
+            m.get("status_detail"),
+        ])
+    parts.append('<section id="static-models"><h2>Модели</h2>')
+    parts.append(_static_table(
+        ["Модель", "slug", "Класс", "Статус", "Основной метод", "Эффект",
+         "Формула", "Образцы", "Гены", "Доступные DE", "Детали"],
+        model_rows, "Модели и статусы активных modern_de-манифестов",
+        max_rows=200,
+    ))
+    parts.append('</section>')
+
+    # Methods statuses.
+    method_rows = []
+    for m in payload.get("models") or []:
+        for me in m.get("methods") or []:
+            volc = me.get("volcano") or {}
+            method_rows.append([
+                m.get("slug"), me.get("key"), me.get("label"),
+                "inferential" if me.get("inferential") else "descriptive",
+                me.get("status"), me.get("file"), me.get("status_detail"),
+                "yes" if volc.get("available") else "no",
+                f"{volc.get('shown_points', 0)}/{volc.get('total_points', 0)}",
+            ])
+    parts.append('<section id="static-methods"><h2>Методы DE и статусы</h2>')
+    parts.append(_static_table(
+        ["Модель", "Метод", "Подпись", "Класс", "Статус", "Файл",
+         "Детали", "Volcano", "Точек (показано/всего)"],
+        method_rows, "Явные статусы методов (missing/not_declared/not_applicable/ok)",
+        max_rows=300,
+    ))
+    parts.append('</section>')
+
+    # DE previews for up to 3 models.
+    parts.append('<section id="static-de"><h2>DE-таблицы: статическое превью</h2>')
+    preview_count = 0
+    for m in (payload.get("models") or [])[:3]:
+        for me in (m.get("methods") or []):
+            if preview_count >= 6:
+                break
+            tid = me.get("table_id")
+            table = (payload.get("tables") or {}).get(tid)
+            if not table or table.get("status") != "ok" or not table.get("rows"):
+                continue
+            caption = (
+                f"{m.get('slug')} · {me.get('label')} "
+                f"(показано {min(10, len(table['rows']))} из {table.get('total_rows')} "
+                f"строк, загружено {table.get('shown_rows')} из {table.get('total_rows')})"
+            )
+            parts.append(f'<h3>{_html_text(m.get("slug"))} · {_html_text(me.get("label"))}</h3>')
+            parts.append(_static_table(
+                table.get("columns") or [], table.get("rows") or [],
+                caption, max_rows=10,
+            ))
+            preview_count += 1
+        if preview_count >= 6:
+            break
+    if preview_count == 0:
+        parts.append('<p class="na">Нет доступных DE-таблиц для статического превью.</p>')
+    parts.append('</section>')
+
+    # Global key tables preview (QC / cross-model / other).
+    parts.append('<section id="static-global"><h2>QC, cross-model и другие глобальные таблицы</h2>')
+    global_groups = [
+        ("qc", "QC"), ("cross_model", "cross_model"),
+        ("annotation_coverage", "annotation_coverage"), ("wgcna", "WGCNA"),
+    ]
+    any_global = False
+    for gid, glabel in global_groups:
+        group = next((g for g in payload.get("table_groups") or [] if g.get("id") == gid), None)
+        if not group:
+            continue
+        shown_tables = 0
+        for tid in group.get("tables") or []:
+            table = (payload.get("tables") or {}).get(tid)
+            if not table or table.get("status") not in ("ok", "empty"):
+                continue
+            if shown_tables >= 2:
+                break
+            any_global = True
+            parts.append(f'<h3>{_html_text(glabel)} · {_html_text(table.get("label"))}</h3>')
+            parts.append(_static_table(
+                table.get("columns") or [], table.get("rows") or [],
+                table.get("label"), max_rows=10,
+            ))
+            shown_tables += 1
+        sec = payload.get(gid) or {}
+        if sec.get("declared") and sec.get("status") != "ok":
+            parts.append(f'<p class="note">{_html_text(glabel)}: статус '
+                         f'{_html_text(sec.get("status"))} '
+                         f'({_html_text(sec.get("status_detail"))}).</p>')
+    if not any_global:
+        parts.append('<p class="na">Глобальные таблицы QC/cross-model не загружены '
+                     'или шаги отключены (см. статусы шагов).</p>')
+    parts.append('</section>')
+
+    # Plan steps.
+    parts.append('<section id="static-steps"><h2>Шаги плана анализа</h2>')
+    parts.append(_static_table(
+        ov.get("steps_table_columns") or [],
+        ov.get("steps_table_rows") or [],
+        "Шаги и причины пропуска (analysis_plan.json)",
+        max_rows=200,
+    ))
+    parts.append('</section>')
+
+    # Local links.
+    links = payload.get("links") or {}
+    parts.append('<section id="static-links"><h2>Локальные ссылки</h2><ul>')
+    for label, href in (
+        ("Сводный отчёт Quarto", links.get("summary_report")),
+        ("cross_model HTML", links.get("cross_model_html")),
+        ("QC HTML", links.get("qc_html")),
+        ("Покрытие аннотаций HTML", links.get("annotation_coverage_html")),
+        ("Машиночитаемые данные dashboard_data.json", links.get("data_json")),
+    ):
+        if href:
+            parts.append(f'<li><a href="{_html_text(href)}">{_html_text(label)}</a> '
+                         f'(<code>{_html_text(href)}</code>)</li>')
+    for slug, href in (links.get("model_reports") or {}).items():
+        parts.append(f'<li><a href="{_html_text(href)}">Отчёт модели '
+                     f'{_html_text(slug)}</a></li>')
+    for slug, href in (links.get("de_comparison_html") or {}).items():
+        parts.append(f'<li><a href="{_html_text(href)}">DE-сравнение '
+                     f'{_html_text(slug)}</a></li>')
+    parts.append('</ul><p class="note">Ссылки относительные и работают из '
+                 'file://, если соответствующий HTML был создан; сеть не используется.</p>')
+    parts.append('</section>')
+    parts.append('</div>')
+    parts.append('<!-- /static-fallback -->')
+    return "".join(parts)
+
+
+# ---------------------------------------------------------------------------
+# HTML assembly / writer
+# ---------------------------------------------------------------------------
+def _json_for_html_script(payload):
+    text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"),
+                      allow_nan=False)
+    return (
+        text.replace("&", "\\u0026")
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
+    )
+
+
+def build_dashboard_payload(root, results_dir, plan, options=None, created=None):
+    root = _default_root(root)
+    results_path = Path(str(results_dir))
+    results_abs = results_path if results_path.is_absolute() else root / results_path
+    if not isinstance(plan, dict) or not plan.get("steps"):
+        raise ValueError("dashboard requires a valid analysis plan")
+    raw_opts = options
+    if raw_opts is None:
+        raw_opts = ((plan.get("inputs") or {}).get("dashboard") or {})
+    opts = normalize_dashboard_options(raw_opts)
+    builder = DashboardBuilder(root, results_abs, plan, opts, created=created)
+    return builder.build()
+
+
+def write_dashboard(
+    manifest_path,
+    *,
+    html_path=None,
+    data_path=None,
+    root=None,
+    results_dir=None,
+    plan=None,
+    options=None,
+    created=None,
+    template_path=None,
+):
+    """Generate dashboard.html/data.json/manifest.manifest atomically."""
+    root = _default_root(root)
+    manifest_path = Path(manifest_path)
+    out_dir = manifest_path.parent
+    html_path = Path(html_path) if html_path is not None else out_dir / DASHBOARD_HTML_NAME
+    data_path = Path(data_path) if data_path is not None else out_dir / DASHBOARD_DATA_NAME
+    if results_dir is None:
+        results_dir = (plan or {}).get("results_dir", "results") or "results"
+    results_path = Path(str(results_dir))
+    results_abs = results_path if results_path.is_absolute() else root / results_path
+    if plan is None:
+        plan_file = results_abs / "analysis_plan.json"
+        plan_obj, err = _read_json(plan_file)
+        if err is not None or not isinstance(plan_obj, dict):
+            raise ValueError(f"cannot load analysis plan {plan_file}: {err or 'not an object'}")
+        plan = plan_obj
+    payload = build_dashboard_payload(
+        root, results_abs, plan, options=options, created=created
+    )
+    template = Path(template_path) if template_path is not None else (
+        _SCRIPTS_DIR / DASHBOARD_TEMPLATE_NAME
+    )
+    template_text = template.read_text(encoding="utf-8")
+    static_html = _render_static_fallback(payload)
+    values = {
+        "TITLE": html.escape(
+            f"{payload.get('title') or 'RTrans results dashboard'}"
+            + (f" — {payload['organism'].get('code')}"
+               if (payload.get("organism") or {}).get("code") else "")
+        ),
+        "STATIC_HTML": static_html,
+        "DATA_JSON": _json_for_html_script(payload),
+    }
+    html_text = re.sub(
+        r"__(TITLE|STATIC_HTML|DATA_JSON)__",
+        lambda m: values[m.group(1)],
+        template_text,
+    )
+    data_text = json.dumps(
+        payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+    ) + "\n"
+
+    _atomic_write_text(html_path, html_text)
+    _atomic_write_text(data_path, data_text)
+
+    def _rel_out(p):
+        try:
+            rel = os.path.relpath(str(Path(p).resolve()), str(out_dir.resolve()))
+        except Exception:
+            rel = Path(p).name
+        rel = rel.replace("\\", "/")
+        if rel.startswith("../") or rel == "..":
+            rel = Path(p).name
+        return rel
+
+    html_rel = _rel_out(html_path)
+    data_rel = _rel_out(data_path)
+    files = [html_rel, data_rel]
+    file_sizes = {
+        html_rel: Path(html_path).stat().st_size,
+        data_rel: Path(data_path).stat().st_size,
+    }
+    manifest = {
+        "step": "dashboard",
+        "model": None,
+        "schema_version": DASHBOARD_SCHEMA_VERSION,
+        "created": payload["generated_at"],
+        "status": payload["overview"]["status"],
+        "files": files,
+        "file_sizes": file_sizes,
+        "n_models": payload["overview"]["n_models"],
+        "n_inferential": payload["overview"]["n_inferential"],
+        "n_descriptive": payload["overview"]["n_descriptive"],
+        "n_unavailable": payload["overview"]["n_unavailable"],
+        "n_tables": len(payload.get("tables") or {}),
+        "options": payload["options"],
+        "data_caps": payload["data_caps"],
+        "model_statuses": {
+            m["slug"]: m.get("status") for m in payload.get("models") or []
+        },
+        "section_statuses": {
+            sid: (payload.get(sid) or {}).get("status")
+            for sid in ("qc", "cross_model", "annotation_coverage", "wgcna", "summaries")
+        },
+        "inputs": payload.get("inputs_read") or [],
+        "issues": payload["overview"]["issues"],
+        "caveats": payload.get("caveats") or [],
+    }
+    manifest_text = json.dumps(
+        manifest, ensure_ascii=False, indent=2, sort_keys=False, allow_nan=False
+    ) + "\n"
+    _atomic_write_text(manifest_path, manifest_text)
+    return {
+        "manifest": manifest,
+        "payload": payload,
+        "manifest_path": str(manifest_path),
+        "html_path": str(html_path),
+        "data_path": str(data_path),
+        "html_text": html_text,
+        "data_text": data_text,
+    }
+
+
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
+def main(argv=None):
+    ap = argparse.ArgumentParser(
+        description="Build the offline interactive RTrans results dashboard"
+    )
+    ap.add_argument("--root", default=None, help="Project root")
+    ap.add_argument("--results-dir", default=None,
+                    help="Results directory (default: results_dir from plan/config)")
+    ap.add_argument("--config", default=None,
+                    help="Config YAML: build analysis plan in memory")
+    ap.add_argument("--plan", default=None,
+                    help="Existing analysis_plan.json (default: <results>/analysis_plan.json)")
+    ap.add_argument("--out-dir", default=None,
+                    help="Output directory (default: <results>/dashboard)")
+    ap.add_argument("--created", default=None,
+                    help="Override generated_at timestamp (reproducible tests)")
+    args = ap.parse_args(argv)
+    root = Path(args.root).resolve() if args.root else _default_root()
+    plan = None
+    results_dir = args.results_dir
+    if args.config:
+        try:
+            import yaml
+            cfg = yaml.safe_load(
+                (Path(args.config) if Path(args.config).is_absolute()
+                 else Path.cwd() / args.config).read_text(encoding="utf-8")
+            ) or {}
+            from analysis_plan import build_analysis_plan
+            plan = build_analysis_plan(cfg, root)
+            results_dir = results_dir or cfg.get("results_dir", "results")
+        except Exception as exc:
+            print(f"error: cannot build plan from config: {exc}", file=sys.stderr)
+            return 1
+    else:
+        if args.plan:
+            plan_path = Path(args.plan)
+        else:
+            rdir = results_dir or "results"
+            rp = Path(rdir)
+            base = rp if rp.is_absolute() else root / rp
+            plan_path = base / "analysis_plan.json"
+        plan, err = _read_json(plan_path)
+        if err is not None or not isinstance(plan, dict):
+            print(f"error: cannot load analysis plan {plan_path}: {err}", file=sys.stderr)
+            return 1
+        results_dir = results_dir or plan.get("results_dir", "results")
+    rdir = Path(str(results_dir or "results"))
+    results_abs = rdir if rdir.is_absolute() else root / rdir
+    out_dir = Path(args.out_dir) if args.out_dir else results_abs / DASHBOARD_DIRNAME
+    try:
+        result = write_dashboard(
+            out_dir / DASHBOARD_MANIFEST_NAME,
+            html_path=out_dir / DASHBOARD_HTML_NAME,
+            data_path=out_dir / DASHBOARD_DATA_NAME,
+            root=root,
+            results_dir=results_abs,
+            plan=plan,
+            created=args.created,
+        )
+    except Exception as exc:
+        print(f"error: dashboard generation failed: {exc}", file=sys.stderr)
+        return 1
+    m = result["manifest"]
+    print(
+        f"Wrote {result['html_path']} ({m['file_sizes'][Path(result['html_path']).name]} bytes), "
+        f"{result['data_path']} and {result['manifest_path']} "
+        f"(status={m['status']}, models={m['n_models']}, issues={len(m['issues'])})"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
