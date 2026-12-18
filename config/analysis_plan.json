@@ -50,7 +50,7 @@
   },
   "profile_source": {
     "path": "workflow/organisms.yaml",
-    "sha256": "a133c171cd53df076043916227fdd8c1bbdc9cdfe6f2fae99bf8953b08c75e7a",
+    "sha256": "0685ae2b96c6a4ae5c8569eb53bcda85bb9a921df7d264ea8f9c4c62a67c3c38",
     "resolved": true,
     "warning": null
   },
@@ -1547,6 +1547,45 @@
       ],
       "skip_reason": null
     },
+    "gene_lookup": {
+      "id": "gene_lookup",
+      "kind": "modern",
+      "scope": "global",
+      "applicable": true,
+      "enabled": true,
+      "flag": "gene_lookup",
+      "flag_value": true,
+      "flag_source": "config",
+      "manifest_key": null,
+      "depends_on": [
+        "modern_de",
+        "annotation_resources",
+        "annotation_coverage",
+        "de_comparison"
+      ],
+      "inputs": [
+        "results/models/m1c_vs_m1b/modern/modern_de.manifest.json",
+        "results/models/days_to_last_follow_up/modern/modern_de.manifest.json",
+        "results/models/days_to_recurrence/modern/modern_de.manifest.json",
+        "results/models/bone_vs_ln/modern/modern_de.manifest.json",
+        "results/models/m1c_vs_m1b/de_comparison/de_comparison.manifest.json",
+        "results/models/days_to_last_follow_up/de_comparison/de_comparison.manifest.json",
+        "results/models/days_to_recurrence/de_comparison/de_comparison.manifest.json",
+        "results/models/bone_vs_ln/de_comparison/de_comparison.manifest.json",
+        "resources/annotation_cache/hsa/annotation.manifest.json",
+        "results/annotation_coverage/annotation_coverage.manifest.json",
+        "config/config.yaml"
+      ],
+      "outputs": [
+        "results/gene_lookup/gene_lookup.manifest.json",
+        "results/gene_lookup/gene_lookup.html"
+      ],
+      "results_outputs": [
+        "gene_lookup/gene_lookup.manifest.json",
+        "gene_lookup/gene_lookup.html"
+      ],
+      "skip_reason": null
+    },
     "wgcna": {
       "id": "wgcna",
       "kind": "wgcna",
@@ -1606,7 +1645,8 @@
         "modern_de",
         "de_comparison",
         "enrichplot_viz",
-        "cross_model"
+        "cross_model",
+        "gene_lookup"
       ],
       "inputs": [
         "config/config.yaml",
@@ -1646,7 +1686,8 @@
         "results/models/days_to_last_follow_up/de_comparison/de_comparison.manifest.json",
         "results/models/days_to_recurrence/de_comparison/de_comparison.manifest.json",
         "results/models/bone_vs_ln/de_comparison/de_comparison.manifest.json",
-        "results/cross_model/cross_model.manifest.json"
+        "results/cross_model/cross_model.manifest.json",
+        "results/gene_lookup/gene_lookup.manifest.json"
       ],
       "outputs": [
         "results/models/m1c_vs_m1b/report/model_report.html",
@@ -1710,6 +1751,7 @@
         "de_comparison",
         "enrichplot_viz",
         "cross_model",
+        "gene_lookup",
         "reports"
       ],
       "inputs": [
@@ -1762,6 +1804,7 @@
     "de_comparison",
     "enrichplot_viz",
     "cross_model",
+    "gene_lookup",
     "reports",
     "run_manifest"
   ],
@@ -1926,6 +1969,12 @@
     "cross_model": [
       "modern_de"
     ],
+    "gene_lookup": [
+      "modern_de",
+      "annotation_resources",
+      "annotation_coverage",
+      "de_comparison"
+    ],
     "wgcna": [
       "prepare"
     ],
@@ -1954,7 +2003,8 @@
       "modern_de",
       "de_comparison",
       "enrichplot_viz",
-      "cross_model"
+      "cross_model",
+      "gene_lookup"
     ],
     "run_manifest": [
       "prepare",
@@ -1992,6 +2042,7 @@
       "de_comparison",
       "enrichplot_viz",
       "cross_model",
+      "gene_lookup",
       "reports"
     ]
   },
@@ -2178,6 +2229,11 @@
         "label": "(cross_model)",
         "step": "cross_model",
         "path": "cross_model/cross_model.manifest.json"
+      },
+      {
+        "label": "(gene_lookup)",
+        "step": "gene_lookup",
+        "path": "gene_lookup/gene_lookup.manifest.json"
       },
       {
         "label": "(run_manifest)",
@@ -2381,6 +2437,8 @@
       "models/bone_vs_ln/enrichplot/enrichplot.manifest.json",
       "cross_model/cross_model.manifest.json",
       "cross_model/cross_model.html",
+      "gene_lookup/gene_lookup.manifest.json",
+      "gene_lookup/gene_lookup.html",
       "models/m1c_vs_m1b/report/model_report.html",
       "models/days_to_last_follow_up/report/model_report.html",
       "models/days_to_recurrence/report/model_report.html",
@@ -2392,7 +2450,7 @@
   "resources": {
     "organism_profiles": {
       "file": "workflow/organisms.yaml",
-      "sha256": "a133c171cd53df076043916227fdd8c1bbdc9cdfe6f2fae99bf8953b08c75e7a",
+      "sha256": "0685ae2b96c6a4ae5c8569eb53bcda85bb9a921df7d264ea8f9c4c62a67c3c38",
       "profile_key": "human",
       "code": "hsa",
       "name": "Homo sapiens",

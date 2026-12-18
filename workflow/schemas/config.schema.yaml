@@ -168,6 +168,7 @@ properties:
       de_comparison: {type: boolean}
       enrichplot_viz: {type: boolean}
       cross_model: {type: boolean}
+      gene_lookup: {type: boolean}
       annotation_coverage: {type: boolean}
       qc: {type: boolean}
       run_manifest: {type: boolean}

@@ -1,0 +1,3524 @@
+"""Experiment-wide gene lookup and offline detail view (issue #19).
+
+Builds a searchable gene catalogue from the active per-model
+``modern/modern_de.manifest.json`` files, the cached organism annotation,
+optional ``de_comparison`` / WGCNA / ``annotation_coverage`` results and
+available CPM matrices.
+
+Scientific/contract rules:
+  * only files declared in the active step manifests are read (stale/foreign
+    files in reused result directories are never discovered by scanning);
+  * missing tables/modules/annotation/expression are explicit statuses
+    ("not available", "missing", "not in ..."), never zero-filled;
+  * descriptive two-sample models (``two_sample_log2fc_only``) are labelled as
+    descriptive and never expose padj/p-values as inferential statistics;
+  * unknown search queries return an explicit ``not_found`` result and never a
+    synthesized record; ambiguous symbols/aliases return all candidates;
+  * external links are deterministic (Ensembl/NCBI Gene/UniProt/InterPro) and
+    marked unavailable with a reason when the required ID/organism metadata is
+    absent; the HTML never loads external scripts/styles/CDN resources.
+
+Outputs (``results/gene_lookup/``):
+  gene_lookup.html, gene_lookup.manifest.json,
+  gene_lookup_data.json, gene_index.tsv, gene_aliases.tsv,
+  gene_annotations.tsv, gene_de.tsv, gene_method_agreement.tsv,
+  method_agreement_overview.tsv, gene_model_status.tsv,
+  de_method_status.tsv, gene_expression_summary.tsv, gene_wgcna.tsv,
+  gene_external_links.tsv.
+"""
+from __future__ import annotations
+
+import csv
+import html
+import json
+import math
+import os
+import re
+import statistics
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import quote
+
+GENE_LOOKUP_SCHEMA_VERSION = 1
+DEFAULT_MAX_EMBEDDED_EXPRESSION_VALUES = 500_000
+DEFAULT_MAX_STATIC_TABLE_ROWS = 500
+_MISSING_TOKENS = {"", "NA", "N/A", "NAN", "NULL", "NONE", "NA_CHARACTER"}
+
+GENE_INDEX_COLUMNS = [
+    "gene_id", "symbol", "biotype", "description", "entrez", "aliases",
+    "annotation_status", "wgcna_module", "wgcna_module_label", "own_kME",
+    "wgcna_status", "models_with_de", "models_missing_de",
+    "expression_models", "external_links_available",
+]
+GENE_ALIAS_COLUMNS = [
+    "alias_key", "alias_key_normalized", "match_field", "raw_value",
+    "gene_id", "symbol", "biotype", "description", "ambiguity_count",
+    "is_ambiguous",
+]
+GENE_ANNOTATION_COLUMNS = [
+    "gene_id", "symbol", "description", "biotype", "entrez", "aliases",
+    "uniprot", "annotation_status", "missing_fields", "source_file",
+]
+GENE_DE_COLUMNS = [
+    "gene_id", "symbol", "model_slug", "model_name", "model_class",
+    "method_key", "method_label", "estimate", "source_file", "effect_column",
+    "log2fc", "padj", "direction", "significance_status", "status", "reason",
+]
+GENE_AGREEMENT_COLUMNS = [
+    "gene_id", "model_slug", "method_key_a", "method_label_a",
+    "method_key_b", "method_label_b", "log2fc_a", "log2fc_b",
+    "sign_agreement", "padj_a", "padj_b", "pair_spearman_log2fc",
+    "pair_pearson_log2fc", "pair_kendall_log2fc", "pair_n_shared_genes",
+    "pair_n_sign_disagreements", "pair_fraction_sign_disagreements",
+    "pair_n_both_significant_opposite_direction", "pair_status",
+    "source_files",
+]
+METHOD_AGREEMENT_COLUMNS = [
+    "model_slug", "model_name", "pair_id", "method_key_a", "method_label_a",
+    "method_key_b", "method_label_b", "qstatus", "status", "reason",
+    "n_shared_genes", "n_shared_finite_log2fc", "pearson_log2fc",
+    "spearman_log2fc", "kendall_log2fc", "n_sign_disagreements",
+    "fraction_sign_disagreements", "n_both_significant",
+    "n_both_significant_same_direction",
+    "n_both_significant_opposite_direction", "jaccard_significant",
+    "padj_cutoff", "lfc_cutoff", "source_file",
+]
+MODEL_STATUS_COLUMNS = [
+    "model_slug", "model_name", "manifest_path", "manifest_status", "status",
+    "model_class", "method", "direction", "direction_verified",
+    "effect_description", "de_status", "de_reason", "expression_status",
+    "expression_source", "expression_reason", "comparison_status",
+    "comparison_reason", "wgcna_status", "report_status", "report_path",
+]
+DE_METHOD_STATUS_COLUMNS = [
+    "model_slug", "model_name", "method_key", "method_label", "model_class",
+    "source_file", "effect_column", "padj_column", "status", "reason",
+    "n_genes", "is_shrunken", "estimate",
+]
+EXPRESSION_SUMMARY_COLUMNS = [
+    "gene_id", "model_slug", "status", "source_type", "source_file",
+    "n_samples", "n_finite", "mean_cpm", "median_cpm", "min_cpm",
+    "max_cpm", "mean_log2cpm", "sample_level_embedded", "reason",
+]
+WGCNA_COLUMNS = [
+    "gene_id", "symbol", "module", "module_label", "own_kME",
+    "description", "wgcna_status", "source_file",
+]
+EXTERNAL_LINK_COLUMNS = [
+    "gene_id", "symbol", "resource", "label", "url", "status", "reason",
+]
+
+
+# ---------------------------------------------------------------------------
+# Small parsing/writing helpers
+# ---------------------------------------------------------------------------
+def normalize_query_text(value):
+    """Trim, collapse whitespace and casefold a search query."""
+    if value is None:
+        return ""
+    return " ".join(str(value).strip().split()).casefold()
+
+
+def normalize_key(value):
+    """Compact alphanumeric key (documented fallback normalization)."""
+    if value is None:
+        return ""
+    return re.sub(r"[^0-9a-z]+", "", str(value).casefold())
+
+
+def strip_version_suffix(value):
+    """Strip a trailing Ensembl-style version suffix (``.12``)."""
+    return re.sub(r"\.\d+$", "", str(value or ""))
+
+
+def _clean(value):
+    if value is None:
+        return None
+    s = str(value).strip()
+    if s.upper() in _MISSING_TOKENS:
+        return None
+    return s
+
+
+def _parse_number(value):
+    """Return (float|None, cleaned_text|None, issue|None)."""
+    if value is None:
+        return None, None, None
+    if isinstance(value, bool):
+        return None, None, f"boolean value {value!r} is not numeric"
+    if isinstance(value, (int, float)):
+        val = float(value)
+        if not math.isfinite(val):
+            return None, None, None
+        return val, str(value), None
+    s = str(value).strip()
+    if s.upper() in _MISSING_TOKENS or s.upper() in {"INF", "-INF"}:
+        return None, None, None
+    try:
+        val = float(s)
+    except ValueError:
+        return None, None, f"non-numeric value {s!r}"
+    if not math.isfinite(val):
+        return None, None, None
+    return val, s, None
+
+
+def _num(value):
+    return _parse_number(value)[0]
+
+
+def _parse_bool(value):
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return None
+    s = str(value).strip().lower()
+    if s in ("true", "1", "yes", "t"):
+        return True
+    if s in ("false", "0", "no", "f"):
+        return False
+    return None
+
+
+def _fmt_num(value, digits=12):
+    if value is None:
+        return "NA"
+    try:
+        val = float(value)
+    except Exception:
+        return "NA"
+    if not math.isfinite(val):
+        return "NA"
+    return format(val, f".{digits}g")
+
+
+def _write_tsv(path, columns, rows):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="") as fh:
+        writer = csv.writer(fh, delimiter="\t", lineterminator="\n")
+        writer.writerow(columns)
+        for row in rows:
+            vals = []
+            for col in columns:
+                v = row.get(col) if isinstance(row, dict) else None
+                if v is None:
+                    vals.append("NA")
+                elif isinstance(v, bool):
+                    vals.append("TRUE" if v else "FALSE")
+                elif isinstance(v, float):
+                    vals.append(_fmt_num(v) if col not in ("own_kME",) else _fmt_num(v))
+                else:
+                    vals.append(str(v).replace("\t", " ").replace("\r", " ").replace("\n", " "))
+            writer.writerow(vals)
+
+
+def _atomic_write_text(path, text):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + f".tmp.{os.getpid()}")
+    try:
+        with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+    return path
+
+
+def _atomic_write_json(path, payload):
+    return _atomic_write_text(
+        path, json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=False) + "\n"
+    )
+
+
+def _read_tsv_rows(path):
+    with open(path, "r", encoding="utf-8-sig", newline="") as fh:
+        reader = csv.DictReader(fh, delimiter="\t")
+        if reader.fieldnames is None:
+            return [], []
+        fields = [str(f).strip() for f in reader.fieldnames]
+        rows = []
+        for raw in reader:
+            if raw is None:
+                continue
+            row = {}
+            for key, value in raw.items():
+                if key is None:
+                    continue
+                row[str(key).strip()] = value
+            rows.append(row)
+        return fields, rows
+
+
+def _read_json(path):
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except Exception:
+        return None
+
+
+def _rel_display(path, root):
+    """Root-relative POSIX path when possible."""
+    if path is None:
+        return None
+    p = Path(str(path))
+    root = Path(str(root))
+    try:
+        if not p.is_absolute():
+            p = root / p
+        return p.resolve().relative_to(root.resolve()).as_posix()
+    except Exception:
+        try:
+            return p.resolve().as_posix()
+        except Exception:
+            return p.as_posix().replace("\\", "/")
+
+
+def _rel_url(base_dir, target):
+    """Relative POSIX URL from base_dir (the HTML directory) to target."""
+    try:
+        rel = os.path.relpath(str(target), str(base_dir))
+    except Exception:
+        rel = str(target)
+    return rel.replace("\\", "/")
+
+
+def _file_problem(manifest, base_dir, rel):
+    """Validate a declared manifest file (missing/size-changed => explicit reason)."""
+    if rel is None or str(rel).strip() == "":
+        return "file name is empty"
+    rel_s = str(rel).replace("\\", "/")
+    declared = manifest.get("files") if isinstance(manifest.get("files"), list) else []
+    declared_set = {str(x).replace("\\", "/") for x in declared}
+    if rel_s not in declared_set:
+        return f"'{rel_s}' is not declared in the active manifest"
+    fp = Path(base_dir) / rel_s
+    if not fp.exists() or fp.is_dir():
+        return f"declared file '{rel_s}' is missing on disk"
+    sizes = manifest.get("file_sizes")
+    if isinstance(sizes, dict):
+        exp_raw = sizes.get(rel_s, sizes.get(str(rel)))
+        exp = _num(exp_raw)
+        if exp is not None:
+            actual = fp.stat().st_size
+            if actual != int(exp):
+                return (
+                    f"declared file '{rel_s}' changed size "
+                    f"({actual} on disk != {int(exp)} recorded in manifest)"
+                )
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Annotation, annotations coverage, external links
+# ---------------------------------------------------------------------------
+_ALIAS_COLUMN_RE = re.compile(r"(alias|synonym|prev_symbol|previous_symbol)", re.I)
+_SPLIT_ALIAS_RE = re.compile(r"[|;,]+")
+
+
+def load_annotation_table(root, organism):
+    """Read ``resources/annotation_cache/<code>/annotation.tsv`` (optional columns)."""
+    code = str((organism or {}).get("code") or "").strip().lower()
+    rel = f"resources/annotation_cache/{code}/annotation.tsv" if code else None
+    path = (Path(root) / rel) if rel else None
+    result = {
+        "status": "",
+        "reason": None,
+        "source_file": rel,
+        "source_path": path,
+        "exists": bool(path and path.exists() and path.is_file()),
+        "entries": {},
+        "duplicate_gene_ids": 0,
+        "n_rows": 0,
+        "optional_columns": [],
+    }
+    if not code:
+        result["status"] = "not available (organism code is missing)"
+        result["reason"] = result["status"]
+        return result
+    if not result["exists"]:
+        result["status"] = f"not available (annotation cache file not found: {rel})"
+        result["reason"] = result["status"]
+        return result
+    try:
+        fields, rows = _read_tsv_rows(path)
+    except Exception as exc:
+        result["status"] = f"error (cannot read {rel}: {exc})"
+        result["reason"] = result["status"]
+        return result
+    if not fields:
+        result["status"] = f"empty (annotation table {rel} has no header)"
+        result["reason"] = result["status"]
+        return result
+
+    def find_col(*names):
+        lower = {f.lower(): f for f in fields}
+        for n in names:
+            if n.lower() in lower:
+                return lower[n.lower()]
+        return None
+
+    col_gene = find_col("gene_id", "ensembl_gene_id", "gene")
+    if not col_gene:
+        result["status"] = f"error (annotation table {rel} has no gene_id column)"
+        result["reason"] = result["status"]
+        return result
+    col_symbol = find_col("symbol", "gene_symbol", "external_gene_name", "gene_name")
+    col_desc = find_col("description", "gene_description")
+    col_biotype = find_col("biotype", "gene_biotype")
+    col_entrez = find_col("entrez", "entrezgene_id", "entrez_id", "entrezid")
+    col_uniprot = find_col("uniprot", "uniprot_id", "uniprotkb", "uniprot_accession")
+    alias_cols = [f for f in fields if _ALIAS_COLUMN_RE.search(f)]
+    optional = []
+    for name, col in (
+        ("symbol", col_symbol), ("description", col_desc), ("biotype", col_biotype),
+        ("entrez", col_entrez), ("uniprot", col_uniprot),
+    ):
+        if col:
+            optional.append(name)
+    optional.extend([f"aliases:{c}" for c in alias_cols])
+    result["optional_columns"] = optional
+    result["n_rows"] = len(rows)
+    for row in rows:
+        gid = _clean(row.get(col_gene))
+        if not gid:
+            continue
+        if gid in result["entries"]:
+            result["duplicate_gene_ids"] += 1
+            continue
+        aliases = []
+        for ac in alias_cols:
+            raw = row.get(ac)
+            if raw is None:
+                continue
+            for part in _SPLIT_ALIAS_RE.split(str(raw)):
+                v = _clean(part)
+                if v and v not in aliases:
+                    aliases.append(v)
+        symbol = _clean(row.get(col_symbol)) if col_symbol else None
+        gene = {
+            "gene_id": gid,
+            "symbol": symbol,
+            "description": _clean(row.get(col_desc)) if col_desc else None,
+            "biotype": _clean(row.get(col_biotype)) if col_biotype else None,
+            "entrez": _clean(row.get(col_entrez)) if col_entrez else None,
+            "uniprot": _clean(row.get(col_uniprot)) if col_uniprot else None,
+            "aliases": aliases,
+        }
+        result["entries"][gid] = gene
+    result["status"] = "ok" if result["entries"] else "empty (no non-empty gene_id rows)"
+    if not result["entries"]:
+        result["reason"] = result["status"]
+    return result
+
+
+def load_annotation_coverage(root, results_dir):
+    """Read optional annotation_coverage manifest + identifier_mapping.tsv."""
+    results_abs = Path(results_dir)
+    cov_dir = results_abs / "annotation_coverage"
+    manifest_path = cov_dir / "annotation_coverage.manifest.json"
+    rel_manifest = _rel_display(manifest_path, root)
+    info = {
+        "status": "not available (annotation_coverage.manifest.json not found)",
+        "reason": "not available (annotation_coverage.manifest.json not found)",
+        "source_file": rel_manifest,
+        "manifest": None,
+        "identifier_mapping": [],
+        "identifier_mapping_file": None,
+    }
+    if not manifest_path.exists():
+        return info
+    manifest = _read_json(manifest_path)
+    if not isinstance(manifest, dict):
+        info["status"] = "error (cannot parse annotation_coverage.manifest.json)"
+        info["reason"] = info["status"]
+        return info
+    info["manifest"] = manifest
+    problem = _file_problem(manifest, cov_dir, "identifier_mapping.tsv")
+    if problem:
+        info["status"] = f"not available ({problem})"
+        info["reason"] = info["status"]
+        return info
+    try:
+        _, rows = _read_tsv_rows(cov_dir / "identifier_mapping.tsv")
+    except Exception as exc:
+        info["status"] = f"error (cannot read identifier_mapping.tsv: {exc})"
+        info["reason"] = info["status"]
+        return info
+    info["identifier_mapping_file"] = _rel_display(cov_dir / "identifier_mapping.tsv", root)
+    for row in rows:
+        rec = {
+            "scope": _clean(row.get("scope")),
+            "identifier": _clean(row.get("identifier")),
+            "status": _clean(row.get("status")),
+            "total": _num(row.get("total")),
+            "unique": _num(row.get("unique")),
+            "present": _num(row.get("present")),
+            "missing": _num(row.get("missing")),
+            "duplicate": _num(row.get("duplicate")),
+            "ambiguous": _num(row.get("ambiguous")),
+            "matched": _num(row.get("matched")),
+            "unmatched": _num(row.get("unmatched")),
+            "denominator": _num(row.get("denominator")),
+            "fraction": _num(row.get("fraction")),
+            "details": _clean(row.get("details")),
+        }
+        info["identifier_mapping"].append(rec)
+    info["status"] = "ok"
+    info["reason"] = None
+    return info
+
+
+def compute_external_links(gene, organism):
+    """Deterministic external links derived from real IDs + organism profile."""
+    org = organism if isinstance(organism, dict) else {}
+    gid = _clean(gene.get("gene_id"))
+    symbol = _clean(gene.get("symbol"))
+    entrez = _clean(gene.get("entrez"))
+    uniprot = _clean(gene.get("uniprot"))
+    taxid = _clean(org.get("taxid"))
+    links = []
+
+    # Ensembl: requires a configured public Ensembl source + species directory.
+    ens = org.get("ensembl") if isinstance(org.get("ensembl"), dict) else {}
+    source = str(ens.get("source") or "").strip().lower()
+    ens_dir = _clean(ens.get("dir"))
+    ensembl_host = {"ensembl": "https://www.ensembl.org",
+                    "plants": "https://plants.ensembl.org",
+                    "fungi": "https://fungi.ensembl.org"}.get(source)
+    if not gid:
+        links.append({
+            "resource": "ensembl", "label": "Ensembl",
+            "url": None, "status": "unavailable",
+            "reason": "no stable gene_id available",
+        })
+    elif not ensembl_host or not ens_dir:
+        links.append({
+            "resource": "ensembl", "label": "Ensembl",
+            "url": None, "status": "unavailable",
+            "reason": (
+                "organism profile has no public Ensembl site "
+                f"(ensembl.source={source or 'unset'}, dir={ens_dir or 'unset'})"
+            ),
+        })
+    else:
+        url = f"{ensembl_host}/{quote(ens_dir, safe='')}/Gene/Summary?g={quote(gid, safe='')}"
+        links.append({
+            "resource": "ensembl", "label": "Ensembl",
+            "url": url, "status": "available",
+            "reason": f"Ensembl gene ID in configured {source} site ({ens_dir})",
+        })
+
+    # NCBI Gene: requires a numeric Entrez ID.
+    if not entrez:
+        links.append({
+            "resource": "ncbi_gene", "label": "NCBI Gene",
+            "url": None, "status": "unavailable",
+            "reason": "no Entrez ID in annotation",
+        })
+    elif not re.fullmatch(r"\d+", entrez):
+        links.append({
+            "resource": "ncbi_gene", "label": "NCBI Gene",
+            "url": None, "status": "unavailable",
+            "reason": f"annotation Entrez value is not numeric: {entrez!r}",
+        })
+    else:
+        links.append({
+            "resource": "ncbi_gene", "label": "NCBI Gene",
+            "url": f"https://www.ncbi.nlm.nih.gov/gene/{entrez}",
+            "status": "available",
+            "reason": "Entrez ID from annotation",
+        })
+
+    # UniProt: direct accession if optional annotation column exists, otherwise
+    # an explicit symbol + organism taxid search (documented as a search).
+    if uniprot:
+        links.append({
+            "resource": "uniprot", "label": "UniProt",
+            "url": f"https://www.uniprot.org/uniprotkb/{quote(uniprot, safe='')}",
+            "status": "available",
+            "reason": "UniProt accession from annotation",
+        })
+    elif symbol and taxid:
+        query = f"gene:{symbol} AND organism_id:{taxid}"
+        links.append({
+            "resource": "uniprot", "label": "UniProt search",
+            "url": "https://www.uniprot.org/uniprotkb?query=" + quote(query, safe=""),
+            "status": "available",
+            "reason": "search link by gene symbol and organism taxid (not a direct accession)",
+        })
+    else:
+        missing = []
+        if not symbol:
+            missing.append("gene symbol")
+        if not taxid:
+            missing.append("organism taxid")
+        links.append({
+            "resource": "uniprot", "label": "UniProt",
+            "url": None, "status": "unavailable",
+            "reason": "no UniProt accession; search link requires " + " and ".join(missing),
+        })
+
+    # InterPro: needs a real UniProt accession for a deterministic protein link.
+    if uniprot:
+        links.append({
+            "resource": "interpro", "label": "InterPro",
+            "url": f"https://www.ebi.ac.uk/interpro/protein/UniProt/{quote(uniprot, safe='')}/",
+            "status": "available",
+            "reason": "UniProt accession from annotation",
+        })
+    else:
+        links.append({
+            "resource": "interpro", "label": "InterPro",
+            "url": None, "status": "unavailable",
+            "reason": "no UniProt accession in annotation (required for a deterministic InterPro link)",
+        })
+    return links
+
+
+# ---------------------------------------------------------------------------
+# Manifest/DE/expression/comparison/WGCNA collection
+# ---------------------------------------------------------------------------
+def _direction_info(manifest):
+    contrast = manifest.get("contrast")
+    if isinstance(contrast, dict):
+        f = _clean(contrast.get("factor"))
+        num = _clean(contrast.get("numerator"))
+        den = _clean(contrast.get("denominator"))
+        if f and num and den:
+            return f"{f}:{num}_vs_{den}", "manifest.contrast"
+    tsg = manifest.get("two_sample_groups")
+    if isinstance(tsg, dict):
+        num = _clean(tsg.get("numerator"))
+        den = _clean(tsg.get("denominator"))
+        if num and den:
+            return f"two_sample:{num}_vs_{den}", "manifest.two_sample_groups"
+    for key in ("limma_effect", "coefficient", "deseq2_coefficient", "effect_description"):
+        val = _clean(manifest.get(key))
+        if val:
+            return val, f"manifest.{key}"
+    return "", ""
+
+
+def _method_specs(manifest, warnings, slug):
+    """Resolve DE method specs from the active modern_de manifest."""
+    method = _clean(manifest.get("method")) or ""
+    declared = {str(x).replace("\\", "/") for x in (manifest.get("files") or [])} \
+        if isinstance(manifest.get("files"), list) else set()
+    specs = []
+    if method == "two_sample_log2fc_only":
+        specs.append({
+            "method_key": "two_sample_log2fc_only",
+            "method_label": "descriptive two-sample log2FC (no p-values)",
+            "model_class": "descriptive",
+            "family": "two-sample",
+            "source_file": "de_log2fc_only.tsv",
+            "effect_column": "log2FoldChange",
+            "padj_column": None,
+            "is_shrunken": False,
+            "estimate": "descriptive two-sample log2FC (1 vs 1; no p-values)",
+            "significance_status": "not applicable (descriptive two-sample; no p-values)",
+        })
+        return method, specs
+    if method != "deseq2/limma":
+        warnings.append({
+            "code": "unsupported_model_method",
+            "target": slug,
+            "message": f"model '{slug}': unsupported modern_de method {method!r}; no DE estimates used",
+        })
+        return method, specs
+
+    shrink = manifest.get("deseq2_shrinkage") if isinstance(manifest.get("deseq2_shrinkage"), dict) else {}
+    d_file = _clean(manifest.get("deseq2_output_file")) or _clean(shrink.get("output_file"))
+    if d_file and d_file not in ("de_deseq2_apeglm.tsv", "de_deseq2_mle.tsv"):
+        warnings.append({
+            "code": "unsupported_deseq2_table",
+            "target": slug,
+            "message": f"model '{slug}': unsupported DESeq2 output file {d_file!r}; ignored",
+        })
+        d_file = None
+    if not d_file:
+        if "de_deseq2_apeglm.tsv" in declared:
+            d_file = "de_deseq2_apeglm.tsv"
+        elif "de_deseq2_mle.tsv" in declared:
+            d_file = "de_deseq2_mle.tsv"
+    if d_file:
+        mle = d_file == "de_deseq2_mle.tsv"
+        actual = _clean(shrink.get("actual"))
+        applied = shrink.get("applied")
+        if actual and actual.upper() == "MLE":
+            mle = True
+        if applied is False:
+            mle = True
+        if d_file == "de_deseq2_apeglm.tsv" and mle:
+            warnings.append({
+                "code": "manifest_inconsistency",
+                "target": slug,
+                "message": (
+                    f"model '{slug}': manifest declares de_deseq2_apeglm.tsv but "
+                    "deseq2_shrinkage reports MLE/not applied; using explicit MLE label"
+                ),
+            })
+        if d_file == "de_deseq2_mle.tsv" and applied is True:
+            warnings.append({
+                "code": "manifest_inconsistency",
+                "target": slug,
+                "message": (
+                    f"model '{slug}': manifest declares de_deseq2_mle.tsv but "
+                    "deseq2_shrinkage reports shrinkage applied"
+                ),
+            })
+        key = "deseq2_mle" if mle else "deseq2_apeglm"
+        label = _clean(shrink.get("method_label")) or (
+            "DESeq2 (MLE log2FC; unshrunken)" if mle else "DESeq2 + apeglm"
+        )
+        estimate = _clean(shrink.get("estimate")) or (
+            "MLE log2FC (unshrunken)" if mle else "apeglm-shrunk log2FC"
+        )
+        specs.append({
+            "method_key": key,
+            "method_label": label,
+            "model_class": "inferential",
+            "family": "deseq2",
+            "source_file": d_file,
+            "effect_column": "log2FoldChange",
+            "padj_column": "padj",
+            "is_shrunken": not mle,
+            "estimate": estimate,
+            "significance_status": "inferential (DESeq2 padj)",
+        })
+    for fn, key, label in (
+        ("de_limma_voom.tsv", "limma_voom", "limma-voom"),
+        ("de_limma_trend.tsv", "limma_trend", "limma-trend"),
+    ):
+        if fn in declared:
+            specs.append({
+                "method_key": key,
+                "method_label": label,
+                "model_class": "inferential",
+                "family": "limma",
+                "source_file": fn,
+                "effect_column": "logFC",
+                "padj_column": "padj",
+                "is_shrunken": False,
+                "estimate": f"{label} log2FC (unmoderated effect; empirical-Bayes variance)",
+                "significance_status": "inferential (limma padj)",
+            })
+    return method, specs
+
+
+def _ensure_gene(genes, gid, symbol_hint=None):
+    gid = _clean(gid)
+    if not gid:
+        return None
+    if gid not in genes:
+        genes[gid] = {
+            "gene_id": gid,
+            "symbol": _clean(symbol_hint),
+            "symbol_source": "DE table" if _clean(symbol_hint) else None,
+            "description": None,
+            "biotype": None,
+            "entrez": None,
+            "uniprot": None,
+            "aliases": [],
+            "annotation_status": "not annotated (absent from annotation cache)",
+            "annotation_missing_fields": [],
+            "annotation_source": None,
+            "de": {},          # slug -> list of DE records
+            "expression": {},  # slug -> expression record
+            "wgcna": None,
+            "links": [],
+        }
+    elif symbol_hint and not genes[gid].get("symbol"):
+        genes[gid]["symbol"] = _clean(symbol_hint)
+        genes[gid]["symbol_source"] = "DE table"
+    return genes[gid]
+
+
+def _read_de_table(path, spec, model_name, slug, warnings, results_display):
+    """Read one DE TSV strictly with required columns; returns (map, status, reason, n)."""
+    if spec["model_class"] == "descriptive":
+        required = ["gene_id", spec["effect_column"]]
+    else:
+        required = ["gene_id", spec["effect_column"], spec["padj_column"]]
+    try:
+        fields, rows = _read_tsv_rows(path)
+    except Exception as exc:
+        return {}, "error", f"cannot read {spec['source_file']}: {exc}", 0
+    missing = [c for c in required if c not in fields]
+    if missing:
+        return {}, "error", (
+            f"{spec['source_file']} is missing required column(s): {', '.join(missing)}"
+        ), 0
+    seen = set()
+    dup = False
+    records = {}
+    issues = 0
+    for row in rows:
+        gid = _clean(row.get("gene_id"))
+        if not gid:
+            issues += 1
+            continue
+        if gid in seen:
+            dup = True
+            break
+        seen.add(gid)
+        lfc, lfc_text, issue = _parse_number(row.get(spec["effect_column"]))
+        if issue:
+            warnings.append({
+                "code": "non_numeric_effect",
+                "target": f"{slug}:{spec['method_key']}:{gid}",
+                "message": f"{spec['source_file']} {spec['effect_column']} {issue} (kept as NA)",
+            })
+            issues += 1
+        padj = None
+        padj_text = None
+        if spec["padj_column"]:
+            padj, padj_text, issue = _parse_number(row.get(spec["padj_column"]))
+            if issue:
+                warnings.append({
+                    "code": "non_numeric_padj",
+                    "target": f"{slug}:{spec['method_key']}:{gid}",
+                    "message": f"{spec['source_file']} {spec['padj_column']} {issue} (kept as NA)",
+                })
+                issues += 1
+        else:
+            # Descriptive two-sample: never read/interpret padj as inferential.
+            padj = None
+            padj_text = None
+        symbol = _clean(row.get("symbol"))
+        if lfc is None or not math.isfinite(lfc):
+            direction = None
+        elif lfc > 0:
+            direction = "up"
+        elif lfc < 0:
+            direction = "down"
+        else:
+            direction = "zero"
+        records[gid] = {
+            "gene_id": gid,
+            "symbol": symbol,
+            "model_slug": slug,
+            "model_name": model_name,
+            "model_class": spec["model_class"],
+            "method_key": spec["method_key"],
+            "method_label": spec["method_label"],
+            "estimate": spec["estimate"],
+            "source_file": spec["source_file"],
+            "source_path": f"{results_display}/models/{slug}/modern/{spec['source_file']}",
+            "effect_column": spec["effect_column"],
+            "padj_column": spec["padj_column"],
+            "log2fc": lfc,
+            "log2fc_text": lfc_text,
+            "padj": padj,
+            "padj_text": padj_text,
+            "direction": direction,
+            "significance_status": spec["significance_status"],
+            "status": "ok",
+            "reason": None,
+        }
+    if dup:
+        return {}, "error", (
+            f"{spec['source_file']} contains duplicate gene_id values (ambiguous; table not used)"
+        ), len(rows)
+    if issues:
+        warnings.append({
+            "code": "de_table_row_issues",
+            "target": f"{slug}:{spec['method_key']}",
+            "message": f"{spec['source_file']}: {issues} empty/invalid gene_id/value row(s) recorded",
+        })
+    return records, "ok", None, len(rows)
+
+
+def _read_comparison(root, results_dir, slug, model_name, warnings):
+    """Read optional de_comparison manifest/tables for one model."""
+    comp_dir = Path(results_dir) / "models" / slug / "de_comparison"
+    manifest_path = comp_dir / "de_comparison.manifest.json"
+    out = {
+        "status": "not available (de_comparison.manifest.json not found)",
+        "reason": "not available (de_comparison.manifest.json not found)",
+        "manifest_path": _rel_display(manifest_path, root),
+        "manifest_url": None,
+        "html_path": None,
+        "html_url": None,
+        "html_exists": False,
+        "overview": [],
+        "pairs": [],
+        "disagreements": {},
+        "sources": [],
+    }
+    if not manifest_path.exists():
+        return out
+    manifest = _read_json(manifest_path)
+    if not isinstance(manifest, dict):
+        out["status"] = "error (cannot parse de_comparison.manifest.json)"
+        out["reason"] = out["status"]
+        return out
+    if manifest.get("step") not in (None, "de_comparison") or (
+        manifest.get("slug") not in (None, slug)
+    ):
+        out["status"] = "error (stale de_comparison manifest does not match model/slug)"
+        out["reason"] = out["status"]
+        return out
+    html_p = comp_dir / "de_comparison.html"
+    out["html_path"] = _rel_display(html_p, root)
+    out["html_exists"] = html_p.exists() and html_p.is_file() and html_p.stat().st_size > 0
+    table_status = {}
+    for rel, label in (
+        ("de_method_overview.tsv", "overview"),
+        ("de_method_pairs.tsv", "pairs"),
+        ("de_sign_disagreements.tsv", "disagreements"),
+    ):
+        problem = _file_problem(manifest, comp_dir, rel)
+        if problem:
+            table_status[label] = f"not available ({problem})"
+            out["sources"].append({
+                "role": f"de_comparison.{rel}",
+                "path": _rel_display(comp_dir / rel, root),
+                "status": "unavailable",
+                "reason": problem,
+            })
+            continue
+        try:
+            _, rows = _read_tsv_rows(comp_dir / rel)
+        except Exception as exc:
+            table_status[label] = f"error (cannot read {rel}: {exc})"
+            continue
+        table_status[label] = "ok"
+        out["sources"].append({
+            "role": f"de_comparison.{rel}",
+            "path": _rel_display(comp_dir / rel, root),
+            "status": "ok",
+            "reason": None,
+        })
+        if label == "overview":
+            for r in rows:
+                out["overview"].append({
+                    "method_key": _clean(r.get("method_key")),
+                    "method_label": _clean(r.get("method_label")),
+                    "method_family": _clean(r.get("method_family")),
+                    "estimate_type": _clean(r.get("estimate_type")),
+                    "is_shrunken": _parse_bool(r.get("is_shrunken")),
+                    "source_file": _clean(r.get("source_file")),
+                    "status": _clean(r.get("status")),
+                    "status_reason": _clean(r.get("status_reason")),
+                    "n_genes_table": _num(r.get("n_genes_table")),
+                    "n_genes_used": _num(r.get("n_genes_used")),
+                    "n_finite_log2fc": _num(r.get("n_finite_log2fc")),
+                    "n_finite_padj": _num(r.get("n_finite_padj")),
+                    "n_significant": _num(r.get("n_significant")),
+                    "n_significant_up": _num(r.get("n_significant_up")),
+                    "n_significant_down": _num(r.get("n_significant_down")),
+                    "padj_cutoff": _num(r.get("padj_cutoff")),
+                    "lfc_cutoff": _num(r.get("lfc_cutoff")),
+                    "direction_verified": _parse_bool(r.get("direction_verified")),
+                    "effect_description": _clean(r.get("effect_description")),
+                })
+        elif label == "pairs":
+            for r in rows:
+                out["pairs"].append({
+                    "pair_id": _clean(r.get("pair_id")),
+                    "method_key_a": _clean(r.get("method_key_a")),
+                    "method_label_a": _clean(r.get("method_label_a")),
+                    "method_key_b": _clean(r.get("method_key_b")),
+                    "method_label_b": _clean(r.get("method_label_b")),
+                    "n_shared_genes": _num(r.get("n_shared_genes")),
+                    "n_shared_finite_log2fc": _num(r.get("n_shared_finite_log2fc")),
+                    "pearson_log2fc": _num(r.get("pearson_log2fc")),
+                    "spearman_log2fc": _num(r.get("spearman_log2fc")),
+                    "kendall_log2fc": _num(r.get("kendall_log2fc")),
+                    "n_sign_disagreements": _num(r.get("n_sign_disagreements")),
+                    "fraction_sign_disagreements": _num(r.get("fraction_sign_disagreements")),
+                    "n_both_significant": _num(r.get("n_both_significant")),
+                    "n_both_significant_same_direction": _num(r.get("n_both_significant_same_direction")),
+                    "n_both_significant_opposite_direction": _num(
+                        r.get("n_both_significant_opposite_direction")
+                    ),
+                    "jaccard_significant": _num(r.get("jaccard_significant")),
+                    "padj_cutoff": _num(r.get("padj_cutoff")),
+                    "lfc_cutoff": _num(r.get("lfc_cutoff")),
+                    "source_file": "de_method_pairs.tsv",
+                })
+        elif label == "disagreements":
+            for r in rows:
+                gid = _clean(r.get("gene_id"))
+                if not gid:
+                    continue
+                rec = {
+                    "pair_id": _clean(r.get("pair_id")),
+                    "method_key_a": _clean(r.get("method_key_a")),
+                    "method_key_b": _clean(r.get("method_key_b")),
+                    "gene_id": gid,
+                    "lfc_a": _num(r.get("lfc_a")),
+                    "lfc_b": _num(r.get("lfc_b")),
+                    "abs_lfc_max": _num(r.get("abs_lfc_max")),
+                    "exceeds_lfc_cutoff": _parse_bool(r.get("exceeds_lfc_cutoff")),
+                    "padj_a": _num(r.get("padj_a")),
+                    "padj_b": _num(r.get("padj_b")),
+                    "significant_a": _parse_bool(r.get("significant_a")),
+                    "significant_b": _parse_bool(r.get("significant_b")),
+                    "both_significant": _parse_bool(r.get("both_significant")),
+                    "padj_cutoff": _num(r.get("padj_cutoff")),
+                    "lfc_cutoff": _num(r.get("lfc_cutoff")),
+                }
+                out["disagreements"].setdefault(gid, []).append(rec)
+    ok_parts = [k for k, v in table_status.items() if v == "ok"]
+    bad_parts = [f"{k}: {v}" for k, v in table_status.items() if v != "ok"]
+    if ok_parts:
+        out["status"] = "ok" if not bad_parts else "partial (" + "; ".join(bad_parts) + ")"
+        out["reason"] = "; ".join(bad_parts) if bad_parts else None
+    else:
+        out["status"] = "not available (" + "; ".join(bad_parts or ["no tables"]) + ")"
+        out["reason"] = out["status"]
+        warnings.append({
+            "code": "de_comparison_unavailable",
+            "target": slug,
+            "message": f"model '{slug}': {out['status']}",
+        })
+    return out
+
+
+def _find_cpm_source(root, results_dir, slug, manifest, manifest_dir, manifest_problem):
+    """Choose declared cpm_matrix.tsv (strict) or legacy results/CPMs.tsv fallback."""
+    declared = {str(x).replace("\\", "/") for x in (manifest.get("files") or [])} \
+        if isinstance(manifest.get("files"), list) else set()
+    if "cpm_matrix.tsv" in declared:
+        problem = _file_problem(manifest, manifest_dir, "cpm_matrix.tsv")
+        if problem:
+            return None, None, f"not available ({problem})"
+        return manifest_dir / "cpm_matrix.tsv", "cpm_matrix.tsv", None
+    legacy = Path(results_dir) / "CPMs.tsv"
+    if legacy.exists() and legacy.is_file():
+        return legacy, "legacy CPMs.tsv", None
+    if manifest_problem:
+        return None, None, f"not available ({manifest_problem})"
+    return None, None, (
+        "not available (cpm_matrix.tsv is not declared in modern_de.manifest.json "
+        "and legacy results/CPMs.tsv is absent)"
+    )
+
+
+def _iter_cpm_matrix(path):
+    """Yield (gene_id, {sample: cpm}) from cpm_matrix.tsv or legacy CPMs.tsv.
+
+    Supports both layouts:
+      * ``gene_id`` header + one column per sample;
+      * legacy header of sample names + gene column followed by values.
+    Missing/non-numeric values are yielded as None (never zero-filled).
+    """
+    with open(path, "r", encoding="utf-8-sig", newline="") as fh:
+        reader = csv.reader(fh, delimiter="\t")
+        try:
+            header = next(reader)
+        except StopIteration:
+            return
+        header = [str(h).strip() for h in header]
+        first = None
+        for row in reader:
+            if row and any(str(c).strip() for c in row):
+                first = row
+                break
+        if first is None:
+            return
+        n_fields = len(first)
+        if n_fields == len(header) + 1:
+            samples = header
+            col_start = 1
+        elif n_fields == len(header):
+            samples = header[1:]
+            col_start = 1
+        elif n_fields == len(header) - 1:
+            samples = header[1:]
+            col_start = 1
+        else:
+            raise ValueError(
+                f"unexpected CPM matrix layout: {n_fields} columns in data row vs "
+                f"{len(header)} header fields"
+            )
+
+        def emit(row):
+            gid = _clean(row[0] if row else None)
+            if not gid:
+                return None
+            values = []
+            for idx in range(len(samples)):
+                raw = row[col_start + idx] if col_start + idx < len(row) else None
+                val, _, _ = _parse_number(raw)
+                values.append(val)
+            return gid, values
+
+        produced = emit(first)
+        if produced is not None:
+            yield produced[0], samples, produced[1]
+        for row in reader:
+            if not row or not any(str(c).strip() for c in row):
+                continue
+            produced = emit(row)
+            if produced is not None:
+                yield produced[0], samples, produced[1]
+
+
+def _compute_expression_stats(values):
+    finite = [v for v in values if v is not None and math.isfinite(v)]
+    if not finite:
+        return {
+            "n_samples": len(values),
+            "n_finite": 0,
+            "mean_cpm": None,
+            "median_cpm": None,
+            "min_cpm": None,
+            "max_cpm": None,
+            "mean_log2cpm": None,
+        }
+    logs = []
+    for v in finite:
+        if v + 1.0 > 0:
+            logs.append(math.log2(v + 1.0))
+    return {
+        "n_samples": len(values),
+        "n_finite": len(finite),
+        "mean_cpm": sum(finite) / len(finite),
+        "median_cpm": float(statistics.median(finite)),
+        "min_cpm": min(finite),
+        "max_cpm": max(finite),
+        "mean_log2cpm": (sum(logs) / len(logs)) if logs else None,
+    }
+
+
+def _load_expression_for_model(
+    root, results_dir, out_abs, slug, model_name, manifest, manifest_dir, manifest_problem,
+    genes, warnings, embed_state,
+):
+    """Read CPM matrix for one model; returns model expression metadata."""
+    meta = {
+        "status": "not available",
+        "reason": None,
+        "source_file": None,
+        "source_url": None,
+        "source_type": None,
+        "samples": [],
+        "n_samples": 0,
+        "n_genes": 0,
+        "sample_level_embedded": False,
+        "sample_level_status": None,
+    }
+    cpm_path, source_type, problem = _find_cpm_source(
+        root, results_dir, slug, manifest, manifest_dir, manifest_problem
+    )
+    if problem:
+        meta["status"] = problem.split(" (", 1)[0]
+        meta["reason"] = problem
+        return meta, None
+    meta["source_type"] = source_type
+    meta["source_file"] = _rel_display(cpm_path, root)
+    meta["source_url"] = _rel_url(out_abs, cpm_path)
+    samples_used = manifest.get("samples_used") if isinstance(manifest, dict) else None
+    if isinstance(samples_used, list):
+        samples_used = [str(x) for x in samples_used if str(x).strip()]
+    else:
+        samples_used = []
+    try:
+        data_rows = []
+        sample_names = None
+        for gid, samples, values in _iter_cpm_matrix(cpm_path):
+            if sample_names is None:
+                sample_names = samples
+                if samples_used:
+                    keep_idx = [i for i, s in enumerate(samples) if s in set(samples_used)]
+                    if keep_idx:
+                        meta["samples"] = [samples[i] for i in keep_idx]
+                    else:
+                        meta["samples"] = list(samples)
+                else:
+                    meta["samples"] = list(samples)
+            data_rows.append((gid, samples, values))
+    except Exception as exc:
+        meta["status"] = "error"
+        meta["reason"] = f"cannot read {meta['source_file']}: {exc}"
+        warnings.append({
+            "code": "expression_read_error",
+            "target": slug,
+            "message": f"model '{slug}': {meta['reason']}",
+        })
+        return meta, None
+
+    if sample_names is None:
+        meta["status"] = "empty"
+        meta["reason"] = f"{meta['source_file']} contains no data rows"
+        return meta, None
+
+    # Map samples kept for this model.
+    keep_names = meta["samples"]
+    if samples_used:
+        keep_indices = [i for i, s in enumerate(sample_names) if s in set(keep_names)]
+        if not keep_indices:
+            keep_indices = list(range(len(sample_names)))
+            meta["samples"] = list(sample_names)
+    else:
+        keep_indices = list(range(len(sample_names)))
+    meta["n_samples"] = len(keep_indices)
+    meta["n_genes"] = len(data_rows)
+
+    # Decide whether full sample-level expression fits the embedding budget.
+    total_values = len(data_rows) * len(keep_indices)
+    already = embed_state["values_embedded"]
+    if total_values == 0 or already + total_values > embed_state["max_values"]:
+        embed = False
+        if total_values == 0:
+            meta["sample_level_status"] = "not applicable (no samples/values)"
+        else:
+            meta["sample_level_status"] = (
+                "not embedded: represents "
+                f"{total_values} values and would exceed the configured cap "
+                f"({embed_state['max_values']}); per-sample values remain in the source CPM matrix"
+            )
+    else:
+        embed = True
+        embed_state["values_embedded"] += total_values
+        meta["sample_level_status"] = "embedded"
+    meta["sample_level_embedded"] = embed
+
+    maps = {}
+    for gid, samples, values in data_rows:
+        kept = [values[i] for i in keep_indices]
+        stats = _compute_expression_stats(kept)
+        rec = {
+            "status": "ok",
+            "source_type": source_type,
+            "source_file": meta["source_file"],
+            "source_url": meta["source_url"],
+            "samples": list(meta["samples"]),
+            "n_samples": stats["n_samples"],
+            "n_finite": stats["n_finite"],
+            "mean_cpm": stats["mean_cpm"],
+            "median_cpm": stats["median_cpm"],
+            "min_cpm": stats["min_cpm"],
+            "max_cpm": stats["max_cpm"],
+            "mean_log2cpm": stats["mean_log2cpm"],
+            "sample_level_embedded": embed,
+            "reason": None,
+        }
+        if embed:
+            rec["sample_expression"] = {
+                "samples": list(meta["samples"]),
+                "cpm": kept,
+                "log2cpm": [
+                    (math.log2(v + 1.0) if (v is not None and v + 1.0 > 0) else None)
+                    for v in kept
+                ],
+            }
+        maps[gid] = rec
+        gene = _ensure_gene(genes, gid)
+        if gene is not None:
+            gene["expression"][slug] = rec
+    meta["status"] = "ok"
+    meta["reason"] = None
+    return meta, maps
+
+
+def load_wgcna(root, results_dir, out_abs, genes, warnings):
+    wdir = Path(results_dir) / "wgcna"
+    manifest_path = wdir / "wgcna.manifest.json"
+    info = {
+        "status": "not available (wgcna/wgcna.manifest.json not found; WGCNA not run or disabled)",
+        "reason": "not available (wgcna/wgcna.manifest.json not found; WGCNA not run or disabled)",
+        "source_file": _rel_display(manifest_path, root),
+        "source_url": None,
+        "manifest_status": None,
+        "n_genes": 0,
+    }
+    if not manifest_path.exists():
+        return info
+    manifest = _read_json(manifest_path)
+    if not isinstance(manifest, dict):
+        info["status"] = "error (cannot parse wgcna.manifest.json)"
+        info["reason"] = info["status"]
+        return info
+    info["manifest_status"] = _clean(manifest.get("status"))
+    problem = _file_problem(manifest, wdir, "module_assignments.tsv")
+    if problem:
+        info["status"] = f"not available ({problem})"
+        info["reason"] = info["status"]
+        warnings.append({
+            "code": "wgcna_unavailable",
+            "target": "wgcna",
+            "message": info["status"],
+        })
+        return info
+    assign_path = wdir / "module_assignments.tsv"
+    info["source_file"] = _rel_display(assign_path, root)
+    info["source_url"] = _rel_url(out_abs, assign_path)
+    try:
+        fields, rows = _read_tsv_rows(assign_path)
+    except Exception as exc:
+        info["status"] = f"error (cannot read module_assignments.tsv: {exc})"
+        info["reason"] = info["status"]
+        return info
+    if "gene_id" not in fields:
+        info["status"] = "error (module_assignments.tsv has no gene_id column)"
+        info["reason"] = info["status"]
+        return info
+    seen = set()
+    dup = 0
+    for row in rows:
+        gid = _clean(row.get("gene_id"))
+        if not gid:
+            continue
+        if gid in seen:
+            dup += 1
+            continue
+        seen.add(gid)
+        gene = _ensure_gene(genes, gid, row.get("symbol"))
+        rec = {
+            "status": "ok",
+            "module": _clean(row.get("module")),
+            "module_label": _clean(row.get("module_label")),
+            "own_kME": _num(row.get("own_kME")),
+            "symbol": _clean(row.get("symbol")),
+            "description": _clean(row.get("description")),
+            "source_file": info["source_file"],
+            "source_url": info["source_url"],
+        }
+        if gene is not None:
+            gene["wgcna"] = rec
+    if dup:
+        warnings.append({
+            "code": "wgcna_duplicate_gene_ids",
+            "target": "wgcna",
+            "message": f"module_assignments.tsv: {dup} duplicate gene_id row(s) ignored (first kept)",
+        })
+    info["n_genes"] = len(seen)
+    if not seen:
+        info["status"] = "empty (module_assignments.tsv has no gene_id rows)"
+        info["reason"] = info["status"]
+    else:
+        info["status"] = "ok"
+        info["reason"] = None
+    return info
+
+
+# ---------------------------------------------------------------------------
+# Search/disambiguation
+# ---------------------------------------------------------------------------
+def build_alias_rows(genes):
+    """Build deterministic search alias rows; flags ambiguous normalized keys."""
+    raw = []
+    for gid in sorted(genes):
+        gene = genes[gid]
+        if gene.get("gene_id"):
+            raw.append(("gene_id", gene["gene_id"], gid))
+        if gene.get("symbol"):
+            raw.append(("symbol", gene["symbol"], gid))
+        for alias in gene.get("aliases") or []:
+            raw.append(("alias", alias, gid))
+        if gene.get("entrez"):
+            raw.append(("entrez", str(gene["entrez"]), gid))
+    # ambiguity per (normalized text) and per compact key across genes
+    text_genes = {}
+    key_genes = {}
+    for field, value, gid in raw:
+        t = normalize_query_text(value)
+        k = normalize_key(value)
+        if not t:
+            continue
+        text_genes.setdefault(t, set()).add(gid)
+        if k:
+            key_genes.setdefault(k, set()).add(gid)
+    rows = []
+    for field, value, gid in raw:
+        t = normalize_query_text(value)
+        k = normalize_key(value)
+        ids_text = text_genes.get(t, set())
+        ids_key = key_genes.get(k, set()) if k else set()
+        ids = set(ids_text) | set(ids_key)
+        amb = len(ids)
+        gene = genes[gid]
+        rows.append({
+            "alias_key": t,
+            "alias_key_normalized": k,
+            "match_field": field,
+            "raw_value": value,
+            "gene_id": gid,
+            "symbol": gene.get("symbol"),
+            "biotype": gene.get("biotype"),
+            "description": gene.get("description"),
+            "ambiguity_count": amb,
+            "is_ambiguous": amb > 1,
+        })
+    rows.sort(key=lambda r: (r["alias_key"], r["match_field"], r["gene_id"], r["raw_value"]))
+    return rows
+
+
+def search_genes(query, genes):
+    """Search by stable gene_id, symbol, alias, or Entrez with explicit disambiguation.
+
+    Returns a JSON-serialisable dict with status:
+      ``empty_query`` | ``found`` | ``ambiguous`` | ``not_found``.
+    Exact stable gene_id matches take precedence; otherwise every symbol/alias/
+    Entrez match is returned. Multiple distinct genes are never silently
+    reduced to one candidate.
+    """
+    raw = "" if query is None else str(query)
+    q_text = normalize_query_text(raw)
+    q_key = normalize_key(raw)
+    q_key_nov = normalize_key(strip_version_suffix(q_text))
+    base = {
+        "query": raw,
+        "normalized_query": q_text,
+        "status": "not_found",
+        "message": "",
+        "match_type": None,
+        "selected_gene_id": None,
+        "candidates": [],
+    }
+    if not q_text:
+        base["status"] = "empty_query"
+        base["message"] = "Enter a stable gene ID, symbol, alias, or Entrez ID."
+        return base
+
+    def candidate(gid, field, matched_value, match_type, fields=None):
+        gene = genes[gid]
+        return {
+            "gene_id": gid,
+            "symbol": gene.get("symbol"),
+            "biotype": gene.get("biotype"),
+            "description": gene.get("description"),
+            "match_field": field,
+            "matched_value": matched_value,
+            "match_type": match_type,
+            "matched_fields": sorted(set(fields or [field])),
+        }
+
+    # 1) exact/normalized stable gene_id matches
+    id_hits = {}
+    for gid in sorted(genes):
+        gid_text = normalize_query_text(gid)
+        gid_key = normalize_key(gid)
+        gid_key_nov = normalize_key(strip_version_suffix(gid_text))
+        if q_text == gid_text:
+            id_hits[gid] = ("exact", gid)
+        elif q_key and (q_key == gid_key or q_key_nov == gid_key_nov):
+            id_hits[gid] = ("normalized", gid)
+    if id_hits:
+        cands = [
+            candidate(gid, "gene_id", val, f"{mode}_gene_id")
+            for gid, (mode, val) in id_hits.items()
+        ]
+        cands.sort(key=lambda c: c["gene_id"])
+        if len(cands) == 1:
+            base.update({
+                "status": "found",
+                "message": f"Matched stable gene_id {cands[0]['gene_id']}.",
+                "match_type": "gene_id",
+                "selected_gene_id": cands[0]["gene_id"],
+                "candidates": cands,
+            })
+            return base
+        base.update({
+            "status": "ambiguous",
+            "message": (
+                f"Multiple genes match stable ID query {raw!r}; choose a candidate."
+            ),
+            "match_type": "gene_id",
+            "candidates": cands,
+        })
+        return base
+
+    # 2) symbol / alias / Entrez exact normalized text matches
+    text_matches = {}
+    for gid in sorted(genes):
+        gene = genes[gid]
+        fields = []
+        matched_value = None
+
+        def check(field, value):
+            nonlocal matched_value
+            v = _clean(value)
+            if v is None:
+                return
+            if normalize_query_text(v) == q_text:
+                fields.append(field)
+                if matched_value is None or field == "symbol":
+                    matched_value = v
+
+        check("symbol", gene.get("symbol"))
+        for alias in gene.get("aliases") or []:
+            check("alias", alias)
+        check("entrez", gene.get("entrez"))
+        if fields:
+            priority = {"symbol": 0, "alias": 1, "entrez": 2}
+            fields_sorted = sorted(set(fields), key=lambda f: priority.get(f, 9))
+            text_matches[gid] = candidate(
+                gid, fields_sorted[0], matched_value, "exact", fields_sorted
+            )
+    if text_matches:
+        cands = sorted(text_matches.values(), key=lambda c: c["gene_id"])
+        if len(cands) == 1:
+            c = cands[0]
+            base.update({
+                "status": "found",
+                "message": (
+                    f"Matched {c['match_field']} {c['matched_value']!r} -> {c['gene_id']}."
+                ),
+                "match_type": c["match_field"],
+                "selected_gene_id": c["gene_id"],
+                "candidates": cands,
+            })
+            return base
+        base.update({
+            "status": "ambiguous",
+            "message": (
+                f"Multiple genes match {raw!r} via symbol/alias/Entrez; "
+                "choose a candidate (no silent selection)."
+            ),
+            "match_type": "symbol/alias/entrez",
+            "candidates": cands,
+        })
+        return base
+
+    # 3) compact alphanumeric matches (documented fallback normalization)
+    key_matches = {}
+    if q_key:
+        for gid in sorted(genes):
+            gene = genes[gid]
+            fields = []
+            matched_value = None
+
+            def check_key(field, value):
+                nonlocal matched_value
+                v = _clean(value)
+                if v is None:
+                    return
+                k = normalize_key(v)
+                k_nov = normalize_key(strip_version_suffix(normalize_query_text(v)))
+                if k and (q_key == k or q_key_nov == k_nov):
+                    fields.append(field)
+                    if matched_value is None or field == "symbol":
+                        matched_value = v
+
+            check_key("symbol", gene.get("symbol"))
+            for alias in gene.get("aliases") or []:
+                check_key("alias", alias)
+            check_key("entrez", gene.get("entrez"))
+            if fields:
+                priority = {"symbol": 0, "alias": 1, "entrez": 2}
+                fields_sorted = sorted(set(fields), key=lambda f: priority.get(f, 9))
+                key_matches[gid] = candidate(
+                    gid, fields_sorted[0], matched_value, "normalized_compact", fields_sorted
+                )
+    if key_matches:
+        cands = sorted(key_matches.values(), key=lambda c: c["gene_id"])
+        if len(cands) == 1:
+            c = cands[0]
+            base.update({
+                "status": "found",
+                "message": (
+                    f"Matched {c['match_field']} {c['matched_value']!r} -> {c['gene_id']} "
+                    "(normalized compact key)."
+                ),
+                "match_type": c["match_field"],
+                "selected_gene_id": c["gene_id"],
+                "candidates": cands,
+            })
+            return base
+        base.update({
+            "status": "ambiguous",
+            "message": (
+                f"Multiple genes match normalized query {raw!r}; choose a candidate."
+            ),
+            "match_type": "normalized_compact",
+            "candidates": cands,
+        })
+        return base
+
+    base["message"] = (
+        f"Not found: no gene matches {raw!r} in the experiment gene index "
+        "(annotation, active DE tables, CPM matrices, WGCNA assignments). "
+        "No record was synthesized."
+    )
+    return base
+
+
+# ---------------------------------------------------------------------------
+# HTML rendering
+# ---------------------------------------------------------------------------
+def _html_escape(value):
+    if value is None:
+        return ""
+    return html.escape(str(value), quote=True)
+
+
+def _data_json_for_script(data):
+    text = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+    return (
+        text.replace("</", "<\\/")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
+    )
+
+
+def render_gene_lookup_html(data, manifest, max_static_rows=DEFAULT_MAX_STATIC_TABLE_ROWS):
+    """Render a self-contained offline HTML page (inline CSS/JS, no CDN)."""
+    genes = data.get("genes") or []
+    org = data.get("organism") or {}
+    org_label = org.get("name") or org.get("profile_key") or org.get("code") or "unknown organism"
+    status = manifest.get("status", "unknown")
+    sources = manifest.get("source_files") or []
+    static_genes = genes[:max_static_rows] if max_static_rows else []
+    truncated = len(genes) > len(static_genes)
+    warnings = manifest.get("warnings") or []
+
+    def link_html(link):
+        label = _html_escape(link.get("label") or link.get("resource"))
+        if link.get("status") == "available" and link.get("url"):
+            url = _html_escape(link["url"])
+            return (
+                f'<a href="{url}" target="_blank" rel="noopener noreferrer">{label}</a>'
+                f' <span class="status ok">available</span>'
+                f' <span class="hint">{_html_escape(link.get("reason"))}</span>'
+            )
+        return (
+            f'<span>{label}</span> <span class="status na">unavailable</span>'
+            f' <span class="hint">{_html_escape(link.get("reason"))}</span>'
+        )
+
+    model_rows = []
+    for m in data.get("models") or []:
+        report_bit = (
+            f'<a href="{_html_escape(m["report"]["url"])}">model report</a>'
+            if m.get("report", {}).get("exists")
+            else f'<span class="status na">model report not available</span> '
+                 f'<span class="hint">{_html_escape(m.get("report", {}).get("status"))}</span>'
+        )
+        manifest_bit = (
+            f'<a href="{_html_escape(m["manifest"]["url"])}">manifest</a>'
+            if m.get("manifest", {}).get("exists")
+            else f'<span class="status na">manifest missing</span>'
+        )
+        model_rows.append(
+            "<li>"
+            f"<strong>{_html_escape(m.get('name'))}</strong> "
+            f"(<code>{_html_escape(m.get('slug'))}</code>) — "
+            f"{_html_escape(m.get('model_class'))}; {report_bit}; {manifest_bit}"
+            "</li>"
+        )
+    if not model_rows:
+        model_rows.append("<li>No models configured.</li>")
+
+    source_rows = "".join(
+        "<tr>"
+        f"<td>{_html_escape(s.get('role'))}</td>"
+        f"<td><code>{_html_escape(s.get('path'))}</code></td>"
+        f"<td>{_html_escape(s.get('status'))}</td>"
+        f"<td>{_html_escape(s.get('reason') or '')}</td>"
+        "</tr>"
+        for s in sources
+    )
+    warning_rows = "".join(
+        "<li>"
+        f"<strong>{_html_escape(w.get('code'))}</strong> "
+        f"({_html_escape(w.get('target'))}): {_html_escape(w.get('message'))}"
+        "</li>"
+        for w in warnings
+    )
+
+    static_header = (
+        "<tr>"
+        "<th scope=\"col\">gene_id</th><th scope=\"col\">symbol</th>"
+        "<th scope=\"col\">biotype</th><th scope=\"col\">description</th>"
+        "<th scope=\"col\">models with DE</th></tr>"
+    )
+    static_rows = []
+    for g in static_genes:
+        model_names = [
+            slug for slug, md in sorted((g.get("model_data") or {}).items())
+            if md.get("de")
+        ]
+        static_rows.append(
+            "<tr>"
+            f"<td><code>{_html_escape(g.get('gene_id'))}</code></td>"
+            f"<td>{_html_escape(g.get('symbol') or 'NA')}</td>"
+            f"<td>{_html_escape(g.get('biotype') or 'NA')}</td>"
+            f"<td>{_html_escape(g.get('description') or 'NA')}</td>"
+            f"<td>{_html_escape(', '.join(model_names) if model_names else 'none')}</td>"
+            "</tr>"
+        )
+    if not static_rows:
+        static_rows.append(
+            '<tr><td colspan="5">No genes available in the current annotation/DE index.</td></tr>'
+        )
+    static_note = (
+        f"Showing first {len(static_genes)} of {len(genes)} genes in the static table; "
+        "the complete list is in <a href=\"gene_index.tsv\">gene_index.tsv</a>."
+        if truncated
+        else f"Static table lists all {len(genes)} genes."
+    )
+
+    css = """
+:root { color-scheme: light dark; --fg:#1b1f23; --bg:#ffffff; --muted:#5a6672;
+  --border:#d0d7de; --accent:#0969da; --bad:#b42318; --ok:#1a7f37; --warn:#9a6700; }
+@media (prefers-color-scheme: dark) {
+  :root { --fg:#e6edf3; --bg:#0d1117; --muted:#9da7b3; --border:#30363d;
+    --accent:#58a6ff; --bad:#ff7b72; --ok:#3fb950; --warn:#d29922; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; padding: 1rem; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  line-height: 1.45; color: var(--fg); background: var(--bg); }
+header, main, section { max-width: 1200px; margin: 0 auto; }
+a { color: var(--accent); }
+code, .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.92em; }
+.skip-link { position: absolute; left: -9999px; top: 0; background: var(--bg); padding: .5rem; }
+.skip-link:focus { left: .5rem; z-index: 10; }
+.search-bar { display: flex; flex-wrap: wrap; gap: .5rem; align-items: end; margin: 1rem 0; }
+label { font-weight: 600; display: block; }
+input[type="search"], select { padding: .45rem .6rem; font-size: 1rem; min-width: 18rem;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); }
+button { padding: .45rem .7rem; font-size: .95rem; border: 1px solid var(--border);
+  border-radius: 6px; background: var(--bg); color: var(--fg); cursor: pointer; }
+button:focus, input:focus, select:focus, a:focus { outline: 3px solid var(--accent); outline-offset: 2px; }
+ul.results { list-style: none; padding: 0; margin: .5rem 0; border: 1px solid var(--border); border-radius: 6px; }
+ul.results:empty { display: none; }
+ul.results li { padding: .5rem .65rem; border-bottom: 1px solid var(--border); cursor: pointer; }
+ul.results li:last-child { border-bottom: 0; }
+ul.results li[aria-selected="true"] { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.status { font-size: .8rem; padding: .1rem .35rem; border-radius: 999px; border: 1px solid var(--border); }
+.status.ok { color: var(--ok); } .status.na { color: var(--bad); } .status.warn { color: var(--warn); }
+.hint { color: var(--muted); font-size: .88rem; }
+.badge { font-size: .78rem; padding: .1rem .4rem; border-radius: 4px; border: 1px solid var(--border); }
+.badge.descriptive { color: var(--warn); } .badge.inferential { color: var(--ok); }
+.message { margin: .5rem 0; min-height: 1.4em; }
+.message.error { color: var(--bad); font-weight: 600; }
+.card { border: 1px solid var(--border); border-radius: 8px; padding: .8rem 1rem; margin: 1rem 0; }
+.table-wrap { overflow-x: auto; max-width: 100%; }
+table { border-collapse: collapse; width: 100%; margin: .5rem 0 1rem; font-size: .92rem; }
+th, td { border: 1px solid var(--border); padding: .35rem .5rem; text-align: left; vertical-align: top; }
+th { font-weight: 600; }
+.two-col { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem; }
+.missing { color: var(--bad); }
+details { border: 1px solid var(--border); border-radius: 6px; padding: .5rem .7rem; margin: .6rem 0; }
+summary { cursor: pointer; font-weight: 600; }
+.nav-buttons { display: flex; gap: .5rem; flex-wrap: wrap; }
+h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
+"""
+
+    js = r"""
+(function () {
+  "use strict";
+  var dataEl = document.getElementById("gene-lookup-data");
+  if (!dataEl) { return; }
+  var DATA = JSON.parse(dataEl.textContent);
+  var genes = DATA.genes || [];
+  var byId = Object.create(null);
+  genes.forEach(function (g) { byId[g.gene_id] = g; });
+  var modelBySlug = Object.create(null);
+  (DATA.models || []).forEach(function (m) { modelBySlug[m.slug] = m; });
+  var genesSortedIds = genes.map(function (g) { return g.gene_id; });
+  var selectedGeneId = null;
+  var activeResultIndex = -1;
+  var currentCandidates = [];
+
+  function normalizeText(v) {
+    return String(v == null ? "" : v).trim().replace(/\s+/g, " ").toLowerCase();
+  }
+  function normalizeKey(v) {
+    return String(v == null ? "" : v).toLowerCase().replace(/[^0-9a-z]+/g, "");
+  }
+  function stripVersion(v) {
+    return String(v == null ? "" : v).replace(/\.\d+$/, "");
+  }
+  function escapeHtml(v) {
+    return String(v == null ? "" : v).replace(/[&<>"']/g, function (ch) {
+      return ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch];
+    });
+  }
+  function fmtNum(v, digits) {
+    if (v === null || v === undefined) { return "NA"; }
+    var n = Number(v);
+    if (!isFinite(n)) { return "NA"; }
+    if (digits === undefined) { return (Math.round(n * 1e6) / 1e6).toString(); }
+    return Number(n.toPrecision(digits)).toString();
+  }
+  function fmtVal(v) {
+    if (v === null || v === undefined) { return "NA"; }
+    return String(v);
+  }
+  function filterActive() {
+    var modelSel = document.getElementById("filter-model");
+    var onlyDe = document.getElementById("filter-only-de");
+    return {
+      model: modelSel ? modelSel.value : "",
+      onlyDe: onlyDe ? onlyDe.checked : false
+    };
+  }
+  function geneHasDe(gene) {
+    var md = gene.model_data || {};
+    return Object.keys(md).some(function (slug) {
+      return (md[slug].de || []).length > 0;
+    });
+  }
+  function passesFilter(gene) {
+    var f = filterActive();
+    if (f.onlyDe && !geneHasDe(gene)) { return false; }
+    if (f.model) {
+      var md = (gene.model_data || {})[f.model];
+      if (!md || !(md.de || []).length) { return false; }
+    }
+    return true;
+  }
+  function candidateFor(gid, field, matchedValue, matchType, fields) {
+    var g = byId[gid];
+    return {
+      gene_id: gid, symbol: g.symbol || null, biotype: g.biotype || null,
+      description: g.description || null, match_field: field,
+      matched_value: matchedValue, match_type: matchType,
+      matched_fields: (fields || [field]).slice().sort()
+    };
+  }
+  function searchGenes(query) {
+    var raw = query == null ? "" : String(query);
+    var qText = normalizeText(raw);
+    var qKey = normalizeKey(raw);
+    var qKeyNov = normalizeKey(stripVersion(qText));
+    var out = { query: raw, normalized_query: qText, status: "not_found",
+      message: "", match_type: null, selected_gene_id: null, candidates: [] };
+    if (!qText) {
+      out.status = "empty_query";
+      out.message = "Enter a stable gene ID, symbol, alias, or Entrez ID.";
+      return out;
+    }
+    var idHits = {};
+    genesSortedIds.forEach(function (gid) {
+      var gt = normalizeText(gid);
+      var gk = normalizeKey(gid);
+      var gkNov = normalizeKey(stripVersion(gt));
+      if (qText === gt) { idHits[gid] = ["exact", gid]; }
+      else if (qKey && (qKey === gk || qKeyNov === gkNov)) {
+        idHits[gid] = ["normalized", gid];
+      }
+    });
+    var idKeys = Object.keys(idHits).sort();
+    if (idKeys.length) {
+      out.candidates = idKeys.map(function (gid) {
+        return candidateFor(gid, "gene_id", idHits[gid][1], idHits[gid][0] + "_gene_id");
+      });
+      if (out.candidates.length === 1) {
+        out.status = "found"; out.match_type = "gene_id";
+        out.selected_gene_id = out.candidates[0].gene_id;
+        out.message = "Matched stable gene_id " + out.selected_gene_id + ".";
+      } else {
+        out.status = "ambiguous"; out.match_type = "gene_id";
+        out.message = "Multiple genes match stable ID query '" + raw + "'; choose a candidate.";
+      }
+      return out;
+    }
+    var textMatches = {};
+    var keyMatches = {};
+    genesSortedIds.forEach(function (gid) {
+      var g = byId[gid];
+      var fields = [], matchedValue = null;
+      function check(field, value) {
+        if (value === null || value === undefined || value === "") { return; }
+        if (normalizeText(value) === qText) {
+          fields.push(field);
+          if (matchedValue === null || field === "symbol") { matchedValue = String(value); }
+        }
+      }
+      check("symbol", g.symbol);
+      (g.aliases || []).forEach(function (a) { check("alias", a); });
+      check("entrez", g.entrez);
+      if (fields.length) {
+        var prio = { symbol: 0, alias: 1, entrez: 2 };
+        var sorted = Array.from(new Set(fields)).sort(function (a, b) {
+          return (prio[a] == null ? 9 : prio[a]) - (prio[b] == null ? 9 : prio[b]);
+        });
+        textMatches[gid] = candidateFor(gid, sorted[0], matchedValue, "exact", sorted);
+      }
+      if (qKey) {
+        var kfields = [], kmatched = null;
+        function checkKey(field, value) {
+          if (value === null || value === undefined || value === "") { return; }
+          var k = normalizeKey(value);
+          var kNov = normalizeKey(stripVersion(normalizeText(value)));
+          if (k && (qKey === k || qKeyNov === kNov)) {
+            kfields.push(field);
+            if (kmatched === null || field === "symbol") { kmatched = String(value); }
+          }
+        }
+        checkKey("symbol", g.symbol);
+        (g.aliases || []).forEach(function (a) { checkKey("alias", a); });
+        checkKey("entrez", g.entrez);
+        if (kfields.length) {
+          var kprio = { symbol: 0, alias: 1, entrez: 2 };
+          var ksorted = Array.from(new Set(kfields)).sort(function (a, b) {
+            return (kprio[a] == null ? 9 : kprio[a]) - (kprio[b] == null ? 9 : kprio[b]);
+          });
+          keyMatches[gid] = candidateFor(gid, ksorted[0], kmatched, "normalized_compact", ksorted);
+        }
+      }
+    });
+    function finish(matches, label) {
+      var ids = Object.keys(matches).sort();
+      if (!ids.length) { return false; }
+      out.candidates = ids.map(function (id) { return matches[id]; });
+      if (ids.length === 1) {
+        var c = out.candidates[0];
+        out.status = "found"; out.match_type = c.match_field;
+        out.selected_gene_id = c.gene_id;
+        out.message = "Matched " + c.match_field + " '" + c.matched_value + "' -> " + c.gene_id + ".";
+      } else {
+        out.status = "ambiguous"; out.match_type = label;
+        out.message = "Multiple genes match '" + raw + "' via symbol/alias/Entrez; choose a candidate (no silent selection).";
+      }
+      return true;
+    }
+    if (finish(textMatches, "symbol/alias/entrez")) { return out; }
+    if (finish(keyMatches, "normalized_compact")) { return out; }
+    out.message = "Not found: no gene matches '" + raw + "' in the experiment gene index " +
+      "(annotation, active DE tables, CPM matrices, WGCNA assignments). No record was synthesized.";
+    return out;
+  }
+  function renderSearchResults(result) {
+    var list = document.getElementById("search-results");
+    var statusEl = document.getElementById("search-status");
+    var input = document.getElementById("gene-search");
+    list.innerHTML = "";
+    currentCandidates = [];
+    activeResultIndex = -1;
+    if (statusEl) {
+      statusEl.textContent = result.message || "";
+      statusEl.className = "message" + (result.status === "not_found" ? " error" : "");
+    }
+    if (result.status === "empty_query") {
+      if (input) { input.setAttribute("aria-expanded", "false"); }
+      return;
+    }
+    var filtered = (result.candidates || []).filter(function (c) {
+      return byId[c.gene_id] && passesFilter(byId[c.gene_id]);
+    });
+    if (result.status === "not_found") {
+      if (input) { input.setAttribute("aria-expanded", "false"); }
+      return;
+    }
+    if (!filtered.length && (result.candidates || []).length) {
+      if (statusEl) {
+        statusEl.textContent = "Matches were found but are hidden by the current model/DE filter.";
+        statusEl.className = "message error";
+      }
+      if (input) { input.setAttribute("aria-expanded", "false"); }
+      return;
+    }
+    currentCandidates = filtered;
+    filtered.forEach(function (c, idx) {
+      var li = document.createElement("li");
+      li.id = "search-option-" + idx;
+      li.setAttribute("role", "option");
+      li.setAttribute("aria-selected", "false");
+      li.tabIndex = -1;
+      li.innerHTML = "<strong>" + escapeHtml(c.gene_id) + "</strong>" +
+        (c.symbol ? " (" + escapeHtml(c.symbol) + ")" : "") +
+        " <span class=\"hint\">match: " + escapeHtml(c.match_field) +
+        " = " + escapeHtml(c.matched_value) + "</span>" +
+        " <span class=\"hint\">" + escapeHtml(c.biotype || "biotype NA") +
+        " — " + escapeHtml(c.description || "description NA") + "</span>";
+      li.addEventListener("click", function () { selectGene(c.gene_id); });
+      list.appendChild(li);
+    });
+    if (input) {
+      input.setAttribute("aria-expanded", filtered.length ? "true" : "false");
+    }
+    if (result.status === "found" && filtered.length === 1) {
+      setActiveResult(0, false);
+      if (selectedGeneId === null) { selectGene(filtered[0].gene_id); }
+    } else if (filtered.length) {
+      setActiveResult(0, false);
+    }
+  }
+  function setActiveResult(idx, focusInput) {
+    var list = document.getElementById("search-results");
+    var input = document.getElementById("gene-search");
+    var items = list ? list.querySelectorAll("li[role='option']") : [];
+    if (!items.length) { return; }
+    if (idx < 0) { idx = 0; }
+    if (idx >= items.length) { idx = items.length - 1; }
+    activeResultIndex = idx;
+    Array.prototype.forEach.call(items, function (li, i) {
+      li.setAttribute("aria-selected", i === idx ? "true" : "false");
+    });
+    if (input) { input.setAttribute("aria-activedescendant", items[idx].id); }
+    if (focusInput && input) { input.focus(); }
+  }
+  function selectGene(gid) {
+    var g = byId[gid];
+    if (!g) { return; }
+    selectedGeneId = gid;
+    renderGene(g);
+  }
+  function linkList(links) {
+    if (!links || !links.length) { return "<p class=\"hint\">No external links evaluated.</p>"; }
+    return "<ul>" + links.map(function (l) {
+      var label = escapeHtml(l.label || l.resource);
+      if (l.status === "available" && l.url) {
+        return "<li><a href=\"" + escapeHtml(l.url) + "\" target=\"_blank\" rel=\"noopener noreferrer\">" +
+          label + "</a> <span class=\"status ok\">available</span> <span class=\"hint\">" +
+          escapeHtml(l.reason || "") + "</span></li>";
+      }
+      return "<li><span>" + label + "</span> <span class=\"status na\">unavailable</span> " +
+        "<span class=\"hint\">" + escapeHtml(l.reason || "") + "</span></li>";
+    }).join("") + "</ul>";
+  }
+  function renderAnnotation(g) {
+    var missing = (g.annotation_missing_fields || []);
+    var covRows = (DATA.annotation_coverage && DATA.annotation_coverage.identifier_mapping) || [];
+    var covBits = covRows.filter(function (r) {
+      return ["gene_id", "symbol", "entrez"].indexOf(r.identifier) >= 0;
+    }).map(function (r) {
+      return "<tr><td>" + escapeHtml(r.identifier) + "</td><td>" +
+        escapeHtml(r.status || "NA") + "</td><td>" + fmtVal(r.present) + " / " +
+        fmtVal(r.total) + "</td><td>" + fmtVal(r.ambiguous) + "</td><td>" +
+        escapeHtml(r.details || "") + "</td></tr>";
+    }).join("");
+    return "<div class=\"card\"><h2>Annotation</h2>" +
+      "<p><strong>Symbol:</strong> " + escapeHtml(g.symbol || "NA") +
+      " &nbsp; <strong>Biotype:</strong> " + escapeHtml(g.biotype || "NA") +
+      " &nbsp; <strong>Entrez:</strong> " + escapeHtml(g.entrez || "NA") + "</p>" +
+      "<p><strong>Description:</strong> " + escapeHtml(g.description || "NA") + "</p>" +
+      "<p><strong>Aliases:</strong> " + escapeHtml((g.aliases || []).join(", ") || "none") + "</p>" +
+      "<p><strong>Annotation status:</strong> " + escapeHtml(g.annotation_status || "NA") +
+      (missing.length ? " (missing fields: " + escapeHtml(missing.join(", ")) + ")" : "") +
+      " &nbsp; <span class=\"hint\">source: " + escapeHtml((DATA.annotation && DATA.annotation.source_file) || "NA") +
+      "</span></p>" +
+      "<p><strong>Annotation coverage:</strong> " +
+      escapeHtml((DATA.annotation_coverage && DATA.annotation_coverage.status) || "not available") +
+      "</p>" +
+      (covBits ? "<div class=\"table-wrap\"><table><caption>Identifier mapping coverage</caption>" +
+        "<thead><tr><th scope=\"col\">identifier</th><th scope=\"col\">status</th>" +
+        "<th scope=\"col\">present / total</th><th scope=\"col\">ambiguous</th>" +
+        "<th scope=\"col\">details</th></tr></thead><tbody>" + covBits +
+        "</tbody></table></div>" : "") +
+      "</div>";
+  }
+  function renderExpression(g) {
+    var models = DATA.models || [];
+    var rows = models.map(function (m) {
+      var em = m.expression || {};
+      var rec = ((g.model_data || {})[m.slug] || {}).expression;
+      var status = em.status === "ok"
+        ? (rec ? "ok" : "gene not present in CPM matrix (NA; no zero-fill)")
+        : (em.reason || em.status || "not available");
+      if (!rec) {
+        return "<div class=\"card\"><h3>" + escapeHtml(m.name) +
+          " <code>" + escapeHtml(m.slug) + "</code></h3>" +
+          "<p class=\"missing\">" + escapeHtml(status) + "</p>" +
+          (em.source_url ? "<p class=\"hint\">source: <a href=\"" + escapeHtml(em.source_url) +
+            "\">" + escapeHtml(em.source_file || "CPM matrix") + "</a></p>" : "") +
+          "</div>";
+      }
+      var stats = "<p><strong>Source:</strong> " +
+        (rec.source_url ? "<a href=\"" + escapeHtml(rec.source_url) + "\">" +
+          escapeHtml(rec.source_file) + "</a>" : escapeHtml(rec.source_file || "NA")) +
+        " (" + escapeHtml(rec.source_type || "NA") + ") &nbsp; <strong>samples:</strong> " +
+        fmtVal(rec.n_samples) + " (finite: " + fmtVal(rec.n_finite) + ")" +
+        " &nbsp; <strong>mean CPM:</strong> " + fmtNum(rec.mean_cpm, 6) +
+        " &nbsp; <strong>median CPM:</strong> " + fmtNum(rec.median_cpm, 6) +
+        " &nbsp; <strong>range:</strong> " + fmtNum(rec.min_cpm, 6) + " – " +
+        fmtNum(rec.max_cpm, 6) + " &nbsp; <strong>mean log2(CPM+1):</strong> " +
+        fmtNum(rec.mean_log2cpm, 6) + "</p>";
+      var sampleTable = "";
+      if (rec.sample_expression && rec.sample_expression.samples) {
+        var se = rec.sample_expression;
+        sampleTable = "<details open><summary>Sample-level CPM / log2(CPM+1)</summary>" +
+          "<div class=\"table-wrap\"><table><thead><tr><th scope=\"col\">sample</th>" +
+          "<th scope=\"col\">CPM</th><th scope=\"col\">log2(CPM+1)</th></tr></thead><tbody>" +
+          se.samples.map(function (s, i) {
+            return "<tr><td>" + escapeHtml(s) + "</td><td>" + fmtNum(se.cpm[i], 6) +
+              "</td><td>" + fmtNum(se.log2cpm[i], 6) + "</td></tr>";
+          }).join("") + "</tbody></table></div></details>";
+      } else {
+        sampleTable = "<p class=\"hint\">Sample-level CPM/log2(CPM+1) is not embedded in this HTML (" +
+          escapeHtml(em.sample_level_status || "not embedded") +
+          "); per-sample values remain available in the linked CPM matrix source file.</p>";
+      }
+      return "<div class=\"card\"><h3>" + escapeHtml(m.name) + " <code>" +
+        escapeHtml(m.slug) + "</code></h3>" + stats + sampleTable + "</div>";
+    }).join("");
+    return "<section aria-labelledby=\"expression-heading\"><h2 id=\"expression-heading\">Normalized expression (CPM)</h2>" +
+      "<p class=\"hint\">log2(CPM + 1) is a descriptive transform; missing/absent values are never zero-filled.</p>" +
+      rows + "</section>";
+  }
+  function significanceText(rec) {
+    if (rec.model_class === "descriptive") {
+      return "not applicable (descriptive two-sample; no p-values)";
+    }
+    if (rec.significance_status) { return rec.significance_status; }
+    return rec.model_class || "NA";
+  }
+  function renderDe(g) {
+    var models = DATA.models || [];
+    var sections = models.map(function (m) {
+      var md = ((g.model_data || {})[m.slug] || {});
+      var geneDe = md.de || [];
+      var byMethod = Object.create(null);
+      geneDe.forEach(function (r) { byMethod[r.method_key] = r; });
+      var methodRows = (m.de_methods || []).map(function (ms) {
+        var rec = byMethod[ms.method_key];
+        if (ms.status !== "ok") {
+          return "<tr><td>" + escapeHtml(ms.method_label || ms.method_key) +
+            "</td><td>" + escapeHtml(ms.model_class || m.model_class) +
+            "</td><td colspan=\"4\" class=\"missing\">" + escapeHtml(ms.reason || ms.status) +
+            "</td></tr>";
+        }
+        if (!rec) {
+          return "<tr><td>" + escapeHtml(ms.method_label || ms.method_key) +
+            "</td><td>" + escapeHtml(ms.model_class) +
+            "</td><td colspan=\"4\" class=\"missing\">gene not present in this method table (NA; no zero-fill)</td></tr>";
+        }
+        var padjCell = rec.model_class === "descriptive"
+          ? "not applicable (descriptive two-sample; no p-values)"
+          : fmtNum(rec.padj, 4);
+        return "<tr><td>" + escapeHtml(rec.method_label) +
+          " <span class=\"hint\">" + escapeHtml(rec.source_file) + "</span></td>" +
+          "<td><span class=\"badge " + escapeHtml(rec.model_class) + "\">" +
+          escapeHtml(rec.model_class) + "</span></td>" +
+          "<td>" + fmtNum(rec.log2fc, 6) + " " + escapeHtml(rec.effect_column || "") + "</td>" +
+          "<td>" + padjCell + "</td>" +
+          "<td>" + escapeHtml(rec.direction || "NA") + "</td>" +
+          "<td>" + escapeHtml(significanceText(rec)) + "</td></tr>";
+      }).join("");
+      if (!methodRows) {
+        methodRows = "<tr><td colspan=\"6\" class=\"missing\">No supported DE table declared for this model: " +
+          escapeHtml(m.de_status_reason || m.model_class || "not available") + "</td></tr>";
+      }
+      return "<div class=\"card\"><h3>" + escapeHtml(m.name) + " <code>" +
+        escapeHtml(m.slug) + "</code> <span class=\"badge " +
+        escapeHtml(m.model_class) + "\">" + escapeHtml(m.model_class) + "</span></h3>" +
+        "<p class=\"hint\"><strong>Model status:</strong> " +
+        escapeHtml(m.status) + "; <strong>direction/effect:</strong> " +
+        escapeHtml(m.direction || "not recorded") +
+        (m.effect_description ? " — " + escapeHtml(m.effect_description) : "") + "</p>" +
+        "<div class=\"table-wrap\"><table><thead><tr><th scope=\"col\">method</th>" +
+        "<th scope=\"col\">class</th><th scope=\"col\">log2FC</th>" +
+        "<th scope=\"col\">padj</th><th scope=\"col\">direction</th>" +
+        "<th scope=\"col\">status</th></tr></thead><tbody>" + methodRows +
+        "</tbody></table></div></div>";
+    }).join("");
+    return "<section aria-labelledby=\"de-heading\"><h2 id=\"de-heading\">DE estimates across models and methods</h2>" +
+      sections + "</section>";
+  }
+  function signAgreement(a, b) {
+    if (a === null || a === undefined || b === null || b === undefined) { return "NA"; }
+    if (!isFinite(Number(a)) || !isFinite(Number(b))) { return "NA"; }
+    var x = Number(a), y = Number(b);
+    if (x === 0 || y === 0) { return "zero"; }
+    return (x > 0 && y > 0) || (x < 0 && y < 0) ? "agree" : "disagree";
+  }
+  function renderAgreement(g) {
+    var models = DATA.models || [];
+    var blocks = models.map(function (m) {
+      var comp = m.comparison || {};
+      var md = ((g.model_data || {})[m.slug] || {});
+      var geneDe = md.de || [];
+      var pairRows = "";
+      for (var i = 0; i < geneDe.length; i++) {
+        for (var j = i + 1; j < geneDe.length; j++) {
+          var a = geneDe[i], b = geneDe[j];
+          var agree = signAgreement(a.log2fc, b.log2fc);
+          var disagreement = (md.disagreements || []).filter(function (d) {
+            return ((d.method_key_a === a.method_key && d.method_key_b === b.method_key) ||
+                    (d.method_key_a === b.method_key && d.method_key_b === a.method_key));
+          });
+          pairRows += "<tr><td>" + escapeHtml(a.method_key) + " vs " +
+            escapeHtml(b.method_key) + "</td><td>" + fmtNum(a.log2fc, 5) +
+            "</td><td>" + fmtNum(b.log2fc, 5) + "</td><td>" + escapeHtml(agree) +
+            "</td><td>" + (disagreement.length ? "listed in de_sign_disagreements.tsv" : "none") +
+            "</td></tr>";
+        }
+      }
+      if (!pairRows) {
+        pairRows = "<tr><td colspan=\"5\" class=\"missing\">Fewer than two method estimates available for this gene/model; pairwise gene sign agreement is not available.</td></tr>";
+      }
+      var overviewRows = (comp.pairs || []).map(function (p) {
+        return "<tr><td>" + escapeHtml(p.pair_id || (p.method_key_a + "__" + p.method_key_b)) +
+          "</td><td>" + fmtNum(p.spearman_log2fc, 4) + "</td><td>" +
+          fmtNum(p.pearson_log2fc, 4) + "</td><td>" + fmtVal(p.n_shared_genes) +
+          "</td><td>" + fmtVal(p.n_sign_disagreements) + "</td><td>" +
+          fmtNum(p.fraction_sign_disagreements, 4) + "</td><td>" +
+          fmtVal(p.n_both_significant_opposite_direction) + "</td></tr>";
+      }).join("");
+      return "<div class=\"card\"><h3>" + escapeHtml(m.name) + " <code>" +
+        escapeHtml(m.slug) + "</code></h3>" +
+        "<p><strong>de_comparison status:</strong> " + escapeHtml(comp.status || "not available") +
+        (comp.html_exists && comp.html_url ? " — <a href=\"" + escapeHtml(comp.html_url) +
+          "\">de_comparison.html</a>" : "") + "</p>" +
+        "<h4>Gene-level sign agreement</h4>" +
+        "<div class=\"table-wrap\"><table><thead><tr><th scope=\"col\">method pair</th>" +
+        "<th scope=\"col\">log2FC A</th><th scope=\"col\">log2FC B</th>" +
+        "<th scope=\"col\">sign</th><th scope=\"col\">de_sign_disagreements</th>" +
+        "</tr></thead><tbody>" + pairRows + "</tbody></table></div>" +
+        "<h4>Model method-pair agreement overview</h4>" +
+        (overviewRows
+          ? "<div class=\"table-wrap\"><table><thead><tr><th scope=\"col\">pair</th>" +
+            "<th scope=\"col\">Spearman</th><th scope=\"col\">Pearson</th>" +
+            "<th scope=\"col\">shared genes</th><th scope=\"col\">sign disagreements</th>" +
+            "<th scope=\"col\">fraction</th><th scope=\"col\">opposite significant</th>" +
+            "</tr></thead><tbody>" + overviewRows + "</tbody></table></div>"
+          : "<p class=\"hint\">No de_comparison pairwise metrics available: " +
+            escapeHtml(comp.reason || comp.status || "not available") + "</p>") +
+        "</div>";
+    }).join("");
+    return "<section aria-labelledby=\"agreement-heading\"><h2 id=\"agreement-heading\">Method agreement</h2>" +
+      "<p class=\"hint\">Method agreement is descriptive concordance, not independent validation.</p>" +
+      blocks + "</section>";
+  }
+  function renderWgcna(g) {
+    var wg = DATA.wgcna || {};
+    var rec = g.wgcna;
+    if (!rec) {
+      var msg = wg.status === "ok"
+        ? "not in WGCNA selected genes (no module assigned in module_assignments.tsv)"
+        : (wg.reason || wg.status || "WGCNA not available");
+      return "<section aria-labelledby=\"wgcna-heading\"><h2 id=\"wgcna-heading\">WGCNA membership</h2>" +
+        "<p class=\"missing\">" + escapeHtml(msg) + "</p>" +
+        (wg.source_file ? "<p class=\"hint\">source: <code>" + escapeHtml(wg.source_file) + "</code></p>" : "") +
+        "</section>";
+    }
+    var mod = rec.module || "NA";
+    var label = rec.module_label || "NA";
+    var note = mod === "grey" ? " (grey = unassigned module)" : "";
+    return "<section aria-labelledby=\"wgcna-heading\"><h2 id=\"wgcna-heading\">WGCNA membership</h2>" +
+      "<div class=\"card\"><p><strong>Module:</strong> " + escapeHtml(mod) + note +
+      " &nbsp; <strong>Module label:</strong> " + escapeHtml(label) +
+      " &nbsp; <strong>own kME:</strong> " + fmtNum(rec.own_kME, 6) + "</p>" +
+      (rec.source_url ? "<p class=\"hint\">source: <a href=\"" + escapeHtml(rec.source_url) +
+        "\">" + escapeHtml(rec.source_file) + "</a></p>" : "") +
+      "</div></section>";
+  }
+  function renderModelLinks(g) {
+    var rows = (DATA.models || []).map(function (m) {
+      var parts = [];
+      if (m.report && m.report.exists && m.report.url) {
+        parts.push("<a href=\"" + escapeHtml(m.report.url) + "\">model report HTML</a>");
+      } else {
+        parts.push("<span class=\"status na\">model report not available</span> <span class=\"hint\">" +
+          escapeHtml((m.report && m.report.status) || "missing") + "</span>");
+      }
+      if (m.manifest && m.manifest.exists && m.manifest.url) {
+        parts.push("<a href=\"" + escapeHtml(m.manifest.url) + "\">modern_de.manifest.json</a>");
+      } else {
+        parts.push("<span class=\"status na\">manifest missing</span>");
+      }
+      (m.de_methods || []).forEach(function (ms) {
+        if (ms.status === "ok" && ms.url) {
+          parts.push("<a href=\"" + escapeHtml(ms.url) + "\">" + escapeHtml(ms.source_file) + "</a>");
+        } else {
+          parts.push("<span class=\"status na\">" + escapeHtml(ms.source_file + ": " +
+            (ms.reason || ms.status)) + "</span>");
+        }
+      });
+      if (m.comparison && m.comparison.html_exists && m.comparison.html_url) {
+        parts.push("<a href=\"" + escapeHtml(m.comparison.html_url) + "\">de_comparison.html</a>");
+      }
+      return "<li><strong>" + escapeHtml(m.name) + "</strong> (<code>" +
+        escapeHtml(m.slug) + "</code>): " + parts.join("; ") + "</li>";
+    }).join("");
+    return "<section aria-labelledby=\"models-heading\"><h2 id=\"models-heading\">Source models and links back</h2>" +
+      "<ul>" + (rows || "<li>No models configured.</li>") + "</ul></section>";
+  }
+  function renderGene(g) {
+    var detail = document.getElementById("gene-detail");
+    if (!detail) { return; }
+    var idx = genesSortedIds.indexOf(g.gene_id);
+    var prevId = idx > 0 ? genesSortedIds[idx - 1] : null;
+    var nextId = idx >= 0 && idx < genesSortedIds.length - 1 ? genesSortedIds[idx + 1] : null;
+    var nav = "<div class=\"nav-buttons\">" +
+      (prevId ? "<button type=\"button\" data-gene-link=\"" + escapeHtml(prevId) +
+        "\" aria-label=\"Previous gene " + escapeHtml(prevId) + "\">← Previous gene</button>" : "") +
+      (nextId ? "<button type=\"button\" data-gene-link=\"" + escapeHtml(nextId) +
+        "\" aria-label=\"Next gene " + escapeHtml(nextId) + "\">Next gene →</button>" : "") +
+      "</div>";
+    detail.innerHTML =
+      "<div class=\"card\"><h2 id=\"gene-detail-heading\" tabindex=\"-1\">" +
+      escapeHtml(g.symbol || g.gene_id) + " <code>" + escapeHtml(g.gene_id) + "</code></h2>" +
+      nav +
+      "<p><strong>External links:</strong></p>" + linkList(g.links) +
+      "</div>" +
+      renderAnnotation(g) +
+      renderExpression(g) +
+      renderDe(g) +
+      renderAgreement(g) +
+      renderWgcna(g) +
+      renderModelLinks(g) +
+      "<div class=\"card\"><h2>Provenance</h2><p class=\"hint\">Gene records are built only from active " +
+      "manifest-declared files and the cached annotation table; missing sources remain explicit NA/unavailable.</p>" +
+      "<p><button type=\"button\" id=\"export-gene-json\">Export this gene as JSON</button> " +
+      "<button type=\"button\" id=\"back-to-search\">Back to search</button></p></div>";
+    var exportBtn = document.getElementById("export-gene-json");
+    if (exportBtn) {
+      exportBtn.addEventListener("click", function () {
+        var blob = new Blob([JSON.stringify(g, null, 2)], { type: "application/json" });
+        var a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "gene_" + g.gene_id.replace(/[^A-Za-z0-9_.-]+/g, "_") + ".json";
+        document.body.appendChild(a); a.click(); a.remove();
+      });
+    }
+    var backBtn = document.getElementById("back-to-search");
+    if (backBtn) {
+      backBtn.addEventListener("click", function () {
+        var input = document.getElementById("gene-search");
+        if (input) { input.focus(); }
+      });
+    }
+    Array.prototype.forEach.call(detail.querySelectorAll("[data-gene-link]"), function (btn) {
+      btn.addEventListener("click", function () { selectGene(btn.getAttribute("data-gene-link")); });
+    });
+    var heading = document.getElementById("gene-detail-heading");
+    if (heading) { try { heading.focus(); } catch (e) {} }
+  }
+  function runSearch(focusInput) {
+    var input = document.getElementById("gene-search");
+    var result = searchGenes(input ? input.value : "");
+    renderSearchResults(result);
+    if (result.status === "found" && result.selected_gene_id) {
+      selectGene(result.selected_gene_id);
+    }
+    if (focusInput && input) { input.focus(); }
+  }
+  function exportCandidatesTsv() {
+    var rows = [["gene_id", "symbol", "biotype", "description", "match_field", "matched_value"]];
+    currentCandidates.forEach(function (c) {
+      rows.push([c.gene_id, c.symbol || "", c.biotype || "", c.description || "",
+        c.match_field, c.matched_value]);
+    });
+    var text = rows.map(function (r) {
+      return r.map(function (v) {
+        return String(v == null ? "" : v).replace(/[\t\r\n]+/g, " ");
+      }).join("\t");
+    }).join("\n") + "\n";
+    var blob = new Blob([text], { type: "text/tab-separated-values" });
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "gene_lookup_candidates.tsv";
+    document.body.appendChild(a); a.click(); a.remove();
+  }
+  var input = document.getElementById("gene-search");
+  var list = document.getElementById("search-results");
+  if (input) {
+    input.addEventListener("input", function () {
+      if (input.value.trim() === "") {
+        renderSearchResults({ status: "empty_query", message: "Enter a stable gene ID, symbol, alias, or Entrez ID.", candidates: [] });
+      } else {
+        runSearch(false);
+      }
+    });
+    input.addEventListener("keydown", function (ev) {
+      if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+        ev.preventDefault();
+        if (!currentCandidates.length) { return; }
+        var step = ev.key === "ArrowDown" ? 1 : -1;
+        var next = activeResultIndex + step;
+        if (next < 0) { next = currentCandidates.length - 1; }
+        if (next >= currentCandidates.length) { next = 0; }
+        setActiveResult(next, false);
+      } else if (ev.key === "Enter") {
+        if (currentCandidates.length) {
+          ev.preventDefault();
+          var chosen = currentCandidates[activeResultIndex >= 0 ? activeResultIndex : 0];
+          if (chosen) { selectGene(chosen.gene_id); }
+        } else {
+          runSearch(false);
+        }
+      } else if (ev.key === "Escape") {
+        renderSearchResults({ status: "empty_query", message: "Search cleared.", candidates: [] });
+      }
+    });
+  }
+  if (list) {
+    list.addEventListener("keydown", function (ev) {
+      if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+        ev.preventDefault();
+        if (input) { input.focus(); }
+      }
+    });
+  }
+  ["filter-model", "filter-only-de"].forEach(function (id) {
+    var el = document.getElementById(id);
+    if (el) { el.addEventListener("change", function () { if (input && input.value.trim()) { runSearch(false); } }); }
+  });
+  var exportCand = document.getElementById("export-candidates");
+  if (exportCand) { exportCand.addEventListener("click", exportCandidatesTsv); }
+  if (input && input.value.trim()) { runSearch(false); }
+})();
+"""
+
+    model_filter_options = ['<option value="">All models</option>'] + [
+        f'<option value="{_html_escape(m.get("slug"))}">{_html_escape(m.get("name"))} '
+        f'({_html_escape(m.get("slug"))})</option>'
+        for m in (data.get("models") or [])
+    ]
+
+    head_links = []
+    summary_html = data.get("summary_report_url")
+    if summary_html:
+        head_links.append(
+            f'<a href="{_html_escape(summary_html)}">Summary report</a>'
+        )
+    head_links.append('<a href="gene_index.tsv">gene_index.tsv</a>')
+    head_links.append('<a href="gene_lookup.manifest.json">manifest</a>')
+    head_links.append('<a href="gene_lookup_data.json">structured JSON</a>')
+
+    html_doc = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RTrans gene lookup — {_html_escape(org_label)}</title>
+<style>{css}</style>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<header>
+<h1>RTrans experiment-wide gene lookup</h1>
+<p>Organism: <strong>{_html_escape(org_label)}</strong>
+(<code>{_html_escape(org.get('code') or 'NA')}</code>).
+Status: <strong>{_html_escape(status)}</strong>.
+Genes indexed: <strong>{len(genes)}</strong>; models: <strong>{len(data.get('models') or [])}</strong>.
+Generated: <span class="mono">{_html_escape(manifest.get('created'))}</span>.</p>
+<p>{' · '.join(head_links)}</p>
+<p class="hint">Offline self-contained view (no CDN/external scripts). Search by stable gene ID,
+symbol, alias, or Entrez ID. Ambiguous symbols/aliases show every candidate; unknown queries
+report an explicit “not found” result. Descriptive two-sample results never show padj as
+inferential statistics.</p>
+</header>
+<main id="main">
+<section aria-labelledby="search-heading">
+<h2 id="search-heading">Search genes</h2>
+<div class="search-bar">
+<div>
+<label for="gene-search">Gene ID, symbol, alias, or Entrez ID</label>
+<input id="gene-search" name="gene-search" type="search" role="combobox"
+  aria-autocomplete="list" aria-controls="search-results" aria-expanded="false"
+  aria-describedby="search-help" autocomplete="off" spellcheck="false"
+  placeholder="e.g. ENSG00000141510 or TP53">
+<span id="search-help" class="hint">Press ArrowDown/ArrowUp to navigate candidates,
+Enter to open the selected candidate, Escape to clear.</span>
+</div>
+<div>
+<label for="filter-model">Filter by model with DE</label>
+<select id="filter-model">{''.join(model_filter_options)}</select>
+</div>
+<div>
+<label><input id="filter-only-de" type="checkbox"> Only genes with DE estimates</label>
+</div>
+<button type="button" id="export-candidates">Export candidate list (TSV)</button>
+</div>
+<div id="search-status" class="message" role="status" aria-live="polite"></div>
+<ul id="search-results" class="results" role="listbox" aria-label="Gene search candidates"></ul>
+</section>
+<section id="gene-detail" aria-labelledby="gene-detail-heading" aria-live="polite">
+<h2 id="gene-detail-heading">Gene detail</h2>
+<p>Search for a gene to see its expression, DE estimates across models and methods,
+method agreement, WGCNA membership, annotation, external links, and links back to source models.</p>
+</section>
+<section aria-labelledby="models-overview-heading">
+<h2 id="models-overview-heading">Models in this experiment</h2>
+<ul>{''.join(model_rows)}</ul>
+</section>
+<section aria-labelledby="static-heading">
+<h2 id="static-heading">Static gene index (no-JavaScript fallback)</h2>
+<noscript><p class="message error">JavaScript is disabled: interactive search and gene
+detail cards are unavailable. The static gene table below and the TSV/JSON files remain usable.</p></noscript>
+<p class="hint">{_html_escape(static_note)}</p>
+<div class="table-wrap">
+<table id="static-gene-table">
+<caption>Pre-rendered gene list from annotation, active DE tables, CPM matrices and WGCNA</caption>
+<thead>{static_header}</thead>
+<tbody>{''.join(static_rows)}</tbody>
+</table>
+</div>
+</section>
+<section aria-labelledby="sources-heading">
+<h2 id="sources-heading">Source files and provenance</h2>
+<div class="table-wrap"><table>
+<thead><tr><th scope="col">role</th><th scope="col">path</th>
+<th scope="col">status</th><th scope="col">reason</th></tr></thead>
+<tbody>{source_rows or '<tr><td colspan="4">No source records.</td></tr>'}</tbody>
+</table></div>
+{f'<h3>Warnings</h3><ul>{warning_rows}</ul>' if warning_rows else ''}
+</section>
+</main>
+<script type="application/json" id="gene-lookup-data">{_data_json_for_script(data)}</script>
+<script>{js}</script>
+</body>
+</html>
+"""
+    return html_doc
+
+
+# ---------------------------------------------------------------------------
+# Build/write the complete gene lookup output
+# ---------------------------------------------------------------------------
+def _clean_output_dir(out_dir):
+    out_dir = Path(out_dir)
+    if not out_dir.exists():
+        return
+    for child in out_dir.iterdir():
+        if child.name in (".gitkeep",):
+            continue
+        if child.is_dir():
+            import shutil
+            shutil.rmtree(child)
+        else:
+            child.unlink()
+
+
+def generate_gene_lookup(
+    root,
+    results_dir,
+    out_dir,
+    config=None,
+    organism=None,
+    models=None,
+    max_embedded_expression_values=DEFAULT_MAX_EMBEDDED_EXPRESSION_VALUES,
+    max_static_table_rows=DEFAULT_MAX_STATIC_TABLE_ROWS,
+):
+    """Collect all gene lookup data and write the canonical output directory.
+
+    Returns ``(manifest, data)``.
+    """
+    root = Path(root).resolve()
+    results_abs = Path(str(results_dir))
+    if not results_abs.is_absolute():
+        results_abs = root / results_abs
+    out_abs = Path(str(out_dir))
+    if not out_abs.is_absolute():
+        out_abs = root / out_abs
+    out_abs.mkdir(parents=True, exist_ok=True)
+    _clean_output_dir(out_abs)
+
+    config = config if isinstance(config, dict) else {}
+    organism = organism if isinstance(organism, dict) else {}
+    if models is None:
+        models = config.get("models") or []
+    model_entries = []
+    for m in models or []:
+        if not isinstance(m, dict):
+            continue
+        name = _clean(m.get("name")) or _clean(m.get("slug")) or "?"
+        slug = _clean(m.get("slug")) or name
+        entry = {"name": name, "slug": slug}
+        for key in ("formula", "coefficient", "contrast", "reference_levels"):
+            if key in m and m[key] is not None:
+                entry[key] = m[key]
+        model_entries.append(entry)
+
+    warnings = []
+    source_files = []
+    created = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+    ann = load_annotation_table(root, organism)
+    source_files.append({
+        "role": "annotation",
+        "path": ann.get("source_file"),
+        "status": ann.get("status"),
+        "reason": ann.get("reason"),
+    })
+    if ann.get("duplicate_gene_ids"):
+        warnings.append({
+            "code": "duplicate_annotation_gene_ids",
+            "target": "annotation",
+            "message": (
+                f"{ann['duplicate_gene_ids']} duplicate gene_id row(s) in annotation table "
+                "ignored (first row kept)"
+            ),
+        })
+
+    genes = {}
+    for gid, entry in ann["entries"].items():
+        missing_fields = [
+            f for f in ("symbol", "description", "biotype", "entrez")
+            if not entry.get(f)
+        ]
+        genes[gid] = {
+            "gene_id": gid,
+            "symbol": entry.get("symbol"),
+            "symbol_source": "annotation" if entry.get("symbol") else None,
+            "description": entry.get("description"),
+            "biotype": entry.get("biotype"),
+            "entrez": entry.get("entrez"),
+            "uniprot": entry.get("uniprot"),
+            "aliases": list(entry.get("aliases") or []),
+            "annotation_status": "annotated" if not missing_fields else "annotated (partial)",
+            "annotation_missing_fields": missing_fields,
+            "annotation_source": ann.get("source_file"),
+            "de": {},
+            "expression": {},
+            "wgcna": None,
+            "links": [],
+        }
+
+    embed_state = {
+        "max_values": int(max_embedded_expression_values),
+        "values_embedded": 0,
+        "embedded_models": [],
+    }
+    model_metas = []
+    de_rows = []
+    de_method_status_rows = []
+    model_status_rows = []
+    expression_summary_rows = []
+    method_agreement_rows = []
+    comparison_overview_rows = []
+
+    # ---- per-model collection -------------------------------------------------
+    for m in model_entries:
+        slug, name = m["slug"], m["name"]
+        manifest_path = results_abs / "models" / slug / "modern" / "modern_de.manifest.json"
+        manifest_dir = manifest_path.parent
+        meta = {
+            "slug": slug,
+            "name": name,
+            "manifest": {
+                "path": _rel_display(manifest_path, root),
+                "url": _rel_url(out_abs, manifest_path),
+                "exists": manifest_path.exists() and manifest_path.is_file(),
+                "status": "",
+                "reason": None,
+            },
+            "status": "",
+            "model_class": "unavailable",
+            "method": None,
+            "direction": "",
+            "direction_source": "",
+            "direction_verified": False,
+            "effect_description": None,
+            "de_status": "",
+            "de_status_reason": None,
+            "de_methods": [],
+            "report": {
+                "path": _rel_display(results_abs / "models" / slug / "report" / "model_report.html", root),
+                "url": None,
+                "exists": False,
+                "status": "",
+            },
+            "expression": {
+                "status": "not available",
+                "reason": None,
+                "source_file": None,
+                "source_url": None,
+                "source_type": None,
+                "samples": [],
+                "n_samples": 0,
+                "n_genes": 0,
+                "sample_level_embedded": False,
+                "sample_level_status": None,
+            },
+            "comparison": {
+                "status": "not available",
+                "reason": None,
+                "manifest_path": None,
+                "manifest_url": None,
+                "html_path": None,
+                "html_url": None,
+                "html_exists": False,
+                "overview": [],
+                "pairs": [],
+            },
+        }
+        report_path = results_abs / "models" / slug / "report" / "model_report.html"
+        report_exists = report_path.exists() and report_path.is_file() and report_path.stat().st_size > 0
+        meta["report"]["exists"] = report_exists
+        meta["report"]["url"] = _rel_url(out_abs, report_path) if report_exists else None
+        meta["report"]["status"] = (
+            "ok" if report_exists else "model report HTML not available (not built or steps.reports=false)"
+        )
+        source_files.append({
+            "role": f"model:{slug}:report",
+            "path": meta["report"]["path"],
+            "status": "ok" if report_exists else "not available",
+            "reason": None if report_exists else meta["report"]["status"],
+        })
+
+        manifest = None
+        manifest_problem = None
+        if not meta["manifest"]["exists"]:
+            manifest_problem = f"active modern_de.manifest.json is missing: {meta['manifest']['path']}"
+            meta["manifest"]["status"] = "missing"
+            meta["manifest"]["reason"] = manifest_problem
+        else:
+            manifest = _read_json(manifest_path)
+            if not isinstance(manifest, dict):
+                manifest_problem = "cannot parse modern_de.manifest.json"
+                meta["manifest"]["status"] = "invalid"
+                meta["manifest"]["reason"] = manifest_problem
+                manifest = None
+            else:
+                if manifest.get("step") != "modern_de":
+                    manifest_problem = (
+                        f"manifest step is {manifest.get('step')!r}, expected 'modern_de'"
+                    )
+                elif manifest.get("slug") not in (None, slug):
+                    manifest_problem = (
+                        f"manifest slug is {manifest.get('slug')!r}, expected {slug!r} (stale manifest)"
+                    )
+                elif manifest.get("model") not in (None, name):
+                    manifest_problem = (
+                        f"manifest model is {manifest.get('model')!r}, expected {name!r} (stale manifest)"
+                    )
+                if manifest_problem:
+                    meta["manifest"]["status"] = "invalid"
+                    meta["manifest"]["reason"] = manifest_problem
+                    warnings.append({
+                        "code": "invalid_manifest",
+                        "target": slug,
+                        "message": f"model '{slug}': {manifest_problem}",
+                    })
+                    manifest = None
+                else:
+                    meta["manifest"]["status"] = "ok"
+        source_files.append({
+            "role": f"model:{slug}:modern_de.manifest.json",
+            "path": meta["manifest"]["path"],
+            "status": meta["manifest"]["status"],
+            "reason": meta["manifest"]["reason"],
+        })
+        meta["status"] = "ok" if manifest is not None else meta["manifest"]["status"]
+
+        if manifest is not None:
+            meta["method"] = _clean(manifest.get("method"))
+            direction, dir_src = _direction_info(manifest)
+            meta["direction"] = direction
+            meta["direction_source"] = dir_src
+            meta["direction_verified"] = bool(direction)
+            meta["effect_description"] = _clean(manifest.get("effect_description"))
+            method_name, specs = _method_specs(manifest, warnings, slug)
+            if method_name == "two_sample_log2fc_only":
+                meta["model_class"] = "descriptive"
+            elif method_name == "deseq2/limma":
+                meta["model_class"] = "inferential"
+            else:
+                meta["model_class"] = "unavailable"
+            meta["de_status"] = "ok" if specs else "not available (no supported DE table declared)"
+            meta["de_status_reason"] = None if specs else meta["de_status"]
+            method_maps = {}
+            any_ok = False
+            for spec in specs:
+                problem = _file_problem(manifest, manifest_dir, spec["source_file"])
+                if problem:
+                    method_status = {
+                        "model_slug": slug,
+                        "model_name": name,
+                        "method_key": spec["method_key"],
+                        "method_label": spec["method_label"],
+                        "model_class": spec["model_class"],
+                        "source_file": spec["source_file"],
+                        "source_path": f"models/{slug}/modern/{spec['source_file']}",
+                        "effect_column": spec["effect_column"],
+                        "padj_column": spec["padj_column"],
+                        "status": "missing" if "not declared" in problem or "missing on disk" in problem else "error",
+                        "reason": problem,
+                        "n_genes": 0,
+                        "is_shrunken": spec.get("is_shrunken"),
+                        "estimate": spec.get("estimate"),
+                        "url": _rel_url(out_abs, manifest_dir / spec["source_file"]),
+                    }
+                    meta["de_methods"].append(method_status)
+                    de_method_status_rows.append(method_status)
+                    source_files.append({
+                        "role": f"model:{slug}:de:{spec['source_file']}",
+                        "path": _rel_display(manifest_dir / spec["source_file"], root),
+                        "status": "unavailable",
+                        "reason": problem,
+                    })
+                    continue
+                table_path = manifest_dir / spec["source_file"]
+                results_display = _rel_display(results_abs, root) or str(results_dir)
+                records, st, reason, n_table = _read_de_table(
+                    table_path, spec, name, slug, warnings, results_display
+                )
+                method_status = {
+                    "model_slug": slug,
+                    "model_name": name,
+                    "method_key": spec["method_key"],
+                    "method_label": spec["method_label"],
+                    "model_class": spec["model_class"],
+                    "source_file": spec["source_file"],
+                    "source_path": f"models/{slug}/modern/{spec['source_file']}",
+                    "effect_column": spec["effect_column"],
+                    "padj_column": spec["padj_column"],
+                    "status": st,
+                    "reason": reason,
+                    "n_genes": len(records) if st == "ok" else (n_table or 0),
+                    "is_shrunken": spec.get("is_shrunken"),
+                    "estimate": spec.get("estimate"),
+                    "url": _rel_url(out_abs, table_path),
+                }
+                meta["de_methods"].append(method_status)
+                de_method_status_rows.append(method_status)
+                source_files.append({
+                    "role": f"model:{slug}:de:{spec['source_file']}",
+                    "path": _rel_display(table_path, root),
+                    "status": st,
+                    "reason": reason,
+                })
+                if st != "ok":
+                    continue
+                any_ok = True
+                method_maps[spec["method_key"]] = records
+                ordered = sorted(records)
+                for gid in ordered:
+                    rec = records[gid]
+                    gene = _ensure_gene(genes, gid, rec.get("symbol"))
+                    if gene is not None:
+                        gene["de"].setdefault(slug, []).append({
+                            "method_key": rec["method_key"],
+                            "method_label": rec["method_label"],
+                            "model_class": rec["model_class"],
+                            "estimate": rec["estimate"],
+                            "source_file": rec["source_file"],
+                            "source_url": _rel_url(out_abs, table_path),
+                            "effect_column": rec["effect_column"],
+                            "padj_column": rec["padj_column"],
+                            "log2fc": rec["log2fc"],
+                            "padj": rec["padj"],
+                            "direction": rec["direction"],
+                            "significance_status": rec["significance_status"],
+                            "status": rec["status"],
+                            "reason": rec["reason"],
+                        })
+                    row = dict(rec)
+                    row.update({
+                        "symbol": (gene or {}).get("symbol") or rec.get("symbol"),
+                        "log2fc": rec["log2fc_text"] if rec["log2fc"] is not None else None,
+                        "padj": (
+                            "not applicable (descriptive two-sample; no p-values)"
+                            if rec["model_class"] == "descriptive"
+                            else rec["padj_text"]
+                        ),
+                        "status": "ok",
+                        "reason": None,
+                    })
+                    de_rows.append(row)
+            if not any_ok:
+                if meta["de_status"] == "ok":
+                    meta["de_status"] = "not available (no DE table could be read)"
+                    meta["de_status_reason"] = "; ".join(
+                        f"{x['method_key']}: {x['reason']}" for x in meta["de_methods"]
+                        if x.get("reason")
+                    ) or meta["de_status"]
+            # expression
+            exp_meta, exp_maps = _load_expression_for_model(
+                root, results_abs, out_abs, slug, name, manifest, manifest_dir, None,
+                genes, warnings, embed_state,
+            )
+            meta["expression"] = exp_meta
+            if exp_meta.get("sample_level_embedded"):
+                embed_state["embedded_models"].append(slug)
+            source_files.append({
+                "role": f"model:{slug}:expression",
+                "path": exp_meta.get("source_file"),
+                "status": exp_meta.get("status"),
+                "reason": exp_meta.get("reason"),
+            })
+            if exp_maps:
+                for gid, rec in exp_maps.items():
+                    expression_summary_rows.append({
+                        "gene_id": gid,
+                        "model_slug": slug,
+                        "status": rec["status"],
+                        "source_type": rec["source_type"],
+                        "source_file": rec["source_file"],
+                        "n_samples": rec["n_samples"],
+                        "n_finite": rec["n_finite"],
+                        "mean_cpm": rec["mean_cpm"],
+                        "median_cpm": rec["median_cpm"],
+                        "min_cpm": rec["min_cpm"],
+                        "max_cpm": rec["max_cpm"],
+                        "mean_log2cpm": rec["mean_log2cpm"],
+                        "sample_level_embedded": rec["sample_level_embedded"],
+                        "reason": rec["reason"],
+                    })
+
+            # de_comparison
+            comp = _read_comparison(root, results_abs, slug, name, warnings)
+            if comp.get("html_exists"):
+                comp["html_url"] = _rel_url(out_abs, results_abs / "models" / slug / "de_comparison" / "de_comparison.html")
+            if comp.get("manifest_path"):
+                comp["manifest_url"] = _rel_url(
+                    out_abs, results_abs / "models" / slug / "de_comparison" / "de_comparison.manifest.json"
+                )
+            meta["comparison"] = comp
+            source_files.extend(comp.get("sources") or [])
+            if comp.get("pairs"):
+                for p in comp["pairs"]:
+                    r = dict(p)
+                    r.update({
+                        "model_slug": slug,
+                        "model_name": name,
+                        "qstatus": comp.get("status"),
+                        "status": "ok",
+                        "reason": None,
+                    })
+                    comparison_overview_rows.append(r)
+            else:
+                comparison_overview_rows.append({
+                    "model_slug": slug,
+                    "model_name": name,
+                    "pair_id": None,
+                    "method_key_a": None,
+                    "method_label_a": None,
+                    "method_key_b": None,
+                    "method_label_b": None,
+                    "qstatus": comp.get("status"),
+                    "status": "not available",
+                    "reason": comp.get("reason") or comp.get("status"),
+                    "source_file": "de_pairs",
+                })
+            # recompute method agreement per gene (global later after all genes created)
+            keys_ok = [ms["method_key"] for ms in meta["de_methods"] if ms["status"] == "ok"]
+            pairs_manifest = {}
+            for p in comp.get("pairs") or []:
+                pairs_manifest[(p.get("method_key_a"), p.get("method_key_b"))] = p
+                pairs_manifest[(p.get("method_key_b"), p.get("method_key_a"))] = p
+            for i in range(len(keys_ok)):
+                for j in range(i + 1, len(keys_ok)):
+                    ka, kb = keys_ok[i], keys_ok[j]
+                    ma = method_maps.get(ka) or {}
+                    mb = method_maps.get(kb) or {}
+                    if not ma or not mb:
+                        continue
+                    pair_metric = pairs_manifest.get((ka, kb))
+                    label_a = next((ms["method_label"] for ms in meta["de_methods"] if ms["method_key"] == ka), ka)
+                    label_b = next((ms["method_label"] for ms in meta["de_methods"] if ms["method_key"] == kb), kb)
+                    for gid in sorted(set(ma) & set(mb)):
+                        ra, rb = ma[gid], mb[gid]
+                        la, lb = ra.get("log2fc"), rb.get("log2fc")
+                        if la is None or lb is None:
+                            sign = "NA"
+                        elif la == 0 or lb == 0:
+                            sign = "zero"
+                        elif (la > 0 and lb > 0) or (la < 0 and lb < 0):
+                            sign = "agree"
+                        else:
+                            sign = "disagree"
+                        row = {
+                            "gene_id": gid,
+                            "model_slug": slug,
+                            "method_key_a": ka,
+                            "method_label_a": label_a,
+                            "method_key_b": kb,
+                            "method_label_b": label_b,
+                            "log2fc_a": la,
+                            "log2fc_b": lb,
+                            "sign_agreement": sign,
+                            "padj_a": ra.get("padj"),
+                            "padj_b": rb.get("padj"),
+                            "pair_spearman_log2fc": (pair_metric or {}).get("spearman_log2fc"),
+                            "pair_pearson_log2fc": (pair_metric or {}).get("pearson_log2fc"),
+                            "pair_kendall_log2fc": (pair_metric or {}).get("kendall_log2fc"),
+                            "pair_n_shared_genes": (pair_metric or {}).get("n_shared_genes"),
+                            "pair_n_sign_disagreements": (pair_metric or {}).get("n_sign_disagreements"),
+                            "pair_fraction_sign_disagreements": (pair_metric or {}).get("fraction_sign_disagreements"),
+                            "pair_n_both_significant_opposite_direction": (
+                                (pair_metric or {}).get("n_both_significant_opposite_direction")
+                            ),
+                            "pair_status": "ok" if pair_metric else (
+                                f"de_comparison pair metrics not available ({comp.get('status')})"
+                            ),
+                            "source_files": (
+                                f"{ra.get('source_file')};{rb.get('source_file')}"
+                                + (";de_method_pairs.tsv" if pair_metric else "")
+                            ),
+                        }
+                        method_agreement_rows.append(row)
+            meta.pop("_method_maps", None)
+        else:
+            # No usable manifest: still record explicit expression/comparison status.
+            meta["de_status"] = "not available (manifest is missing/invalid)"
+            meta["de_status_reason"] = manifest_problem
+            meta["expression"]["status"] = "not available"
+            meta["expression"]["reason"] = f"not available ({manifest_problem})"
+            meta["comparison"]["status"] = "not available (modern_de manifest missing/invalid)"
+            meta["comparison"]["reason"] = meta["comparison"]["status"]
+            comparison_overview_rows.append({
+                "model_slug": slug,
+                "model_name": name,
+                "pair_id": None,
+                "method_key_a": None,
+                "method_label_a": None,
+                "method_key_b": None,
+                "method_label_b": None,
+                "qstatus": meta["comparison"]["status"],
+                "status": "not available",
+                "reason": meta["comparison"]["status"],
+                "source_file": "de_pairs",
+            })
+
+        # Status row per model
+        model_status_rows.append({
+            "model_slug": slug,
+            "model_name": name,
+            "manifest_path": meta["manifest"]["path"],
+            "manifest_status": meta["manifest"]["status"],
+            "status": meta["status"],
+            "model_class": meta["model_class"],
+            "method": meta["method"],
+            "direction": meta["direction"],
+            "direction_verified": meta["direction_verified"],
+            "effect_description": meta["effect_description"],
+            "de_status": meta["de_status"],
+            "de_reason": meta["de_status_reason"],
+            "expression_status": meta["expression"].get("status"),
+            "expression_source": meta["expression"].get("source_file"),
+            "expression_reason": meta["expression"].get("reason"),
+            "comparison_status": meta["comparison"].get("status"),
+            "comparison_reason": meta["comparison"].get("reason"),
+            "wgcna_status": None,
+            "report_status": meta["report"]["status"],
+            "report_path": meta["report"]["path"],
+        })
+        model_metas.append(meta)
+
+    # ---- WGCNA ---------------------------------------------------------------
+    wgcna_info = load_wgcna(root, results_abs, out_abs, genes, warnings)
+    source_files.append({
+        "role": "wgcna",
+        "path": wgcna_info.get("source_file"),
+        "status": wgcna_info.get("status"),
+        "reason": wgcna_info.get("reason"),
+    })
+    for row in model_status_rows:
+        row["wgcna_status"] = wgcna_info.get("status")
+
+    # ---- annotation coverage -------------------------------------------------
+    ann_cov = load_annotation_coverage(root, results_abs)
+    source_files.append({
+        "role": "annotation_coverage",
+        "path": ann_cov.get("source_file"),
+        "status": ann_cov.get("status"),
+        "reason": ann_cov.get("reason"),
+    })
+
+    # ---- finalize genes: annotation status for non-annotation genes, links ---
+    for gid, gene in genes.items():
+        if gid not in ann["entries"]:
+            if ann.get("status") == "ok":
+                gene["annotation_status"] = "not annotated (absent from annotation cache)"
+            else:
+                gene["annotation_status"] = "annotation cache not available"
+        if not gene.get("annotation_source"):
+            gene["annotation_source"] = ann.get("source_file")
+        gene["links"] = compute_external_links(gene, organism)
+        if gene.get("de"):
+            # ensure deterministic method order inside each model
+            for slug in list(gene["de"].keys()):
+                gene["de"][slug] = sorted(
+                    gene["de"][slug], key=lambda r: (r.get("method_key") or "", r.get("model_class") or "")
+                )
+
+    # Move per-gene disagreements into model_data for JSON
+    # (re-read from model_metas' comparison? we stored only temporarily above;
+    # build again quickly from comparison disagreement maps saved per model)
+
+    # ---- sort/order outputs --------------------------------------------------
+    sorted_ids = sorted(genes)
+    alias_rows = build_alias_rows(genes)
+
+    # gene_index
+    gene_index_rows = []
+    gene_annotation_rows = []
+    gene_wgcna_rows = []
+    external_link_rows = []
+    for gid in sorted_ids:
+        gene = genes[gid]
+        models_with_de = []
+        models_missing_de = []
+        expression_models = []
+        for m in model_metas:
+            slug = m["slug"]
+            de_list = (gene.get("de") or {}).get(slug) or []
+            if de_list:
+                models_with_de.append(slug)
+            elif m["status"] == "ok":
+                models_missing_de.append(slug)
+            else:
+                models_missing_de.append(slug)
+            if (gene.get("expression") or {}).get(slug):
+                expression_models.append(slug)
+        w = gene.get("wgcna")
+        if w:
+            wgcna_status = w.get("status")
+            w_module = w.get("module")
+            w_label = w.get("module_label")
+            w_kme = w.get("own_kME")
+            gene_wgcna_rows.append({
+                "gene_id": gid,
+                "symbol": gene.get("symbol"),
+                "module": w_module,
+                "module_label": w_label,
+                "own_kME": w_kme,
+                "description": w.get("description"),
+                "wgcna_status": wgcna_status,
+                "source_file": w.get("source_file"),
+            })
+        else:
+            wgcna_status = (
+                "not in WGCNA selected genes" if wgcna_info.get("status") == "ok"
+                else wgcna_info.get("status")
+            )
+            w_module = None
+            w_label = None
+            w_kme = None
+        links = gene.get("links") or []
+        n_links_avail = sum(1 for l in links if l.get("status") == "available")
+        gene_index_rows.append({
+            "gene_id": gid,
+            "symbol": gene.get("symbol"),
+            "biotype": gene.get("biotype"),
+            "description": gene.get("description"),
+            "entrez": gene.get("entrez"),
+            "aliases": ";".join(gene.get("aliases") or []),
+            "annotation_status": gene.get("annotation_status"),
+            "wgcna_module": w_module,
+            "wgcna_module_label": w_label,
+            "own_kME": w_kme,
+            "wgcna_status": wgcna_status,
+            "models_with_de": ";".join(models_with_de),
+            "models_missing_de": ";".join(models_missing_de),
+            "expression_models": ";".join(expression_models),
+            "external_links_available": n_links_avail,
+        })
+        gene_annotation_rows.append({
+            "gene_id": gid,
+            "symbol": gene.get("symbol"),
+            "description": gene.get("description"),
+            "biotype": gene.get("biotype"),
+            "entrez": gene.get("entrez"),
+            "aliases": ";".join(gene.get("aliases") or []),
+            "uniprot": gene.get("uniprot"),
+            "annotation_status": gene.get("annotation_status"),
+            "missing_fields": ";".join(gene.get("annotation_missing_fields") or []),
+            "source_file": gene.get("annotation_source"),
+        })
+        for link in links:
+            external_link_rows.append({
+                "gene_id": gid,
+                "symbol": gene.get("symbol"),
+                "resource": link.get("resource"),
+                "label": link.get("label"),
+                "url": link.get("url"),
+                "status": link.get("status"),
+                "reason": link.get("reason"),
+            })
+
+    # de rows deterministic order: gene_id, model order, method key
+    model_order = {m["slug"]: i for i, m in enumerate(model_metas)}
+    de_rows.sort(key=lambda r: (
+        r.get("gene_id") or "",
+        model_order.get(r.get("model_slug"), 999),
+        r.get("method_key") or "",
+    ))
+    method_agreement_rows.sort(key=lambda r: (
+        r.get("gene_id") or "",
+        model_order.get(r.get("model_slug"), 999),
+        r.get("method_key_a") or "",
+        r.get("method_key_b") or "",
+    ))
+    expression_summary_rows.sort(key=lambda r: (
+        r.get("gene_id") or "",
+        model_order.get(r.get("model_slug"), 999),
+    ))
+
+    # ---- JSON data (strip internal model keys) --------------------------------
+    models_json = []
+    for m in model_metas:
+        mj = {k: v for k, v in m.items() if not k.startswith("_")}
+        mj["expression"] = dict(m.get("expression") or {})
+        mj["comparison"] = dict(m.get("comparison") or {})
+        # attach compact pair overview for UI
+        pairs_for_ui = []
+        for row in comparison_overview_rows:
+            if row.get("model_slug") == m["slug"] and row.get("pair_id"):
+                pairs_for_ui.append({
+                    "pair_id": row.get("pair_id"),
+                    "method_key_a": row.get("method_key_a"),
+                    "method_label_a": row.get("method_label_a"),
+                    "method_key_b": row.get("method_key_b"),
+                    "method_label_b": row.get("method_label_b"),
+                    "n_shared_genes": row.get("n_shared_genes"),
+                    "n_shared_finite_log2fc": row.get("n_shared_finite_log2fc"),
+                    "pearson_log2fc": row.get("pearson_log2fc"),
+                    "spearman_log2fc": row.get("spearman_log2fc"),
+                    "kendall_log2fc": row.get("kendall_log2fc"),
+                    "n_sign_disagreements": row.get("n_sign_disagreements"),
+                    "fraction_sign_disagreements": row.get("fraction_sign_disagreements"),
+                    "n_both_significant_opposite_direction": row.get(
+                        "n_both_significant_opposite_direction"
+                    ),
+                    "status": row.get("status"),
+                    "reason": row.get("reason"),
+                })
+        mj["comparison"]["pairs"] = pairs_for_ui
+        mj["comparison"].pop("overview", None)
+        models_json.append(mj)
+
+    return _finish_gene_lookup(
+        root=root,
+        results_abs=results_abs,
+        out_abs=out_abs,
+        config=config,
+        organism=organism,
+        model_entries=model_entries,
+        model_metas=model_metas,
+        models_json=models_json,
+        genes=genes,
+        sorted_ids=sorted_ids,
+        alias_rows=alias_rows,
+        gene_index_rows=gene_index_rows,
+        gene_annotation_rows=gene_annotation_rows,
+        de_rows=de_rows,
+        de_method_status_rows=de_method_status_rows,
+        method_agreement_rows=method_agreement_rows,
+        comparison_overview_rows=comparison_overview_rows,
+        model_status_rows=model_status_rows,
+        expression_summary_rows=expression_summary_rows,
+        gene_wgcna_rows=gene_wgcna_rows,
+        external_link_rows=external_link_rows,
+        ann=ann,
+        ann_cov=ann_cov,
+        wgcna_info=wgcna_info,
+        source_files=source_files,
+        warnings=warnings,
+        created=created,
+        embed_state=embed_state,
+        max_static_table_rows=max_static_table_rows,
+    )
+
+
+def _finish_gene_lookup(
+    *, root, results_abs, out_abs, config, organism, model_entries, model_metas,
+    models_json, genes, sorted_ids, alias_rows, gene_index_rows,
+    gene_annotation_rows, de_rows, de_method_status_rows, method_agreement_rows,
+    comparison_overview_rows, model_status_rows, expression_summary_rows,
+    gene_wgcna_rows, external_link_rows, ann, ann_cov, wgcna_info, source_files,
+    warnings, created, embed_state, max_static_table_rows,
+):
+    # Build disagreement lookup from model comparison data.  We need the raw
+    # disagreement rows per model/gene; reload from manifest-declared files only
+    # if present (already validated once; this is a cheap in-memory re-read of
+    # only disagreement tables). Instead we retain them via model_metas? store
+    # below from a fresh strict read to keep JSON self-contained.
+    disagreements_by_slug = {}
+    for meta in model_metas:
+        slug = meta["slug"]
+        comp_dir = results_abs / "models" / slug / "de_comparison"
+        manifest_path = comp_dir / "de_comparison.manifest.json"
+        if not manifest_path.exists():
+            continue
+        manifest = _read_json(manifest_path)
+        if not isinstance(manifest, dict):
+            continue
+        if _file_problem(manifest, comp_dir, "de_sign_disagreements.tsv"):
+            continue
+        try:
+            _, rows = _read_tsv_rows(comp_dir / "de_sign_disagreements.tsv")
+        except Exception:
+            continue
+        for r in rows:
+            gid = _clean(r.get("gene_id"))
+            if not gid or gid not in genes:
+                continue
+            rec = {
+                "pair_id": _clean(r.get("pair_id")),
+                "method_key_a": _clean(r.get("method_key_a")),
+                "method_key_b": _clean(r.get("method_key_b")),
+                "lfc_a": _num(r.get("lfc_a")),
+                "lfc_b": _num(r.get("lfc_b")),
+                "abs_lfc_max": _num(r.get("abs_lfc_max")),
+                "exceeds_lfc_cutoff": _parse_bool(r.get("exceeds_lfc_cutoff")),
+                "significant_a": _parse_bool(r.get("significant_a")),
+                "significant_b": _parse_bool(r.get("significant_b")),
+                "both_significant": _parse_bool(r.get("both_significant")),
+            }
+            disagreements_by_slug.setdefault(slug, {}).setdefault(gid, []).append(rec)
+
+    genes_json = []
+    for gid in sorted_ids:
+        gene = genes[gid]
+        model_data = {}
+        for m in model_metas:
+            slug = m["slug"]
+            entry = {}
+            de_list = (gene.get("de") or {}).get(slug)
+            if de_list:
+                entry["de"] = de_list
+            exp = (gene.get("expression") or {}).get(slug)
+            if exp:
+                entry["expression"] = exp
+            dis = (disagreements_by_slug.get(slug) or {}).get(gid)
+            if dis:
+                entry["disagreements"] = dis
+            if entry:
+                model_data[slug] = entry
+        g = {
+            "gene_id": gid,
+            "symbol": gene.get("symbol"),
+            "description": gene.get("description"),
+            "biotype": gene.get("biotype"),
+            "entrez": gene.get("entrez"),
+            "uniprot": gene.get("uniprot"),
+            "aliases": gene.get("aliases") or [],
+            "annotation_status": gene.get("annotation_status"),
+            "annotation_missing_fields": gene.get("annotation_missing_fields") or [],
+            "wgcna": gene.get("wgcna"),
+            "links": gene.get("links") or [],
+            "model_data": model_data,
+        }
+        genes_json.append(g)
+
+    summary_report_path = results_abs / "reports" / "summary_report.html"
+    summary_report_url = (
+        _rel_url(out_abs, summary_report_path)
+        if summary_report_path.exists() and summary_report_path.stat().st_size > 0
+        else None
+    )
+    data = {
+        "schema_version": GENE_LOOKUP_SCHEMA_VERSION,
+        "generated_at": created,
+        "organism": {
+            "profile_key": organism.get("profile_key"),
+            "code": organism.get("code"),
+            "name": organism.get("name"),
+            "kingdom": organism.get("kingdom"),
+            "taxid": organism.get("taxid"),
+            "legacy": organism.get("legacy"),
+            "ensembl": organism.get("ensembl"),
+        },
+        "results_dir": _rel_display(results_abs, root),
+        "out_dir": _rel_display(out_abs, root),
+        "summary_report_url": summary_report_url,
+        "annotation": {
+            "status": ann.get("status"),
+            "reason": ann.get("reason"),
+            "source_file": ann.get("source_file"),
+            "n_rows": ann.get("n_rows"),
+            "optional_columns": ann.get("optional_columns") or [],
+            "duplicate_gene_ids": ann.get("duplicate_gene_ids") or 0,
+        },
+        "annotation_coverage": ann_cov,
+        "wgcna": {
+            "status": wgcna_info.get("status"),
+            "reason": wgcna_info.get("reason"),
+            "source_file": wgcna_info.get("source_file"),
+            "source_url": wgcna_info.get("source_url"),
+            "manifest_status": wgcna_info.get("manifest_status"),
+            "n_genes": wgcna_info.get("n_genes"),
+        },
+        "models": models_json,
+        "genes": genes_json,
+    }
+
+    # ---- write structured outputs -------------------------------------------
+    _write_tsv(out_abs / "gene_index.tsv", GENE_INDEX_COLUMNS, gene_index_rows)
+    _write_tsv(out_abs / "gene_aliases.tsv", GENE_ALIAS_COLUMNS, alias_rows)
+    _write_tsv(out_abs / "gene_annotations.tsv", GENE_ANNOTATION_COLUMNS, gene_annotation_rows)
+    _write_tsv(out_abs / "gene_de.tsv", GENE_DE_COLUMNS, de_rows)
+    _write_tsv(out_abs / "gene_method_agreement.tsv", GENE_AGREEMENT_COLUMNS, method_agreement_rows)
+    _write_tsv(out_abs / "method_agreement_overview.tsv", METHOD_AGREEMENT_COLUMNS, comparison_overview_rows)
+    _write_tsv(out_abs / "gene_model_status.tsv", MODEL_STATUS_COLUMNS, model_status_rows)
+    _write_tsv(out_abs / "de_method_status.tsv", DE_METHOD_STATUS_COLUMNS, de_method_status_rows)
+    _write_tsv(out_abs / "gene_expression_summary.tsv", EXPRESSION_SUMMARY_COLUMNS, expression_summary_rows)
+    _write_tsv(out_abs / "gene_wgcna.tsv", WGCNA_COLUMNS, gene_wgcna_rows)
+    _write_tsv(out_abs / "gene_external_links.tsv", EXTERNAL_LINK_COLUMNS, external_link_rows)
+    _atomic_write_json(out_abs / "gene_lookup_data.json", data)
+
+    output_files = [
+        "gene_index.tsv",
+        "gene_aliases.tsv",
+        "gene_annotations.tsv",
+        "gene_de.tsv",
+        "gene_method_agreement.tsv",
+        "method_agreement_overview.tsv",
+        "gene_model_status.tsv",
+        "de_method_status.tsv",
+        "gene_expression_summary.tsv",
+        "gene_wgcna.tsv",
+        "gene_external_links.tsv",
+        "gene_lookup_data.json",
+    ]
+
+    missing_sources = [
+        s.get("role") for s in source_files
+        if s.get("status") not in ("ok", "annotated")
+    ]
+    status = "ok" if genes else "empty"
+    manifest = {
+        "step": "gene_lookup",
+        "schema_version": GENE_LOOKUP_SCHEMA_VERSION,
+        "status": status,
+        "status_detail": (
+            "ok" if not missing_sources
+            else "ok (with explicit unavailable/missing sources: " + ", ".join(
+                str(x) for x in missing_sources if x
+            ) + ")"
+        ),
+        "created": created,
+        "organism": organism.get("code"),
+        "organism_profile_key": organism.get("profile_key"),
+        "organism_name": organism.get("name"),
+        "models": model_entries,
+        "n_models": len(model_entries),
+        "n_genes": len(genes),
+        "n_annotated_genes": sum(
+            1 for g in genes.values()
+            if g.get("annotation_status") == "annotated"
+            or g.get("annotation_status") == "annotated (partial)"
+        ),
+        "n_genes_with_any_de": sum(1 for g in genes.values() if g.get("de")),
+        "n_genes_with_expression": sum(1 for g in genes.values() if g.get("expression")),
+        "n_genes_with_wgcna": len(gene_wgcna_rows),
+        "n_external_links_available": sum(
+            1 for r in external_link_rows if r.get("status") == "available"
+        ),
+        "annotation": {
+            "status": ann.get("status"),
+            "source_file": ann.get("source_file"),
+            "n_rows": ann.get("n_rows"),
+            "optional_columns": ann.get("optional_columns") or [],
+        },
+        "annotation_coverage": {
+            "status": ann_cov.get("status"),
+            "source_file": ann_cov.get("source_file"),
+        },
+        "wgcna": {
+            "status": wgcna_info.get("status"),
+            "source_file": wgcna_info.get("source_file"),
+            "n_genes": wgcna_info.get("n_genes"),
+        },
+        "expression_embedding": {
+            "max_values": embed_state.get("max_values"),
+            "values_embedded": embed_state.get("values_embedded"),
+            "embedded_models": embed_state.get("embedded_models") or [],
+            "status": (
+                "embedded" if embed_state.get("values_embedded", 0) > 0
+                else "not embedded (cap=0 or no values)"
+            ),
+        },
+        "model_status": [
+            {
+                "slug": r.get("model_slug"),
+                "name": r.get("model_name"),
+                "manifest_status": r.get("manifest_status"),
+                "status": r.get("status"),
+                "model_class": r.get("model_class"),
+                "de_status": r.get("de_status"),
+                "expression_status": r.get("expression_status"),
+                "comparison_status": r.get("comparison_status"),
+            }
+            for r in model_status_rows
+        ],
+        "counts": {
+            "n_de_rows": len(de_rows),
+            "n_alias_rows": len(alias_rows),
+            "n_method_agreement_rows": len(method_agreement_rows),
+            "n_comparison_pairs": len([r for r in comparison_overview_rows if r.get("pair_id")]),
+            "n_expression_summary_rows": len(expression_summary_rows),
+            "n_external_link_rows": len(external_link_rows),
+        },
+        "source_files": source_files,
+        "warnings": warnings,
+        "files": [],
+        "file_sizes": {},
+    }
+    # Render HTML after manifest summary exists (it embeds status/provenance).
+    manifest["files"] = output_files + ["gene_lookup.html"]
+    html_doc = render_gene_lookup_html(
+        data, manifest, max_static_rows=max_static_table_rows
+    )
+    _atomic_write_text(out_abs / "gene_lookup.html", html_doc)
+    sizes = {}
+    for rel in manifest["files"]:
+        fp = out_abs / rel
+        sizes[rel] = fp.stat().st_size
+    manifest["file_sizes"] = sizes
+    _atomic_write_json(out_abs / "gene_lookup.manifest.json", manifest)
+    return manifest, data
+
+
+# ---------------------------------------------------------------------------
+# CLI entry points
+# ---------------------------------------------------------------------------
+def main(argv=None):
+    import argparse
+    import base64
+    import yaml
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", required=True)
+    parser.add_argument("--config", default=None)
+    parser.add_argument("--results-dir", default="results")
+    parser.add_argument("--out-dir", default=None)
+    parser.add_argument("--organism-b64", default=None)
+    parser.add_argument("--models-b64", default=None)
+    parser.add_argument(
+        "--max-embedded-expression-values",
+        type=int, default=DEFAULT_MAX_EMBEDDED_EXPRESSION_VALUES,
+    )
+    args = parser.parse_args(argv)
+    root = Path(args.root).resolve()
+    config_path = Path(args.config) if args.config else root / "config" / "config.yaml"
+    if not config_path.is_absolute():
+        config_path = root / config_path
+    cfg = {}
+    if config_path.exists():
+        loaded = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
+        if isinstance(loaded, dict):
+            cfg = loaded
+    organism = None
+    if args.organism_b64:
+        organism = json.loads(base64.b64decode(args.organism_b64).decode("utf-8"))
+    else:
+        try:
+            scripts_dir = str(root / "workflow" / "scripts")
+            if scripts_dir not in sys.path:
+                sys.path.insert(0, scripts_dir)
+            from analysis_plan import resolve_organism_profile
+            organism = resolve_organism_profile(cfg, root)
+        except Exception as exc:
+            print(f"warning: cannot resolve organism profile: {exc}", file=sys.stderr)
+            organism = {"code": cfg.get("species")}
+    models = None
+    if args.models_b64:
+        models = json.loads(base64.b64decode(args.models_b64).decode("utf-8"))
+    elif cfg.get("models"):
+        models = cfg.get("models")
+    results_dir = args.results_dir or cfg.get("results_dir", "results") or "results"
+    out_dir = args.out_dir
+    if not out_dir:
+        results_abs = Path(str(results_dir))
+        if not results_abs.is_absolute():
+            results_abs = root / results_abs
+        out_dir = results_abs / "gene_lookup"
+    manifest, _data = generate_gene_lookup(
+        root=root,
+        results_dir=results_dir,
+        out_dir=out_dir,
+        config=cfg,
+        organism=organism,
+        models=models,
+        max_embedded_expression_values=args.max_embedded_expression_values,
+    )
+    print(
+        f"Gene lookup: status={manifest['status']}; genes={manifest['n_genes']}; "
+        f"models={len(manifest['models'])}; files={len(manifest['files'])}; "
+        f"out={out_dir}"
+    )
+    for w in manifest.get("warnings") or []:
+        print(f"warning [{w.get('code')}] {w.get('target')}: {w.get('message')}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -362,6 +362,24 @@ def cross_model_inputs(wildcards=None):
     return inputs
 
 
+def gene_lookup_models_b64():
+    """Pass configured model names/slugs to the gene_lookup step."""
+    return base64.b64encode(
+        json.dumps(MODELS, ensure_ascii=False, default=str).encode("utf-8")
+    ).decode("ascii")
+
+
+def gene_lookup_targets():
+    state = plan_step_state("gene_lookup")
+    if state is not None:
+        if state.get("enabled"):
+            return [norm_smk_path(os.path.join(RESULTS, "gene_lookup", "gene_lookup.manifest.json"))]
+        return []
+    if not step_enabled("gene_lookup", True):
+        return []
+    return [norm_smk_path(os.path.join(RESULTS, "gene_lookup", "gene_lookup.manifest.json"))]
+
+
 def wgcna_targets():
     state = plan_step_state("wgcna")
     if state is not None and state.get("enabled"):
@@ -451,6 +469,7 @@ def pipeline_output_targets():
         + de_comparison_targets()
         + enrichplot_targets()
         + cross_model_targets()
+        + gene_lookup_targets()
         + wgcna_targets()
         + qc_targets()
         + report_targets()

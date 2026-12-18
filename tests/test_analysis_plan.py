@@ -137,6 +137,7 @@ class AnalysisPlanProfileAndStepsTests(unittest.TestCase):
                 "annotation_coverage/annotation_coverage.manifest.json",
                 "qc/qc.manifest.json",
                 "cross_model/cross_model.manifest.json",
+                "gene_lookup/gene_lookup.manifest.json",
                 "run_manifest.json",
             ],
         )
@@ -159,7 +160,7 @@ class AnalysisPlanProfileAndStepsTests(unittest.TestCase):
             "expression_profiles": {"kegg": True},
             "modern_de": True, "enrichplot_viz": False, "reports": True,
             "wgcna": False, "annotation_coverage": False, "qc": False,
-            "run_manifest": False, "cross_model": False,
+            "run_manifest": False, "cross_model": False, "gene_lookup": False,
         })
         plan2 = plan_for(cfg)
         self.assertFalse(plan2["steps"]["prepare"]["enabled"])
@@ -308,6 +309,7 @@ class AnalysisPlanProfileAndStepsTests(unittest.TestCase):
                 "annotation_coverage/annotation_coverage.manifest.json",
                 "qc/qc.manifest.json",
                 "cross_model/cross_model.manifest.json",
+                "gene_lookup/gene_lookup.manifest.json",
                 "run_manifest.json",
             ],
         )
@@ -532,6 +534,7 @@ class AnalysisPlanExportAndCheckResultsTests(unittest.TestCase):
               "annotation_coverage/annotation_coverage.manifest.json"),
              ("(qc)", "qc/qc.manifest.json"),
              ("(cross_model)", "cross_model/cross_model.manifest.json"),
+             ("(gene_lookup)", "gene_lookup/gene_lookup.manifest.json"),
              ("(run_manifest)", "run_manifest.json")],
         )
         self.assertEqual(
@@ -591,6 +594,9 @@ class AnalysisPlanExportAndCheckResultsTests(unittest.TestCase):
             write_manifest(res / "cross_model", "cross_model", None,
                            {"cross_model.html": "<html>ok</html>",
                             "model_summary.tsv": "model\tslug\n"})
+            write_manifest(res / "gene_lookup", "gene_lookup", None,
+                           {"gene_lookup.html": "<html>ok</html>",
+                            "gene_index.tsv": "gene_id\n"})
 
             cfg = {
                 "species": "arabidopsis",

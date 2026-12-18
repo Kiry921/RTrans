@@ -128,6 +128,9 @@ class CheckResultsTests(unittest.TestCase):
             write_manifest(res / "cross_model", "cross_model", None,
                            {"cross_model.html": "<html>ok</html>",
                             "model_summary.tsv": "model\tslug\n"})
+            write_manifest(res / "gene_lookup", "gene_lookup", None,
+                           {"gene_lookup.html": "<html>ok</html>",
+                            "gene_index.tsv": "gene_id\n"})
 
             cfg = {
                 "species": "human",
@@ -268,6 +271,10 @@ class CheckResultsTests(unittest.TestCase):
                 "cross_model.html": "<html>ok</html>",
                 "model_summary.tsv": "model\tslug\n",
             })
+            write_manifest(res / "gene_lookup", "gene_lookup", None, {
+                "gene_lookup.html": "<html>ok</html>",
+                "gene_index.tsv": "gene_id\n",
+            })
             cfg_scan = {
                 "species": "human",
                 "organism": "human",
@@ -362,6 +369,9 @@ class CheckResultsTests(unittest.TestCase):
             model_dir = res / "models" / "m1"
             write_manifest(model_dir / "modern", "modern_de", "m1",
                            {"de_deseq2_apeglm.tsv": "gene_id\tlog2FoldChange\tpadj\nG1\t1\t0.01\n"})
+            write_manifest(res / "gene_lookup", "gene_lookup", None,
+                           {"gene_lookup.html": "<html>ok</html>",
+                            "gene_index.tsv": "gene_id\n"})
             dc_dir = model_dir / "de_comparison"
             write_manifest(
                 dc_dir, "de_comparison", "m1",

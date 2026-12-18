@@ -309,6 +309,7 @@ def _flag_mapping(cfg):
         ("de_comparison", "de_comparison", True),
         ("enrichplot_viz", "enrichplot_viz", True),
         ("cross_model", "cross_model", True),
+        ("gene_lookup", "gene_lookup", True),
         ("reports", "reports", True),
         ("wgcna", "wgcna", False),
         ("annotation_coverage", "annotation_coverage", True),
@@ -545,6 +546,23 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         )
     else:
         enabled["cross_model"] = True
+
+    # gene_lookup (global experiment-wide gene lookup/detail view; reads only
+    # active modern_de manifests + optional de_comparison/WGCNA/annotation data)
+    flag_path, flag_val, flag_src = flags["gene_lookup"]
+    if not flag_val:
+        enabled["gene_lookup"] = False
+        skip_reasons["gene_lookup"] = _skip(
+            _SKIP_DISABLED, f"{flag_path}=false ({flag_src})"
+        )
+    elif not enabled["modern_de"]:
+        enabled["gene_lookup"] = False
+        skip_reasons["gene_lookup"] = _skip(
+            _SKIP_PREREQ,
+            "requires enabled step `modern_de` (steps.modern_de=false)",
+        )
+    else:
+        enabled["gene_lookup"] = True
 
     # reports
     flag_path, flag_val, flag_src = flags["reports"]
@@ -1098,6 +1116,45 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         outputs_root=[result_root(r) for r in cross_rels],
     )
 
+    # gene_lookup (global experiment-wide gene search/detail view)
+    gene_lookup_rels = [
+        "gene_lookup/gene_lookup.manifest.json",
+        "gene_lookup/gene_lookup.html",
+    ]
+    gene_lookup_inputs = [
+        result_root(f"models/{slug}/modern/modern_de.manifest.json")
+        for slug in slugs
+    ]
+    if enabled.get("de_comparison"):
+        gene_lookup_inputs.extend(
+            result_root(f"models/{slug}/de_comparison/de_comparison.manifest.json")
+            for slug in slugs
+        )
+    if enabled.get("annotation_resources") and annotation_manifest_in:
+        gene_lookup_inputs.append(annotation_manifest_in)
+    if enabled.get("annotation_coverage"):
+        gene_lookup_inputs.append(
+            result_root("annotation_coverage/annotation_coverage.manifest.json")
+        )
+    if enabled.get("wgcna"):
+        gene_lookup_inputs.append(result_root("wgcna/wgcna.manifest.json"))
+    gene_lookup_inputs.append("config/config.yaml")
+    gene_lookup_deps = ["modern_de"] + [
+        sid for sid in ("annotation_resources", "annotation_coverage",
+                        "de_comparison", "wgcna")
+        if enabled.get(sid)
+    ]
+    add_step(
+        "gene_lookup",
+        kind="modern",
+        scope="global",
+        applicable=True,
+        depends_on=gene_lookup_deps,
+        inputs=gene_lookup_inputs,
+        outputs_results_rel=gene_lookup_rels,
+        outputs_root=[result_root(r) for r in gene_lookup_rels],
+    )
+
     # wgcna
     wgcna_inputs = [wgcna_groups_in]
     if legacy_applicable:
@@ -1145,6 +1202,8 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         )
     if enabled.get("cross_model"):
         reports_inputs.append(result_root("cross_model/cross_model.manifest.json"))
+    if enabled.get("gene_lookup"):
+        reports_inputs.append(result_root("gene_lookup/gene_lookup.manifest.json"))
     report_ids = []
     for sid in legacy_step_ids:
         sd = step_defs.get(sid)
@@ -1158,6 +1217,8 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         report_ids.append("enrichplot_viz")
     if enabled.get("cross_model"):
         report_ids.append("cross_model")
+    if enabled.get("gene_lookup"):
+        report_ids.append("gene_lookup")
     model_report_rels = [
         f"models/{slug}/report/model_report.html" for slug in slugs
     ]
@@ -1188,7 +1249,7 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
             "annotation_coverage",
             "modern_de_design", "modern_de_de", "modern_de_genesets",
             "modern_de_plots", "modern_de", "de_comparison", "enrichplot_viz",
-            "cross_model", "wgcna", "reports",
+            "cross_model", "gene_lookup", "wgcna", "reports",
         ]
     )
     run_manifest_deps = [
@@ -1219,7 +1280,8 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         "qc", "annotation_coverage",
         "modern_de_design", "modern_de_de", "modern_de_genesets",
         "modern_de_plots", "modern_de", "de_comparison",
-        "enrichplot_viz", "cross_model", "wgcna", "reports", "run_manifest",
+        "enrichplot_viz", "cross_model", "gene_lookup", "wgcna", "reports",
+        "run_manifest",
     ]
     steps = {sid: step_defs[sid] for sid in step_order if sid in step_defs}
 
@@ -1282,6 +1344,11 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         top_manifests.append({
             "label": "(cross_model)", "step": "cross_model",
             "path": "cross_model/cross_model.manifest.json",
+        })
+    if enabled.get("gene_lookup"):
+        top_manifests.append({
+            "label": "(gene_lookup)", "step": "gene_lookup",
+            "path": "gene_lookup/gene_lookup.manifest.json",
         })
     if enabled.get("run_manifest"):
         top_manifests.append({

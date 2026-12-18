@@ -58,6 +58,10 @@ def summary_report_inputs(wildcards=None):
         inputs["cross_model_manifest"] = os.path.join(
             RESULTS, "cross_model", "cross_model.manifest.json"
         )
+    if (plan_step_state("gene_lookup") or {}).get("enabled"):
+        inputs["gene_lookup_manifest"] = os.path.join(
+            RESULTS, "gene_lookup", "gene_lookup.manifest.json"
+        )
     return inputs
 
 

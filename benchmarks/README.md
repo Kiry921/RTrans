@@ -30,6 +30,7 @@ Every expensive rule declares a Snakemake `benchmark:` file under
 | `de_comparison` | `logs/benchmarks/models/<slug>/de_comparison.tsv` |
 | `enrichplot_viz` | `logs/benchmarks/models/<slug>/enrichplot_viz.tsv` |
 | `cross_model` | `logs/benchmarks/cross_model.tsv` |
+| `gene_lookup` | `logs/benchmarks/gene_lookup.tsv` |
 | `wgcna` | `logs/benchmarks/wgcna.tsv` |
 | `report_params` / `report` (Quarto) | `logs/benchmarks/models/<slug>/report_params.tsv`, `logs/benchmarks/models/<slug>/report.tsv` |
 | `summary_report_params` / `summary_report` (Quarto) | `logs/benchmarks/summary_report_params.tsv`, `logs/benchmarks/summary_report.tsv` |

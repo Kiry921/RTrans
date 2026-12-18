@@ -56,6 +56,7 @@ snakemake enrichplot_all --cores 4          # современный слой OR
 snakemake enrichment_all --cores 8          # legacy-обогащение (все БД и виды classic/trends; WikiPathways GMT скачивается автоматически)
 snakemake all --cores 8 --until reports_all               # всё до отчётов включительно
 snakemake reports_all --cores 4             # Quarto HTML-отчёты по моделям и сводный (UpSet, fgsea)
+snakemake gene_lookup_all --cores 1         # offline-поиск/карточка гена по всем моделям: results/gene_lookup/
 snakemake all --cores 8                     # всё, что включено в config.yaml
 
 # Проверка конфигурации и результатов (схема, согласованность Excel/YAML/TSV,
@@ -115,10 +116,14 @@ reports`).
   с просьбой перегенерировать `config/`);
 - `steps` — какие шаги включать (DE, heatmaps, inDetails, обогащение по БД и
   видам classic/trends, expression profiles, KEGG-визуализация, сводные отчёты,
-  WGCNA, modern_de, cross_model, qc, run_manifest, reports). `steps.qc` по умолчанию `true`
+  WGCNA, modern_de, cross_model, gene_lookup, qc, run_manifest, reports).
+  `steps.qc` по умолчанию `true`
   (QC доступен для всех организмов; отключается `steps.qc: false`);
   `steps.run_manifest` по умолчанию `true` (версионируемый `run_manifest.json`
   и архив `results/runs/`; отключается `steps.run_manifest: false`);
+  `steps.gene_lookup` по умолчанию `true` (offline-поиск и карточка гена по
+  всем моделям, `results/gene_lookup/`; требует `modern_de`, иначе
+  `missing_prerequisite`; отключается `steps.gene_lookup: false`);
 - `run_manifest` — необязательные опции шага провенанса: `collect_r_packages`
   (по умолчанию `true`), `rscript_timeout_seconds` (60), `env_file`
   (`workflow/envs/rtrans.yaml`); неизвестные ключи отклоняются схемой и
@@ -581,6 +586,12 @@ results/
   cross_model/cluster_models_{inferential,descriptive}.tsv,
   cross_model/cluster_genes_inferential.tsv, warnings.tsv,
   cross_model/plots/*.png, cross_model.html, cross_model.manifest.json
+  gene_lookup/gene_lookup.html, gene_lookup.manifest.json,  # поиск/карточка гена (#19)
+  gene_lookup/gene_lookup_data.json, gene_index.tsv, gene_aliases.tsv,
+  gene_lookup/gene_annotations.tsv, gene_de.tsv, gene_method_agreement.tsv,
+  gene_lookup/method_agreement_overview.tsv, gene_model_status.tsv,
+  gene_lookup/de_method_status.tsv, gene_expression_summary.tsv,
+  gene_lookup/gene_wgcna.tsv, gene_external_links.tsv
   reports/... (для не-модельных тестов — в results_dir)
   summaries/summaries.manifest.json, ...                 # legacy summaries (Essential results и т. п.)
   qc/library_sizes.tsv, pca_*.tsv, mds_coordinates.tsv,
@@ -670,8 +681,8 @@ snakemake all --until enrichment_all --cores 8
 `modern_de_all`, `modern_de_design_all`, `modern_de_de_all`,
 `modern_de_genesets_all`, `modern_de_plots_all`, `enrichplot_all`,
 `annotation_coverage_all`, `wgcna_all`, `qc_all`, `cross_model_all`,
-`reports_all`, `run_manifest_all`, `analysis_plan`. Отчёт по покрытию
-аннотаций можно пересобрать отдельно: `snakemake annotation_coverage_all
+`gene_lookup_all`, `reports_all`, `run_manifest_all`, `analysis_plan`. Отчёт по
+покрытию аннотаций можно пересобрать отдельно: `snakemake annotation_coverage_all
 --cores 1` (выходы в `results/annotation_coverage/`).
 
 Параметры Quarto-отчётов передаются не через длинные Base64-аргументы, а через
@@ -1332,6 +1343,10 @@ workflow/rules/de_comparison.smk  правило per-model de_comparison
 workflow/scripts/cross_model.R  логика межмодельного анализа (#17)
 workflow/scripts/step_cross_model.R  CLI-шаг cross_model
 workflow/rules/cross_model.smk  правило cross_model (results/cross_model/*)
+workflow/scripts/gene_lookup.py  поиск/карточка гена по всем моделям, HTML/TSV/JSON (#19)
+workflow/scripts/step_gene_lookup.py  CLI-шаг gene_lookup
+workflow/rules/gene_lookup.smk  правило gene_lookup (results/gene_lookup/*)
+tests/test_gene_lookup.py, tests/test_gene_lookup_wiring.py  тесты gene_lookup (#19)
 workflow/scripts/summarize_benchmarks.py  суммаризация benchmark TSV → TSV/HTML/манифест (#11)
 workflow/rules/benchmarks.smk  опциональная цель benchmark_summary/benchmarks_all (#11)
 benchmarks/                    фикстуры/профили нагрузки, runner, сравнение, snapshot дефолтов (#11)
@@ -1424,6 +1439,85 @@ docs/architecture.md           аудит, архитектура, журнал 
 - [ ] Сверка с эталонным прогоном старой версии (R 3.6 / Bioc ~3.10): solve
       старого окружения не собрался; проверки — функциональные на современном
       стеке.
+
+## Поиск и карточка гена (`gene_lookup`, issue #19)
+
+Глобальный шаг `gene_lookup` (правило `workflow/rules/gene_lookup.smk`,
+скрипты `workflow/scripts/step_gene_lookup.py` + `gene_lookup.py`, цель
+`gene_lookup_all`, флаг `steps.gene_lookup`, по умолчанию `true`, требует
+`modern_de`) собирает единый индекс генов эксперимента и самодостаточный
+offline-отчёт `results/gene_lookup/gene_lookup.html` (без CDN/внешних
+скриптов) — читатель может проследить ген по всем моделям, не открывая отчёт
+каждой модели по отдельности.
+
+- **Источники (строго manifest-declared):** активные
+  `models/<slug>/modern/modern_de.manifest.json` и объявленные в них
+  DE-таблицы (`de_deseq2_{apeglm,mle}.tsv`, `de_limma_voom.tsv`,
+  `de_limma_trend.tsv`, для two-sample — `de_log2fc_only.tsv`) и
+  `cpm_matrix.tsv`; опционально `de_comparison` (`de_method_overview.tsv`,
+  `de_method_pairs.tsv`, `de_sign_disagreements.tsv`), `wgcna`
+  (`module_assignments.tsv`), `annotation_coverage`
+  (`identifier_mapping.tsv`) и кэш аннотации
+  `resources/annotation_cache/<code>/annotation.tsv`. Необъявленные/устаревшие
+  файлы не читаются; отсутствие файла/модуля/таблицы — явный статус
+  (`not available`/`missing`), без zero-fill.
+- **Поиск и disambiguation:** по стабильному `gene_id` (точное/нормализованное
+  casefold+trim сравнение, в т.ч. без версии Ensembl), символу, алиасам и
+  Entrez. Опциональные колонки `aliases`/`synonyms` (разделители `| ; ,`) и
+  `uniprot` в `annotation.tsv` поддерживаются; при их отсутствии явно
+  документирована нормализация casefold/trim + компактный alphanumeric-key
+  fallback. Неоднозначные символы/алиасы возвращают **список кандидатов**
+  (`gene_id`, символ, биотип, описание, поле совпадения), а не выбирают один
+  молча; неизвестный ID/символ даёт явный `not found` (без выдуманных
+  записей). То же самое реализовано в Python (`gene_lookup.search_genes`) и в
+  inline-JS HTML.
+- **Карточка гена объединяет:** нормализованную экспрессию (CPM и
+  `log2(CPM+1)` по образцам/моделям; при отсутствии матрицы — явный статус);
+  DE-оценки по моделям и методам (`log2FC`, `padj`, метод, направление
+  эффекта; для `two_sample_log2fc_only` — явно `descriptive two-sample log2FC
+  (no p-values)`, `padj` не показывается как inferential); согласие методов
+  (per-gene sign agreement + `de_comparison` pair-метрики и
+  `de_sign_disagreements`); WGCNA membership (`module`, `module_label`,
+  `own_kME`; отсутствие гена в выбранных генах или WGCNA —
+  `not in WGCNA selected genes`/`not available`); аннотацию
+  (`symbol`/`biotype`/`description`/`entrez`/алиасы) и
+  `annotation_coverage`; детерминированные внешние ссылки (Ensembl по
+  профилю организма и `gene_id`, NCBI Gene по Entrez, UniProt/InterPro по
+  accession или UniProt search по символу+taxid) — при отсутствии нужного
+  ID/профиля ссылка помечается `unavailable` с причиной.
+- **Ссылки обратно к моделям и provenance:** относительные ссылки на
+  `models/<slug>/report/model_report.html` (если отчёт есть; иначе явный
+  статус + ссылка на манифест), `modern_de.manifest.json`, DE-таблицы и
+  `de_comparison.html`; переходы «previous/next gene» и между кандидатами.
+  UI доступен с клавиатуры/ARIA (`role=combobox/listbox`, `aria-live`,
+  ArrowUp/Down/Enter/Escape), есть фильтр по модели/наличию DE, экспорт
+  кандидатов TSV и гена JSON. Static fallback: `<noscript>` и
+  предрендеренная таблица генов (первые N с явной пометкой об усечении,
+  полный список — в `gene_index.tsv`).
+- **Выходы (`results/gene_lookup/`)**: `gene_lookup.html`,
+  `gene_lookup.manifest.json` (`files`/`file_sizes`, статус, `source_files`,
+  предупреждения, `model_status`, `expression_embedding`),
+  `gene_lookup_data.json`, `gene_index.tsv`, `gene_aliases.tsv`,
+  `gene_annotations.tsv`, `gene_de.tsv`, `gene_method_agreement.tsv`,
+  `method_agreement_overview.tsv`, `gene_model_status.tsv`,
+  `de_method_status.tsv`, `gene_expression_summary.tsv`, `gene_wgcna.tsv`,
+  `gene_external_links.tsv`. В `gene_lookup.html` встраивается sample-level
+  CPM/log2CPM в пределах бюджета (`DEFAULT_MAX_EMBEDDED_EXPRESSION_VALUES =
+  500000` значений); при превышении бюджета summary-статистика остаётся в
+  HTML, а sample-level значения — в исходной CPM-матрице (явная пометка
+  `sample_level_embedded=false` и причина в манифесте/JSON/HTML).
+  `bin/check_results.py` проверяет `gene_lookup/gene_lookup.manifest.json`
+  (включая `--config` и scan-режим, stale/размеры) и `gene_lookup.html`;
+  сводный отчёт `reports/summary_report.html` ссылается на
+  `../gene_lookup/gene_lookup.html`; `run_manifest` и `analysis_plan`
+  включают новый шаг. Тесты: `tests/test_gene_lookup.py` (синтетический
+  мультимодельный фикстур: inferential, descriptive, missing DE/manifest,
+  duplicate symbol/alias, missing WGCNA, alias/unknown search, external links,
+  HTML/offline/ARIA/fallback, manifest sizes, `check_results`,
+  производительность), `tests/test_gene_lookup_wiring.py` (план/правило/
+  схема/валидация/конвертер/отчёты/документация). Локально R/Quarto не
+  требуются: шаг полностью на Python; на сервере/CI нужно проверить открытие
+  `gene_lookup.html` из `file://` в браузере и реальные данные/ссылки.
 
 ## Лицензия
 

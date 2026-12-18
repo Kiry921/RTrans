@@ -59,6 +59,7 @@ steps:
   de_comparison: true
   enrichplot_viz: true
   cross_model: true
+  gene_lookup: true
   annotation_coverage: true
   qc: true
   run_manifest: true

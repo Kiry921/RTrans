@@ -510,3 +510,35 @@ if (file.exists(cm_manifest_path)) {
   cat("\nМанифест `cross_model/cross_model.manifest.json` отсутствует (шаг не запускался или отключён `steps.cross_model`).\n")
 }
 ```
+
+## Поиск и карточка гена (`gene_lookup`)
+
+```{r gene_lookup, results='asis'}
+gl_manifest_path <- file.path(res, "gene_lookup", "gene_lookup.manifest.json")
+gl_html_path <- file.path(res, "gene_lookup", "gene_lookup.html")
+if (file.exists(gl_manifest_path) && file.exists(gl_html_path)) {
+  gl <- tryCatch(jsonlite::fromJSON(gl_manifest_path, simplifyVector = FALSE),
+                 error = function(e) NULL)
+  if (!is.null(gl)) {
+    cat(sprintf("\nОтдельный offline-отчёт поиска по генам: [gene_lookup/gene_lookup.html](../gene_lookup/gene_lookup.html). Статус: **%s**. Проиндексировано генов: %s; моделей: %s; генов с DE-оценками: %s; генов с WGCNA: %s. Поиск по стабильному ID/символу/алиасу/Entrez; неоднозначные совпадения показывают список кандидатов, неизвестные запросы — явное «not found», описательные two-sample результаты не маскируются под инференциальные. Структурированные таблицы и provenance: `gene_lookup/gene_index.tsv`, `gene_lookup/manifest`.\n\n",
+                if (!is.null(gl$status)) as.character(gl$status) else "?",
+                if (!is.null(gl$n_genes)) as.character(gl$n_genes) else "?",
+                if (!is.null(gl$models)) as.character(length(gl$models)) else "?",
+                if (!is.null(gl$n_genes_with_any_de)) as.character(gl$n_genes_with_any_de) else "?",
+                if (!is.null(gl$n_genes_with_wgcna)) as.character(gl$n_genes_with_wgcna) else "?"))
+    if (!is.null(gl$status_detail) && nzchar(as.character(gl$status_detail))) {
+      cat(sprintf("\nДетали статуса: %s.\n", as.character(gl$status_detail)))
+    }
+    if (length(gl$warnings)) {
+      gwdf <- do.call(rbind, lapply(gl$warnings, function(w) data.frame(
+        `Код` = if (!is.null(w$warning_code)) as.character(w$warning_code) else if (!is.null(w$code)) as.character(w$code) else "",
+        `Объект` = if (!is.null(w$target)) as.character(w$target) else "",
+        `Сообщение` = if (!is.null(w$message)) as.character(w$message) else "",
+        check.names = FALSE)))
+      show_table(gwdf, caption = "Предупреждения gene_lookup (недоступные/отсутствующие источники)")
+    }
+  }
+} else {
+  cat("\nМанифест/HTML `gene_lookup/gene_lookup.manifest.json` / `gene_lookup/gene_lookup.html` отсутствует (шаг не запускался или отключён `steps.gene_lookup`).\n")
+}
+```

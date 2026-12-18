@@ -27,6 +27,7 @@ include: os.path.join(ROOT, "workflow", "rules", "de_comparison.smk")
 include: os.path.join(ROOT, "workflow", "rules", "enrichplot.smk")
 include: os.path.join(ROOT, "workflow", "rules", "qc.smk")
 include: os.path.join(ROOT, "workflow", "rules", "cross_model.smk")
+include: os.path.join(ROOT, "workflow", "rules", "gene_lookup.smk")
 include: os.path.join(ROOT, "workflow", "rules", "wgcna.smk")
 include: os.path.join(ROOT, "workflow", "rules", "reports.smk")
 include: os.path.join(ROOT, "workflow", "rules", "run_manifest.smk")
@@ -156,6 +157,11 @@ rule qc_all:
 rule cross_model_all:
     input:
         cross_model_targets()
+
+
+rule gene_lookup_all:
+    input:
+        gene_lookup_targets()
 
 
 rule reports_all:

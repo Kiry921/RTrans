@@ -315,6 +315,17 @@ def _validate_de_comparison_config(config):
     return errors
 
 
+def _validate_gene_lookup_config(config):
+    """Validate optional steps.gene_lookup flag (issue #19)."""
+    errors = []
+    steps = config.get("steps")
+    if isinstance(steps, dict) and "gene_lookup" in steps and not isinstance(
+        steps["gene_lookup"], bool
+    ):
+        errors.append("`steps.gene_lookup` must be a boolean")
+    return errors
+
+
 def _validate_run_manifest_config(config):
     """Validate optional `run_manifest:` options and steps.run_manifest flag.
 
@@ -1244,6 +1255,12 @@ def validate_workflow_config(
     checks.append({
         "name": "de_comparison_config",
         "status": "failed" if len(errors) > dc_before else "passed",
+    })
+    gl_before = len(errors)
+    errors.extend(_validate_gene_lookup_config(config))
+    checks.append({
+        "name": "gene_lookup_config",
+        "status": "failed" if len(errors) > gl_before else "passed",
     })
     rm_before = len(errors)
     errors.extend(_validate_run_manifest_config(config))
