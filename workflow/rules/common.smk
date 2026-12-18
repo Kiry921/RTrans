@@ -4,6 +4,7 @@ import os
 import re
 import sys
 import json
+import glob
 import base64
 import yaml
 
@@ -101,9 +102,18 @@ def model_spec_b64(slug):
     return base64.b64encode(json.dumps(spec, ensure_ascii=False, default=str).encode("utf-8")).decode("ascii")
 
 
+def norm_smk_path(path):
+    """Normalise generated input paths to forward slashes (Snakemake-safe)."""
+    return str(path).replace("\\", "/")
+
+
 def script_list(*names):
     """Workflow scripts tracked as rule inputs so code changes trigger reruns."""
     return [os.path.join(SCRIPTS_DIR, n) for n in names]
+
+
+def norm_smk_paths(paths):
+    return [norm_smk_path(p) for p in paths]
 
 
 def _deep_merge(base, override):
@@ -495,17 +505,63 @@ def run_manifest_inputs(wildcards=None):
 
 
 def modern_de_inputs(wildcards):
+    """Design-stage inputs (shared by rule modern_de_design)."""
     inputs = {
-        "samples": os.path.join(ROOT, config["samples"]),
-        "annotation": ANNOTATION_MANIFEST,
-        "scripts": script_list("step_modern_de.R", "common.R", "annotation.R",
-                               "count_io.R", "analysis_plan.py"),
+        "samples": norm_smk_path(os.path.join(ROOT, config["samples"])),
+        "annotation": norm_smk_path(ANNOTATION_MANIFEST),
+        "scripts": norm_smk_paths(script_list(
+            "step_modern_de_design.R", "modern_de_shared.R",
+            "modern_de_design_impl.R", "common.R", "annotation.R",
+            "count_io.R",
+        )),
     }
-    deps = ANALYSIS_PLAN.get("dependencies", {}).get("modern_de", [])
+    deps = ANALYSIS_PLAN.get("dependencies", {}).get("modern_de_design")
+    if deps is None:
+        deps = ANALYSIS_PLAN.get("dependencies", {}).get("modern_de", [])
     if "prepare" in deps:
-        inputs["startup"] = os.path.join(RESULTS, "Startup.Data.rds")
-        inputs["cpm"] = os.path.join(RESULTS, "CPMs.tsv")
+        inputs["startup"] = norm_smk_path(os.path.join(RESULTS, "Startup.Data.rds"))
+        inputs["cpm"] = norm_smk_path(os.path.join(RESULTS, "CPMs.tsv"))
+    for i, p in enumerate(counts_inputs(wildcards)):
+        inputs[f"counts_{i}"] = norm_smk_path(p)
+    # annotation.R can fall back to legacy RefSeq description tables; declare
+    # the species file when it exists (real dependency, not a directory scan).
+    code = str(ORGANISM.get("code") or "")
+    if code:
+        legacy_info = os.path.join(
+            ROOT, "legacy", "RTrans_main_scripts",
+            f"{code}.Ensembl.Genes.Info.txt",
+        )
+        if os.path.exists(legacy_info):
+            inputs["legacy_annotation"] = norm_smk_path(legacy_info)
     return inputs
+
+
+def modern_de_stage_state(slug, stage):
+    """Hidden per-model stage handoff state (results/.modern_de_stages/<slug>/)."""
+    return norm_smk_path(os.path.join(RESULTS, ".modern_de_stages", slug, f"{stage}.rds"))
+
+
+def modern_de_stage_manifest(slug, stage):
+    """Visible per-model stage manifest under modern/stages/."""
+    return norm_smk_path(os.path.join(
+        RESULTS, "models", slug, "modern", "stages",
+        f"modern_de_{stage}.manifest.json",
+    ))
+
+
+def modern_de_stage_targets(stage):
+    """Enabled per-model stage manifest targets for `modern_de_<stage>_all`."""
+    state = plan_step_state(f"modern_de_{stage}")
+    if state is not None and not state.get("enabled"):
+        return []
+    return [modern_de_stage_manifest(m["slug"], stage) for m in MODELS]
+
+
+def legacy_method_scripts():
+    """Legacy RTrans methods sourced by load_legacy() (prepare/de/model steps)."""
+    return sorted(glob.glob(os.path.join(
+        ROOT, "legacy", "RTrans_main_scripts", "RTrans.methods*.R"
+    )))
 
 
 def wikipathways_species():

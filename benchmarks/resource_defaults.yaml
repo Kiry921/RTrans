@@ -81,11 +81,31 @@ defaults:
     rule: qc
     threads: {default: 1}
     mem_mb: {config_key: resources.qc_mem_mb, default: 4000}
+  modern_de_design:
+    rule_file: workflow/rules/modern_de.smk
+    rule: modern_de_design
+    threads: {config_key: resources.modern_de_threads, default: 1}
+    mem_mb: {config_key: resources.modern_de_mem_mb, default: 16000}
+  modern_de_de:
+    rule_file: workflow/rules/modern_de.smk
+    rule: modern_de_de
+    threads: {config_key: resources.modern_de_threads, default: 1}
+    mem_mb: {config_key: resources.modern_de_mem_mb, default: 16000}
+  modern_de_genesets:
+    rule_file: workflow/rules/modern_de.smk
+    rule: modern_de_genesets
+    threads: {config_key: resources.modern_de_threads, default: 1}
+    mem_mb: {config_key: resources.modern_de_mem_mb, default: 16000}
+  modern_de_plots:
+    rule_file: workflow/rules/modern_de.smk
+    rule: modern_de_plots
+    threads: {default: 1}
+    mem_mb: {config_key: resources.modern_de_plots_mem_mb, default: 4000}
   modern_de:
     rule_file: workflow/rules/modern_de.smk
     rule: modern_de
-    threads: {config_key: resources.modern_de_threads, default: 1}
-    mem_mb: {config_key: resources.modern_de_mem_mb, default: 16000}
+    threads: {default: 1}
+    mem_mb: {config_key: resources.modern_de_manifest_mem_mb, default: 2000}
   de_comparison:
     rule_file: workflow/rules/de_comparison.smk
     rule: de_comparison

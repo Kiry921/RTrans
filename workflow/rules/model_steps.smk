@@ -9,6 +9,7 @@ rule heatmaps:
         de = os.path.join(RESULTS, "models", "{model}", "de", "de.manifest.json"),
         startup = os.path.join(RESULTS, "Startup.Data.rds"),
         scripts = script_list("step_legacy.R", "common.R", "annotation.R", "plot_utils.R"),
+        legacy = legacy_method_scripts(),
     output:
         manifest = os.path.join(RESULTS, "models", "{model}", "heatmaps", "heatmaps.manifest.json"),
     params:
@@ -38,6 +39,7 @@ rule indetails:
         de = os.path.join(RESULTS, "models", "{model}", "de", "de.manifest.json"),
         startup = os.path.join(RESULTS, "Startup.Data.rds"),
         scripts = script_list("step_legacy.R", "common.R", "annotation.R", "plot_utils.R"),
+        legacy = legacy_method_scripts(),
     output:
         manifest = os.path.join(RESULTS, "models", "{model}", "indetails", "indetails.manifest.json"),
     params:
@@ -66,6 +68,7 @@ rule enrichment:
     input:
         unpack(enrichment_inputs),
         scripts = script_list("step_legacy.R", "common.R", "annotation.R", "plot_utils.R"),
+        legacy = legacy_method_scripts(),
     output:
         manifest = os.path.join(RESULTS, "models", "{model}", "enrichment_{db}_{kind}", "enrichment_{db}_{kind}.manifest.json"),
     params:
@@ -97,6 +100,7 @@ rule topgo_enrichment:
         de = os.path.join(RESULTS, "models", "{model}", "de", "de.manifest.json"),
         startup = os.path.join(RESULTS, "Startup.Data.rds"),
         scripts = script_list("step_legacy.R", "common.R", "annotation.R", "plot_utils.R"),
+        legacy = legacy_method_scripts(),
     output:
         manifest = os.path.join(RESULTS, "models", "{model}", "enrichment_topgo", "enrichment_topgo.manifest.json"),
     params:
@@ -125,6 +129,7 @@ rule kegg_viz:
         de = os.path.join(RESULTS, "models", "{model}", "de", "de.manifest.json"),
         startup = os.path.join(RESULTS, "Startup.Data.rds"),
         scripts = script_list("step_legacy.R", "common.R", "annotation.R", "plot_utils.R"),
+        legacy = legacy_method_scripts(),
     output:
         manifest = os.path.join(RESULTS, "models", "{model}", "kegg_viz", "kegg_viz.manifest.json"),
     params:
@@ -154,6 +159,7 @@ rule profile:
         de = os.path.join(RESULTS, "models", "{model}", "de", "de.manifest.json"),
         startup = os.path.join(RESULTS, "Startup.Data.rds"),
         scripts = script_list("step_legacy.R", "common.R", "annotation.R", "plot_utils.R"),
+        legacy = legacy_method_scripts(),
     output:
         manifest = os.path.join(RESULTS, "models", "{model}", "profile_{db}", "profile_{db}.manifest.json"),
     params:
@@ -183,6 +189,7 @@ rule summaries:
         de = legacy_de_manifests(),
         legacy_steps = legacy_step_targets(),
         scripts = script_list("step_summaries.R", "common.R", "annotation.R", "plot_utils.R"),
+        legacy = legacy_method_scripts(),
     output:
         manifest = os.path.join(RESULTS, "summaries", "summaries.manifest.json"),
     params:

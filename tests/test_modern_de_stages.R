@@ -1,0 +1,305 @@
+#!/usr/bin/env Rscript
+# Stage-level tests for the split modern_de pipeline (issue #9).
+# Runs the individual stage scripts (design/de/genesets/plots/manifest) with
+# the lightweight CRAN dependency set (no Bioconductor packages required),
+# verifies parity with the monolithic step_modern_de.R CLI, stage manifests,
+# two-sample log2FC mode, skipped stages, missing inputs/states and that
+# rerunning the plot stage leaves design/DE outputs untouched.
+
+.fargs <- commandArgs(trailingOnly = FALSE)
+.file_arg <- .fargs[grepl("^--file=", .fargs)]
+script_path <- if (length(.file_arg)) {
+  normalizePath(sub("^--file=", "", .file_arg[1]), winslash = "/", mustWork = TRUE)
+} else {
+  normalizePath("tests/test_modern_de_stages.R", winslash = "/", mustWork = TRUE)
+}
+root <- normalizePath(file.path(dirname(script_path), ".."), winslash = "/", mustWork = TRUE)
+rscript <- file.path(R.home("bin"), if (.Platform$OS.type == "windows") "Rscript.exe" else "Rscript")
+scripts <- list(
+  monolithic = file.path(root, "workflow", "scripts", "step_modern_de.R"),
+  design = file.path(root, "workflow", "scripts", "step_modern_de_design.R"),
+  de = file.path(root, "workflow", "scripts", "step_modern_de_de.R"),
+  genesets = file.path(root, "workflow", "scripts", "step_modern_de_genesets.R"),
+  plots = file.path(root, "workflow", "scripts", "step_modern_de_plots.R"),
+  manifest = file.path(root, "workflow", "scripts", "step_modern_de_manifest.R")
+)
+for (s in scripts) stopifnot(file.exists(s))
+
+for (pkg in c("data.table", "ggplot2", "ggrepel", "jsonlite", "yaml", "base64enc")) {
+  if (!requireNamespace(pkg, quietly = TRUE)) {
+    stop("R test dependency is not installed: ", pkg)
+  }
+}
+
+assert_true <- function(cond, msg) {
+  if (!isTRUE(cond)) stop("ASSERTION FAILED: ", msg, call. = FALSE)
+}
+
+write_tsv <- function(df, path) {
+  write.table(df, path, sep = "\t", quote = FALSE, row.names = FALSE, col.names = TRUE)
+}
+
+build_args <- function(script, results_dir, samples_file, counts_dir,
+                       features = "", gene_sets = "none",
+                       model = "Condition", slug = "test",
+                       counts_table = NULL) {
+  a <- c(
+    script, "--root", root, "--results-dir", results_dir,
+    "--species", "arabidopsis", "--model", model, "--slug", slug,
+    "--samples", samples_file,
+    "--features", features, "--gene-sets", gene_sets,
+    "--merge-separator", ",", "--fractional-policy", "reject"
+  )
+  if (!is.null(counts_table)) {
+    a <- c(a, "--counts-table", counts_table)
+  } else {
+    a <- c(a, "--counts-dir", counts_dir, "--counts-suffix", ".txt")
+  }
+  a
+}
+
+run_script <- function(script, args, log_file) {
+  qargs <- vapply(args, shQuote, character(1))
+  status <- system2(rscript, qargs, stdout = log_file, stderr = log_file)
+  log_text <- if (file.exists(log_file)) {
+    paste(readLines(log_file, warn = FALSE), collapse = "\n")
+  } else ""
+  list(status = status, log = log_text)
+}
+
+run_monolithic <- function(work, name, args) {
+  logf <- file.path(work, paste0("log_mono_", name, ".txt"))
+  r <- run_script(scripts$monolithic, args, logf)
+  expect_ok(r, paste("monolithic", name))
+  r
+}
+
+run_stages <- function(work, name, make_args, stages = c("design", "de", "genesets", "plots", "manifest")) {
+  results_dir <- file.path(work, paste0("results_stage_", name))
+  logs <- list()
+  for (stage in stages) {
+    args <- make_args(scripts[[stage]], results_dir)
+    logf <- file.path(work, sprintf("log_stage_%s_%s.txt", name, stage))
+    r <- run_script(scripts[[stage]], args, logf)
+    logs[[stage]] <- r
+    expect_ok(r, paste("stage", stage, name))
+  }
+  list(results_dir = results_dir, logs = logs)
+}
+
+expect_ok <- function(r, label) {
+  if (!identical(as.integer(r$status), 0L)) {
+    stop(sprintf("ASSERTION FAILED: %s failed (status=%s): %s",
+                 label, r$status, r$log), call. = FALSE)
+  }
+  invisible(TRUE)
+}
+
+read_manifest <- function(results_dir) {
+  p <- file.path(results_dir, "models", "test", "modern", "modern_de.manifest.json")
+  assert_true(file.exists(p), paste("manifest missing:", p))
+  jsonlite::fromJSON(p, simplifyVector = FALSE)
+}
+
+read_stage_manifest <- function(results_dir, stage) {
+  p <- file.path(results_dir, "models", "test", "modern", "stages",
+                 sprintf("modern_de_%s.manifest.json", stage))
+  assert_true(file.exists(p), paste("stage manifest missing:", p))
+  jsonlite::fromJSON(p, simplifyVector = FALSE)
+}
+
+as_chr <- function(x) as.character(unlist(x, use.names = FALSE))
+
+assert_manifest_parity <- function(m1, m2, label) {
+  keys <- c(
+    "step", "model", "slug", "organism", "organism_name", "method",
+    "n_samples_used", "features", "gene_sets", "design_formula",
+    "design_formula_used", "design_columns", "formula_source",
+    "predictors", "predictor_map", "coefficient", "limma_effect",
+    "deseq2_coefficient", "deseq2_contrast", "deseq2_output_file",
+    "contrast", "two_sample_groups", "effect_description", "samples_used",
+    "counts_source", "n_genes_input", "n_genes_tested"
+  )
+  for (k in keys) {
+    if (!identical(m1[[k]], m2[[k]])) {
+      stop(sprintf("ASSERTION FAILED: %s field '%s' differs between monolithic and staged: %s vs %s",
+                   label, k, paste(as_chr(m1[[k]]), collapse = ","),
+                   paste(as_chr(m2[[k]]), collapse = ",")), call. = FALSE)
+    }
+  }
+  assert_true(
+    identical(sort(as_chr(m1$files)), sort(as_chr(m2$files))),
+    paste(label, "manifest files differ between monolithic and staged")
+  )
+  invisible(TRUE)
+}
+
+compare_tsv_equal <- function(a, b, label, tol = 1e-12) {
+  da <- as.data.frame(data.table::fread(a, data.table = FALSE, check.names = FALSE, showProgress = FALSE))
+  db <- as.data.frame(data.table::fread(b, data.table = FALSE, check.names = FALSE, showProgress = FALSE))
+  assert_true(identical(dim(da), dim(db)), paste(label, "dimensions differ"))
+  assert_true(identical(names(da), names(db)), paste(label, "column names differ"))
+  eq <- isTRUE(all.equal(da, db, tolerance = tol, check.attributes = FALSE))
+  assert_true(eq, paste(label, "table values differ"))
+  invisible(TRUE)
+}
+
+work <- tempfile("rtrans_modern_stage_test_")
+dir.create(work, recursive = TRUE)
+on.exit(unlink(work, recursive = TRUE, force = TRUE), add = TRUE)
+
+# ---- fixtures -----------------------------------------------------------------
+samples_design <- data.frame(
+  "Sample names" = c("ctrl_1", "ctrl_2", "ctrl_3", "treat_1", "treat_2", "treat_3"),
+  Condition = c("control", "control", "control", "treatment", "treatment", "treatment"),
+  check.names = FALSE, stringsAsFactors = FALSE
+)
+s_design <- file.path(work, "samples_design.tsv")
+write_tsv(samples_design, s_design)
+
+samples_two <- data.frame(
+  "Sample names" = c("ctrl_1", "treat_1"),
+  Condition = c("control", "treatment"),
+  check.names = FALSE, stringsAsFactors = FALSE
+)
+s_two <- file.path(work, "samples_two.tsv")
+write_tsv(samples_two, s_two)
+
+set.seed(42)
+n_genes <- 24L
+genes <- sprintf("GENE%02d", seq_len(n_genes))
+base <- 40 + seq_len(n_genes) * 5
+counts_mat <- sapply(1:6, function(j) {
+  as.integer(round(base * exp(rnorm(n_genes, 0, 0.15)) + (if (j > 3) 20 else 0)))
+})
+colnames(counts_mat) <- samples_design[["Sample names"]]
+counts_dir <- file.path(work, "counts")
+dir.create(counts_dir)
+for (s in colnames(counts_mat)) {
+  write.table(
+    data.frame(genes, counts_mat[, s]),
+    file.path(counts_dir, paste0(s, ".txt")),
+    sep = "\t", quote = FALSE, row.names = FALSE, col.names = FALSE
+  )
+}
+
+# ---- 1. staged pipeline parity with monolithic base (features = "") -----------
+res_mono <- file.path(work, "results_mono_base")
+r <- run_monolithic(work, "base", build_args(scripts$monolithic, res_mono, s_design, counts_dir))
+staged <- run_stages(work, "base", function(script, results_dir) {
+  build_args(script, results_dir, s_design, counts_dir)
+})
+m_mono <- read_manifest(res_mono)
+m_stage <- read_manifest(staged$results_dir)
+assert_manifest_parity(m_mono, m_stage, "base")
+assert_true(identical(m_stage$method, "deseq2/limma"), "base staged method recorded")
+assert_true(file.exists(file.path(staged$results_dir, "models", "test", "modern", "cpm_matrix.tsv")),
+            "staged base cpm_matrix.tsv produced")
+compare_tsv_equal(
+  file.path(res_mono, "models", "test", "modern", "cpm_matrix.tsv"),
+  file.path(staged$results_dir, "models", "test", "modern", "cpm_matrix.tsv"),
+  "staged vs monolithic cpm_matrix"
+)
+
+sm_design <- read_stage_manifest(staged$results_dir, "design")
+sm_de <- read_stage_manifest(staged$results_dir, "de")
+sm_genesets <- read_stage_manifest(staged$results_dir, "genesets")
+sm_plots <- read_stage_manifest(staged$results_dir, "plots")
+assert_true(identical(sm_design$step, "modern_de_design"), "design stage step name")
+assert_true(identical(sm_design$stage, "design"), "design stage identifier")
+assert_true(identical(sm_design$status, "ok"), "design stage status ok")
+assert_true("cpm_matrix.tsv" %in% as_chr(sm_design$files), "design stage lists cpm_matrix.tsv")
+assert_true(identical(sm_de$step, "modern_de_de"), "de stage step name")
+assert_true(grepl("skipped", sm_de$status, fixed = TRUE), "de stage recorded skipped when no DE features")
+assert_true(identical(sm_genesets$step, "modern_de_genesets"), "genesets stage step name")
+assert_true(grepl("skipped", sm_genesets$status, fixed = TRUE), "genesets stage recorded skipped")
+assert_true(identical(sm_plots$step, "modern_de_plots"), "plots stage step name")
+assert_true(grepl("skipped", sm_plots$status, fixed = TRUE), "plots stage recorded skipped")
+stage_names <- vapply(m_stage$stages, function(x) as.character(x$stage), character(1))
+assert_true(identical(stage_names, c("design", "de", "genesets", "plots")),
+            "final manifest stages metadata lists all four stages in order")
+
+# ---- 2. rerunning plots must not touch design/DE outputs ----------------------
+state_dir <- file.path(staged$results_dir, ".modern_de_stages", "test")
+modern_dir <- file.path(staged$results_dir, "models", "test", "modern")
+tracked <- c(
+  file.path(modern_dir, "cpm_matrix.tsv"),
+  file.path(state_dir, "design.rds"),
+  file.path(state_dir, "de.rds")
+)
+before_md5 <- tools::md5sum(tracked)
+stale_plot <- file.path(modern_dir, "plots", "stale_old.png")
+file.create(stale_plot)
+plot_args <- build_args(scripts$plots, staged$results_dir, s_design, counts_dir)
+r_plot <- run_script(scripts$plots, plot_args, file.path(work, "log_plots_rerun.txt"))
+expect_ok(r_plot, "plots rerun")
+after_md5 <- tools::md5sum(tracked)
+assert_true(identical(unname(before_md5), unname(after_md5)),
+            "plot rerun changed design/DE outputs or state")
+assert_true(!file.exists(stale_plot), "plot stage removed stale plot")
+# manifest stage still passes on unchanged states
+r_man <- run_script(
+  scripts$manifest,
+  build_args(scripts$manifest, staged$results_dir, s_design, counts_dir),
+  file.path(work, "log_manifest_rerun.txt")
+)
+expect_ok(r_man, "manifest rerun")
+
+# ---- 3. two-sample log2FC-only staged parity ---------------------------------
+res_mono_two <- file.path(work, "results_mono_two")
+r <- run_monolithic(work, "two", build_args(scripts$monolithic, res_mono_two, s_two, counts_dir))
+staged_two <- run_stages(work, "two", function(script, results_dir) {
+  build_args(script, results_dir, s_two, counts_dir)
+})
+m_mono_two <- read_manifest(res_mono_two)
+m_stage_two <- read_manifest(staged_two$results_dir)
+assert_manifest_parity(m_mono_two, m_stage_two, "two-sample")
+assert_true(identical(m_stage_two$method, "two_sample_log2fc_only"),
+            "staged two-sample method recorded")
+assert_true(identical(m_stage_two$two_sample_groups$numerator, "treatment"),
+            "staged two-sample numerator recorded")
+assert_true(identical(m_stage_two$two_sample_groups$denominator, "control"),
+            "staged two-sample denominator recorded")
+assert_true(file.exists(file.path(staged_two$results_dir, "models", "test", "modern",
+                                  "de_log2fc_only.tsv")),
+            "staged two-sample DE table produced")
+assert_true(file.exists(file.path(staged_two$results_dir, "models", "test", "modern",
+                                  "plots", "log2fc_only.png")),
+            "staged two-sample plot produced")
+compare_tsv_equal(
+  file.path(res_mono_two, "models", "test", "modern", "de_log2fc_only.tsv"),
+  file.path(staged_two$results_dir, "models", "test", "modern", "de_log2fc_only.tsv"),
+  "staged vs monolithic two-sample DE table"
+)
+sm_de_two <- read_stage_manifest(staged_two$results_dir, "de")
+sm_plots_two <- read_stage_manifest(staged_two$results_dir, "plots")
+assert_true("de_log2fc_only.tsv" %in% as_chr(sm_de_two$files),
+            "DE stage manifest lists two-sample table")
+assert_true(all(c("plots/log2fc_only.png", "plots/log2fc_only.pdf") %in%
+                  as_chr(sm_plots_two$files)),
+            "plot stage manifest lists two-sample plots")
+
+# ---- 4. missing input in design stage fails explicitly -----------------------
+res_bad <- file.path(work, "results_stage_missing_input")
+args_bad <- build_args(scripts$design, res_bad, s_design, counts_dir,
+                       counts_table = file.path(work, "does_not_exist_counts.tsv"))
+r_bad <- run_script(scripts$design, args_bad, file.path(work, "log_missing_input.txt"))
+assert_true(!identical(as.integer(r_bad$status), 0L), "missing counts table must fail")
+assert_true(grepl("not found", r_bad$log, ignore.case = TRUE),
+            "missing counts table error explicit")
+assert_true(!file.exists(file.path(res_bad, "models", "test", "modern",
+                                   "modern_de.manifest.json")),
+            "failed design run must not write final manifest")
+assert_true(!file.exists(file.path(res_bad, "models", "test", "modern", "stages",
+                                   "modern_de_design.manifest.json")),
+            "failed design run must not write design stage manifest")
+
+# ---- 5. missing upstream stage state fails explicitly ------------------------
+res_no_design <- file.path(work, "results_stage_no_design")
+args_de <- build_args(scripts$de, res_no_design, s_design, counts_dir)
+r_de <- run_script(scripts$de, args_de, file.path(work, "log_missing_state.txt"))
+assert_true(!identical(as.integer(r_de$status), 0L), "DE stage without design state must fail")
+assert_true(grepl("design stage state not found", r_de$log, fixed = TRUE),
+            "missing design state error explicit")
+
+cat("OK: R modern_de stage tests passed (", work, ")\n", sep = "")

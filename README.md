@@ -48,6 +48,10 @@ snakemake prepare --cores 1                 # legacy Prepare(): Startup.Data.rds
 snakemake qc_all --cores 1                  # QC и диагностика дизайна: results/qc/*.tsv, qc_report.html, qc.manifest.json
 snakemake de_all --cores 4                  # legacy DE (edgeR/DESeq2) для всех моделей
 snakemake modern_de_all --cores 4           # DESeq2+apeglm, limma-voom/trend, fgsea, GSVA/ssGSEA, графики (любой организм)
+snakemake modern_de_design_all --cores 1    # стадия design/data: дизайн, counts, CPM, кэш аннотации
+snakemake modern_de_de_all --cores 4        # стадия DE: DESeq2/limma/two-sample таблицы
+snakemake modern_de_genesets_all --cores 4  # стадия gene sets: fgsea/GSVA/ssGSEA
+snakemake modern_de_plots_all --cores 1     # стадия графиков (volcano/MA/log2fc)
 snakemake enrichplot_all --cores 4          # современный слой ORA + enrichplot (dotplot/cnetplot/emapplot/heatplot, GSEA-графики)
 snakemake enrichment_all --cores 8          # legacy-обогащение (все БД и виды classic/trends; WikiPathways GMT скачивается автоматически)
 snakemake all --cores 8 --until reports_all               # всё до отчётов включительно
@@ -132,7 +136,10 @@ reports`).
   наборов (`gene_sets`). Для животных с `msigdb: true` используется MSigDB
   (`[H]`); для растений/грибов/дрожжей значение `[H]` автоматически заменяется
   на коллекции из профиля организма (GO BP/CC/MF, KEGG, Plant Reactome,
-  MapMan, WikiPathways и т. п.), либо можно указать свой поднабор коллекций;
+  MapMan, WikiPathways и т. п.), либо можно указать свой поднабор коллекций.
+  Расчёт разбит на независимо перезапускаемые стадии (`modern_de_design` →
+  `modern_de_de` → `modern_de_genesets` / `modern_de_plots` → `modern_de`),
+  см. раздел «Стадии modern_de (issue #9)»;
 - `wikipathways.gmt_file` — путь для автоматически скачиваемого текущего GMT
   WikiPathways (`resources/wikipathways/wikipathways-current.gmt`);
 - `steps.enrichplot_viz` — отдельный слой современных ORA-визуализаций
@@ -551,6 +558,8 @@ results/
   models/<slug>/kegg_viz/...                             # kegg_viz
   models/<slug>/profile_<db>/...                         # profile
   models/<slug>/modern/...                               # modern_de (DE, fgsea, GSVA, plots, cpm_matrix.tsv)
+  models/<slug>/modern/stages/modern_de_*.manifest.json  # stage-манифесты (design/de/genesets/plots)
+  .modern_de_stages/<slug>/{design,de,genesets,plots}.rds # скрытые stage-состояния (issue #9)
   models/<slug>/de_comparison/...                        # de_comparison (сравнение методов DE, HTML/UpSet)
   models/<slug>/enrichplot/ora_*.tsv, plots/...          # enrichplot_viz (ORA + графики)
   models/<slug>/report/model_report.html                 # Quarto-отчёт по модели
@@ -591,6 +600,47 @@ Legacy-шаги пишут в скрытый `results/.legacy/` (там же о�
 относительные пути от канонической папки шага; `bin/check_results.py` проверяет,
 что в каждой папке есть реальные файлы и все записи манифеста существуют.
 
+### Стадии modern_de (issue #9)
+
+`modern_de` разделён на независимо перезапускаемые Snakemake-стадии с
+переиспользуемыми границами; цель `modern_de_all` и контракт
+`results/models/<slug>/modern/modern_de.manifest.json` сохранены:
+
+| Стадия | Правило / скрипт | Входы | Выходы (канонические) |
+|---|---|---|---|
+| design/data | `modern_de_design`, `step_modern_de_design.R` + `modern_de_design_impl.R` | samples, counts, аннотация, Prepare (`CPMs.tsv`/`Startup.Data.rds`) для legacy | дизайн/валидация, `cpm_matrix.tsv`, `stages/modern_de_design.manifest.json`, `.modern_de_stages/<slug>/design.rds` |
+| DE methods | `modern_de_de`, `step_modern_de_de.R` + `modern_de_de_impl.R` | только design state | `de_deseq2_{apeglm,mle}.tsv`, `de_limma_voom.tsv`, `de_limma_trend.tsv`, `de_log2fc_only.tsv`, `stages/modern_de_de.manifest.json` |
+| gene sets | `modern_de_genesets`, `step_modern_de_genesets.R` + `modern_de_genesets_impl.R` | design + DE state, annotation | `fgsea_*.tsv`, `gsva_*.tsv`, `ssgsea_*.tsv`, `stages/modern_de_genesets.manifest.json` |
+| plots | `modern_de_plots`, `step_modern_de_plots.R` + `modern_de_plots_impl.R` | design + DE state (без gene-set стадии) | `plots/volcano_*`, `plots/ma_*`, `plots/log2fc_only.*`, `stages/modern_de_plots.manifest.json` |
+| comparison/manifest | `modern_de`, `step_modern_de_manifest.R` + `modern_de_manifest_impl.R` | stage-состояния/манифесты | `modern_de.manifest.json` (совместимые поля + `stages`) |
+
+- Общие хелперы стадий — `workflow/scripts/modern_de_shared.R` (CLI/state/
+  manifest-инфраструктура); каждый stage-скрипт объявляет в `input` ровно те
+  R-файлы, которые `source`-ит, поэтому правка `step_modern_de_plots.R`/
+  `modern_de_plots_impl.R` перезапускает только plots + финальный манифест,
+  правка DE-скрипта — DE и downstream (gene sets/plots/manifest), без
+  пересчёта CPM/дизайна, а правка gene-set скрипта — только gene sets +
+  manifest. Legacy RTrans methods (`legacy/RTrans_main_scripts/RTrans.methods*.R`)
+  объявлены зависимостями legacy-правил, читаемые annotation.R legacy RefSeq
+  таблицы — входом design-стадии (если файл есть); шаблоны `reports/*.qmd` и
+  хелперы `report_params.py`/`analysis_plan.py` объявлены во входах
+  report-правил.
+- `step_modern_de.R` сохранён как обратно совместимая монолитная CLI-точка
+  входа: очищает `modern/` и вызывает те же stage-функции in-process, выдавая
+  те же канонические файлы и манифест (и те же stage-манифесты).
+- `modern_de.manifest.json` по-прежнему содержит прежние ключи/эффекты/метки/
+  `skipped`-статусы и список `files`; дополнительно добавлен блок `stages`
+  (пути/статусы/файлы stage-манифестов). `bin/check_results.py` проверяет
+  согласованность `modern/stages/*.manifest.json` с финальным манифестом
+  (и обратно совместим со старыми манифестами без `stages/`).
+- Цели стадий: `modern_de_design_all`, `modern_de_de_all`,
+  `modern_de_genesets_all`, `modern_de_plots_all`; `modern_de_all` запускает
+  всю цепочку до финального манифеста. Тесты:
+  `tests/test_modern_de_stages.R` (R-паритет стадий/монолита, two-sample,
+  skipped/missing, неизменность design/DE при перезапуске plots) и
+  `tests/test_modern_de_stages.py` (план, DAG-контракты, check_results,
+  reports-зависимости).
+
 Типовые сценарии:
 
 ```bash
@@ -609,10 +659,12 @@ snakemake all --until enrichment_all --cores 8
 
 Цели (target-правила): `all`, `prepare`, `de_all`, `heatmaps_all`,
 `indetails_all`, `enrichment_all`, `kegg_viz_all`, `profiles_all`,
-`modern_de_all`, `enrichplot_all`, `annotation_coverage_all`, `wgcna_all`,
-`qc_all`, `cross_model_all`, `reports_all`, `run_manifest_all`, `analysis_plan`. Отчёт по покрытию аннотаций можно
-пересобрать отдельно: `snakemake annotation_coverage_all --cores 1` (выходы в
-`results/annotation_coverage/`).
+`modern_de_all`, `modern_de_design_all`, `modern_de_de_all`,
+`modern_de_genesets_all`, `modern_de_plots_all`, `enrichplot_all`,
+`annotation_coverage_all`, `wgcna_all`, `qc_all`, `cross_model_all`,
+`reports_all`, `run_manifest_all`, `analysis_plan`. Отчёт по покрытию
+аннотаций можно пересобрать отдельно: `snakemake annotation_coverage_all
+--cores 1` (выходы в `results/annotation_coverage/`).
 
 Параметры Quarto-отчётов передаются не через длинные Base64-аргументы, а через
 отслеживаемые JSON-файлы (правила `report_params` и
@@ -1044,8 +1096,14 @@ key=value`, который задаёт ключи верхнего уровня
   простая модель, контраст/референс, ошибка неоднозначного эффекта, явный
   коэффициент, имя предиктора с пробелом, несовпадение наборов генов, NA,
   дубликаты, counts table, two-sample log2FC-only, очистка stale-файлов;
-  `tests/test_annotation_coverage.R` — покрытие аннотаций: partial mappings,
-  дубликаты/неоднозначные `symbol`/`entrez`/term mappings, пустая коллекция,
+  `tests/test_modern_de_stages.R` — поэтапный запуск
+  `step_modern_de_{design,de,genesets,plots,manifest}.R`, паритет с монолитным
+  `step_modern_de.R` (манифест, `cpm_matrix.tsv`, two-sample таблица/график),
+  stage-манифесты и `stages` в финальном манифесте, skipped-стадии,
+  отсутствующие входы/состояния и неизменность design/DE при перезапуске
+  стадии графиков; `tests/test_modern_de_stages.py` — план/DAG-контракты,
+  check_results и reports-зависимости;
+  `tests/test_annotation_coverage.R` — покрытие аннотаций: partial mappings,  дубликаты/неоднозначные `symbol`/`entrez`/term mappings, пустая коллекция,
   недоступные/пропущенные источники (`NA`, не 0), InterPro-only custom genome,
   знаменатели входного universe, фильтр размеров наборов, версии ресурсов,
   экспорт TSV/HTML/манифеста; `tests/test_count_io.R`,
@@ -1083,6 +1141,7 @@ key=value`, который задаёт ключи верхнего уровня
 python bin/check_config.py config/config.yaml
 python -m unittest discover -s tests -p "test_*.py" -v
 Rscript tests/test_modern_de.R
+Rscript tests/test_modern_de_stages.R
 Rscript tests/test_annotation_coverage.R
 Rscript tests/test_qc.R
 Rscript tests/test_de_comparison.R
@@ -1096,7 +1155,8 @@ CI-job `python-tests` устанавливает `pyyaml openpyxl pandas jsonsch
 запускает проверку конфига + все Python-тесты; `snakemake-dry-run` ставит
 Snakemake 9 и проверяет DAG; `r-tests` ставит R-пакеты
 `data.table`, `ggplot2`, `ggrepel`, `jsonlite`, `yaml`, `base64enc` и
-запускает `tests/test_modern_de.R`, `tests/test_enrichplot_inputs.R`,
+запускает `tests/test_modern_de.R`, `tests/test_modern_de_stages.R`,
+`tests/test_enrichplot_inputs.R`,
 `tests/test_annotation_coverage.R`, `tests/test_qc.R`,
 `tests/test_de_comparison.R`, `tests/test_cross_model.R` (и другие R-тесты).
 Отдельный pinned Linux-job `bioc-integration` (`ubuntu-24.04`, micromamba
@@ -1136,6 +1196,10 @@ workflow/rules/annotation_coverage.smk  правило отчёта покрыт
 workflow/scripts/step_qc.R     QC эксперимента и диагностика дизайна моделей
 workflow/rules/qc.smk          правило qc (results/qc/*, qc_report.html, qc.manifest.json)
 workflow/scripts/de_comparison.R  сравнение DE-методов: выравнивание/метрики/UpSet/HTML (issue #16)
+workflow/scripts/step_modern_de.R  монолитный CLI modern_de (совместимость)
+workflow/scripts/step_modern_de_{design,de,genesets,plots,manifest}.R  stage-скрипты (#9)
+workflow/scripts/modern_de_shared.R, modern_de_{design,de,genesets,plots,manifest}_impl.R  stage-реализация (#9)
+workflow/rules/modern_de.smk   правила стадий modern_de + финальный манифест (#9)
 workflow/scripts/step_de_comparison.R  CLI-шаг сравнения DE-методов
 workflow/rules/de_comparison.smk  правило per-model de_comparison
 workflow/scripts/cross_model.R  логика межмодельного анализа (#17)
@@ -1221,7 +1285,8 @@ docs/architecture.md           аудит, архитектура, журнал 
   синтетике Arabidopsis (13 модулей, 13 файлов, `check_results` учитывает
   `wgcna.manifest.json`).
 - [x] Автотесты (`tests/`) и CI workflow (`.github/workflows/ci.yml`):
-  Python unit-тесты, R-интеграционные тесты `step_modern_de.R`,
+  Python unit-тесты, R-интеграционные тесты `step_modern_de.R` и поэтапные
+  `tests/test_modern_de_stages.R`,
   R-тесты `enrichplot_inputs.R` (манифестные входы enrichplot: reused
   directory, disabled DE, limma-trend-only, missing artifacts, descriptive
   comparisons) и Snakemake dry-run.

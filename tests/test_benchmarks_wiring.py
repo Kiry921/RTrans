@@ -10,6 +10,7 @@ EXPECTED_BENCHMARK_RULES = [
     "analysis_plan", "prepare", "de", "heatmaps", "indetails", "enrichment",
     "topgo_enrichment", "kegg_viz", "profile", "summaries",
     "annotation_resources", "wikipathways_gmt", "annotation_coverage", "qc",
+    "modern_de_design", "modern_de_de", "modern_de_genesets", "modern_de_plots",
     "modern_de", "de_comparison", "enrichplot_viz", "cross_model", "wgcna",
     "report_params", "report", "summary_report_params", "summary_report",
     "run_manifest",
@@ -87,6 +88,11 @@ class BenchmarksWiringTests(unittest.TestCase):
         # Spot-check predictable per-model and global paths.
         self.assertIn('os.path.join(LOGS, "benchmarks", "models", "{model}", "modern_de.tsv")',
                       found["modern_de"])
+        for stage in ("design", "de", "genesets", "plots"):
+            self.assertIn(
+                f'os.path.join(LOGS, "benchmarks", "models", "{{model}}", "modern_de_{stage}.tsv")',
+                found[f"modern_de_{stage}"],
+            )
         self.assertIn('os.path.join(LOGS, "benchmarks", "models", "{model}", "report.tsv")',
                       found["report"])
         self.assertIn('os.path.join(LOGS, "benchmarks", "annotation_resources.tsv")',
