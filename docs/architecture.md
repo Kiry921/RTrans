@@ -1630,3 +1630,125 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   Локально R/Quarto не требуются; на сервере/CI проверить открытие
   `gene_lookup.html` из `file://`, реальные Ensembl/NCBI/UniProt/InterPro
   ссылки на реальных данных и many-model прогон.
+
+## 22. P1 issue #20: сравнение запусков (`rtrans compare`)
+
+- **CLI (`bin/rtrans`, `bin/rtrans.py`, `workflow/scripts/compare_runs.py`).**
+  `rtrans compare RUN_A RUN_B` (также `python bin/rtrans.py compare ...` /
+  `python bin/rtrans compare ...`) сравнивает два запуска #12 и объясняет
+  изменения результатов при миграции ПО/входов/аннотаций/дизайна.
+  `bin/rtrans` — исполняемый POSIX-лаунчер с shebang (режим `100755` в git),
+  загружающий `bin/rtrans.py`; на Windows используется `python bin/rtrans.py`.
+  Запуски задаются как архивы `results/runs/<run_id>/`, results-каталоги с
+  `run_manifest.json`, путь к `run_manifest.json` или `run_id` под
+  `--results`/`--results-a`/`--results-b` (`active`/`latest`). Results-root
+  по умолчанию выводится из структуры пути (`<results>/runs/<id>` /
+  `<results>/run_manifest.json`) или задаётся явно. `--project-root(-a/-b)`
+  задаёт корень проекта для чтения относительной таблицы `samples` (по
+  умолчанию `results_root.parent` при наличии маркеров
+  `Snakefile`/`workflow`/`config` или файла samples).
+- **Строгая проверка артефактов.** Архивы #12 не содержат таблиц
+  результатов; таблицы читаются из results-root каждого запуска и только если
+  файл перечислен в `artifacts.files` манифеста и его размер/SHA-256 на диске
+  совпадают с записанными. Иначе фиксируется явный статус (`missing`,
+  `size_changed`, `same_size_modified`, `not_recorded`, `read_error`) и
+  соответствующее сравнение эффектов становится `unavailable`/`error` (общий
+  статус `incompatible`); никакого молчаливого чтения изменённых/посторонних
+  файлов. On-disk целостность каждого запуска (`ok`, `checked`, `unchanged`,
+  `missing_count`, `size_changed_count`, `same_size_modified_count`,
+  `problems`, `unverified_paths`) и сравнение записанных артефактов
+  (`added_in_b`/`removed_from_a`/`changed` с различением `size_changed` и
+  `content_changed_same_size`) входят в отчёт.
+- **Сравнение метаданных.** `config`: deep diff `resolved_config` (пути/
+  added/removed/changed), SHA-256 и пересчёт содержимого, `config_sources`;
+  `samples`: input snapshot (`role`/`path`/`exists`/`size`/`sha256`) и состав
+  таблицы образцов (колонки/строки sample ID/изменённые ячейки, дубликаты и
+  недоступность — явно); `inputs`: все `inputs.files` (машинно-зависимый
+  `configured_path` не считается семантическим изменением); `design`: модели
+  по `slug` added/removed, поля активного `modern_de.manifest.json`
+  (formula/reference_levels/design_columns/contrast/coefficient/limma_effect/
+  effect_description/method/features/samples_used/...), доступные методы,
+  `analysis_plan` (sha256/enabled_steps/skip_reasons/model_manifests/
+  top_manifests/reports); `software`: git (SHA/ветка/dirty/worktree/
+  unavailable), environment lock (путь/sha/размер/content hash; run-specific
+  `archived_snapshot` исключён), runtime Python/R, пакеты Python/R, workflow
+  code (sha/файлы), `annotation_versions` (deep diff), `experiment_fingerprint`
+  и компоненты (справочно; семантический статус определяется явными
+  секциями, т.к. fingerprint включает `configured_path` через
+  `inputs_sha256`); `resources`: `resolved_config.resources`, системные
+  параметры, `analysis_plan.resources` из архивного снимка (SHA-256 снимка
+  сверяется с `analysis_plan.sha256`, иначе явно `unavailable`), WikiPathways/
+  profile sources; `warnings`: warnings/fallbacks multiset,
+  `warnings_by_code`, `skip_reasons`, `validation`; `timings`: elapsed по
+  `started_at`/`completed_at`, `manifest_generation_seconds`, правила
+  Snakemake из `.snakemake/metadata` (delta/ratio, faster/slower/new/removed,
+  job counts; `available=false` с причиной). Тайминги — наблюдения и сами по
+  себе не меняют статус `identical`/`changed`.
+- **Сопоставление эффектов и несовместимости.** Сравниваются только пары с
+  одинаковым `slug` модели и одинаковым `method_key` (`deseq2_apeglm`,
+  `deseq2_mle`, `limma_voom`, `limma_trend`, `two_sample_log2fc_only`);
+  отсутствие модели/метода в одном запуске — `models_only_*`/`only_in_a`/
+  `only_in_b` (изменение, не блокирующая несовместимость). Смена estimator
+  внутри семейства (`apeglm`↔`MLE`, `limma-voom`↔`limma-trend`) —
+  `method_changed_within_family`; смена режима — `method_mode_changed`. Перед
+  сравнением проверяются organism, method mode, `effect_description`,
+  contrast/`deseq2_contrast` (нормализация и внутренняя согласованность
+  contrast↔deseq2_contrast↔limma_effect), coefficient/`deseq2_coefficient`,
+  `coefficient_sign`, `deseq2_shrinkage` (actual/applied/fallback), design
+  formula/`reference_levels`/`design_columns`, `two_sample_groups`, выбор
+  таблицы/estimate_type/is_shrunken/unit (log2FC). Расхождение =>
+  `status: incompatible`, явные `incompatibility_reasons`, `tables: null`
+  (корреляции и gained/lost не считаются). Различие `samples_used` —
+  неблокирующее предупреждение `samples_used_changed`. Для совместимых пар:
+  точное выравнивание по `gene_id` (дубликаты/пустые ID — явная ошибка
+  таблицы), Pearson/Spearman по shared finite log2FC (>=3 гена и ненулевая
+  дисперсия/ранговая дисперсия, иначе `null` + статус/причина), знаки
+  (agreement/disagreement/zero/thresholded), изменения оценок
+  (`n_lfc_changed`, `n_padj_changed`, max/mean abs diff,
+  `estimates_identical`), gained/lost/retained significant по явным порогам
+  (`padj < padj_cutoff AND |log2FC| >= lfc_cutoff`),
+  `both_significant_opposite_direction`; гены только в одном запуске
+  перечисляются отдельно (`genes_only_*`, `significant_genes_only_in_*`) и не
+  смешиваются с matched gained/lost; частичное несовпадение набора генов —
+  `partial_gene_set`, нулевое пересечение — `no_shared_genes` incompatible.
+  Пороги: `--padj-cutoff`/`--lfc-cutoff`, иначе одинаковые значения
+  `de_comparison` обоих запусков, иначе дефолты `0.05`/`1.0` с явной
+  пометкой `default_config_mismatch`/notes. Descriptive two-sample
+  (`two_sample_log2fc_only`, `de_log2fc_only.tsv`): только оценки log2FC,
+  `significance.available=false`, significance counts/гены = `null` с
+  причиной, пороговые counts — `descriptive_threshold_only` (не
+  статистическая значимость). Legacy `models/<slug>/de/de.manifest.json`
+  обнаруживаются и перечисляются в `effects.legacy_not_compared` с
+  `compared: false` (не сравниваются молча).
+- **Экспорт.** В `--out-dir` (по умолчанию `compare_<runA>_vs_<runB>/`;
+  `--overwrite` для непустого каталога) пишутся `compare_report.json`
+  (`schema_version: 1`, `kind: rtrans_run_comparison`, status/summary/
+  thresholds/runs/differences/effects/incompatibilities/
+  unavailable_comparisons/limitations), `metadata_diff.tsv`,
+  `effect_comparisons.tsv`, `effect_gene_changes.tsv` (per-gene
+  presence/category/lfc/padj/significance/porog, `NA` для отсутствующих
+  значений), самодостаточный offline `compare_report.html` (inline CSS, без
+  CDN/скриптов/внешних URL; секции summary/config/samples/inputs/design/
+  software/resources/timings/artifacts/warnings/effects/incompatibilities/
+  limitations; большие таблицы явно ограничены с указанием полного файла) и
+  `compare_manifest.json` (`kind: rtrans_run_comparison_export`, `status`,
+  `runs`, `thresholds`, `files`, `file_sizes`, `file_sha256`, `summary`).
+  Статусы: `identical` (нет семантических различий; тайминги могут отличаться
+  и отражаются в `timing_changed`), `changed`, `incompatible` (несовместимые/
+  недоступные/ошибочные сравнения, проблемы целостности артефактов или
+  несогласованность манифеста). Коды возврата: `0` — совместимо/
+  `identical`/`changed`; `2` — `incompatible` (`--allow-incompatible` даёт
+  `0`, статус в отчёте остаётся `incompatible`); `1` — ошибка использования/
+  IO/валидации манифеста. `--json` печатает машиночитаемую сводку.
+- **Тесты и проверки.** `tests/test_compare_runs.py`: unit (deep diff,
+  Pearson/Spearman и краевые случаи, пороги/источники/несовместимость
+  конфигов), synthetic-запуски через `write_run_manifest` (identical;
+  changed с config/samples/inputs/design/software/resources/artifacts/
+  warnings/timings/эффектами; descriptive two-sample без p-values; добавленные
+  модели/методы; несовместимые contrast/estimator/organism/mode; нарушение
+  целостности same-size modification + missing; legacy), CLI subprocess
+  (`bin/rtrans.py` и `bin/rtrans`, `--results-a/b`/run_id, `--json`,
+  `--overwrite`, коды 0/1/2, экспорт/манифест/TSV/HTML offline, ошибки
+  манифеста/пути/аргументов) и `check_config.py`. Python-only, R/Quarto не
+  требуются; локально выполняются `python -m unittest ...`, `py_compile`,
+  `python bin/check_config.py config/config.yaml`, `git diff --check`.
