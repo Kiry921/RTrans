@@ -1,0 +1,6 @@
+assay_sample_id	rna_sample_id	subject_id	timepoint	condition	batch
+P01	RNA_S1	S1	V1	control	B1
+P02	RNA-S2	S2	V1	control	B2
+P03	RNA_S3	S3	V1	treated	B1
+P04	RNA_S4	S4	V1	treated	B2
+P_EXT	NA	S6	V1	treated	B1

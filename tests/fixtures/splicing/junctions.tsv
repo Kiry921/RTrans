@@ -1,0 +1,7 @@
+junction_id	gene_id	chromosome	strand	upstream_exon_id	downstream_exon_id
+J1	G1	chr1	+	E1	E2
+J2	G1	chr1	+	E2	E3
+J3	G1	chr1	+	E1	E3
+J4	G2	chr2	-	E4	E5
+J5	G2	chr2	-	E5	E6
+J6	G2	chr2	-	E4	E6

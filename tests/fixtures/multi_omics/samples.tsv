@@ -1,0 +1,6 @@
+sample_id	subject_id	timepoint	condition	batch	aliases
+RNA_S1	S1	V1	control	B1	RNA-S1|R1_RNA
+RNA_S2	S2	V1	control	B2	RNA-S2
+RNA_S3	S3	V1	treated	B1	NA
+RNA_S4	S4	V1	treated	B2	NA
+RNA_S5	S5	V1	treated	B1	NA
