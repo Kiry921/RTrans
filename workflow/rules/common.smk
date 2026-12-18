@@ -321,6 +321,19 @@ def de_comparison_targets():
     return _plan_manifest_targets("de_comparison")
 
 
+def effective_config_b64():
+    """Pass the effective (merged) Snakemake config to Python steps.
+
+    Rules that invoke helper scripts via ``--config <base yaml>`` would
+    otherwise ignore experiment overrides supplied with ``--configfile``
+    (e.g. replacement experiments); this helper serialises the effective
+    in-memory config so scripts see exactly what Snakemake resolved.
+    """
+    return base64.b64encode(
+        json.dumps(config, ensure_ascii=False, default=str).encode("utf-8")
+    ).decode("ascii")
+
+
 def de_excel_config_b64():
     """Pass optional `de_excel:` options (top_n/thresholds/limits) to the step."""
     return base64.b64encode(

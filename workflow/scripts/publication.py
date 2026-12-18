@@ -26,6 +26,7 @@ This module is independent of Snakemake so it can be shared by the rule,
 from __future__ import annotations
 
 import argparse
+import base64
 import csv
 import hashlib
 import json
@@ -3181,6 +3182,11 @@ def main(argv=None):
     )
     ap.add_argument("--root", default=None, help="Project root (default: repository root)")
     ap.add_argument("--config", default=None, help="Config YAML (default: <root>/config/config.yaml)")
+    ap.add_argument(
+        "--config-b64",
+        default=None,
+        help="Base64-encoded JSON of the effective merged config (preferred over --config contents)",
+    )
     ap.add_argument("--results-dir", default=None, help="Results directory")
     ap.add_argument("--out-dir", default=None, help="Output directory (default: <results_dir>/publication)")
     ap.add_argument("--plan", default=None, help="Optional analysis_plan.json path")
@@ -3194,6 +3200,17 @@ def main(argv=None):
         if not config_path or not config_path.exists():
             print(f"error: config not found: {args.config}", file=sys.stderr)
             return 1
+    if args.config_b64:
+        try:
+            decoded = json.loads(base64.b64decode(args.config_b64).decode("utf-8"))
+        except Exception as exc:
+            print(f"error: cannot parse --config-b64: {exc}", file=sys.stderr)
+            return 1
+        if not isinstance(decoded, dict):
+            print("error: --config-b64 must decode to a JSON object", file=sys.stderr)
+            return 1
+        config = decoded
+    elif args.config:
         data = _read_yaml(config_path)
         if data is None:
             print(f"error: cannot parse config: {config_path}", file=sys.stderr)

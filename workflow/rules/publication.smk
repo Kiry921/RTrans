@@ -26,6 +26,7 @@ rule publication:
     params:
         script = os.path.join(SCRIPTS_DIR, "publication.py"),
         config_file = os.path.join(ROOT, "config", "config.yaml"),
+        config_b64 = effective_config_b64(),
         results_dir = RESULTS,
         out_dir = lambda wildcards: norm_smk_path(_root_path(os.path.join(RESULTS, "publication"))),
         logs = LOGS,
@@ -39,5 +40,5 @@ rule publication:
     shell:
         """
         mkdir -p {params.logs:q}
-        python3 {params.script:q} --root {ROOT:q} --config {params.config_file:q} --results-dir {params.results_dir:q} --out-dir {params.out_dir:q} > {log:q} 2>&1
+        python3 {params.script:q} --root {ROOT:q} --config {params.config_file:q} --config-b64 {params.config_b64:q} --results-dir {params.results_dir:q} --out-dir {params.out_dir:q} > {log:q} 2>&1
         """

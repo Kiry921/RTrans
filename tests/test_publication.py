@@ -1,3 +1,4 @@
+import base64
 import csv
 import json
 import shutil
@@ -909,6 +910,11 @@ class PublicationFullStackTests(unittest.TestCase):
             self.assertIn('script = os.path.join(SCRIPTS_DIR, "publication.py")', rule)
             self.assertIn("python3 {params.script:q}", rule)
             self.assertNotIn('rscript("publication.py")', rule)
+            # Effective merged config must be passed to publication.py so
+            # --configfile experiment overrides are reflected in methods/facts.
+            self.assertIn("def effective_config_b64():", common)
+            self.assertIn("config_b64 = effective_config_b64()", rule)
+            self.assertIn("--config-b64 {params.config_b64:q}", rule)
 
             # CLI direct works and writes all files.
             out = res / "publication"
@@ -921,6 +927,31 @@ class PublicationFullStackTests(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertTrue((out / "methods.md").exists())
             self.assertTrue((out / "supplementary_tables" / "samples.tsv").exists())
+            # CLI --config-b64 (effective merged config) wins over --config
+            # (base YAML) so override experiments are published accurately.
+            base_cfg = json.loads(json.dumps(cfg))
+            base_cfg["species"] = "mouse"
+            base_cfg["organism"] = "mouse"
+            base_cfg["models"] = [{"name": "WrongModel", "slug": "wrong_model"}]
+            base_cfg_path = tmp / "base_config.yaml"
+            base_cfg_path.write_text(yaml.safe_dump(base_cfg), encoding="utf-8")
+            out_effective = tmp / "results_effective" / "publication"
+            b64 = base64.b64encode(
+                json.dumps(cfg, ensure_ascii=False).encode("utf-8")
+            ).decode("ascii")
+            r2 = subprocess.run(
+                [sys.executable, str(PUBLICATION_SCRIPT), "--root", str(root),
+                 "--config", str(base_cfg_path), "--config-b64", b64,
+                 "--results-dir", "results",
+                 "--out-dir", str(out_effective)],
+                cwd=root, capture_output=True, text=True,
+            )
+            self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
+            methods_eff = (out_effective / "methods.md").read_text(encoding="utf-8")
+            self.assertNotIn("WrongModel", methods_eff)
+            self.assertIn("Condition", methods_eff)
+            sup_models = read_tsv(out_effective / "supplementary_tables" / "models_design.tsv")
+            self.assertEqual(sup_models[0]["model"], "Condition")
 
 
 if __name__ == "__main__":
