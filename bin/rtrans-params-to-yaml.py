@@ -232,7 +232,77 @@ DESIGN_HEADER_ALIASES = {
     "contrast_denominator": "contrast_denominator", "denominator": "contrast_denominator",
     "reference_levels": "reference_levels", "reference_level": "reference_levels",
     "reference": "reference_levels",
+    "paired": "paired", "paired_model": "paired",
 }
+
+
+def parse_bool_cell(value, label):
+    s = clean_text(value)
+    if not s:
+        return None
+    low = s.lower()
+    if low in TRUE_VALUES:
+        return True
+    if low in FALSE_VALUES:
+        return False
+    raise ValueError(f"{label}: expected boolean true/false (got {value!r})")
+
+
+def read_paired_config(basic_pairs, sample_columns):
+    """Optional paired/repeated-measures config from Basic parameters.
+
+    Recognised keys (case-insensitive): `paired subject column`,
+    `paired condition column`, `paired design`, `paired subject effect`.
+    Returns None when no paired options are configured.
+    """
+    subject_col = clean_text(find_key(
+        basic_pairs, "paired subject column", "paired.subject_column",
+        "paired.subject.column", default=""))
+    cond_col = clean_text(find_key(
+        basic_pairs, "paired condition column", "paired.condition_column",
+        "paired.condition.column", default=""))
+    design_val = clean_text(find_key(
+        basic_pairs, "paired design", "paired.design", default=""))
+    effect_val = clean_text(find_key(
+        basic_pairs, "paired subject effect", "paired.subject_effect", default=""))
+    if not subject_col:
+        if cond_col or design_val or effect_val:
+            raise ValueError(
+                "Paired options require 'paired subject column' "
+                "(paired.subject_column) in Basic parameters"
+            )
+        return None
+    cols = [str(c) for c in sample_columns]
+    if subject_col not in cols:
+        raise ValueError(
+            f"paired subject column {subject_col!r} not found in Sample setup "
+            f"columns: {cols}"
+        )
+    out = {"subject_column": subject_col}
+    if cond_col:
+        if cond_col not in cols:
+            raise ValueError(
+                f"paired condition column {cond_col!r} not found in Sample setup "
+                f"columns: {cols}"
+            )
+        out["condition_column"] = cond_col
+    if design_val:
+        d = design_val.lower()
+        if d not in ("auto", "paired", "repeated_measures"):
+            raise ValueError(
+                "paired design must be one of auto, paired, repeated_measures "
+                f"(got {design_val!r})"
+            )
+        out["design"] = d
+    if effect_val:
+        e = effect_val.lower()
+        if e != "fixed":
+            raise ValueError(
+                "paired subject effect must be 'fixed'; random/correlated "
+                "blocking effects are not supported"
+            )
+        out["subject_effect"] = e
+    return out
 
 
 def _norm_header(value):
@@ -397,6 +467,11 @@ def read_model_design_sheet(wb, models, slugs):
         refs = parse_reference_levels_value(rec.get("reference_levels", ""), name)
         if refs:
             entry["reference_levels"] = refs
+        paired_text = clean_text(rec.get("paired", ""))
+        if paired_text:
+            entry["paired"] = parse_bool_cell(
+                paired_text, f"Model design ({name}): paired"
+            )
         if entry:
             out[name] = entry
     return out
@@ -482,6 +557,10 @@ def main():
     # --- sample setup -----------------------------------------------------
     samples = read_table_sheet(wb["Sample setup"]) if "Sample setup" in wb.sheetnames else pd.DataFrame()
     samples.to_csv(out / "samples.tsv", sep="\t", index=False)
+    try:
+        paired_cfg = read_paired_config(basic_pairs, list(samples.columns))
+    except ValueError as exc:
+        sys.exit(f"error: {exc}")
 
     annotations = pd.DataFrame()
     if "Heatmaps annotation" in wb.sheetnames:
@@ -749,6 +828,7 @@ def main():
         "wgcna_groups": wgcna_groups_path,
         "analyses_groups": analyses_groups_cfg_path,
         "models": model_entries,
+        **({"paired": paired_cfg} if paired_cfg else {}),
         "steps": steps,
         "modern_de": {
             "features": ["deseq2", "limma_voom", "limma_trend", "fgsea", "ssgsea", "gsva", "plots"],

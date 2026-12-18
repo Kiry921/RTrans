@@ -111,6 +111,55 @@ models <- decode_json_arg("models-b64")
 if (is.null(models)) models <- list()
 if (!is.list(models)) stop("`models-b64` must decode to a list of model specs")
 
+pair_raw <- NULL
+if (!is.null(args[["paired-b64"]])) pair_raw <- decode_json_arg("paired-b64")
+if (is.null(pair_raw)) pair_raw <- list()
+paired_cfg <- paired_config_normalize(pair_raw)
+paired_subject_cols <- if (isTRUE(paired_cfg$active)) paired_cfg$subject_column else character()
+
+infer_paired_condition_column <- function(models_list, cfg) {
+  if (!isTRUE(cfg$active) || nzchar(cfg$condition_column)) return(cfg$condition_column)
+  candidates <- character()
+  for (m in models_list) {
+    if (!is.list(m)) next
+    if (identical(m$paired, FALSE)) next
+    formula_explicit <- model_text(m$formula)
+    preds <- character()
+    if (!is.null(formula_explicit)) {
+      fstr <- formula_explicit
+      if (!startsWith(fstr, "~")) fstr <- paste("~", fstr)
+      f <- tryCatch(stats::as.formula(fstr), error = function(e) NULL)
+      if (is.null(f)) next
+      preds <- unique(all.vars(f))
+      if (!(cfg$subject_column %in% preds)) next
+    } else {
+      model_clean <- gsub("~", "", as_chr1(m$name), fixed = TRUE)
+      base <- trimws(strsplit(model_clean, "+", fixed = TRUE)[[1]])
+      base <- base[nzchar(base)]
+      preds <- unique(c(cfg$subject_column, base))
+    }
+    cr <- m$contrast
+    cf <- NULL
+    if (is.list(cr) && length(cr)) {
+      if (!is.null(names(cr))) cf <- model_text(cr$factor)
+      else cf <- model_text(cr[[1]])
+    } else if (is.character(cr) && length(cr)) {
+      cf <- model_text(cr[1])
+    }
+    cc <- paired_choose_condition_column(cfg, preds, cfg$subject_column, cf)
+    if (nzchar(cc) && !(cc %in% candidates)) candidates <- c(candidates, cc)
+  }
+  if (length(candidates) == 1L) candidates else ""
+}
+paired_condition_inferred <- FALSE
+if (isTRUE(paired_cfg$active) && !nzchar(paired_cfg$condition_column)) {
+  inferred_cond <- infer_paired_condition_column(models, paired_cfg)
+  if (nzchar(inferred_cond)) {
+    paired_cfg$condition_column <- inferred_cond
+    paired_condition_inferred <- TRUE
+  }
+}
+
 # ---- output directory --------------------------------------------------------
 out_dir <- file.path(results_abs, "qc")
 removed_stale <- clean_output_dir(out_dir)
@@ -842,7 +891,9 @@ for (cn in metadata_cols) {
   v <- meta_raw[[cn]]
   present <- v[!is.na(v)]
   n_present <- length(present)
-  explicit <- cn %in% qc$pairing_columns
+  explicit_qc <- cn %in% qc$pairing_columns
+  configured_pairing <- cn %in% paired_subject_cols
+  explicit <- explicit_qc || configured_pairing
   id_like <- id_like_col(cn)
   if (n_present == 0L) {
     tab <- integer(0)
@@ -859,9 +910,13 @@ for (cn in metadata_cols) {
   n_in_repeat <- sum(counts[counts >= 2L])
   has_repeats <- n_present >= 2L && n_unique < n_present
   candidate <- has_repeats && (explicit || id_like)
-  reason <- if (explicit && has_repeats) {
+  reason <- if (configured_pairing && has_repeats) {
+    "explicit paired.subject_column with repeated values"
+  } else if (configured_pairing) {
+    "explicit paired.subject_column; no repeated values"
+  } else if (explicit_qc && has_repeats) {
     "explicit qc.pairing_columns with repeated values"
-  } else if (explicit) {
+  } else if (explicit_qc) {
     "explicit qc.pairing_columns; no repeated values"
   } else if (id_like && has_repeats) {
     "ID-like column name with repeated values"
@@ -883,6 +938,7 @@ for (cn in metadata_cols) {
     explicit_pairing = explicit,
     candidate_pairing = candidate,
     reason = reason,
+    configured_pairing = configured_pairing,
     stringsAsFactors = FALSE
   )
   if (candidate) {
@@ -955,7 +1011,8 @@ pairing_summary_df <- if (length(pairing_summary_rows)) {
              n_present = integer(), n_unique_nonmissing = integer(), max_repeat = integer(),
              n_repeat_groups = integer(), n_samples_in_repeat_groups = integer(),
              id_like_name = logical(), explicit_pairing = logical(),
-             candidate_pairing = logical(), reason = character(), stringsAsFactors = FALSE)
+             candidate_pairing = logical(), reason = character(),
+             configured_pairing = logical(), stringsAsFactors = FALSE)
 }
 pairing_groups_df <- if (length(pairing_group_rows)) {
   do.call(rbind, pairing_group_rows)
@@ -963,6 +1020,45 @@ pairing_groups_df <- if (length(pairing_group_rows)) {
   data.frame(basis = character(), group_key = character(), samples = character(),
              size = integer(), note = character(), stringsAsFactors = FALSE)
 }
+
+# ---- paired / repeated-measures design diagnostics (issue #22) --------------
+# Explicitly configured paired.subject_column: per-subject completeness,
+# missing pairs, duplicate subject x condition cells and subject x metadata
+# confounding.  Diagnostics are advisory (samples preserved) and warnings use
+# the unified warning_summary table.
+paired_diag <- list(
+  summary = paired_empty_summary_df(),
+  subjects = paired_empty_subjects_df(),
+  confounding = paired_empty_confounding_df(),
+  warnings = list(),
+  condition_column = if (isTRUE(paired_cfg$active)) paired_cfg$condition_column else ""
+)
+if (isTRUE(paired_cfg$active)) {
+  pv <- paired_extract_sample_values(
+    samples, sample_ids, paired_cfg,
+    error_on_missing_subject = FALSE,
+    error_on_missing_condition = FALSE
+  )
+  metadata_for_paired <- meta_raw[, setdiff(metadata_cols, paired_cfg$subject_column), drop = FALSE]
+  paired_diag <- paired_diagnose_values(
+    sample_ids,
+    subject = pv$subject,
+    condition = if (isTRUE(pv$has_condition)) pv$condition else NULL,
+    condition_column = pv$condition_column,
+    metadata = metadata_for_paired,
+    paired_cfg = paired_cfg
+  )
+  for (w in paired_diag$warnings) {
+    add_warning(
+      w$code, "pairing", target = w$target, metric = w$metric,
+      value = w$value, threshold = w$threshold, message = w$message,
+      explanation = w$explanation, severity = w$severity
+    )
+  }
+}
+paired_summary_df <- paired_diag$summary
+paired_subjects_df <- paired_diag$subjects
+paired_confounding_df <- paired_diag$confounding
 
 # ---- confounding among metadata columns -------------------------------------
 conf_rows <- list()
@@ -1122,7 +1218,10 @@ empty_design_df <- function() {
     constant_predictors = character(), coefficient = character(),
     contrast = character(), effect_status = character(),
     effect_description = character(), status = character(),
-    warnings = character(), note = character(), stringsAsFactors = FALSE
+    warnings = character(), note = character(),
+    paired = logical(), subject_column = character(), n_subjects = integer(),
+    subject_effect = character(), paired_status = character(),
+    stringsAsFactors = FALSE
   )
 }
 rewrite_formula_expr <- function(expr, map) {
@@ -1165,6 +1264,8 @@ for (mi in seq_along(models)) {
         design_reference_level_missing = "reference level must be observed",
         design_matrix_error = "model.matrix succeeds",
         design_coefficient_missing = "coefficient must be a non-intercept design column",
+        design_paired_spec_invalid = "paired model spec must be consistent with paired.subject_column",
+        design_effect_not_estimable = "effect vector must lie in the row space of the design matrix",
         "design diagnostic condition not satisfied (see message)"
       )
     }
@@ -1180,7 +1281,9 @@ for (mi in seq_along(models)) {
     design_rank = NA_integer_, residual_df = NA_integer_,
     rank_deficient = NA, aliased_columns = "", constant_predictors = "",
     coefficient = "", contrast = "", effect_status = "",
-    effect_description = "", status = "", warnings = "", note = ""
+    effect_description = "", status = "", warnings = "", note = "",
+    paired = FALSE, subject_column = "", n_subjects = NA_integer_,
+    subject_effect = "", paired_status = "not_applicable"
   )
   finish_model <- function() {
     row$warnings <- paste(unique(model_warns), collapse = ";")
@@ -1189,6 +1292,25 @@ for (mi in seq_along(models)) {
 
   formula_explicit <- model_text(m$formula)
   coef_explicit <- model_text(m$coefficient)
+  model_paired_flag <- m$paired
+  if (!is.null(model_paired_flag)) {
+    if (is.list(model_paired_flag)) model_paired_flag <- unlist(model_paired_flag, use.names = FALSE)
+    if (!is.logical(model_paired_flag) || length(model_paired_flag) != 1L || is.na(model_paired_flag)) {
+      mw("design_spec_invalid", sprintf("Model '%s': `paired` must be true, false or null.", name),
+         "Invalid model paired flag; design diagnostics skipped.", metric = "paired", value = "invalid")
+      row$status <- "invalid_spec"
+      finish_model()
+      next
+    }
+  }
+  if (isTRUE(model_paired_flag) && !isTRUE(paired_cfg$active)) {
+    mw("design_paired_spec_invalid",
+       sprintf("Model '%s': `paired: true` requires top-level paired.subject_column configuration.", name),
+       "Add `paired: {subject_column: ...}` to config or remove `paired: true`.")
+    row$status <- "invalid_paired_spec"
+    finish_model()
+    next
+  }
   row$coefficient <- if (is.null(coef_explicit)) "" else coef_explicit
   contrast_raw <- m$contrast
   if (is.list(contrast_raw) && is.null(names(contrast_raw)) && length(contrast_raw) == 3L) {
@@ -1287,6 +1409,75 @@ for (mi in seq_along(models)) {
     row$formula <- paste("~", paste(vapply(predictors, function(p) if (identical(make.names(p), p)) p else paste0("`", p, "`"), character(1)), collapse = " + "))
     row$formula_source <- "derived"
   }
+  # Paired/repeated-measures model resolution (mirrors modern_de design stage):
+  # derived formulas prepend subject_column unless paired: false; explicit
+  # formulas must be consistent with the model paired flag.
+  paired_model <- FALSE
+  paired_subject_omitted <- FALSE
+  if (isTRUE(paired_cfg$active)) {
+    subj_in <- paired_cfg$subject_column %in% predictors
+    if (!is.null(formula_explicit)) {
+      if (isTRUE(model_paired_flag) && !subj_in) {
+        mw("design_paired_spec_invalid",
+           sprintf("Model '%s': `paired: true` requires subject_column '%s' in the design formula.",
+                   name, paired_cfg$subject_column),
+           "Add the subject fixed effect to the formula or remove `paired: true`.")
+        row$status <- "invalid_paired_spec"
+        finish_model()
+        next
+      }
+      if (identical(model_paired_flag, FALSE) && subj_in) {
+        mw("design_paired_spec_invalid",
+           sprintf("Model '%s': `paired: false` conflicts with a formula containing subject_column '%s'.",
+                   name, paired_cfg$subject_column),
+           "Remove `paired: false` or the subject term from the formula.")
+        row$status <- "invalid_paired_spec"
+        finish_model()
+        next
+      }
+      paired_model <- subj_in
+      paired_subject_omitted <- !subj_in && !identical(model_paired_flag, FALSE)
+    } else {
+      if (!identical(model_paired_flag, FALSE)) {
+        if (!subj_in) {
+          predictors <- unique(c(paired_cfg$subject_column, predictors))
+          row$formula <- paste("~", paste(vapply(predictors, function(p) if (identical(make.names(p), p)) p else paste0("`", p, "`"), character(1)), collapse = " + "))
+          row$formula_source <- "derived_paired"
+        }
+        paired_model <- paired_cfg$subject_column %in% predictors
+      } else {
+        paired_model <- paired_cfg$subject_column %in% predictors
+        if (paired_model) {
+          mw("design_paired_spec_invalid",
+             sprintf("Model '%s': `paired: false` conflicts with subject_column '%s' in derived predictors.",
+                     name, paired_cfg$subject_column),
+             "Remove `paired: false` or rename the model.")
+          row$status <- "invalid_paired_spec"
+          finish_model()
+          next
+        }
+      }
+    }
+  } else if (isTRUE(model_paired_flag)) {
+    mw("design_paired_spec_invalid",
+       sprintf("Model '%s': `paired: true` requires top-level paired.subject_column configuration.", name),
+       "Add `paired: {subject_column: ...}` to config or remove `paired: true`.")
+    row$status <- "invalid_paired_spec"
+    finish_model()
+    next
+  }
+  if (isTRUE(paired_model)) {
+    row$paired <- TRUE
+    row$subject_column <- paired_cfg$subject_column
+    row$subject_effect <- "fixed"
+  } else if (isTRUE(paired_cfg$active) && isTRUE(paired_subject_omitted)) {
+    row$paired_status <- "subject_omitted"
+    mw("paired_subject_omitted",
+       sprintf("Model '%s' does not include paired subject_column '%s'; treated as an unpaired model.",
+               name, paired_cfg$subject_column),
+       "Set model `paired: false` to confirm an unpaired analysis, or include the subject fixed effect in the formula.",
+       metric = "paired", value = "subject_omitted", severity = "info")
+  }
   row$predictors <- paste(predictors, collapse = ";")
   missing_preds <- setdiff(predictors, all_cols)
   if (length(missing_preds)) {
@@ -1301,11 +1492,15 @@ for (mi in seq_along(models)) {
     mw("design_reference_unknown_predictor", sprintf("Model '%s': reference_levels refer to predictor(s) not in model: %s.", name, paste(unknown_ref, collapse = ", ")),
        "Unknown reference_levels entries are ignored by design diagnostics; fix config model spec.")
   }
-  factor_preds <- intersect(unique(c(names(ref_levels), if (!is.null(contrast_factor)) contrast_factor)), predictors)
+  factor_preds <- intersect(unique(c(
+    names(ref_levels), if (!is.null(contrast_factor)) contrast_factor,
+    if (isTRUE(paired_model)) paired_cfg$subject_column
+  )), predictors)
   if (!is.null(contrast_factor) && !(contrast_factor %in% predictors)) {
     mw("design_contrast_invalid", sprintf("Model '%s': contrast factor '%s' is not a model predictor.", name, contrast_factor),
        "Invalid contrast specification; effect is not estimable.")
   }
+
 
   meta_preds <- as.data.frame(lapply(predictors, function(p) col_info[[p]]$values), check.names = FALSE)
   colnames(meta_preds) <- predictors
@@ -1314,6 +1509,9 @@ for (mi in seq_along(models)) {
   n_complete <- sum(keep)
   row$n_samples_complete <- as.integer(n_complete)
   row$n_samples_dropped <- as.integer(n_samples - n_complete)
+  if (isTRUE(paired_model)) {
+    row$n_subjects <- as.integer(length(unique(as.character(meta_preds[[paired_cfg$subject_column]][keep]))))
+  }
   if (n_complete < 1L) {
     mw("design_no_complete_samples", sprintf("Model '%s': no samples have complete values for predictors: %s.", name, paste(predictors, collapse = ", ")),
        "Design rank cannot be evaluated; incomplete metadata samples are preserved in QC tables.")
@@ -1442,10 +1640,17 @@ for (mi in seq_along(models)) {
        metric = "design_columns", value = paste(colnames(design), collapse = ","), threshold = "intercept expected")
   }
   non_int_cols <- setdiff(colnames(design), "(Intercept)")
-  effect_status <- "ok"; effect_desc <- ""
+  effect_status <- "ok"; effect_desc <- ""; effect_vec <- NULL
   if (!is.null(contrast_raw) && !is.null(contrast_factor) && contrast_factor %in% predictors) {
     tlabels <- attr(stats::terms(design_formula), "term.labels")
-    if (any(grepl(":", tlabels, fixed = TRUE))) {
+    if (isTRUE(paired_model) && identical(contrast_factor, paired_cfg$subject_column)) {
+      effect_status <- "invalid"
+      effect_desc <- "contrast factor is the paired subject column"
+      mw("design_contrast_invalid",
+         sprintf("Model '%s': contrast factor cannot be the paired subject_column '%s'.", name, paired_cfg$subject_column),
+         "Paired contrasts must target within-subject condition/time predictors; subject terms are blocking/nuisance fixed effects.",
+         metric = "contrast", value = row$contrast)
+    } else if (any(grepl(":", tlabels, fixed = TRUE))) {
       effect_status <- "invalid"
       effect_desc <- "contrast unsupported with interaction terms"
       mw("design_contrast_invalid",
@@ -1498,6 +1703,18 @@ for (mi in seq_along(models)) {
             mw("design_contrast_zero", sprintf("Model '%s': contrast vector is zero or contains NA.", name),
                "The contrast does not estimate a nonzero effect in this design; review model/contrast.",
                metric = "contrast", value = row$contrast)
+          } else {
+            effect_vec <- as.numeric(cv)
+            names(effect_vec) <- colnames(design)
+            if (!isTRUE(paired_effect_estimable(design, effect_vec))) {
+              effect_status <- "non_estimable"
+              mw("design_effect_not_estimable",
+                 sprintf("Model '%s': contrast vector for '%s' is not estimable in this design matrix%s.",
+                         name, row$contrast,
+                         if (isTRUE(paired_model)) paste0(" (paired subject_column '", paired_cfg$subject_column, "')") else ""),
+                 "The contrast vector is not in the row space of the design matrix (aliased/collinear predictors); the effect cannot be estimated.",
+                 metric = "contrast", value = row$contrast)
+            }
           }
         }
       }
@@ -1513,10 +1730,32 @@ for (mi in seq_along(models)) {
          metric = "coefficient", value = coef_explicit)
     } else {
       effect_desc <- sprintf("coefficient '%s'", coef_explicit)
+      effect_vec <- stats::setNames(rep(0, ncol(design)), colnames(design))
+      effect_vec[coef_explicit] <- 1
+      if (!isTRUE(paired_effect_estimable(design, effect_vec))) {
+        effect_status <- "non_estimable"
+        mw("design_effect_not_estimable",
+           sprintf("Model '%s': coefficient '%s' is not estimable in this design matrix%s.",
+                   name, coef_explicit,
+                   if (isTRUE(paired_model)) paste0(" (paired subject_column '", paired_cfg$subject_column, "')") else ""),
+           "The coefficient is aliased/linearly dependent on other design columns; the effect cannot be estimated.",
+           metric = "coefficient", value = coef_explicit)
+      }
     }
   } else {
     if (length(non_int_cols) == 1L) {
       effect_desc <- sprintf("derived single coefficient '%s'", non_int_cols[1])
+      effect_vec <- stats::setNames(rep(0, ncol(design)), colnames(design))
+      effect_vec[non_int_cols[1]] <- 1
+      if (!isTRUE(paired_effect_estimable(design, effect_vec))) {
+        effect_status <- "non_estimable"
+        mw("design_effect_not_estimable",
+           sprintf("Model '%s': derived coefficient '%s' is not estimable in this design matrix%s.",
+                   name, non_int_cols[1],
+                   if (isTRUE(paired_model)) paste0(" (paired subject_column '", paired_cfg$subject_column, "')") else ""),
+           "The coefficient is aliased/linearly dependent on other design columns; the effect cannot be estimated.",
+           metric = "coefficient", value = non_int_cols[1])
+      }
     } else if (length(non_int_cols) > 1L) {
       effect_status <- "ambiguous"
       effect_desc <- paste("ambiguous:", paste(non_int_cols, collapse = ", "))
@@ -1537,6 +1776,18 @@ for (mi in seq_along(models)) {
   }
   row$effect_status <- effect_status
   row$effect_description <- effect_desc
+  if (isTRUE(paired_model)) {
+    if (rank_def) {
+      row$paired_status <- "rank_deficient"
+    } else if (!is.null(paired_diag$summary) && nrow(paired_diag$summary)) {
+      ps <- as_chr1(paired_diag$summary$status[1])
+      row$paired_status <- if (nzchar(ps)) ps else "ok"
+    } else {
+      row$paired_status <- "ok"
+    }
+  } else if (!identical(row$paired_status, "subject_omitted")) {
+    row$paired_status <- if (isTRUE(paired_cfg$active)) "not_paired" else "not_configured"
+  }
   row$status <- if (rank_def) "rank_deficient" else if (length(constant_preds)) "constant_predictor" else "ok"
   row$note <- paste(c(
     if (nrow(meta2) < 3L) sprintf("only %d complete sample(s)", nrow(meta2)),
@@ -1548,11 +1799,22 @@ for (mi in seq_along(models)) {
 design_df <- if (length(design_rows)) do.call(rbind, design_rows) else empty_design_df()
 
 # ---- thresholds table --------------------------------------------------------
+paired_param_value <- if (isTRUE(paired_cfg$active)) {
+  sprintf("subject_column=%s; condition_column=%s%s; design=%s; subject_effect=%s",
+          paired_cfg$subject_column,
+          if (nzchar(paired_cfg$condition_column)) paired_cfg$condition_column else "(none)",
+          if (paired_condition_inferred) " (inferred from model)" else "",
+          paired_cfg$design, paired_cfg$subject_effect)
+} else {
+  "(not configured)"
+}
 thresholds_df <- data.frame(
   parameter = c("max_genes", "low_library_factor", "high_library_factor",
                 "low_detected_factor", "correlation_threshold",
                 "clustering_correlation_threshold", "confounding_threshold",
-                "outlier_z", "min_samples", "pairing_columns"),
+                "outlier_z", "min_samples", "pairing_columns",
+                "paired_design", "paired_missing_pairs",
+                "paired_duplicate_observations", "paired_subject_confounding"),
   value = c(
     as.character(qc$max_genes),
     as.character(qc$low_library_factor),
@@ -1563,7 +1825,11 @@ thresholds_df <- data.frame(
     as.character(qc$confounding_threshold),
     as.character(qc$outlier_z),
     as.character(qc$min_samples),
-    if (length(qc$pairing_columns)) paste(qc$pairing_columns, collapse = ",") else "(none)"
+    if (length(qc$pairing_columns)) paste(qc$pairing_columns, collapse = ",") else "(none)",
+    paired_param_value,
+    "subject x condition cells",
+    "> 1 sample per subject x condition cell",
+    "fraction of subjects with a single level of the variable"
   ),
   rule = c(
     "top-variable genes selected by variance of log2(CPM+1) for PCA/MDS/correlations/clustering",
@@ -1575,7 +1841,11 @@ thresholds_df <- data.frame(
     "metadata pair flagged strong when association >= threshold (complete at >= 0.999 or deterministic mapping)",
     "PCA centroid-distance robust z-score threshold for pca_outlier",
     "warning low_sample_count when n_samples < threshold",
-    "explicit pairing columns (in addition to ID-like column names with repeated values)"
+    "explicit pairing columns (in addition to ID-like column names with repeated values)",
+    "explicit paired.subject_column (fixed subject effect); supported designs: paired, repeated_measures; subject_effect=fixed only (random/blocking duplicateCorrelation unsupported)",
+    "subject flagged paired_missing_pair when observed condition levels < global condition levels; global paired_unbalanced warning",
+    "subject x condition cell with >1 sample flagged paired_duplicate_observation (samples retained, not aggregated)",
+    "complete subject x variable confounding (subject nested in variable, fraction subjects single-level == 1) flagged paired_subject_condition_confounded / paired_subject_variable_nested; partial (0 < fraction < 1) flagged paired_partial_confounding"
   ),
   stringsAsFactors = FALSE
 )
@@ -1592,6 +1862,9 @@ write_tsv(metadata_gaps_df, "metadata_gaps.tsv")
 write_tsv(sample_gaps_df, "sample_metadata_gaps.tsv")
 write_tsv(pairing_summary_df, "pairing_summary.tsv")
 write_tsv(pairing_groups_df, "pairing_groups.tsv")
+write_tsv(paired_summary_df, "paired_design.tsv")
+write_tsv(paired_subjects_df, "paired_subjects.tsv")
+write_tsv(paired_confounding_df, "paired_confounding.tsv")
 write_tsv(confounding_df, "confounding_associations.tsv")
 write_tsv(design_df, "design_rank.tsv")
 write_tsv(thresholds_df, "qc_thresholds.tsv")
@@ -1718,6 +1991,16 @@ report_lines <- c(
   "<p>Pairing rule: a column is a pairing candidate when its name is ID-like (id/subject/patient/donor/individual/animal/mouse/plant/pair/block/replicate) or listed in <code>qc.pairing_columns</code>, and it has repeated non-missing values; groups of samples sharing an identical full metadata profile are also reported. This is diagnostic only: samples are not aggregated or removed.</p>",
   "<h3>Pairing summary</h3>", df_to_html(pairing_summary_df),
   "<h3>Pairing/repeated groups</h3>", df_to_html(pairing_groups_df),
+  "<h2>Paired and repeated-measures design diagnostics</h2>",
+  paste0("<p>Configured paired design: <code>", html_escape(paired_param_value),
+         "</code>. Subject IDs are modelled as categorical fixed effects (e.g. <code>~ Subject + Condition</code>); ",
+         "subject fixed-effect coefficients are blocking/nuisance terms and paired contrasts target within-subject ",
+         "condition/time effects. Random/correlated blocking effects (e.g. limma duplicateCorrelation) are not ",
+         "implemented. Diagnostics are advisory: missing pairs, duplicate subject x condition observations and ",
+         "subject x condition/group confounding are flagged and samples are preserved (not imputed, aggregated or removed).</p>"),
+  "<h3>Paired design summary</h3>", df_to_html(paired_summary_df),
+  "<h3>Per-subject completeness</h3>", df_to_html(paired_subjects_df),
+  "<h3>Subject x metadata confounding/nesting</h3>", df_to_html(paired_confounding_df),
   "<h2>Confounding between metadata variables</h2>",
   "<p>Associations: Spearman rank correlation for numeric-numeric, Cramer's V for categorical-categorical, correlation ratio eta^2 for mixed pairs. Strong association is flagged at the configured threshold; complete confounding is flagged at >= 0.999 or deterministic/nested level mapping.</p>",
   df_to_html(confounding_df),
@@ -1739,6 +2022,40 @@ if (!file.exists(report_path) || file.info(report_path)$size <= 0) {
 # ---- manifest ----------------------------------------------------------------
 warnings_by_code <- if (nrow(warnings_df)) as.list(table(warnings_df$warning_code)) else list()
 design_status <- if (nrow(design_df)) as.list(table(design_df$status)) else list()
+paired_manifest_info <- if (isTRUE(paired_cfg$active)) {
+  ps <- if (nrow(paired_diag$summary)) paired_diag$summary[1, , drop = FALSE] else NULL
+  list(
+    configured = TRUE,
+    subject_column = paired_cfg$subject_column,
+    condition_column = as.character(paired_diag$condition_column),
+    condition_column_inferred = isTRUE(paired_condition_inferred),
+    requested_design = paired_cfg$design,
+    subject_effect = paired_cfg$subject_effect,
+    supported_designs = list("paired", "repeated_measures"),
+    subject_effect_supported = list("fixed"),
+    status = if (!is.null(ps)) as.character(ps$status) else "not_assessed",
+    observed_design = if (!is.null(ps)) as.character(ps$observed_design) else "",
+    n_subjects = if (!is.null(ps)) as.integer(ps$n_subjects) else NA_integer_,
+    n_conditions = if (!is.null(ps)) as.integer(ps$n_conditions) else NA_integer_,
+    n_missing_subject_ids = if (!is.null(ps)) as.integer(ps$n_missing_subject_ids) else NA_integer_,
+    n_missing_pair_cells = if (!is.null(ps)) as.integer(ps$n_missing_pair_cells) else NA_integer_,
+    n_subjects_missing_pair = if (!is.null(ps)) as.integer(ps$n_subjects_missing_pair) else NA_integer_,
+    n_duplicate_cells = if (!is.null(ps)) as.integer(ps$n_duplicate_cells) else NA_integer_,
+    n_duplicate_samples = if (!is.null(ps)) as.integer(ps$n_duplicate_samples) else NA_integer_,
+    complete_paired = if (!is.null(ps)) isTRUE(ps$complete_paired) else FALSE,
+    balanced = if (!is.null(ps)) isTRUE(ps$balanced) else FALSE,
+    repeated_measures = if (!is.null(ps)) isTRUE(ps$repeated_measures) else FALSE,
+    complete_repeated_measures = if (!is.null(ps)) isTRUE(ps$complete_repeated_measures) else FALSE,
+    subject_condition_confounded = if (!is.null(ps)) isTRUE(ps$subject_condition_confounded) else FALSE,
+    subject_condition_confounding_status = if (!is.null(ps)) as.character(ps$subject_condition_confounding_status) else "",
+    design_matches_requested = if (!is.null(ps)) isTRUE(ps$design_matches_requested) else TRUE,
+    issues = if (!is.null(ps)) as.character(ps$issues) else "",
+    notes = if (!is.null(ps)) as.character(ps$notes) else "",
+    warning_codes = as.list(unique(vapply(paired_diag$warnings, function(w) as.character(w$code), character(1))))
+  )
+} else {
+  list(configured = FALSE, status = "not_configured")
+}
 thresholds_list <- list(
   max_genes = qc$max_genes,
   low_library_factor = qc$low_library_factor,
@@ -1783,6 +2100,7 @@ write_manifest(
     clustering_note = clustering_note,
     design_models = as.integer(length(models)),
     design_status = design_status,
+    paired = paired_manifest_info,
     warning_count = as.integer(nrow(warnings_df)),
     warnings_by_code = warnings_by_code,
     thresholds = thresholds_list,

@@ -56,6 +56,45 @@ properties:
       Separator inside merged sample names (default ","); empty string or
       null disables splitting (direct files only). A direct file
       `<sample><suffix>` takes precedence over merged parts.
+  paired:
+    type: [object, "null"]
+    description: >-
+      Optional paired / repeated-measures study design (issue #22). Declares
+      the sample-table column with subject IDs. When set, subjects are modelled
+      as categorical fixed effects (e.g. formula "~ Subject + Condition");
+      paired contrasts target within-subject condition/time effects. Only
+      fixed subject effects are supported (random/blocking schemes such as
+      limma duplicateCorrelation are rejected explicitly). QC reports missing
+      pairs, duplicate subject x condition observations and subject
+      confounding; modern_de records paired diagnostics in its manifests.
+    additionalProperties: false
+    properties:
+      subject_column:
+        type: string
+        minLength: 1
+        description: >-
+          Required column in samples table with non-missing subject IDs.
+      condition_column:
+        type: [string, "null"]
+        description: >-
+          Optional within-subject condition/time column used for pair
+          completeness and duplicate-cell diagnostics (inferred from the
+          model contrast/single condition predictor when omitted).
+      design:
+        type: string
+        enum: [auto, paired, repeated_measures]
+        default: auto
+        description: >-
+          Declared design; auto infers paired (<=2 observations per subject, 2
+          condition levels) vs repeated_measures (>2 observations or >2
+          condition/time levels). Mismatches are flagged, not hidden.
+      subject_effect:
+        type: string
+        enum: [fixed]
+        default: fixed
+        description: >-
+          Subject effect handling. Only "fixed" (subject blocking fixed effect)
+          is implemented; random/correlated blocking effects are unsupported.
   counts:
     type: object
     required: [dir, suffix]
@@ -125,6 +164,15 @@ properties:
           type: object
           description: Reference level per predictor (mapping predictor -> level).
           additionalProperties: {type: string, minLength: 1}
+        paired:
+          type: [boolean, "null"]
+          description: >-
+            Per-model paired override (issue #22). true requires top-level
+            paired.subject_column and a formula containing it; false explicitly
+            opts out (unpaired model even when paired metadata is configured);
+            null/omitted means derived formulas include the subject fixed
+            effect and explicit formulas are paired iff they include the
+            subject column.
   steps:
     type: object
     additionalProperties: false

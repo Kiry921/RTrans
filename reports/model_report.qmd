@@ -350,6 +350,40 @@ if (!is.null(modern_info)) {
     ),
     check.names = FALSE
   )
+  if (!is.null(m$paired) && is.list(m$paired) && isTRUE(m$paired$configured)) {
+    paired_txt <- sprintf(paste0(
+      "subject_column=%s; condition_column=%s; design=%s (%s); subject_effect=%s; ",
+      "paired_model=%s; status=%s; n_subjects=%s; n_conditions=%s; ",
+      "missing_pair_cells=%s; duplicate_cells=%s; subjects_missing_pair=%s; ",
+      "subject_condition_confounded=%s; effect_estimable=%s"),
+      val_or(m$paired$subject_column),
+      val_or(m$paired$condition_column),
+      val_or(m$paired$requested_design),
+      val_or(m$paired$observed_design),
+      val_or(m$paired$subject_effect),
+      val_or(m$paired$paired_model),
+      val_or(m$paired$status),
+      val_or(m$paired$n_subjects),
+      val_or(m$paired$n_conditions),
+      val_or(m$paired$n_missing_pair_cells),
+      val_or(m$paired$n_duplicate_cells),
+      val_or(m$paired$n_subjects_missing_pair),
+      val_or(m$paired$subject_condition_confounded),
+      val_or(m$paired$effect_estimable)
+    )
+    design_rows <- rbind(design_rows, data.frame(
+      Параметр = "Paired/repeated-measures дизайн",
+      Значение = paired_txt,
+      check.names = FALSE
+    ))
+    if (!is.null(m$paired$notes) && nzchar(as.character(m$paired$notes))) {
+      design_rows <- rbind(design_rows, data.frame(
+        Параметр = "Paired diagnostics notes",
+        Значение = as.character(m$paired$notes),
+        check.names = FALSE
+      ))
+    }
+  }
   cat("\n### Дизайн модели и проверяемый эффект\n\n")
   show_table(design_rows, caption = "Параметры дизайна из modern_de.manifest.json")
 }

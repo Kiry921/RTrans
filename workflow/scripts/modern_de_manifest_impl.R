@@ -95,6 +95,8 @@ modern_de_manifest_stage <- function(ctx, design_state, de_state, genesets_state
       contrast = if (!is.null(contrast_info)) contrast_info else NA_character_,
       two_sample_groups = if (!is.null(two_sample_groups)) two_sample_groups else NA_character_,
       effect_description = de_state$effect_description,
+      effect_estimable = if (exists("effect_estimable", inherits = FALSE)) isTRUE(effect_estimable) else TRUE,
+      paired = if (exists("paired_info", inherits = FALSE) && !is.null(paired_info)) paired_info else list(configured = FALSE),
       samples_used = as.list(rownames(meta2)),
       counts_source = counts_source,
       n_genes_input = n_genes_input,

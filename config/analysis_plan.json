@@ -2485,6 +2485,7 @@
         "H"
       ]
     },
+    "paired": {},
     "cross_model": {},
     "dashboard": {
       "padj_threshold": 0.05,

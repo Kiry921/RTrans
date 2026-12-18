@@ -57,6 +57,8 @@ jobs:
         run: Rscript tests/test_modern_de.R
       - name: R modern_de stage tests
         run: Rscript tests/test_modern_de_stages.R
+      - name: R paired/repeated-measures design tests
+        run: Rscript tests/test_paired_designs.R
       - name: R enrichplot input resolution tests
         run: Rscript tests/test_enrichplot_inputs.R
       - name: R annotation coverage tests

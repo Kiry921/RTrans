@@ -70,6 +70,9 @@ modern_de_parse_context <- function(root, args, require_organism = FALSE) {
   }
   model_spec <- decode_json_b64(args[["model-spec-b64"]])
   if (is.null(model_spec)) model_spec <- list(name = model, slug = slug)
+  paired_raw <- decode_json_b64(args[["paired-b64"]])
+  if (is.null(paired_raw)) paired_raw <- list()
+  paired_cfg <- paired_config_normalize(paired_raw)
   out_dir <- file.path(results_abs, "models", slug, "modern")
   state_dir <- modern_de_state_dir(results_abs, slug)
   list(
@@ -84,6 +87,7 @@ modern_de_parse_context <- function(root, args, require_organism = FALSE) {
     gene_set_collections = gene_set_collections,
     org = org,
     model_spec = model_spec,
+    paired = paired_cfg,
     out_dir = out_dir,
     state_dir = state_dir
   )
