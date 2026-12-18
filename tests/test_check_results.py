@@ -145,7 +145,7 @@ class CheckResultsTests(unittest.TestCase):
                     "kegg_viz": False, "enrichment": {}, "expression_profiles": {},
                     "summaries": False, "wgcna": False, "modern_de": True,
                     "enrichplot_viz": False, "annotation_coverage": False,
-                    "qc": False, "reports": True, "publication": False,
+                    "qc": False, "reports": True, "publication": False, "dashboard": False,
                 },
             }
             cfg_path = tmp / "config.yaml"
@@ -215,7 +215,7 @@ class CheckResultsTests(unittest.TestCase):
                 "steps": {
                     "prepare": False, "summaries": False, "wgcna": False,
                     "modern_de": False, "qc": False, "reports": False,
-                    "annotation_coverage": True, "publication": False,
+                    "annotation_coverage": True, "publication": False, "dashboard": False,
                 },
             }
             cfg_path = tmp / "config.yaml"
@@ -286,7 +286,7 @@ class CheckResultsTests(unittest.TestCase):
                     "wgcna": False, "modern_de": True, "enrichplot_viz": False,
                     "de_comparison": False, "run_manifest": False,
                     "cross_model": True, "annotation_coverage": False,
-                    "qc": False, "reports": False, "publication": False,
+                    "qc": False, "reports": False, "publication": False, "dashboard": False,
                 },
             }
             cfg_path = tmp / "config.yaml"
@@ -394,7 +394,7 @@ class CheckResultsTests(unittest.TestCase):
                     "modern_de": True, "de_comparison": True,
                     "enrichplot_viz": False, "annotation_coverage": False,
                     "qc": False, "reports": False, "run_manifest": False,
-                    "cross_model": False, "publication": False,
+                    "cross_model": False, "publication": False, "dashboard": False,
                 },
             }
             cfg_path = tmp / "config.yaml"

@@ -1217,6 +1217,98 @@ shebang, CLI `bin/rtrans.py`, логика в `workflow/scripts/compare_runs.py`
   stale-файлы/размеры. Сводный Quarto-отчёт выводит статус и предупреждения
   `cross_model`, если манифест присутствует.
 
+### Офлайн-интерактивный дашборд (`dashboard`, цель `dashboard_all`, `steps.dashboard`)
+
+Шаг `workflow/scripts/dashboard.py` (шаблон `workflow/scripts/dashboard_template.html`,
+правило `workflow/rules/dashboard.smk`) делает большие отчёты доступными для поиска
+**без запущенного R/Quarto-сервера и без сети/CDN** (issue #18). Правило запускается
+обычным Python из `run:`-блока, поэтому R-пакеты не требуются; цель `dashboard_all`
+включена в `all`, флаг `steps.dashboard` по умолчанию `true`, параметры `dashboard:`
+описаны в схеме и `config/config.yaml`:
+
+```yaml
+steps:
+  dashboard: true
+dashboard:
+  padj_threshold: 0.05       # начальный порог padj в UI
+  lfc_threshold: 1.0         # начальный порог |log2FC| в UI
+  max_volcano_points: 1500   # точек volcano на модель/метод (детерм. шаг)
+  max_heatmap_genes: 40      # генов на метод в heatmap и в матрицах cross_model
+  max_geneset_heatmap_rows: 40
+  max_table_rows: 3000       # строк на объявленную таблицу
+```
+
+- **Входы только активные/объявленные:** `analysis_plan.json` задаёт зависимости
+  (`modern_de`, `de_comparison`, `enrichplot_viz`, `qc`, `cross_model`,
+  `annotation_coverage`, `wgcna`, `summaries`), а генератор читает только манифесты
+  и **объявленные в них** TSV/JSON (проверяет `file_sizes`; небезопасные/старые пути
+  и файлы с несовпавшим размером отклоняются с явным issue). Сканирования каталогов
+  и подхвата stale-файлов нет. Шаг не требует `modern_de` и при отключённых шагах
+  пишет явные статусы `not_run`/`skipped`.
+- **Явные статусы и отсутствие подмен:** отсутствующий/битый манифест, отсутствующая
+  объявленная таблица, непрошеный метод (`not_run`), запрошенный, но не объявленный
+  вывод (`not_declared`), `not_applicable`, `skipped`, `NA` показываются в
+  `dashboard_data.json`, `dashboard.manifest.json` (`status: ok|partial|empty`,
+  `issues`, `model_statuses`, `section_statuses`) и в логе `logs/dashboard.log`.
+  `NA`/`NaN`/пустые значения сохраняются как `null`/`NA` и не заменяются нулём.
+  Descriptive two-sample модели (`method=two_sample_log2fc_only`,
+  `de_log2fc_only.tsv`) отделены от inferential: для них нет p-values/volcano,
+  методы помечены `not_applicable`, а `cross_model`-матрицы
+  inferential/descriptive не смешиваются. Fallback DESeq2 shrinkage/counts cache
+  отражается как предупреждение.
+- **Выходы (`results/dashboard/`):**
+  - `dashboard.html` — полностью самодостаточная страница (inline CSS/JS/JSON,
+    без `http(s)`/CDN/внешних ресурсов, открывается из `file://`): таблицы с
+    поиском по всем колонкам, фильтром по выбранной колонке, сортировкой
+    (кнопки в заголовках, `aria-sort`), пагинацией и экспортом **отфильтрованных**
+    строк в CSV/TSV (client-side `Blob`/download); связанный выбор модели и
+    DE-метода обновляет DE-таблицу, volcano и heatmap; интерактивный volcano
+    (пороги padj/|log2FC|, подписи, hover-тултип, zoom/pan колесом/перетаскиванием
+    и кнопками, клавиатура: стрелки — пан, `+`/`-`/`0`/`Home`, `Escape`);
+    zoomable heatmap выбранной модели/метода (log2(CPM+1) из объявленного
+    `cpm_matrix.tsv`, топ-гены метода, аннотации log2FC/padj и метаданных образцов,
+    стрелки — выбор клетки, Shift+стрелки — пан, `+`/`-`/`0`, `Escape`) и
+    отдельные zoomable heatmap-матрицы `cross_model` (gene effects
+    inferential/descriptive и fgsea NES с аннотациями класса/метода модели);
+    QC/генсеты/de_comparison/cross_model/annotation_coverage/wgcna — через
+    проводник таблиц; локальные относительные ссылки на отчёты (`../...`).
+  - **Доступность и статические fallback'и:** skip-link, `tabindex`, `role="img"`,
+    `aria-label`, `aria-describedby`, `aria-live`/`role="status"`, `aria-sort`,
+    видимый focus, нативные `<select>`/`<input>`/`<button>`/`<details>`,
+    клавиатурные обработчики и доступная таблица значений heatmap. В HTML всегда
+    предрендерена ограниченная статическая версия (`#static-fallback`: модели,
+    статусы методов, превью DE/QC/cross-model, шаги плана, ссылки) и `<noscript>`:
+    без JavaScript она остаётся видимой, а интерактивные элементы скрываются.
+  - **Ограничение размера:** лимиты `dashboard.*` применяются на уровне таблиц,
+    volcano-точек (детерминированный равномерный шаг по загруженным строкам) и
+    heatmap; для каждого усечения записываются `total_rows`/`shown_rows`/
+    `truncated`/`selection` и `strategy` — тихого усечения нет. Проверено на
+    синтетической фикстуре из 50 моделей (`tests/test_dashboard.py`: время
+    генерации и размер HTML/JSON ограничены).
+  - `dashboard_data.json` — компактный машиночитаемый датасет (модели, методы,
+    статусы, таблицы, volcano-точки, heatmap-значения, QC/cross_model, ссылки);
+    `dashboard.manifest.json` — `files`/`file_sizes`, `status`, `options`,
+    `data_caps`, `inputs`, `model_statuses`, `section_statuses`, `issues`,
+    `caveats`.
+- **Проверки:** `bin/check_results.py` проверяет `dashboard/dashboard.manifest.json`
+  по плану (`--config`), файлы/размеры/HTML и stale-файлы в `results/dashboard/`
+  и в scan-режиме; `run_manifest` включает артефакты дашборда; `summary_report.qmd`
+  содержит ссылку на `../dashboard/dashboard.html` и `dashboard_data.json`.
+  Тесты: `tests/test_dashboard.py` (план/правила/схема/валидация/конвертер/
+  check_results, контракт данных, missing/skipped/NA/descriptive, volcano/heatmap
+  контролы, offline/клавиатура/static fallback, caps/truncation, 50-модельный
+  фикстур, `node --check` JS при наличии node), обновлены
+  `tests/test_analysis_plan.py`, `tests/test_check_results.py`,
+  `tests/test_run_manifest.py`, `tests/test_benchmarks_wiring.py`,
+  `tests/test_summarize_benchmarks.py`; снимок `config/analysis_plan.json`
+  перегенерирован. Открытие `dashboard.html` из `file://` в браузере,
+  keyboard/zoom и визуальная проверка выполняются вручную/на сервере (локально нет
+  браузера; R/Quarto для самого дашборда не требуются). Локальный
+  `python -m snakemake -n --cores 1 modern_de_all` проходит; `dashboard_all`/полный
+  `-n` на Windows упирается в уже существующее в других правилах (`de_comparison`,
+  `cross_model`, legacy и т.п.) несоответствие разделителей путей Snakemake 9, не
+  связанное с самим dashboard (на Linux/CI DAG проверяется job `snakemake-dry-run`).
+
 ### Бенчмарки стадий и профили нагрузки (issue #11)
 
 Для дорогих правил добавлены `benchmark:`-файлы Snakemake под
@@ -1339,6 +1431,7 @@ python benchmarks/counts_cache_benchmark.py run \
 | `cross_model` | 1 | `resources.cross_model_mem_mb` = 8000 |
 | `wgcna` | `resources.wgcna_threads` = 4 | `resources.wgcna_mem_mb` = 32000 |
 | `report` / `summary_report` (Quarto) | 1 | `resources.report_mem_mb` = 8000 |
+| `dashboard` (офлайн-HTML, issue #18) | 1 | `resources.dashboard_mem_mb` = 2000 |
 | legacy-шаги (`heatmaps`, `indetails`, `enrichment`, `topgo_enrichment`, `kegg_viz`, `profile`, `summaries`) | 1 | `resources.step_mem_mb` = 12000 |
 | `prepare` | 1 | `resources.prepare_mem_mb` = 16000 |
 | `run_manifest` | 1 | `resources.run_manifest_mem_mb` = 500 |
@@ -1445,7 +1538,12 @@ never credited», missing/partial манифестов и версий, план
   `tests/test_analysis_plan.py` (`cross_model`/зависимости/пороги),
   `tests/test_check_results.py` (ожидание/scan/stale/HTML `cross_model`),
   `tests/test_config_validation.py` (`cross_model.*`, `steps.cross_model`),
-  `tests/test_converter.py`;
+  `tests/test_converter.py`; `tests/test_dashboard.py` — офлайн-интерактивный
+  дашборд (issue #18): план/цель `dashboard_all`/`check_results`/валидация/конвертер,
+  контракт `dashboard_data.json`/`dashboard.manifest.json`, missing/skipped/NA,
+  descriptive vs inferential, volcano/heatmap контролы, offline/клавиатура/static
+  fallback, явные caps/truncation, 50-модельный фикстур (время/размер), `node --check`
+  JS при наличии node;
 - **R-интеграционные тесты** (`tests/test_modern_de.R`): запуск
   `step_modern_de.R` на синтетических данных без Bioconductor-пакетов —
   простая модель, контраст/референс, ошибка неоднозначного эффекта, явный
@@ -1583,6 +1681,9 @@ workflow/scripts/gene_lookup.py  поиск/карточка гена по вс�
 workflow/scripts/step_gene_lookup.py  CLI-шаг gene_lookup
 workflow/rules/gene_lookup.smk  правило gene_lookup (results/gene_lookup/*)
 tests/test_gene_lookup.py, tests/test_gene_lookup_wiring.py  тесты gene_lookup (#19)
+workflow/scripts/dashboard.py  офлайн-интерактивный дашборд (issue #18)
+workflow/scripts/dashboard_template.html  self-contained HTML/CSS/JS шаблон дашборда
+workflow/rules/dashboard.smk  правило dashboard (results/dashboard/*)
 workflow/scripts/summarize_benchmarks.py  суммаризация benchmark TSV → TSV/HTML/манифест (#11)
 workflow/rules/benchmarks.smk  опциональная цель benchmark_summary/benchmarks_all (#11)
 benchmarks/                    фикстуры/профили нагрузки, runner, сравнение, snapshot дефолтов (#11)

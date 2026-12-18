@@ -388,6 +388,66 @@ def wgcna_targets():
     return []
 
 
+def dashboard_config():
+    """Optional `dashboard:` options mapping passed to the dashboard step."""
+    raw = config.get("dashboard", {})
+    return raw if isinstance(raw, dict) else {}
+
+
+def _plan_result_path(rel):
+    """Join a plan results-relative POSIX path (Snakemake-safe slashes)."""
+    parts = [p for p in str(rel).replace("\\", "/").split("/") if p]
+    return norm_smk_path(os.path.join(RESULTS, *parts))
+
+
+def dashboard_targets():
+    state = plan_step_state("dashboard")
+    if state is not None:
+        if state.get("enabled"):
+            return [os.path.join(RESULTS, "dashboard", "dashboard.manifest.json")]
+        return []
+    if step_enabled("dashboard", True):
+        return [os.path.join(RESULTS, "dashboard", "dashboard.manifest.json")]
+    return []
+
+
+def dashboard_inputs(wildcards=None):
+    """Declared inputs of the offline dashboard rule.
+
+    Only active manifests from the analysis plan are referenced (no directory
+    scans): modern/de_comparison/enrichplot per-model manifests and the
+    enabled global manifests consumed by the dashboard generator.
+    """
+    inputs = {
+        "config": os.path.join(ROOT, "config", "config.yaml"),
+        "scripts": script_list(
+            "dashboard.py", "dashboard_template.html", "analysis_plan.py"
+        ),
+    }
+    samples = config.get("samples")
+    if samples:
+        sp = str(samples)
+        ap = sp if os.path.isabs(sp) else os.path.join(ROOT, sp)
+        if os.path.exists(ap):
+            inputs["samples"] = ap
+    for m in MODELS:
+        mp = plan_model_manifests(m["slug"])
+        for key in ("modern", "de_comparison", "enrichplot"):
+            rel = mp.get(key)
+            if rel:
+                inputs[f"model_{m['slug']}_{key}"] = _plan_result_path(rel)
+    for item in (ANALYSIS_PLAN.get("expected_outputs", {}) or {}).get(
+        "top_manifests", []
+    ) or []:
+        step = item.get("step")
+        rel = item.get("path")
+        if rel and step in (
+            "summaries", "wgcna", "annotation_coverage", "qc", "cross_model"
+        ):
+            inputs[f"global_{step}"] = _plan_result_path(rel)
+    return inputs
+
+
 def report_targets():
     state = plan_step_state("reports")
     if state is None or not state.get("enabled"):
@@ -476,6 +536,7 @@ def pipeline_output_targets():
         + qc_targets()
         + report_targets()
         + publication_targets()
+        + dashboard_targets()
     )
 
 

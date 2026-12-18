@@ -34,6 +34,7 @@ Every expensive rule declares a Snakemake `benchmark:` file under
 | `wgcna` | `logs/benchmarks/wgcna.tsv` |
 | `report_params` / `report` (Quarto) | `logs/benchmarks/models/<slug>/report_params.tsv`, `logs/benchmarks/models/<slug>/report.tsv` |
 | `summary_report_params` / `summary_report` (Quarto) | `logs/benchmarks/summary_report_params.tsv`, `logs/benchmarks/summary_report.tsv` |
+| `dashboard` | `logs/benchmarks/dashboard.tsv` |
 | `run_manifest` | `logs/benchmarks/run_manifest.tsv` |
 
 Raw benchmark files live under `logs/` (ignored by git), **not** under
@@ -265,6 +266,7 @@ in `benchmarks/resource_defaults.yaml`.  Summary of rule defaults:
 | `cross_model` | 1 | `resources.cross_model_mem_mb` = 8000 |
 | `wgcna` | `resources.wgcna_threads` = 4 | `resources.wgcna_mem_mb` = 32000 |
 | `report`, `summary_report` (Quarto) | 1 | `resources.report_mem_mb` = 8000 |
+| `dashboard` (offline HTML) | 1 | `resources.dashboard_mem_mb` = 2000 |
 | legacy model steps (`heatmaps`, `indetails`, `enrichment`, `topgo_enrichment`, `kegg_viz`, `profile`, `summaries`) | 1 | `resources.step_mem_mb` = 12000 |
 | `prepare` | 1 | `resources.prepare_mem_mb` = 16000 |
 | `run_manifest` | 1 | `resources.run_manifest_mem_mb` = 500 |

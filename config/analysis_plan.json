@@ -1705,6 +1705,59 @@
       ],
       "skip_reason": null
     },
+    "dashboard": {
+      "id": "dashboard",
+      "kind": "reports",
+      "scope": "global",
+      "applicable": true,
+      "enabled": true,
+      "flag": "dashboard",
+      "flag_value": true,
+      "flag_source": "config",
+      "manifest_key": null,
+      "depends_on": [
+        "modern_de",
+        "de_comparison",
+        "enrichplot_viz",
+        "qc",
+        "cross_model",
+        "annotation_coverage",
+        "summaries"
+      ],
+      "inputs": [
+        "config/config.yaml",
+        "workflow/scripts/dashboard.py",
+        "workflow/scripts/dashboard_template.html",
+        "config/samples.tsv",
+        "results/models/m1c_vs_m1b/modern/modern_de.manifest.json",
+        "results/models/m1c_vs_m1b/de_comparison/de_comparison.manifest.json",
+        "results/models/m1c_vs_m1b/enrichplot/enrichplot.manifest.json",
+        "results/models/days_to_last_follow_up/modern/modern_de.manifest.json",
+        "results/models/days_to_last_follow_up/de_comparison/de_comparison.manifest.json",
+        "results/models/days_to_last_follow_up/enrichplot/enrichplot.manifest.json",
+        "results/models/days_to_recurrence/modern/modern_de.manifest.json",
+        "results/models/days_to_recurrence/de_comparison/de_comparison.manifest.json",
+        "results/models/days_to_recurrence/enrichplot/enrichplot.manifest.json",
+        "results/models/bone_vs_ln/modern/modern_de.manifest.json",
+        "results/models/bone_vs_ln/de_comparison/de_comparison.manifest.json",
+        "results/models/bone_vs_ln/enrichplot/enrichplot.manifest.json",
+        "results/summaries/summaries.manifest.json",
+        "results/annotation_coverage/annotation_coverage.manifest.json",
+        "results/qc/qc.manifest.json",
+        "results/cross_model/cross_model.manifest.json"
+      ],
+      "outputs": [
+        "results/dashboard/dashboard.manifest.json",
+        "results/dashboard/dashboard.html",
+        "results/dashboard/dashboard_data.json"
+      ],
+      "results_outputs": [
+        "dashboard/dashboard.manifest.json",
+        "dashboard/dashboard.html",
+        "dashboard/dashboard_data.json"
+      ],
+      "skip_reason": null
+    },
     "run_manifest": {
       "id": "run_manifest",
       "kind": "provenance",
@@ -1752,7 +1805,8 @@
         "enrichplot_viz",
         "cross_model",
         "gene_lookup",
-        "reports"
+        "reports",
+        "dashboard"
       ],
       "inputs": [
         "config/config.yaml",
@@ -2021,6 +2075,7 @@
     "cross_model",
     "gene_lookup",
     "reports",
+    "dashboard",
     "run_manifest",
     "publication"
   ],
@@ -2222,6 +2277,15 @@
       "cross_model",
       "gene_lookup"
     ],
+    "dashboard": [
+      "modern_de",
+      "de_comparison",
+      "enrichplot_viz",
+      "qc",
+      "cross_model",
+      "annotation_coverage",
+      "summaries"
+    ],
     "run_manifest": [
       "prepare",
       "de",
@@ -2259,7 +2323,8 @@
       "enrichplot_viz",
       "cross_model",
       "gene_lookup",
-      "reports"
+      "reports",
+      "dashboard"
     ],
     "publication": [
       "prepare",
@@ -2351,7 +2416,15 @@
         "H"
       ]
     },
-    "cross_model": {}
+    "cross_model": {},
+    "dashboard": {
+      "padj_threshold": 0.05,
+      "lfc_threshold": 1.0,
+      "max_volcano_points": 1500,
+      "max_heatmap_genes": 40,
+      "max_geneset_heatmap_rows": 40,
+      "max_table_rows": 3000
+    }
   },
   "expected_outputs": {
     "model_manifests": {
@@ -2490,6 +2563,11 @@
         "label": "(gene_lookup)",
         "step": "gene_lookup",
         "path": "gene_lookup/gene_lookup.manifest.json"
+      },
+      {
+        "label": "(dashboard)",
+        "step": "dashboard",
+        "path": "dashboard/dashboard.manifest.json"
       },
       {
         "label": "(run_manifest)",
@@ -2705,6 +2783,9 @@
       "models/days_to_recurrence/report/model_report.html",
       "models/bone_vs_ln/report/model_report.html",
       "reports/summary_report.html",
+      "dashboard/dashboard.manifest.json",
+      "dashboard/dashboard.html",
+      "dashboard/dashboard_data.json",
       "run_manifest.json",
       "publication/publication.manifest.json",
       "publication/methods.md",

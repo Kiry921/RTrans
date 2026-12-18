@@ -1,0 +1,2118 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<style>
+:root {
+  --bg: #ffffff;
+  --fg: #1b1f24;
+  --muted: #5b6570;
+  --border: #d7dde4;
+  --panel: #f8fafc;
+  --accent: #0b5cad;
+  --accent-soft: #e8f1fb;
+  --warn: #9a6700;
+  --error: #b42318;
+  --ok: #1a7f37;
+  --na: #8c959f;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0 auto;
+  max-width: 1500px;
+  padding: 0 1rem 2rem 1rem;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  color: var(--fg);
+  background: var(--bg);
+  line-height: 1.45;
+  font-size: 15px;
+}
+h1 { font-size: 1.65rem; margin: 1rem 0 .25rem 0; }
+h2 { font-size: 1.25rem; margin: 1.6rem 0 .5rem 0; border-bottom: 2px solid var(--border); padding-bottom: .2rem; }
+h3 { font-size: 1.05rem; margin: 1rem 0 .4rem 0; }
+p { margin: .4rem 0; }
+a { color: var(--accent); }
+code { background: #eef1f5; padding: .08rem .25rem; border-radius: 3px; font-size: .9em; }
+.muted { color: var(--muted); }
+.small { font-size: .85rem; }
+.skip-link {
+  position: absolute; left: -9999px; top: 0; background: var(--accent); color: #fff;
+  padding: .5rem .75rem; z-index: 1000;
+}
+.skip-link:focus { left: .5rem; top: .5rem; }
+:focus-visible { outline: 3px solid #f0a020; outline-offset: 2px; }
+.page-header { padding-top: .5rem; }
+.badge {
+  display: inline-block; padding: .15rem .55rem; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--accent-soft);
+  font-size: .85rem;
+}
+.badge.status-ok { border-color: #a7d7b5; background: #e9f7ee; color: #145a2a; }
+.badge.status-partial { border-color: #f0cf85; background: #fff7e0; color: #6f4e00; }
+.badge.status-empty { border-color: #c8ced6; background: #f1f3f5; color: #4b5563; }
+nav.toc { margin: .75rem 0; padding: .5rem .75rem; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); }
+nav.toc ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: .35rem .9rem; }
+.noscript-note { background: #fff7e0; border-left: 4px solid #d4a72c; padding: .55rem .75rem; margin: .75rem 0; }
+.panel { margin: 1rem 0 1.4rem 0; padding: .75rem .9rem; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
+.cards { display: flex; flex-wrap: wrap; gap: .6rem; margin: .5rem 0; }
+.card { min-width: 130px; padding: .5rem .7rem; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); }
+.card .value { font-size: 1.25rem; font-weight: 650; }
+.card .label { font-size: .8rem; color: var(--muted); }
+.controls { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .6rem; margin: .5rem 0; }
+.controls label { font-size: .86rem; color: #30363d; }
+input[type="search"], input[type="number"], select {
+  padding: .3rem .4rem; border: 1px solid var(--border); border-radius: 4px;
+  font: inherit; min-height: 32px;
+}
+button {
+  padding: .32rem .6rem; border: 1px solid var(--border); border-radius: 4px;
+  background: #fff; color: var(--fg); cursor: pointer; font: inherit; min-height: 32px;
+}
+button:hover { background: var(--accent-soft); }
+button:disabled { opacity: .5; cursor: not-allowed; }
+.table-scroll { overflow: auto; max-height: 520px; border: 1px solid var(--border); border-radius: 4px; }
+table { border-collapse: collapse; width: 100%; font-size: .84rem; }
+th, td { border: 1px solid #e1e6eb; padding: .28rem .4rem; text-align: left; vertical-align: top; }
+th { background: #f1f4f8; position: sticky; top: 0; z-index: 1; white-space: nowrap; }
+th button.sort-button {
+  border: 0; background: transparent; padding: 0; min-height: 0; font-weight: 650;
+  color: var(--fg); cursor: pointer; text-align: left;
+}
+tr:nth-child(even) td { background: #fbfcfd; }
+td.na, .na { color: var(--na); font-style: italic; }
+.table-controls { display: flex; flex-wrap: wrap; gap: .4rem .6rem; align-items: center; margin: .5rem 0; }
+.table-controls label { font-size: .86rem; }
+.status-line, .readout { font-size: .86rem; color: #30363d; min-height: 1.2rem; }
+.readout { font-weight: 600; }
+.help { font-size: .82rem; color: var(--muted); }
+.pager { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: .4rem; }
+.canvas-wrap { position: relative; border: 1px solid var(--border); border-radius: 6px; background: #fff; padding: .25rem; }
+canvas[tabindex] { display: block; width: 100%; height: 520px; background: #fff; }
+#volcano-canvas { height: 520px; }
+#heatmap-canvas, #cross-heatmap-canvas { height: 520px; }
+.tooltip {
+  position: absolute; z-index: 10; pointer-events: none; max-width: 360px;
+  padding: .35rem .5rem; border: 1px solid #8c959f; border-radius: 4px;
+  background: rgba(20, 24, 30, .94); color: #fff; font-size: .78rem; white-space: pre-line;
+}
+.details-box { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: .5rem .7rem; margin: .5rem 0; }
+.details-box dl { display: grid; grid-template-columns: minmax(140px, 210px) 1fr; gap: .2rem .6rem; margin: .4rem 0; }
+.details-box dt { font-weight: 600; color: #30363d; }
+.details-box dd { margin: 0; word-break: break-word; }
+.status-ok { color: var(--ok); }
+.status-warning { color: var(--warn); }
+.status-error { color: var(--error); }
+.status-na { color: var(--na); }
+ul.issues { margin: .4rem 0; padding-left: 1.2rem; }
+ul.issues li { margin: .15rem 0; font-size: .86rem; }
+ul.issues li.sev-error { color: var(--error); }
+ul.issues li.sev-warning { color: var(--warn); }
+.static-fallback { margin-top: 2rem; padding-top: .5rem; border-top: 2px dashed var(--border); }
+.static-banner { background: var(--accent-soft); border-left: 4px solid var(--accent); padding: .5rem .7rem; }
+.static-table-wrap { overflow-x: auto; margin: .5rem 0 1rem 0; }
+.static-table-wrap table { font-size: .82rem; }
+.static-nav { display: flex; flex-wrap: wrap; gap: .35rem .8rem; margin: .5rem 0; }
+.note { font-size: .85rem; color: var(--muted); }
+summary { cursor: pointer; font-weight: 600; }
+@media (max-width: 700px) {
+  body { padding: 0 .5rem 1.5rem .5rem; }
+  .details-box dl { grid-template-columns: 1fr; }
+  canvas[tabindex] { height: 380px; }
+}
+</style>
+<noscript><style>.interactive-only { display: none !important; }</style></noscript>
+</head>
+<body>
+<a class="skip-link" href="#main">Перейти к содержимому</a>
+<header class="page-header">
+  <h1>RTrans — офлайн-интерактивный дашборд результатов</h1>
+  <p id="subtitle" class="muted">Самодостаточная страница без R-сервера, CDN и внешних ресурсов; работает из file://.</p>
+  <p id="overview-badge" class="badge" role="status" aria-live="polite">Загрузка данных…</p>
+</header>
+<nav class="toc" aria-label="Разделы дашборда">
+  <ul>
+    <li><a href="#overview">Обзор</a></li>
+    <li><a href="#linked">Выбор модели/метода</a></li>
+    <li><a href="#models">Модели</a></li>
+    <li><a href="#de">DE-таблица</a></li>
+    <li><a href="#volcano">Volcano</a></li>
+    <li><a href="#heatmap">Heatmap</a></li>
+    <li><a href="#qc">QC</a></li>
+    <li><a href="#genesets">Генные наборы</a></li>
+    <li><a href="#cross-model">Cross-model</a></li>
+    <li><a href="#tables">Все таблицы</a></li>
+    <li><a href="#links">Ссылки</a></li>
+    <li><a href="#static-fallback">Статическая версия</a></li>
+  </ul>
+</nav>
+<noscript>
+  <p class="noscript-note">JavaScript отключён: интерактивные элементы управления скрыты, ниже показана предрендеренная статическая версия данных и локальные ссылки. Полные загруженные данные также лежат в <code>dashboard_data.json</code>.</p>
+</noscript>
+<main id="main">
+  <section id="overview" class="panel">
+    <h2>Обзор</h2>
+    <div id="overview-cards" class="cards interactive-only"></div>
+    <div id="overview-issues" class="interactive-only"></div>
+    <h3>Шаги плана анализа</h3>
+    <div id="overview-steps" class="interactive-only"></div>
+  </section>
+
+  <section id="linked" class="panel">
+    <h2>Связанный выбор модели и DE-метода</h2>
+    <div class="controls interactive-only">
+      <label for="model-select">Модель</label>
+      <select id="model-select" aria-label="Выбранная модель"></select>
+      <label for="method-select">DE-метод</label>
+      <select id="method-select" aria-label="Выбранный DE-метод"></select>
+    </div>
+    <p class="help interactive-only">Переключение модели/метода обновляет DE-таблицу, volcano и heatmap одновременно. Descriptive two-sample модели явно отделены от inferential.</p>
+    <div id="model-details" class="details-box interactive-only" aria-live="polite"></div>
+  </section>
+
+  <section id="models" class="panel">
+    <h2>Таблица моделей</h2>
+    <div id="models-table-view" class="table-view interactive-only">
+      <div class="table-controls">
+        <label for="models-search">Поиск</label>
+        <input id="models-search" type="search" placeholder="поиск по всем колонкам" autocomplete="off">
+        <label for="models-filter-column">Фильтр по колонке</label>
+        <select id="models-filter-column"></select>
+        <label for="models-filter-value">Значение</label>
+        <input id="models-filter-value" type="search" placeholder="подстрока" autocomplete="off">
+        <button type="button" id="models-export-csv">Экспорт CSV</button>
+        <button type="button" id="models-export-tsv">Экспорт TSV</button>
+      </div>
+      <p id="models-table-status" class="status-line" role="status" aria-live="polite"></p>
+      <div id="models-table-container" class="table-scroll" role="region" aria-label="Таблица моделей" tabindex="0"></div>
+      <div class="pager">
+        <button type="button" id="models-prev">Назад</button>
+        <span id="models-page-info"></span>
+        <button type="button" id="models-next">Вперёд</button>
+        <label for="models-page-size">Строк на странице</label>
+        <select id="models-page-size">
+          <option value="25">25</option>
+          <option value="50" selected>50</option>
+          <option value="100">100</option>
+          <option value="250">250</option>
+        </select>
+      </div>
+    </div>
+  </section>
+
+  <section id="de" class="panel">
+    <h2>DE-таблица выбранной модели и метода</h2>
+    <p id="de-heading" class="muted"></p>
+    <div id="de-table-view" class="table-view interactive-only">
+      <div class="table-controls">
+        <label for="de-search">Поиск</label>
+        <input id="de-search" type="search" placeholder="поиск по gene_id/symbol/padj…" autocomplete="off">
+        <label for="de-filter-column">Фильтр по колонке</label>
+        <select id="de-filter-column"></select>
+        <label for="de-filter-value">Значение</label>
+        <input id="de-filter-value" type="search" placeholder="подстрока" autocomplete="off">
+        <button type="button" id="de-export-csv">Экспорт CSV</button>
+        <button type="button" id="de-export-tsv">Экспорт TSV</button>
+      </div>
+      <p id="de-table-status" class="status-line" role="status" aria-live="polite"></p>
+      <div id="de-table-container" class="table-scroll" role="region" aria-label="DE таблица" tabindex="0"></div>
+      <div class="pager">
+        <button type="button" id="de-prev">Назад</button>
+        <span id="de-page-info"></span>
+        <button type="button" id="de-next">Вперёд</button>
+        <label for="de-page-size">Строк на странице</label>
+        <select id="de-page-size">
+          <option value="25">25</option>
+          <option value="50" selected>50</option>
+          <option value="100">100</option>
+          <option value="250">250</option>
+        </select>
+      </div>
+    </div>
+  </section>
+
+  <section id="volcano" class="panel">
+    <h2>Volcano plot</h2>
+    <p id="volcano-message" class="status-line" role="status" aria-live="polite"></p>
+    <div class="controls interactive-only">
+      <label for="volcano-padj">Порог padj ≤</label>
+      <input id="volcano-padj" type="number" min="0.0000001" max="1" step="0.001">
+      <label for="volcano-lfc">Порог |log2FC| ≥</label>
+      <input id="volcano-lfc" type="number" min="0" step="0.1">
+      <label class="check" for="volcano-labels">
+        <input id="volcano-labels" type="checkbox" checked> Подписи генов
+      </label>
+      <button type="button" id="volcano-zoom-in" aria-label="Приблизить volcano">+</button>
+      <button type="button" id="volcano-zoom-out" aria-label="Отдалить volcano">−</button>
+      <button type="button" id="volcano-reset">Сбросить масштаб</button>
+    </div>
+    <div class="canvas-wrap interactive-only">
+      <canvas id="volcano-canvas" width="960" height="520" tabindex="0" role="img"
+              aria-label="Volcano plot выбранной модели и метода"
+              aria-describedby="volcano-readout volcano-help">Ваш браузер не поддерживает canvas; используйте таблицу точек.</canvas>
+      <div id="volcano-tooltip" class="tooltip" role="status" hidden></div>
+    </div>
+    <p id="volcano-readout" class="readout" role="status" aria-live="polite"></p>
+    <p id="volcano-help" class="help">Клавиатура: фокус на графике; стрелки — панорамирование, + / − — масштаб, 0 или Home — сброс, Escape — скрыть подсказку; колесо мыши — масштаб, перетаскивание — панорамирование. Порог padj не применяется к descriptive two-sample моделям (p-values/padj = NA, volcano не строится). Доступная таблица точек — в разделе <a href="#de">DE-таблица</a>.</p>
+    <p id="volcano-counts" class="muted" role="status" aria-live="polite"></p>
+  </section>
+
+  <section id="heatmap" class="panel">
+    <h2>Zoomable heatmap выбранной модели и метода</h2>
+    <p id="heatmap-message" class="status-line" role="status" aria-live="polite"></p>
+    <div class="controls interactive-only">
+      <button type="button" id="heatmap-zoom-in" aria-label="Приблизить heatmap">+</button>
+      <button type="button" id="heatmap-zoom-out" aria-label="Отдалить heatmap">−</button>
+      <button type="button" id="heatmap-reset">Сбросить масштаб</button>
+      <span id="heatmap-legend" class="muted small"></span>
+    </div>
+    <div class="canvas-wrap interactive-only">
+      <canvas id="heatmap-canvas" width="960" height="520" tabindex="0" role="img"
+              aria-label="Heatmap экспрессии выбранной модели и метода"
+              aria-describedby="heatmap-readout heatmap-help">Ваш браузер не поддерживает canvas; значения доступны в таблице ниже и в DE-таблице.</canvas>
+      <div id="heatmap-tooltip" class="tooltip" role="status" hidden></div>
+    </div>
+    <p id="heatmap-readout" class="readout" role="status" aria-live="polite"></p>
+    <p id="heatmap-help" class="help">Значения: log2(CPM+1) из объявленного cpm_matrix.tsv; строки — топ-гены выбранного метода; NA-клетки серые (не заменены нулём). Аннотации строки: log2FC/padj выбранного метода; аннотация столбца — образец и его метаданные. Клавиатура: стрелки — выбор клетки, Shift+стрелки — панорамирование, + / − — масштаб, 0/Home — сброс, Escape — скрыть подсказку; колесо мыши и перетаскивание — zoom/pan.</p>
+    <details id="heatmap-values-details" class="interactive-only">
+      <summary>Доступная таблица значений heatmap</summary>
+      <div id="heatmap-values-table" class="table-scroll" tabindex="0"></div>
+    </details>
+  </section>
+
+  <section id="qc" class="panel">
+    <h2>QC эксперимента и дизайна</h2>
+    <div id="qc-summary" class="summary-box interactive-only"></div>
+  </section>
+
+  <section id="genesets" class="panel">
+    <h2>Генные наборы (fgsea / GSVA / ssGSEA)</h2>
+    <div id="genesets-status" class="interactive-only"></div>
+  </section>
+
+  <section id="cross-model" class="panel">
+    <h2>Межмодельный анализ (cross_model)</h2>
+    <div id="cross-model-summary" class="summary-box interactive-only"></div>
+    <h3>Zoomable heatmap матриц cross_model</h3>
+    <div class="controls interactive-only">
+      <label for="cross-heatmap-select">Матрица</label>
+      <select id="cross-heatmap-select"></select>
+      <button type="button" id="cross-heatmap-zoom-in" aria-label="Приблизить cross-model heatmap">+</button>
+      <button type="button" id="cross-heatmap-zoom-out" aria-label="Отдалить cross-model heatmap">−</button>
+      <button type="button" id="cross-heatmap-reset">Сбросить масштаб</button>
+    </div>
+    <p id="cross-heatmap-message" class="status-line" role="status" aria-live="polite"></p>
+    <div class="canvas-wrap interactive-only">
+      <canvas id="cross-heatmap-canvas" width="960" height="520" tabindex="0" role="img"
+              aria-label="Zoomable cross-model heatmap"
+              aria-describedby="cross-heatmap-readout">Ваш браузер не поддерживает canvas; матрицы доступны в проводнике таблиц.</canvas>
+      <div id="cross-heatmap-tooltip" class="tooltip" role="status" hidden></div>
+    </div>
+    <p id="cross-heatmap-readout" class="readout" role="status" aria-live="polite"></p>
+    <p class="help">Отдельные матрицы: gene_effect_matrix_inferential.tsv и gene_effect_matrix_descriptive.tsv (descriptive two-sample не смешивается с inferential) и geneset_nes_matrix.tsv. NA-клетки серые, не заменяются нулём; аннотации столбцов — класс модели (inferential/descriptive) и метод по model_summary.tsv. Клавиатура: стрелки — выбор клетки, Shift+стрелки — панорамирование, + / − — масштаб, 0/Home — сброс, Escape — скрыть подсказку; колесо/перетаскивание — zoom/pan.</p>
+  </section>
+
+  <section id="tables" class="panel">
+    <h2>Проводник по всем объявленным таблицам</h2>
+    <div class="controls interactive-only">
+      <label for="table-select">Таблица</label>
+      <select id="table-select" aria-label="Выбор таблицы"></select>
+    </div>
+    <div id="explorer-table-view" class="table-view interactive-only">
+      <div class="table-controls">
+        <label for="explorer-search">Поиск</label>
+        <input id="explorer-search" type="search" placeholder="поиск по всем колонкам" autocomplete="off">
+        <label for="explorer-filter-column">Фильтр по колонке</label>
+        <select id="explorer-filter-column"></select>
+        <label for="explorer-filter-value">Значение</label>
+        <input id="explorer-filter-value" type="search" placeholder="подстрока" autocomplete="off">
+        <button type="button" id="explorer-export-csv">Экспорт CSV</button>
+        <button type="button" id="explorer-export-tsv">Экспорт TSV</button>
+      </div>
+      <p id="explorer-table-status" class="status-line" role="status" aria-live="polite"></p>
+      <div id="explorer-table-container" class="table-scroll" role="region" aria-label="Таблица результатов" tabindex="0"></div>
+      <div class="pager">
+        <button type="button" id="explorer-prev">Назад</button>
+        <span id="explorer-page-info"></span>
+        <button type="button" id="explorer-next">Вперёд</button>
+        <label for="explorer-page-size">Строк на странице</label>
+        <select id="explorer-page-size">
+          <option value="25">25</option>
+          <option value="50" selected>50</option>
+          <option value="100">100</option>
+          <option value="250">250</option>
+        </select>
+      </div>
+    </div>
+  </section>
+
+  <section id="links" class="panel">
+    <h2>Локальные ссылки и статусы модулей</h2>
+    <div id="links-container" class="interactive-only"></div>
+    <p class="note">Все ссылки относительные (работают из file://, без сети и CDN); файл может отсутствовать, если соответствующий шаг отключён в конфигурации.</p>
+  </section>
+</main>
+__STATIC_HTML__
+<script type="application/json" id="rtrans-dashboard-data">__DATA_JSON__</script>
+<script>
+(function () {
+  "use strict";
+  var DATA = null;
+  try {
+    DATA = JSON.parse(document.getElementById("rtrans-dashboard-data").textContent);
+  } catch (err) {
+    var badge = document.getElementById("overview-badge");
+    if (badge) { badge.textContent = "Ошибка чтения встроенных данных: " + err; }
+    return;
+  }
+  if (!DATA) { return; }
+
+  function $(id) { return document.getElementById(id); }
+  function clear(node) { if (!node) { return; } while (node.firstChild) { node.removeChild(node.firstChild); } }
+  function el(tag, attrs, text) {
+    var node = document.createElement(tag);
+    if (attrs) {
+      Object.keys(attrs).forEach(function (k) {
+        if (attrs[k] === null || attrs[k] === undefined || attrs[k] === false) { return; }
+        if (k === "className") { node.className = attrs[k]; }
+        else if (k === "textContent") { node.textContent = attrs[k]; }
+        else { node.setAttribute(k, attrs[k]); }
+      });
+    }
+    if (text !== undefined && text !== null) { node.textContent = text; }
+    return node;
+  }
+  function fmt(v) {
+    if (v === null || v === undefined) { return "NA"; }
+    if (typeof v === "number") {
+      if (!isFinite(v)) { return "NA"; }
+      if (v !== 0 && (Math.abs(v) >= 1e5 || Math.abs(v) < 1e-3)) { return v.toExponential(3); }
+      return String(Math.round(v * 1e6) / 1e6);
+    }
+    return String(v);
+  }
+  function fmtWithUnit(v, unit) {
+    if (v === null || v === undefined) { return "NA"; }
+    if (typeof v === "number") { return fmt(v) + (unit ? " " + unit : ""); }
+    return String(v);
+  }
+  function isNumericString(v) {
+    if (typeof v === "number") { return isFinite(v); }
+    if (typeof v !== "string") { return false; }
+    return /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(v.trim());
+  }
+  function toNumber(v) {
+    if (typeof v === "number") { return isFinite(v) ? v : NaN; }
+    if (typeof v === "string" && isNumericString(v)) { return parseFloat(v); }
+    return NaN;
+  }
+  function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+  function wrapCanvasText(ctx, text, x, y, maxWidth, lineHeight) {
+    var words = String(text || "").split(/\s+/);
+    var line = "";
+    var lines = [];
+    for (var i = 0; i < words.length; i++) {
+      var test = line ? line + " " + words[i] : words[i];
+      if (ctx.measureText(test).width > maxWidth && line) {
+        lines.push(line);
+        line = words[i];
+      } else {
+        line = test;
+      }
+    }
+    if (line) { lines.push(line); }
+    for (var j = 0; j < lines.length; j++) {
+      ctx.fillText(lines[j], x, y + j * lineHeight);
+    }
+    return lines.length * lineHeight;
+  }
+  function downloadText(filename, text, mime) {
+    var blob = new Blob([text], { type: mime });
+    var url = URL.createObjectURL(blob);
+    var link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    link.style.display = "none";
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
+  }
+  function delimitedCell(value, delimiter) {
+    var s = fmt(value);
+    if (s.indexOf('"') !== -1 || s.indexOf("\n") !== -1 || s.indexOf("\r") !== -1 ||
+        s.indexOf(delimiter) !== -1) {
+      s = '"' + s.replace(/"/g, '""') + '"';
+    }
+    return s;
+  }
+  function tableToDelimited(table, rows, delimiter) {
+    var cols = table.columns || [];
+    var lines = [cols.map(function (c) { return delimitedCell(c, delimiter); }).join(delimiter)];
+    rows.forEach(function (row) {
+      lines.push(cols.map(function (_c, i) {
+        return delimitedCell(i < row.length ? row[i] : null, delimiter);
+      }).join(delimiter));
+    });
+    return lines.join("\r\n") + "\r\n";
+  }
+  function setupCanvas(canvas, fallbackHeight) {
+    var rect = canvas.getBoundingClientRect();
+    var w = Math.max(320, rect.width || canvas.clientWidth || 900);
+    var h = Math.max(240, rect.height || canvas.clientHeight || fallbackHeight || 520);
+    var dpr = window.devicePixelRatio || 1;
+    var bw = Math.round(w * dpr);
+    var bh = Math.round(h * dpr);
+    if (canvas.width !== bw || canvas.height !== bh) {
+      canvas.width = bw;
+      canvas.height = bh;
+    }
+    var ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return { ctx: ctx, width: w, height: h };
+  }
+
+  // ---------------------------------------------------------------------
+  // Generic table view (search, column filter, sort, pagination, export)
+  // ---------------------------------------------------------------------
+  function TableView(prefix, initialTableId) {
+    this.prefix = prefix;
+    this.tableId = initialTableId || null;
+    this.page = 0;
+    this.sortCol = null;
+    this.sortDir = 1;
+    this.lastExportMessage = "";
+    this.search = $(prefix + "-search");
+    this.filterColumn = $(prefix + "-filter-column");
+    this.filterValue = $(prefix + "-filter-value");
+    this.exportCsv = $(prefix + "-export-csv");
+    this.exportTsv = $(prefix + "-export-tsv");
+    this.prev = $(prefix + "-prev");
+    this.next = $(prefix + "-next");
+    this.pageSize = $(prefix + "-page-size");
+    this.pageInfo = $(prefix + "-page-info");
+    this.status = $(prefix + "-table-status");
+    this.container = $(prefix + "-table-container");
+    var self = this;
+    if (this.search) { this.search.addEventListener("input", function () { self.page = 0; self.render(); }); }
+    if (this.filterColumn) { this.filterColumn.addEventListener("change", function () { self.page = 0; self.render(); }); }
+    if (this.filterValue) { this.filterValue.addEventListener("input", function () { self.page = 0; self.render(); }); }
+    if (this.pageSize) { this.pageSize.addEventListener("change", function () { self.page = 0; self.render(); }); }
+    if (this.prev) { this.prev.addEventListener("click", function () { if (self.page > 0) { self.page -= 1; self.render(); } }); }
+    if (this.next) { this.next.addEventListener("click", function () { self.page += 1; self.render(); }); }
+    if (this.exportCsv) {
+      this.exportCsv.addEventListener("click", function () { self.exportRows(",", "text/csv;charset=utf-8", "csv"); });
+    }
+    if (this.exportTsv) {
+      this.exportTsv.addEventListener("click", function () { self.exportRows("\t", "text/tab-separated-values;charset=utf-8", "tsv"); });
+    }
+    if (this.container) {
+      this.container.addEventListener("click", function (ev) {
+        var target = ev.target;
+        if (target && target.closest) { target = target.closest("button[data-sort-col]"); }
+        if (!target || !target.getAttribute) { return; }
+        var col = target.getAttribute("data-sort-col");
+        if (col === null) { return; }
+        col = parseInt(col, 10);
+        if (self.sortCol === col) { self.sortDir = -self.sortDir; }
+        else { self.sortCol = col; self.sortDir = 1; }
+        self.page = 0;
+        self.render();
+      });
+    }
+  }
+  TableView.prototype.getTable = function () {
+    if (!this.tableId) { return null; }
+    return (DATA.tables || {})[this.tableId] || null;
+  };
+  TableView.prototype.setTable = function (tableId) {
+    this.tableId = tableId || null;
+    this.page = 0;
+    this.sortCol = null;
+    this.sortDir = 1;
+    if (this.search) { this.search.value = ""; }
+    if (this.filterValue) { this.filterValue.value = ""; }
+    this.populateColumnFilter();
+    this.render();
+  };
+  TableView.prototype.populateColumnFilter = function () {
+    if (!this.filterColumn) { return; }
+    var table = this.getTable();
+    var current = this.filterColumn.value;
+    clear(this.filterColumn);
+    this.filterColumn.appendChild(el("option", { value: "" }, "Все колонки"));
+    if (table && table.columns) {
+      table.columns.forEach(function (c) {
+        this.filterColumn.appendChild(el("option", { value: c }, c));
+      }, this);
+    }
+    if (current) {
+      for (var i = 0; i < this.filterColumn.options.length; i++) {
+        if (this.filterColumn.options[i].value === current) {
+          this.filterColumn.value = current;
+          break;
+        }
+      }
+    }
+  };
+  TableView.prototype.filteredRows = function () {
+    var table = this.getTable();
+    if (!table) { return []; }
+    var cols = table.columns || [];
+    var rows = table.rows || [];
+    var q = this.search ? String(this.search.value || "").trim().toLowerCase() : "";
+    var fc = this.filterColumn ? String(this.filterColumn.value || "") : "";
+    var fcIdx = cols.indexOf(fc);
+    var fv = this.filterValue ? String(this.filterValue.value || "").trim().toLowerCase() : "";
+    var out = [];
+    for (var i = 0; i < rows.length; i++) {
+      var row = rows[i];
+      if (q) {
+        var found = false;
+        for (var j = 0; j < cols.length; j++) {
+          var cell = row[j];
+          if (cell !== null && cell !== undefined && fmt(cell).toLowerCase().indexOf(q) !== -1) {
+            found = true;
+            break;
+          }
+        }
+        if (!found) { continue; }
+      }
+      if (fc && fcIdx >= 0 && fv) {
+        var v = row[fcIdx];
+        if (v === null || v === undefined || fmt(v).toLowerCase().indexOf(fv) === -1) { continue; }
+      }
+      out.push({ row: row, index: i });
+    }
+    if (this.sortCol !== null && this.sortCol >= 0 && this.sortCol < cols.length) {
+      var col = this.sortCol;
+      var dir = this.sortDir;
+      out.sort(function (a, b) {
+        var av = a.row[col];
+        var bv = b.row[col];
+        if (av === null || av === undefined) { return (bv === null || bv === undefined) ? a.index - b.index : 1; }
+        if (bv === null || bv === undefined) { return -1; }
+        var cmp = 0;
+        if (isNumericString(av) && isNumericString(bv)) {
+          cmp = toNumber(av) - toNumber(bv);
+        } else {
+          cmp = fmt(av).localeCompare(fmt(bv), undefined, { numeric: true, sensitivity: "base" });
+        }
+        if (cmp === 0) { return a.index - b.index; }
+        return cmp * dir;
+      });
+    }
+    return out.map(function (x) { return x.row; });
+  };
+  TableView.prototype.exportRows = function (delimiter, mime, ext) {
+    var table = this.getTable();
+    if (!table || table.status === "missing" || table.status === "unreadable") { return; }
+    var rows = this.filteredRows();
+    var text = tableToDelimited(table, rows, delimiter);
+    var base = String(this.tableId || "table").replace(/[^A-Za-z0-9_.-]+/g, "_");
+    downloadText(base + "_filtered." + ext, text, mime);
+    this.lastExportMessage = "Экспортировано " + rows.length + " строк (" + ext.toUpperCase() + ")";
+    this.render();
+  };
+  TableView.prototype.setControlsEnabled = function (enabled) {
+    [this.search, this.filterColumn, this.filterValue, this.pageSize].forEach(function (node) {
+      if (node) { node.disabled = !enabled; }
+    });
+    [this.exportCsv, this.exportTsv].forEach(function (node) {
+      if (node) { node.disabled = !enabled; }
+    });
+  };
+  TableView.prototype.render = function () {
+    if (!this.container) { return; }
+    var table = this.getTable();
+    clear(this.container);
+    if (this.pageInfo) { this.pageInfo.textContent = ""; }
+    if (this.prev) { this.prev.disabled = true; }
+    if (this.next) { this.next.disabled = true; }
+    if (!table) {
+      this.setControlsEnabled(false);
+      var msg = "Таблица не выбрана или недоступна для выбранной модели/метода.";
+      if (this.status) { this.status.textContent = msg; }
+      this.container.appendChild(el("p", { className: "na" }, msg));
+      return;
+    }
+    var badStatus = table.status === "missing" || table.status === "unreadable" ||
+      table.status === "size_mismatch" || table.status === "invalid";
+    if (badStatus && !(table.columns && table.columns.length)) {
+      this.setControlsEnabled(false);
+      var detail = table.status + (table.status_detail ? ": " + table.status_detail : "");
+      if (this.status) { this.status.textContent = "Таблица недоступна — " + detail; }
+      this.container.appendChild(el("p", { className: "na" }, detail));
+      return;
+    }
+    this.setControlsEnabled(true);
+    this.populateColumnFilter();
+    var rows = this.filteredRows();
+    var pageSize = this.pageSize ? parseInt(this.pageSize.value, 10) || 50 : 50;
+    var total = rows.length;
+    var pages = Math.max(1, Math.ceil(total / pageSize));
+    if (this.page >= pages) { this.page = pages - 1; }
+    if (this.page < 0) { this.page = 0; }
+    var start = this.page * pageSize;
+    var end = Math.min(total, start + pageSize);
+    var pageRows = rows.slice(start, end);
+    var cols = table.columns || [];
+    var thead = el("thead");
+    var headRow = el("tr");
+    cols.forEach(function (colName, idx) {
+      var th = el("th", { scope: "col" });
+      var aria = this.sortCol === idx ? (this.sortDir > 0 ? "ascending" : "descending") : "none";
+      th.setAttribute("aria-sort", aria);
+      var btn = el("button", {
+        type: "button",
+        className: "sort-button",
+        "data-sort-col": String(idx),
+        "aria-label": "Сортировать по колонке " + colName + (this.sortCol === idx ? (this.sortDir > 0 ? " (по убыванию)" : " (по возрастанию)") : "")
+      }, colName + (this.sortCol === idx ? (this.sortDir > 0 ? " ▲" : " ▼") : ""));
+      th.appendChild(btn);
+      headRow.appendChild(th);
+    }, this);
+    thead.appendChild(headRow);
+    var tbody = el("tbody");
+    if (!pageRows.length) {
+      var trEmpty = el("tr");
+      trEmpty.appendChild(el("td", { colspan: String(Math.max(1, cols.length)), className: "na" },
+        total === 0 && table.total_rows === 0 ? "Нет строк (таблица пуста)" : "Нет строк, соответствующих поиску/фильтру"));
+      tbody.appendChild(trEmpty);
+    } else {
+      pageRows.forEach(function (row) {
+        var tr = el("tr");
+        cols.forEach(function (_c, i) {
+          var v = i < row.length ? row[i] : null;
+          tr.appendChild(el("td", { className: v === null || v === undefined ? "na" : null }, fmt(v)));
+        });
+        tbody.appendChild(tr);
+      });
+    }
+    var tbl = el("table");
+    tbl.appendChild(thead);
+    tbl.appendChild(tbody);
+    this.container.appendChild(tbl);
+    var statusParts = [];
+    statusParts.push("Показано " + (total ? (start + 1) + "–" + end : "0") + " из " + total + " (отфильтровано)");
+    statusParts.push("всего в таблице: " + table.total_rows + ", загружено: " + table.shown_rows);
+    if (table.truncated) {
+      statusParts.push("ТАБЛИЦА УСЕЧЕНА: " + table.shown_rows + " из " + table.total_rows +
+        " (selection: " + (table.selection || "n/a") + ")");
+    }
+    if (table.status !== "ok" && table.status_detail) {
+      statusParts.push("статус " + table.status + ": " + table.status_detail);
+    }
+    if (this.lastExportMessage) {
+      statusParts.push(this.lastExportMessage);
+      this.lastExportMessage = "";
+    }
+    if (this.status) { this.status.textContent = statusParts.join(" · "); }
+    if (this.pageInfo) { this.pageInfo.textContent = "Страница " + (this.page + 1) + " из " + pages + " (строк: " + total + ")"; }
+    if (this.prev) { this.prev.disabled = this.page <= 0; }
+    if (this.next) { this.next.disabled = this.page >= pages - 1; }
+    if (this.exportCsv) { this.exportCsv.disabled = total === 0; }
+    if (this.exportTsv) { this.exportTsv.disabled = total === 0; }
+    this.container.setAttribute("aria-label", (table.label || table.id) + ": таблица, " + total + " строк после фильтрации");
+  };
+
+  // ---------------------------------------------------------------------
+  // State / linked selection
+  // ---------------------------------------------------------------------
+  var state = {
+    modelIndex: 0,
+    methodKey: null,
+    modelsView: null,
+    deView: null,
+    explorerView: null
+  };
+  function currentModel() {
+    var models = DATA.models || [];
+    if (state.modelIndex < 0 || state.modelIndex >= models.length) { return null; }
+    return models[state.modelIndex];
+  }
+  function currentMethod() {
+    var model = currentModel();
+    if (!model) { return null; }
+    var methods = model.methods || [];
+    for (var i = 0; i < methods.length; i++) {
+      if (methods[i].key === state.methodKey) { return methods[i]; }
+    }
+    return null;
+  }
+  function fillSelect(select, options, value) {
+    clear(select);
+    if (!options.length) {
+      select.appendChild(el("option", { value: "" }, "— недоступно —"));
+      select.disabled = true;
+      return;
+    }
+    select.disabled = false;
+    options.forEach(function (opt) {
+      var node = el("option", { value: opt.value }, opt.label);
+      if (opt.disabled) { node.disabled = true; }
+      select.appendChild(node);
+    });
+    if (value !== undefined && value !== null) { select.value = value; }
+  }
+  function populateModelSelect() {
+    var select = $("model-select");
+    var options = (DATA.models || []).map(function (m, idx) {
+      var suffix = m.status && m.status !== "ok" ? " [" + m.status + "]" : "";
+      return { value: String(idx), label: m.name + " (" + m.slug + ") · " + m.model_class + suffix };
+    });
+    fillSelect(select, options, String(state.modelIndex));
+    if (!options.length) { select.value = ""; }
+  }
+  function populateMethodSelect() {
+    var select = $("method-select");
+    var model = currentModel();
+    var options = [];
+    if (model) {
+      (model.methods || []).forEach(function (m) {
+        if (m.status === "ok" && m.table_id) {
+          options.push({
+            value: m.key,
+            label: m.label + " [" + (m.inferential ? "inferential" : "descriptive") + "]"
+          });
+        }
+      });
+    }
+    var availableKeys = options.map(function (o) { return o.value; });
+    if (!state.methodKey || availableKeys.indexOf(state.methodKey) === -1) {
+      var primary = model ? model.primary_method_key : null;
+      state.methodKey = (primary && availableKeys.indexOf(primary) !== -1) ?
+        primary : (availableKeys[0] || null);
+    }
+    fillSelect(select, options, state.methodKey);
+    if (!state.methodKey) { select.value = ""; }
+  }
+  function onSelectionChange() {
+    populateMethodSelect();
+    renderModelDetails();
+    renderDeSection();
+    resetVolcanoView(false);
+    drawVolcano();
+    resetHeatmapView(false);
+    drawHeatmap();
+    renderGenesets();
+  }
+
+  // ---------------------------------------------------------------------
+  // Overview
+  // ---------------------------------------------------------------------
+  function renderOverview() {
+    var badge = $("overview-badge");
+    if (badge) {
+      badge.textContent = "Статус: " + DATA.overview.status + " · моделей: " + DATA.overview.n_models +
+        " · inferential: " + DATA.overview.n_inferential + " · descriptive: " + DATA.overview.n_descriptive;
+      badge.className = "badge status-" + DATA.overview.status;
+    }
+    var sub = $("subtitle");
+    if (sub) {
+      var org = DATA.organism || {};
+      sub.textContent = "Организм: " + (org.profile_key || org.code || "?") +
+        (org.code ? " (" + org.code + ")" : "") +
+        ". Сгенерировано: " + DATA.generated_at +
+        ". Только активные объявленные манифесты/файлы; без CDN/сети; работает из file://.";
+    }
+    var cards = $("overview-cards");
+    if (cards) {
+      clear(cards);
+      var cardsData = [
+        ["Статус", DATA.overview.status],
+        ["Моделей", DATA.overview.n_models],
+        ["Inferential", DATA.overview.n_inferential],
+        ["Descriptive two-sample", DATA.overview.n_descriptive],
+        ["Unavailable / not run", DATA.overview.n_unavailable],
+        ["Таблиц загружено", Object.keys(DATA.tables || {}).length],
+        ["Предупреждений/ошибок", (DATA.overview.issues || []).length],
+        ["Порог UI padj ≤", DATA.options.padj_threshold],
+        ["Порог UI |log2FC| ≥", DATA.options.lfc_threshold]
+      ];
+      cardsData.forEach(function (pair) {
+        var card = el("div", { className: "card" });
+        card.appendChild(el("div", { className: "value" }, String(pair[1])));
+        card.appendChild(el("div", { className: "label" }, pair[0]));
+        cards.appendChild(card);
+      });
+    }
+    var issuesBox = $("overview-issues");
+    if (issuesBox) {
+      clear(issuesBox);
+      issuesBox.appendChild(el("h3", null, "Предупреждения, ошибки и ограничения"));
+      var issues = DATA.overview.issues || [];
+      if (!issues.length) {
+        issuesBox.appendChild(el("p", { className: "na" }, "Явных предупреждений/ошибок нет."));
+      } else {
+        var ul = el("ul", { className: "issues" });
+        issues.slice(0, 300).forEach(function (it) {
+          var li = el("li", { className: "sev-" + it.severity });
+          li.appendChild(el("code", null, it.code || ""));
+          li.appendChild(document.createTextNode(" [" + (it.target || "") + "] " + (it.message || "")));
+          ul.appendChild(li);
+        });
+        if (issues.length > 300) {
+          ul.appendChild(el("li", null, "… ещё " + (issues.length - 300) + " записей (см. manifest/issues)"));
+        }
+        issuesBox.appendChild(ul);
+      }
+      var cav = el("ul", { className: "issues" });
+      (DATA.caveats || []).forEach(function (c) { cav.appendChild(el("li", null, c)); });
+      issuesBox.appendChild(cav);
+    }
+    var stepsBox = $("overview-steps");
+    if (stepsBox) {
+      clear(stepsBox);
+      var cols = DATA.overview.steps_table_columns || [];
+      var rows = DATA.overview.steps_table_rows || [];
+      var wrap = el("div", { className: "table-scroll", role: "region", "aria-label": "Шаги плана анализа", tabindex: "0" });
+      var table = el("table");
+      var thead = el("thead");
+      var hr = el("tr");
+      cols.forEach(function (c) { hr.appendChild(el("th", { scope: "col" }, c)); });
+      thead.appendChild(hr);
+      var tbody = el("tbody");
+      rows.forEach(function (row) {
+        var tr = el("tr");
+        row.forEach(function (v) { tr.appendChild(el("td", { className: v === null ? "na" : null }, fmt(v))); });
+        tbody.appendChild(tr);
+      });
+      table.appendChild(thead);
+      table.appendChild(tbody);
+      wrap.appendChild(table);
+      stepsBox.appendChild(wrap);
+    }
+  }
+
+  // ---------------------------------------------------------------------
+  // Model details / DE section / genesets / global summaries
+  // ---------------------------------------------------------------------
+  function addDefinition(dl, label, value) {
+    dl.appendChild(el("dt", null, label));
+    dl.appendChild(el("dd", { className: value === null || value === undefined || value === "" ? "na" : null },
+      value === null || value === undefined || value === "" ? "NA" : String(value)));
+  }
+  function renderModelDetails() {
+    var box = $("model-details");
+    if (!box) { return; }
+    clear(box);
+    var model = currentModel();
+    if (!model) {
+      box.appendChild(el("p", { className: "na" }, "Нет сконфигурированных моделей в плане анализа."));
+      return;
+    }
+    box.appendChild(el("h3", null, model.name + " (" + model.slug + ") · " + model.model_class + " · статус: " + model.status));
+    if (model.status_detail) { box.appendChild(el("p", { className: "muted small" }, model.status_detail)); }
+    var dl = el("dl");
+    addDefinition(dl, "Манифест modern_de", model.manifest_path || "не объявлен (шаг отключён/не запущен)");
+    addDefinition(dl, "Статус манифеста", model.manifest_status);
+    addDefinition(dl, "Метод (manifest)", model.method);
+    addDefinition(dl, "Основной метод", model.method_label);
+    addDefinition(dl, "Формула дизайна", model.design_formula);
+    addDefinition(dl, "Эффект", model.effect_description);
+    addDefinition(dl, "Образцов использовано", model.n_samples_used);
+    addDefinition(dl, "Генов на входе / протестировано", (model.n_genes_input !== null && model.n_genes_input !== undefined ? model.n_genes_input : "NA") + " / " + (model.n_genes_tested !== null && model.n_genes_tested !== undefined ? model.n_genes_tested : "NA"));
+    addDefinition(dl, "Features", (model.features || []).join(", ") || null);
+    addDefinition(dl, "Gene sets (manifest)", (model.gene_sets || []).join(", ") || null);
+    if (model.deseq2_shrinkage) {
+      var sh = model.deseq2_shrinkage;
+      addDefinition(dl, "DESeq2 shrinkage", (sh.applied ? "applied" : "not applied") +
+        " · actual=" + (sh.actual || "NA") + (sh.fallback ? " · FALLBACK: " + (sh.reason || "unspecified") : ""));
+    }
+    if (model.counts_cache_status) {
+      addDefinition(dl, "Counts cache", (model.counts_cache_status.status || "NA") +
+        " (mode " + (model.counts_cache_status.mode || "NA") + ")" +
+        (model.counts_cache_status.reason ? " · " + model.counts_cache_status.reason : ""));
+    }
+    if (model.de_comparison) {
+      addDefinition(dl, "de_comparison", model.de_comparison.status +
+        (model.de_comparison.manifest_status ? " (" + model.de_comparison.manifest_status + ")" : "") +
+        (model.de_comparison.status_detail ? " · " + model.de_comparison.status_detail : ""));
+    }
+    if (model.enrichplot) {
+      addDefinition(dl, "enrichplot", model.enrichplot.status +
+        (model.enrichplot.manifest_status ? " (" + model.enrichplot.manifest_status + ")" : "") +
+        (model.enrichplot.status_detail ? " · " + model.enrichplot.status_detail : ""));
+    }
+    box.appendChild(dl);
+    var links = model.links || {};
+    var linkLine = el("p", { className: "small" });
+    [["Отчёт модели", links.model_report], ["de_comparison.html", links.de_comparison_html], ["modern_de.manifest.json", links.modern_manifest]].forEach(function (pair) {
+      if (!pair[1]) { return; }
+      if (linkLine.childNodes.length) { linkLine.appendChild(document.createTextNode(" · ")); }
+      linkLine.appendChild(el("a", { href: pair[1] }, pair[0]));
+    });
+    box.appendChild(linkLine);
+    box.appendChild(el("h3", null, "Статусы DE-методов"));
+    var methods = model.methods || [];
+    if (!methods.length) {
+      box.appendChild(el("p", { className: "na" }, "Методы не объявлены/не запущены (modern_de отключён или манифест отсутствует)."));
+    } else {
+      var ul = el("ul");
+      methods.forEach(function (m) {
+        var li = el("li", { className: m.status === "ok" ? null : "na" });
+        li.appendChild(document.createTextNode(m.label + " [" + (m.inferential ? "inferential" : "descriptive") + "]: "));
+        var st = el("strong", { className: "status-" + (m.status === "ok" ? "ok" : (m.status === "not_run" ? "na" : "warning")) }, m.status);
+        li.appendChild(st);
+        if (m.status_detail) { li.appendChild(document.createTextNode(" — " + m.status_detail)); }
+        ul.appendChild(li);
+      });
+      box.appendChild(ul);
+    }
+  }
+  function renderDeSection() {
+    var heading = $("de-heading");
+    var model = currentModel();
+    var method = currentMethod();
+    if (heading) {
+      if (!model) { heading.textContent = "Нет выбранной модели."; }
+      else if (!method) { heading.textContent = model.name + " (" + model.slug + ") · нет доступного DE-метода (см. статусы ниже)."; }
+      else {
+        heading.textContent = model.name + " (" + model.slug + ") · " + method.label + " · " +
+          (method.inferential ? "inferential" : "descriptive two-sample log2FC-only") +
+          (method.file ? " · " + method.file : "");
+      }
+    }
+    if (state.deView) {
+      state.deView.setTable(method && method.table_id ? method.table_id : null);
+    }
+  }
+  function renderGlobalSummaryBox(boxId, section, title) {
+    var box = $(boxId);
+    if (!box) { return; }
+    clear(box);
+    if (!section) { box.appendChild(el("p", { className: "na" }, "Нет данных.")); return; }
+    var dl = el("dl");
+    addDefinition(dl, title + ": статус", section.status);
+    addDefinition(dl, "Объявлен", section.declared ? "да" : "нет");
+    addDefinition(dl, "Путь", section.path);
+    addDefinition(dl, "Статус манифеста", section.manifest_status);
+    addDefinition(dl, "Детали", section.status_detail);
+    var summary = section.summary || {};
+    Object.keys(summary).forEach(function (key) {
+      if (key === "status" && summary[key] === section.manifest_status) { return; }
+      var val = summary[key];
+      var text = (val === null || val === undefined) ? null : (typeof val === "object" ? JSON.stringify(val) : String(val));
+      addDefinition(dl, key, text);
+    });
+    box.appendChild(dl);
+    if (section.issues && section.issues.length) {
+      var listTitle = el("p", null, "Замечания/предупреждения:");
+      box.appendChild(listTitle);
+      var ul = el("ul", { className: "issues" });
+      section.issues.slice(0, 50).forEach(function (msg) { ul.appendChild(el("li", null, String(msg))); });
+      box.appendChild(ul);
+    }
+    var tablesBox = el("div");
+    var tableIds = section.tables || [];
+    if (tableIds.length) {
+      tablesBox.appendChild(el("p", null, "Таблицы раздела (открыть в проводнике таблиц):"));
+      var btns = el("div", { className: "controls" });
+      tableIds.forEach(function (tid) {
+        var t = (DATA.tables || {})[tid];
+        if (!t) { return; }
+        var btn = el("button", { type: "button" }, t.label + " [" + t.status + "]");
+        btn.addEventListener("click", function () {
+          var sel = $("table-select");
+          if (sel) { sel.value = tid; }
+          if (state.explorerView) { state.explorerView.setTable(tid); }
+          var sec = $("tables");
+          if (sec && sec.scrollIntoView) { sec.scrollIntoView(); }
+        });
+        btns.appendChild(btn);
+      });
+      tablesBox.appendChild(btns);
+    } else {
+      tablesBox.appendChild(el("p", { className: "na" }, "Таблицы раздела отсутствуют или шаг не запускался."));
+    }
+    box.appendChild(tablesBox);
+  }
+  function renderGenesets() {
+    var box = $("genesets-status");
+    if (!box) { return; }
+    clear(box);
+    var model = currentModel();
+    if (!model) { box.appendChild(el("p", { className: "na" }, "Нет выбранной модели.")); return; }
+    var gs = model.genesets || [];
+    box.appendChild(el("p", null, "Модель " + model.name + " (" + model.slug + "): генные наборы — " + (gs.length ? gs.length + " записей" : "не объявлены/недоступны")));
+    if (!gs.length) { return; }
+    var wrap = el("div", { className: "table-scroll", role: "region", "aria-label": "Статусы генных наборов", tabindex: "0" });
+    var table = el("table");
+    var thead = el("thead");
+    var hr = el("tr");
+    ["Вид", "Коллекция", "Статус", "Детали", "Таблица", "nsets/ngenes/источник"].forEach(function (c) { hr.appendChild(el("th", { scope: "col" }, c)); });
+    thead.appendChild(hr);
+    var tbody = el("tbody");
+    gs.forEach(function (g) {
+      var tr = el("tr");
+      tr.appendChild(el("td", null, g.kind));
+      tr.appendChild(el("td", null, g.collection));
+      tr.appendChild(el("td", { className: g.status === "ok" ? null : "na" }, g.status));
+      tr.appendChild(el("td", null, g.status_detail || g.manifest_status || ""));
+      var tdTable = el("td");
+      if (g.table_id && (DATA.tables || {})[g.table_id]) {
+        var btn = el("button", { type: "button" }, "Открыть таблицу");
+        btn.addEventListener("click", function () {
+          var sel = $("table-select");
+          if (sel) { sel.value = g.table_id; }
+          if (state.explorerView) { state.explorerView.setTable(g.table_id); }
+          var sec = $("tables");
+          if (sec && sec.scrollIntoView) { sec.scrollIntoView(); }
+        });
+        tdTable.appendChild(btn);
+      } else {
+        tdTable.textContent = "NA";
+        tdTable.className = "na";
+      }
+      tr.appendChild(tdTable);
+      tr.appendChild(el("td", null, [g.n_sets, g.n_genes].map(fmt).join(" / ")));
+      tbody.appendChild(tr);
+    });
+    table.appendChild(thead);
+    table.appendChild(tbody);
+    wrap.appendChild(table);
+    box.appendChild(wrap);
+  }
+  function renderLinks() {
+    var box = $("links-container");
+    if (!box) { return; }
+    clear(box);
+    var links = DATA.links || {};
+    var ul = el("ul");
+    function addLink(label, href) {
+      if (!href) { return; }
+      var li = el("li");
+      li.appendChild(el("a", { href: href }, label));
+      li.appendChild(document.createTextNode(" ("));
+      li.appendChild(el("code", null, href));
+      li.appendChild(document.createTextNode(")"));
+      ul.appendChild(li);
+    }
+    addLink("Сводный отчёт Quarto", links.summary_report);
+    addLink("cross_model HTML", links.cross_model_html);
+    addLink("QC HTML", links.qc_html);
+    addLink("Покрытие аннотаций HTML", links.annotation_coverage_html);
+    addLink("Машиночитаемые данные dashboard_data.json", links.data_json);
+    Object.keys(links.model_reports || {}).forEach(function (slug) {
+      addLink("Отчёт модели " + slug, links.model_reports[slug]);
+    });
+    Object.keys(links.de_comparison_html || {}).forEach(function (slug) {
+      addLink("DE-сравнение " + slug, links.de_comparison_html[slug]);
+    });
+    box.appendChild(ul);
+    var dl = el("dl");
+    ["qc", "cross_model", "annotation_coverage", "wgcna", "summaries"].forEach(function (sid) {
+      var sec = DATA[sid] || {};
+      addDefinition(dl, sid + ": статус", sec.status + (sec.status_detail ? " (" + sec.status_detail + ")" : ""));
+    });
+    box.appendChild(dl);
+  }
+
+  // ---------------------------------------------------------------------
+  // Volcano plot (canvas, interactive, keyboard accessible)
+  // ---------------------------------------------------------------------
+  var volcanoState = {
+    zoom: 1, panX: 0, panY: 0, labels: true, hover: null,
+    padj: DATA.options.padj_threshold, lfc: DATA.options.lfc_threshold,
+    drawn: [], domain: null, layout: null
+  };
+  function resetVolcanoView(resetThresholds) {
+    volcanoState.zoom = 1;
+    volcanoState.panX = 0;
+    volcanoState.panY = 0;
+    volcanoState.hover = null;
+    volcanoState.drawn = [];
+    if (resetThresholds) {
+      volcanoState.padj = DATA.options.padj_threshold;
+      volcanoState.lfc = DATA.options.lfc_threshold;
+      var pIn = $("volcano-padj");
+      var lIn = $("volcano-lfc");
+      if (pIn) { pIn.value = String(DATA.options.padj_threshold); }
+      if (lIn) { lIn.value = String(DATA.options.lfc_threshold); }
+    }
+    hideTooltip("volcano-tooltip");
+  }
+  function hideTooltip(id) {
+    var tt = $(id);
+    if (tt) { tt.hidden = true; tt.textContent = ""; }
+  }
+  function showTooltip(id, text, left, top) {
+    var tt = $(id);
+    if (!tt) { return; }
+    tt.textContent = text;
+    tt.hidden = false;
+    var wrap = tt.parentNode;
+    var maxLeft = Math.max(0, (wrap ? wrap.clientWidth : 800) - 280);
+    var maxTop = Math.max(0, (wrap ? wrap.clientHeight : 500) - 110);
+    tt.style.left = clamp(left, 0, maxLeft) + "px";
+    tt.style.top = clamp(top, 0, maxTop) + "px";
+  }
+  function volcanoPoints() {
+    var method = currentMethod();
+    if (!method || !method.volcano) { return null; }
+    return method.volcano;
+  }
+  function volcanoSummaryText(volc, points) {
+    var method = currentMethod();
+    if (!method) { return "Нет выбранного метода."; }
+    if (!volc) { return "Volcano недоступен для выбранного метода."; }
+    if (!volc.available) {
+      return "Volcano недоступен: " + (volc.reason || "нет данных") +
+        " · модель/метод: " + method.label + " [" + (method.inferential ? "inferential" : "descriptive") + "]";
+    }
+    var padjThr = isFinite(volcanoState.padj) ? volcanoState.padj : DATA.options.padj_threshold;
+    var lfcThr = isFinite(volcanoState.lfc) ? volcanoState.lfc : DATA.options.lfc_threshold;
+    var up = 0, down = 0, nsig = 0, missingPadj = 0, plotted = 0;
+    (points || []).forEach(function (p) {
+      var lfc = p[2];
+      var padj = p[3];
+      if (typeof lfc !== "number" || !isFinite(lfc)) { return; }
+      if (padj === null || padj === undefined || typeof padj !== "number" || !isFinite(padj)) {
+        missingPadj += 1;
+        return;
+      }
+      plotted += 1;
+      if (padj <= padjThr && Math.abs(lfc) >= lfcThr) {
+        if (lfc >= 0) { up += 1; } else { down += 1; }
+      } else { nsig += 1; }
+    });
+    var parts = [];
+    parts.push("Модель/метод: " + method.label);
+    parts.push("порог: padj ≤ " + fmt(padjThr) + ", |log2FC| ≥ " + fmt(lfcThr));
+    parts.push("по загруженным точкам: up " + up + ", down " + down + ", не значимы " + nsig);
+    if (missingPadj) { parts.push("padj=NA (не показаны): " + missingPadj); }
+    if (volc.truncated) {
+      parts.push("volcano усечён: " + volc.shown_points + " из " + volc.total_points + " (strategy: " + volc.strategy + ")");
+    }
+    if (volc.table_truncated) {
+      parts.push("таблица усечена (loaded rows only; см. DE-таблицу)");
+    }
+    return parts.join(" · ");
+  }
+  function drawVolcano() {
+    var canvas = $("volcano-canvas");
+    var message = $("volcano-message");
+    var counts = $("volcano-counts");
+    var readout = $("volcano-readout");
+    if (!canvas) { return; }
+    var setup = setupCanvas(canvas, 520);
+    var ctx = setup.ctx, w = setup.width, h = setup.height;
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, w, h);
+    var method = currentMethod();
+    var volc = volcanoPoints();
+    if (!method) {
+      if (message) { message.textContent = "Volcano: нет выбранного метода."; }
+      if (counts) { counts.textContent = ""; }
+      return;
+    }
+    if (!volc || !volc.available || !(volc.points || []).length) {
+      var reason = volc ? (volc.reason || "нет точек") : "volcano не объявлен";
+      if (message) {
+        message.textContent = "Volcano недоступен: " + reason + " [" + method.label + "]";
+      }
+      if (counts) {
+        counts.textContent = method.inferential ?
+          "Volcano не построен: " + reason :
+          "Descriptive two-sample модель: p-values/padj = NA; volcano не подменяется синтетическими значениями. Смотрите |log2FC| в DE-таблице.";
+      }
+      ctx.fillStyle = "#6b7280";
+      ctx.font = "15px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      wrapCanvasText(ctx, reason, w / 2, h / 2 - 10, Math.max(200, w - 80), 22);
+      ctx.fillStyle = "#9ca3af";
+      ctx.font = "12px system-ui, sans-serif";
+      ctx.fillText("См. доступную таблицу точек в разделе DE-таблица", w / 2, h / 2 + 44);
+      ctx.textAlign = "left";
+      volcanoState.drawn = [];
+      volcanoState.domain = null;
+      if (readout) { readout.textContent = volcanoSummaryText(volc, []); }
+      return;
+    }
+    var points = volc.points || [];
+    var padjThr = isFinite(volcanoState.padj) ? volcanoState.padj : DATA.options.padj_threshold;
+    var lfcThr = isFinite(volcanoState.lfc) ? volcanoState.lfc : DATA.options.lfc_threshold;
+    if (message) {
+      message.textContent = "Volcano: " + (currentModel() ? currentModel().slug : "") + " · " + method.label +
+        " [" + (method.inferential ? "inferential" : "descriptive") + "]" +
+        (volc.truncated ? " · усечено " + volc.shown_points + "/" + volc.total_points : "");
+    }
+    if (counts) { counts.textContent = volcanoSummaryText(volc, points); }
+    var maxAbsLfc = 0;
+    var maxNegLogP = 0;
+    var validPoints = [];
+    points.forEach(function (p) {
+      var lfc = p[2];
+      var padj = p[3];
+      if (typeof lfc !== "number" || !isFinite(lfc)) { return; }
+      if (padj === null || padj === undefined || typeof padj !== "number" || !isFinite(padj)) { return; }
+      if (padj < 0) { return; }
+      var yv = -Math.log10(Math.max(padj, 1e-300));
+      if (!isFinite(yv)) { return; }
+      validPoints.push({ gene: p[0], symbol: p[1], lfc: lfc, padj: padj, stat: p[4], yv: yv });
+      if (Math.abs(lfc) > maxAbsLfc) { maxAbsLfc = Math.abs(lfc); }
+      if (yv > maxNegLogP) { maxNegLogP = yv; }
+    });
+    if (!validPoints.length) {
+      ctx.fillStyle = "#6b7280";
+      ctx.font = "15px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      wrapCanvasText(ctx, "Нет точек с конечными padj и log2FC (padj=NA не заменяется нулём)", w / 2, h / 2, w - 80, 22);
+      ctx.textAlign = "left";
+      volcanoState.drawn = [];
+      if (readout) { readout.textContent = volcanoSummaryText(volc, points); }
+      return;
+    }
+    var xBase = Math.max(1, maxAbsLfc * 1.12, lfcThr * 1.2);
+    var yBase = Math.max(2, maxNegLogP * 1.12, -Math.log10(Math.max(padjThr, 1e-300)) * 1.25);
+    var z = clamp(volcanoState.zoom, 1, 64);
+    var halfW = xBase / z;
+    var halfH = yBase / z;
+    var cx = clamp(volcanoState.panX, -xBase + halfW, xBase - halfW);
+    var cyBase = yBase / 2;
+    var cy = clamp(cyBase + volcanoState.panY, halfH, yBase - halfH);
+    var xMin = cx - halfW, xMax = cx + halfW;
+    var yMin = cy - halfH, yMax = cy + halfH;
+    volcanoState.domain = { xMin: xMin, xMax: xMax, yMin: yMin, yMax: yMax, xBase: xBase, yBase: yBase };
+    var margin = { left: 72, right: 24, top: 26, bottom: 48 };
+    var plotW = Math.max(80, w - margin.left - margin.right);
+    var plotH = Math.max(60, h - margin.top - margin.bottom);
+    function mapX(v) { return margin.left + (v - xMin) / (xMax - xMin) * plotW; }
+    function mapY(v) { return margin.top + plotH - (v - yMin) / (yMax - yMin) * plotH; }
+    // Plot frame and grid.
+    ctx.strokeStyle = "#d0d7de";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(margin.left, margin.top, plotW, plotH);
+    ctx.fillStyle = "#57606a";
+    ctx.font = "12px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    for (var ti = 0; ti <= 4; ti++) {
+      var xt = xMin + (xMax - xMin) * ti / 4;
+      var xs = mapX(xt);
+      ctx.strokeStyle = "#eef1f4";
+      ctx.beginPath(); ctx.moveTo(xs, margin.top); ctx.lineTo(xs, margin.top + plotH); ctx.stroke();
+      ctx.fillText(fmt(xt), xs, margin.top + plotH + 16);
+    }
+    ctx.textAlign = "right";
+    for (var yj = 0; yj <= 4; yj++) {
+      var yt = yMin + (yMax - yMin) * yj / 4;
+      var ys2 = mapY(yt);
+      ctx.strokeStyle = "#eef1f4";
+      ctx.beginPath(); ctx.moveTo(margin.left, ys2); ctx.lineTo(margin.left + plotW, ys2); ctx.stroke();
+      ctx.fillText(fmt(yt), margin.left - 8, ys2 + 4);
+    }
+    ctx.fillStyle = "#24292f";
+    ctx.font = "13px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("log2FC", margin.left + plotW / 2, h - 10);
+    ctx.save();
+    ctx.translate(16, margin.top + plotH / 2);
+    ctx.rotate(-Math.PI / 2);
+    ctx.fillText("-log10(padj)", 0, 0);
+    ctx.restore();
+    // Threshold lines.
+    function dashLine(x1, y1, x2, y2) {
+      ctx.save();
+      ctx.strokeStyle = "#9a6700";
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+      ctx.restore();
+    }
+    if (lfcThr > 0) {
+      if (lfcThr >= xMin && lfcThr <= xMax) { dashLine(mapX(lfcThr), margin.top, mapX(lfcThr), margin.top + plotH); }
+      if (-lfcThr >= xMin && -lfcThr <= xMax) { dashLine(mapX(-lfcThr), margin.top, mapX(-lfcThr), margin.top + plotH); }
+    }
+    var padjLineY = -Math.log10(Math.max(padjThr, 1e-300));
+    if (padjLineY >= yMin && padjLineY <= yMax) {
+      dashLine(margin.left, mapY(padjLineY), margin.left + plotW, mapY(padjLineY));
+    }
+    // Clip drawing to plot area.
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(margin.left, margin.top, plotW, plotH);
+    ctx.clip();
+    var drawn = [];
+    var labels = [];
+    var radius = validPoints.length > 4000 ? 1.4 : (validPoints.length > 1500 ? 1.9 : 2.6);
+    validPoints.forEach(function (pt) {
+      var sx = mapX(pt.lfc);
+      var sy = mapY(pt.yv);
+      if (sx < margin.left - 4 || sx > margin.left + plotW + 4 || sy < margin.top - 4 || sy > margin.top + plotH + 4) {
+        return;
+      }
+      var sig = pt.padj <= padjThr && Math.abs(pt.lfc) >= lfcThr;
+      var color = "#9aa4ae";
+      if (sig) { color = pt.lfc >= 0 ? "#c0392b" : "#2f6fb0"; }
+      ctx.fillStyle = color;
+      ctx.globalAlpha = sig ? 0.9 : 0.55;
+      ctx.beginPath();
+      ctx.arc(sx, sy, radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      var rec = { x: sx, y: sy, pt: pt, sig: sig, label: (pt.symbol || pt.gene || "") };
+      drawn.push(rec);
+      if (sig) {
+        var score = Math.abs(pt.lfc) * pt.yv;
+        labels.push({ rec: rec, score: score });
+      }
+    });
+    volcanoState.drawn = drawn;
+    if (volcanoState.labels && labels.length) {
+      labels.sort(function (a, b) { return b.score - a.score; });
+      var seenLabels = {};
+      var placed = 0;
+      ctx.font = "11px system-ui, sans-serif";
+      ctx.textAlign = "left";
+      for (var li = 0; li < labels.length && placed < 18; li++) {
+        var rec2 = labels[li].rec;
+        var lab = rec2.label;
+        if (!lab || seenLabels[lab]) { continue; }
+        var lx = mapX(rec2.pt.lfc);
+        var ly = mapY(rec2.pt.yv);
+        if (ly - 7 < margin.top) { continue; }
+        seenLabels[lab] = true;
+        ctx.fillStyle = "rgba(255,255,255,0.82)";
+        var tw = ctx.measureText(lab).width;
+        ctx.fillRect(lx + 4, ly - 10, tw + 4, 12);
+        ctx.fillStyle = "#24292f";
+        ctx.fillText(lab, lx + 6, ly - 1);
+        placed += 1;
+      }
+    }
+    ctx.restore();
+    // Legend.
+    ctx.font = "12px system-ui, sans-serif";
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#57606a";
+    ctx.fillText("Красный: up; синий: down; серый: не значим; пунктир: пороги. Zoom " +
+      fmt(volcanoState.zoom) + "x" + (volc.truncated ? " · усечено" : ""),
+      margin.left, 16);
+    if (readout) {
+      readout.textContent = "Volcano готов: " + validPoints.length + " точек (" +
+        (volc.truncated ? "усечено " + volc.shown_points + " из " + volc.total_points : "полный набор") +
+        "). Фокус на графике: стрелки — пан, + / − — масштаб, 0 — сброс.";
+    }
+  }
+  function volcanoHit(clientX, clientY) {
+    var canvas = $("volcano-canvas");
+    if (!canvas) { return null; }
+    var rect = canvas.getBoundingClientRect();
+    var x = clientX - rect.left;
+    var y = clientY - rect.top;
+    var best = null;
+    var bestDist = 100;
+    (volcanoState.drawn || []).forEach(function (rec) {
+      var dx = rec.x - x, dy = rec.y - y;
+      var d = dx * dx + dy * dy;
+      if (d < bestDist) { bestDist = d; best = rec; }
+    });
+    return best;
+  }
+  function volcanoTooltipText(rec) {
+    var pt = rec.pt;
+    return (pt.symbol ? pt.symbol + " (" + pt.gene + ")" : pt.gene) +
+      "\nlog2FC: " + fmt(pt.lfc) +
+      "\npadj: " + fmt(pt.padj) +
+      "\nstat: " + fmt(pt.stat) +
+      "\n" + (rec.sig ? "значим при текущих порогах" : "не значим при текущих порогах");
+  }
+  function wireVolcano() {
+    var canvas = $("volcano-canvas");
+    if (!canvas) { return; }
+    var pIn = $("volcano-padj");
+    var lIn = $("volcano-lfc");
+    if (pIn) {
+      pIn.value = String(DATA.options.padj_threshold);
+      pIn.addEventListener("input", function () {
+        var v = parseFloat(pIn.value);
+        if (isFinite(v) && v > 0 && v <= 1) { volcanoState.padj = v; drawVolcano(); }
+      });
+    }
+    if (lIn) {
+      lIn.value = String(DATA.options.lfc_threshold);
+      lIn.addEventListener("input", function () {
+        var v = parseFloat(lIn.value);
+        if (isFinite(v) && v >= 0) { volcanoState.lfc = v; drawVolcano(); }
+      });
+    }
+    var labelsBox = $("volcano-labels");
+    if (labelsBox) {
+      labelsBox.checked = volcanoState.labels;
+      labelsBox.addEventListener("change", function () {
+        volcanoState.labels = !!labelsBox.checked;
+        drawVolcano();
+      });
+    }
+    var zin = $("volcano-zoom-in");
+    var zout = $("volcano-zoom-out");
+    var zres = $("volcano-reset");
+    if (zin) { zin.addEventListener("click", function () { volcanoState.zoom = clamp(volcanoState.zoom * 1.35, 1, 64); drawVolcano(); }); }
+    if (zout) { zout.addEventListener("click", function () { volcanoState.zoom = clamp(volcanoState.zoom / 1.35, 1, 64); if (volcanoState.zoom <= 1.0001) { volcanoState.zoom = 1; volcanoState.panX = 0; volcanoState.panY = 0; } drawVolcano(); }); }
+    if (zres) { zres.addEventListener("click", function () { volcanoState.zoom = 1; volcanoState.panX = 0; volcanoState.panY = 0; drawVolcano(); }); }
+    canvas.addEventListener("mousemove", function (ev) {
+      var rec = volcanoHit(ev.clientX, ev.clientY);
+      if (!rec) { hideTooltip("volcano-tooltip"); return; }
+      var rect = canvas.getBoundingClientRect();
+      showTooltip("volcano-tooltip", volcanoTooltipText(rec),
+        ev.clientX - rect.left + 14, ev.clientY - rect.top + 12);
+    });
+    canvas.addEventListener("mouseleave", function () { hideTooltip("volcano-tooltip"); });
+    canvas.addEventListener("wheel", function (ev) {
+      ev.preventDefault();
+      var factor = ev.deltaY < 0 ? 1.2 : 1 / 1.2;
+      volcanoState.zoom = clamp(volcanoState.zoom * factor, 1, 64);
+      if (volcanoState.zoom === 1) { volcanoState.panX = 0; volcanoState.panY = 0; }
+      drawVolcano();
+    }, { passive: false });
+    canvas.addEventListener("keydown", function (ev) {
+      var key = ev.key;
+      var handled = true;
+      var dom = volcanoState.domain;
+      if (key === "+" || key === "=") {
+        volcanoState.zoom = clamp(volcanoState.zoom * 1.25, 1, 64);
+      } else if (key === "-" || key === "_") {
+        volcanoState.zoom = clamp(volcanoState.zoom / 1.25, 1, 64);
+        if (volcanoState.zoom <= 1.0001) { volcanoState.zoom = 1; volcanoState.panX = 0; volcanoState.panY = 0; }
+      } else if (key === "0" || key === "Home") {
+        volcanoState.zoom = 1; volcanoState.panX = 0; volcanoState.panY = 0;
+      } else if (key === "Escape") {
+        hideTooltip("volcano-tooltip");
+      } else if (dom && (key === "ArrowLeft" || key === "ArrowRight" || key === "ArrowUp" || key === "ArrowDown")) {
+        var dx = (dom.xMax - dom.xMin) * 0.08;
+        var dy = (dom.yMax - dom.yMin) * 0.08;
+        if (key === "ArrowLeft") { volcanoState.panX -= dx; }
+        if (key === "ArrowRight") { volcanoState.panX += dx; }
+        if (key === "ArrowUp") { volcanoState.panY -= dy; }
+        if (key === "ArrowDown") { volcanoState.panY += dy; }
+      } else {
+        handled = false;
+      }
+      if (handled) { ev.preventDefault(); drawVolcano(); }
+    });
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape") { hideTooltip("volcano-tooltip"); hideTooltip("heatmap-tooltip"); hideTooltip("cross-heatmap-tooltip"); }
+    });
+  }
+
+  // ---------------------------------------------------------------------
+  // Heatmap view (per-model linked + cross-model matrices)
+  // ---------------------------------------------------------------------
+  function HeatmapView(opts) {
+    this.prefix = opts.prefix;
+    this.canvas = $(opts.prefix + "-canvas");
+    this.message = $(opts.prefix + "-message");
+    this.readout = $(opts.prefix + "-readout");
+    this.tooltipId = opts.prefix + "-tooltip";
+    this.legend = $(opts.prefix + "-legend") || null;
+    this.data = null;
+    this.zoom = 1;
+    this.panX = 0;
+    this.panY = 0;
+    this.selRow = 0;
+    this.selCol = 0;
+    this.layout = null;
+    this.dragging = false;
+    this.dragStart = null;
+    this.valuesTable = opts.valuesTable || null;
+    this.kind = opts.kind || "model";
+    var self = this;
+    if (this.canvas) {
+      this.canvas.addEventListener("mousemove", function (ev) {
+        if (self.dragging && self.dragStart) {
+          self.panX = self.dragStart.panX + (ev.clientX - self.dragStart.x);
+          self.panY = self.dragStart.panY + (ev.clientY - self.dragStart.y);
+          self.render();
+          return;
+        }
+        var cell = self.cellAt(ev.clientX, ev.clientY);
+        if (!cell) { hideTooltip(self.tooltipId); return; }
+        var rect = self.canvas.getBoundingClientRect();
+        showTooltip(self.tooltipId, self.cellText(cell.row, cell.col),
+          ev.clientX - rect.left + 14, ev.clientY - rect.top + 12);
+      });
+      this.canvas.addEventListener("mouseleave", function () {
+        self.dragging = false;
+        hideTooltip(self.tooltipId);
+      });
+      this.canvas.addEventListener("mousedown", function (ev) {
+        self.dragging = true;
+        self.dragStart = { x: ev.clientX, y: ev.clientY, panX: self.panX, panY: self.panY };
+        ev.preventDefault();
+      });
+      window.addEventListener("mouseup", function () { self.dragging = false; self.dragStart = null; });
+      this.canvas.addEventListener("click", function (ev) {
+        var cell = self.cellAt(ev.clientX, ev.clientY);
+        if (cell) { self.selRow = cell.row; self.selCol = cell.col; self.render(); }
+      });
+      this.canvas.addEventListener("wheel", function (ev) {
+        ev.preventDefault();
+        if (!self.data || !self.data.available) { return; }
+        var rect = self.canvas.getBoundingClientRect();
+        var mx = ev.clientX - rect.left, my = ev.clientY - rect.top;
+        var fx = null, fy = null;
+        if (self.layout) {
+          var L = self.layout;
+          if (mx >= L.left && mx <= L.left + L.plotW && my >= L.top && my <= L.top + L.plotH) {
+            fx = (mx - L.left - L.panX) / Math.max(1, L.gridW);
+            fy = (my - L.top - L.panY) / Math.max(1, L.gridH);
+          }
+        }
+        var factor = ev.deltaY < 0 ? 1.2 : 1 / 1.2;
+        self.zoom = clamp(self.zoom * factor, 1, 40);
+        if (self.zoom <= 1.0001) { self.zoom = 1; }
+        self.render();
+        if (fx !== null && self.layout) {
+          var L2 = self.layout;
+          if (L2.gridW > L2.plotW) { self.panX = mx - L2.left - fx * L2.gridW; }
+          if (L2.gridH > L2.plotH) { self.panY = my - L2.top - fy * L2.gridH; }
+          self.render();
+        }
+      }, { passive: false });
+      this.canvas.addEventListener("keydown", function (ev) {
+        if (!self.data) { return; }
+        var key = ev.key;
+        var handled = true;
+        var rows = self.data.rows || [], cols = self.data.cols || [];
+        if (key === "+" || key === "=") {
+          self.zoom = clamp(self.zoom * 1.25, 1, 40);
+        } else if (key === "-" || key === "_") {
+          self.zoom = clamp(self.zoom / 1.25, 1, 40);
+          if (self.zoom <= 1.0001) { self.zoom = 1; self.panX = 0; self.panY = 0; }
+        } else if (key === "0" || key === "Home") {
+          self.zoom = 1; self.panX = 0; self.panY = 0; self.selRow = 0; self.selCol = 0;
+        } else if (key === "Escape") {
+          hideTooltip(self.tooltipId);
+        } else if (key === "ArrowLeft" || key === "ArrowRight" || key === "ArrowUp" || key === "ArrowDown") {
+          if (ev.shiftKey) {
+            var stepX = self.layout ? self.layout.plotW * 0.15 : 60;
+            var stepY = self.layout ? self.layout.plotH * 0.15 : 40;
+            if (key === "ArrowLeft") { self.panX += stepX; }
+            if (key === "ArrowRight") { self.panX -= stepX; }
+            if (key === "ArrowUp") { self.panY += stepY; }
+            if (key === "ArrowDown") { self.panY -= stepY; }
+          } else if (self.data.available && rows.length && cols.length) {
+            if (key === "ArrowLeft") { self.selCol = clamp(self.selCol - 1, 0, cols.length - 1); }
+            if (key === "ArrowRight") { self.selCol = clamp(self.selCol + 1, 0, cols.length - 1); }
+            if (key === "ArrowUp") { self.selRow = clamp(self.selRow - 1, 0, rows.length - 1); }
+            if (key === "ArrowDown") { self.selRow = clamp(self.selRow + 1, 0, rows.length - 1); }
+          }
+        } else {
+          handled = false;
+        }
+        if (handled) { ev.preventDefault(); self.render(); }
+      });
+    }
+    var zin = $(opts.prefix + "-zoom-in");
+    var zout = $(opts.prefix + "-zoom-out");
+    var zres = $(opts.prefix + "-reset");
+    if (zin) { zin.addEventListener("click", function () { self.zoom = clamp(self.zoom * 1.35, 1, 40); self.render(); }); }
+    if (zout) { zout.addEventListener("click", function () { self.zoom = clamp(self.zoom / 1.35, 1, 40); if (self.zoom <= 1.0001) { self.zoom = 1; self.panX = 0; self.panY = 0; } self.render(); }); }
+    if (zres) { zres.addEventListener("click", function () { self.zoom = 1; self.panX = 0; self.panY = 0; self.selRow = 0; self.selCol = 0; self.render(); }); }
+  }
+  HeatmapView.prototype.setData = function (data, resetZoom) {
+    this.data = data || null;
+    if (resetZoom !== false) {
+      this.zoom = 1; this.panX = 0; this.panY = 0; this.selRow = 0; this.selCol = 0;
+    } else {
+      var rows = (data && data.rows) || [], cols = (data && data.cols) || [];
+      this.selRow = clamp(this.selRow, 0, Math.max(0, rows.length - 1));
+      this.selCol = clamp(this.selCol, 0, Math.max(0, cols.length - 1));
+    }
+    this.render();
+  };
+  HeatmapView.prototype.colorFor = function (value, mode, range) {
+    if (value === null || value === undefined || typeof value !== "number" || !isFinite(value)) { return null; }
+    function hexToRgb(hex) {
+      var h = hex.replace("#", "");
+      return [parseInt(h.substring(0, 2), 16), parseInt(h.substring(2, 4), 16), parseInt(h.substring(4, 6), 16)];
+    }
+    function mix(a, b, t) {
+      var ca = hexToRgb(a), cb = hexToRgb(b);
+      return "rgb(" + Math.round(ca[0] + (cb[0] - ca[0]) * t) + "," +
+        Math.round(ca[1] + (cb[1] - ca[1]) * t) + "," +
+        Math.round(ca[2] + (cb[2] - ca[2]) * t) + ")";
+    }
+    if (mode === "diverging") {
+      var m = Math.max(1e-9, range.maxAbs || 1);
+      var t = clamp((value + m) / (2 * m), 0, 1);
+      if (t < 0.5) { return mix("#2166ac", "#f7f7f7", t / 0.5); }
+      return mix("#f7f7f7", "#b2182b", (t - 0.5) / 0.5);
+    }
+    var min = range.min, max = range.max;
+    var tt = max > min ? clamp((value - min) / (max - min), 0, 1) : 0.5;
+    if (tt < 0.5) { return mix("#f7fbff", "#6baed6", tt / 0.5); }
+    return mix("#6baed6", "#08306b", (tt - 0.5) / 0.5);
+  };
+  HeatmapView.prototype.computeRange = function (data) {
+    var min = Infinity, max = -Infinity, maxAbs = 0;
+    (data.values || []).forEach(function (row) {
+      (row || []).forEach(function (v) {
+        if (typeof v === "number" && isFinite(v)) {
+          if (v < min) { min = v; }
+          if (v > max) { max = v; }
+          if (Math.abs(v) > maxAbs) { maxAbs = Math.abs(v); }
+        }
+      });
+    });
+    if (!isFinite(min)) { min = 0; max = 1; }
+    if (min === max) { max = min + 1; }
+    return { min: min, max: max, maxAbs: maxAbs || Math.max(Math.abs(min), Math.abs(max), 1) };
+  };
+  HeatmapView.prototype.cellText = function (r, c) {
+    var data = this.data;
+    if (!data || !data.rows || !data.cols) { return ""; }
+    var rowLabel = data.rows[r] || "";
+    var colLabel = data.cols[c] || "";
+    var rowAnn = (data.row_annotations || [])[r] || {};
+    var colAnn = (data.col_annotations || [])[c] || {};
+    var val = (data.values || [])[r] ? data.values[r][c] : null;
+    var lines = [String(rowLabel) + " × " + String(colLabel), (data.value_label || "value") + ": " + fmt(val)];
+    if (rowAnn.symbol) { lines.push("symbol: " + rowAnn.symbol); }
+    if (rowAnn.log2fc !== undefined) { lines.push("log2FC (метод): " + fmt(rowAnn.log2fc)); }
+    if (rowAnn.padj !== undefined) { lines.push("padj (метод): " + fmt(rowAnn.padj)); }
+    if (colAnn.meta && typeof colAnn.meta === "object") {
+      Object.keys(colAnn.meta).forEach(function (k) {
+        var v = colAnn.meta[k];
+        if (v !== null && v !== undefined && typeof v !== "object") { lines.push("col " + k + ": " + fmt(v)); }
+        else if (v && typeof v === "object") {
+          Object.keys(v).forEach(function (k2) {
+            if (v[k2] !== null && v[k2] !== undefined && typeof v[k2] !== "object") {
+              lines.push("col " + k + "." + k2 + ": " + fmt(v[k2]));
+            }
+          });
+        }
+      });
+    }
+    return lines.join("\n");
+  };
+  HeatmapView.prototype.render = function () {
+    var canvas = this.canvas;
+    if (!canvas) { return; }
+    var setup = setupCanvas(canvas, 520);
+    var ctx = setup.ctx, w = setup.width, h = setup.height;
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, w, h);
+    this.layout = null;
+    var data = this.data;
+    if (this.message) { this.message.textContent = ""; }
+    if (!data || !data.available) {
+      var reason = data ? (data.reason || "heatmap недоступен") : "нет данных";
+      if (this.message) { this.message.textContent = "Heatmap недоступен: " + reason; }
+      if (this.readout) { this.readout.textContent = "Heatmap недоступен: " + reason; }
+      ctx.fillStyle = "#6b7280";
+      ctx.font = "15px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      wrapCanvasText(ctx, reason, w / 2, h / 2 - 10, Math.max(200, w - 80), 22);
+      ctx.textAlign = "left";
+      if (this.legend) { this.legend.textContent = ""; }
+      this.renderValuesTable();
+      return;
+    }
+    var rows = data.rows || [], cols = data.cols || [], values = data.values || [];
+    if (!rows.length || !cols.length) {
+      if (this.message) { this.message.textContent = "Heatmap недоступен: нет строк/колонок."; }
+      if (this.readout) { this.readout.textContent = "Heatmap недоступен: нет строк/колонок."; }
+      if (this.legend) { this.legend.textContent = ""; }
+      this.renderValuesTable();
+      return;
+    }
+    this.selRow = clamp(this.selRow, 0, rows.length - 1);
+    this.selCol = clamp(this.selCol, 0, cols.length - 1);
+    var range = this.computeRange(data);
+    var mode = data.value_mode || "diverging";
+    if (this.legend) {
+      this.legend.textContent = (data.value_label || "value") + ": " +
+        (mode === "diverging" ? "±" + fmt(range.maxAbs) + " (синий–белый–красный)" :
+          fmt(range.min) + " … " + fmt(range.max) + " (светло–тёмно-синий)") +
+        "; NA — серый" + (data.truncated ? "; матрица усечена: " + data.shown_rows + " из " + data.total_rows : "");
+    }
+    if (this.message) {
+      this.message.textContent = (data.title || "Heatmap") + ": " + rows.length + " строк × " + cols.length + " столбцов" +
+        (data.truncated ? " · усечено: " + data.shown_rows + " из " + data.total_rows + " (" + data.strategy + ")" : "") +
+        (data.missing_cpm_genes && data.missing_cpm_genes.length ? " · NA генов нет в cpm: " + data.missing_cpm_genes.length : "");
+    }
+    var left = 190, top = 92, right = 18, bottom = 22;
+    var plotW = Math.max(80, w - left - right);
+    var plotH = Math.max(60, h - top - bottom);
+    var baseCellW = plotW / cols.length;
+    var baseCellH = plotH / rows.length;
+    var cellW = baseCellW * this.zoom;
+    var cellH = baseCellH * this.zoom;
+    var gridW = cellW * cols.length;
+    var gridH = cellH * rows.length;
+    // Clamp pan offsets.
+    if (gridW <= plotW) { this.panX = (plotW - gridW) / 2; }
+    else { this.panX = clamp(this.panX, plotW - gridW, 0); }
+    if (gridH <= plotH) { this.panY = (plotH - gridH) / 2; }
+    else { this.panY = clamp(this.panY, plotH - gridH, 0); }
+    var originX = left + this.panX;
+    var originY = top + this.panY;
+    var layout = {
+      left: left, top: top, plotW: plotW, plotH: plotH,
+      cellW: cellW, cellH: cellH, gridW: gridW, gridH: gridH,
+      panX: this.panX, panY: this.panY, originX: originX, originY: originY
+    };
+    this.layout = layout;
+    // Clip grid area.
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(left, top, plotW, plotH);
+    ctx.clip();
+    var rStart = Math.max(0, Math.floor((top - originY) / cellH));
+    var rEnd = Math.min(rows.length - 1, Math.ceil((top + plotH - originY) / cellH));
+    var cStart = Math.max(0, Math.floor((left - originX) / cellW));
+    var cEnd = Math.min(cols.length - 1, Math.ceil((left + plotW - originX) / cellW));
+    for (var r = rStart; r <= rEnd; r++) {
+      var y = originY + r * cellH;
+      for (var c = cStart; c <= cEnd; c++) {
+        var x = originX + c * cellW;
+        var v = values[r] ? values[r][c] : null;
+        var fill = this.colorFor(v, mode, range);
+        if (fill === null) {
+          ctx.fillStyle = "#d9d9d9";
+          ctx.fillRect(x, y, cellW + 0.6, cellH + 0.6);
+          ctx.strokeStyle = "#b8bec6";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(x, y);
+          ctx.lineTo(x + cellW, y + cellH);
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = fill;
+          ctx.fillRect(x, y, cellW + 0.6, cellH + 0.6);
+        }
+        if (cellW > 3 && cellH > 3) {
+          ctx.strokeStyle = "rgba(255,255,255,0.45)";
+          ctx.lineWidth = 0.5;
+          ctx.strokeRect(x, y, cellW, cellH);
+        }
+      }
+    }
+    // Selection highlight.
+    if (rStart <= this.selRow && this.selRow <= rEnd && cStart <= this.selCol && this.selCol <= cEnd) {
+      ctx.strokeStyle = "#111827";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(originX + this.selCol * cellW, originY + this.selRow * cellH, cellW, cellH);
+    }
+    ctx.restore();
+    ctx.strokeStyle = "#d0d7de";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(left, top, plotW, plotH);
+    // Row labels + row annotations.
+    var labelEveryRow = Math.max(1, Math.ceil(11 / Math.max(1, cellH)));
+    ctx.font = "11px system-ui, sans-serif";
+    ctx.textBaseline = "middle";
+    for (var rr = rStart; rr <= rEnd; rr++) {
+      if (rr % labelEveryRow !== 0 && rr !== this.selRow) { continue; }
+      var yy = originY + rr * cellH + cellH / 2;
+      var ann = (data.row_annotations || [])[rr] || {};
+      var label = ann.symbol || rows[rr] || "";
+      label = String(label);
+      if (label.length > 22) { label = label.slice(0, 21) + "…"; }
+      ctx.fillStyle = rr === this.selRow ? "#111827" : "#30363d";
+      ctx.textAlign = "right";
+      ctx.fillText(label, left - 22, yy);
+      // Row annotation strip: log2FC sign/magnitude if present.
+      if (typeof ann.log2fc === "number" && isFinite(ann.log2fc)) {
+        var annColor = this.colorFor(ann.log2fc, "diverging", { maxAbs: Math.max(range.maxAbs, Math.abs(ann.log2fc), 1) });
+        ctx.fillStyle = annColor || "#ffffff";
+        ctx.fillRect(left - 14, originY + rr * cellH, 8, Math.max(1, cellH));
+      }
+    }
+    ctx.textBaseline = "alphabetic";
+    // Column annotations strip + rotated labels.
+    var labelEveryCol = Math.max(1, Math.ceil(48 / Math.max(1, cellW)));
+    for (var cc = cStart; cc <= cEnd; cc++) {
+      if (cc % labelEveryCol !== 0 && cc !== this.selCol) { continue; }
+      var annC = (data.col_annotations || [])[cc] || {};
+      var cls = annC.meta && annC.meta.model_class ? String(annC.meta.model_class) : "";
+      if (cls) {
+        ctx.fillStyle = cls === "descriptive" ? "#d98c1f" : (cls === "inferential" ? "#2f6fb0" : "#8c959f");
+        ctx.fillRect(originX + cc * cellW, top - 6, Math.max(2, cellW), 4);
+      }
+      var xCenter = originX + cc * cellW + cellW / 2;
+      var colLabel = String(cols[cc] || "");
+      if (colLabel.length > 24) { colLabel = colLabel.slice(0, 23) + "…"; }
+      ctx.save();
+      ctx.translate(xCenter, top - 10);
+      ctx.rotate(-Math.PI / 4);
+      ctx.fillStyle = cc === this.selCol ? "#111827" : "#30363d";
+      ctx.textAlign = "left";
+      ctx.fillText(colLabel, 0, 0);
+      ctx.restore();
+    }
+    if (this.readout) {
+      this.readout.textContent = this.cellText(this.selRow, this.selCol).replace(/\n/g, " · ") +
+        " · zoom " + fmt(this.zoom) + "x" +
+        " (стрелки — выбор клетки, Shift+стрелки — пан, +/−/0 — масштаб)";
+    }
+    this.renderValuesTable();
+  };
+  HeatmapView.prototype.cellAt = function (clientX, clientY) {
+    if (!this.data || !this.data.available || !this.layout) { return null; }
+    var canvas = this.canvas;
+    var rect = canvas.getBoundingClientRect();
+    var x = clientX - rect.left, y = clientY - rect.top;
+    var L = this.layout;
+    if (x < L.left || x > L.left + L.plotW || y < L.top || y > L.top + L.plotH) { return null; }
+    var c = Math.floor((x - L.originX) / L.cellW);
+    var r = Math.floor((y - L.originY) / L.cellH);
+    var rows = this.data.rows || [], cols = this.data.cols || [];
+    if (r < 0 || r >= rows.length || c < 0 || c >= cols.length) { return null; }
+    return { row: r, col: c };
+  };
+  HeatmapView.prototype.renderValuesTable = function () {
+    if (!this.valuesTable) { return; }
+    var data = this.data;
+    clear(this.valuesTable);
+    if (!data || !data.available) {
+      this.valuesTable.appendChild(el("p", { className: "na" }, "Таблица значений недоступна (heatmap не построен)."));
+      return;
+    }
+    var rows = data.rows || [], cols = data.cols || [], values = data.values || [];
+    var tbl = el("table");
+    var thead = el("thead");
+    var hr = el("tr");
+    ["row", "col", (data.value_label || "value")].forEach(function (c) { hr.appendChild(el("th", { scope: "col" }, c)); });
+    thead.appendChild(hr);
+    var tbody = el("tbody");
+    var count = 0;
+    for (var r = 0; r < rows.length && count < 400; r++) {
+      for (var c = 0; c < cols.length && count < 400; c++) {
+        var tr = el("tr");
+        tr.appendChild(el("td", null, String(rows[r])));
+        tr.appendChild(el("td", null, String(cols[c])));
+        var v = values[r] ? values[r][c] : null;
+        tr.appendChild(el("td", { className: v === null ? "na" : null }, fmt(v)));
+        tbody.appendChild(tr);
+        count += 1;
+      }
+    }
+    tbl.appendChild(thead);
+    tbl.appendChild(tbody);
+    this.valuesTable.appendChild(tbl);
+    this.valuesTable.appendChild(el("p", { className: "note" },
+      "Показано " + count + " ячеек" +
+      (rows.length * cols.length > count ? " из " + (rows.length * cols.length) : "") +
+      "; NA-значения сохранены как NA."));
+  };
+
+  var perModelHeatmapView = null;
+  var crossHeatmapView = null;
+  function perModelHeatmapData() {
+    var model = currentModel();
+    var method = currentMethod();
+    if (!model) { return { available: false, reason: "Нет выбранной модели" }; }
+    var hm = model.heatmap || {};
+    if (!method) { return { available: false, reason: "Нет выбранного DE-метода" }; }
+    if (method.status !== "ok") {
+      return { available: false, reason: "Выбранный метод недоступен (" + method.status + "): " + (method.status_detail || "") };
+    }
+    if (!hm.available) {
+      return { available: false, reason: hm.reason || "heatmap недоступен (cpm_matrix.tsv отсутствует/не объявлен)" };
+    }
+    var rows = (hm.method_genes || {})[method.key] || [];
+    var cols = hm.samples || [];
+    var values = rows.map(function (g) {
+      var vals = (hm.gene_values || {})[g];
+      if (!vals) { return cols.map(function () { return null; }); }
+      return cols.map(function (_s, i) { return i < vals.length ? vals[i] : null; });
+    });
+    var rowAnn = rows.map(function (g) {
+      var a = (hm.gene_annotations || {})[g] || {};
+      var ma = (a.methods || {})[method.key] || {};
+      return { gene_id: g, symbol: a.symbol || null, log2fc: ma.log2fc, padj: ma.padj };
+    });
+    var colAnn = cols.map(function (s) {
+      var meta = (hm.sample_annotations || {})[s] || null;
+      return { label: s, meta: meta ? { sample: s, metadata: meta } : { sample: s } };
+    });
+    return {
+      available: cols.length > 0 && rows.length > 0,
+      reason: !rows.length ? "Нет строк heatmap для выбранного метода (DE-таблица пуста или нет общих генов)" : null,
+      title: model.name + " · " + method.label + " · " + hm.value_transform,
+      rows: rows,
+      cols: cols,
+      values: values,
+      row_annotations: rowAnn,
+      col_annotations: colAnn,
+      value_label: hm.value_transform || "log2(CPM + 1)",
+      value_mode: "sequential",
+      truncated: !!hm.truncated,
+      total_rows: hm.total_genes_union,
+      shown_rows: hm.shown_genes_union,
+      strategy: hm.strategy,
+      missing_cpm_genes: hm.missing_cpm_genes || []
+    };
+  }
+  function resetHeatmapView(resetZoom) {
+    if (resetZoom && perModelHeatmapView) { perModelHeatmapView.zoom = 1; perModelHeatmapView.panX = 0; perModelHeatmapView.panY = 0; }
+  }
+  function drawHeatmap() {
+    if (!perModelHeatmapView) { return; }
+    var data = perModelHeatmapData();
+    perModelHeatmapView.setData(data, true);
+  }
+  function crossHeatmapData(key) {
+    var hm = (DATA.cross_model && DATA.cross_model.heatmaps) ? DATA.cross_model.heatmaps[key] : null;
+    if (!hm) { return { available: false, reason: "Матрица не объявлена" }; }
+    if (!hm.available) { return { available: false, reason: hm.reason || "матрица недоступна" }; }
+    var colAnn = (hm.col_annotations || []).map(function (a, i) {
+      return { label: (hm.cols || [])[i], meta: a || {} };
+    });
+    var rowAnn = (hm.rows || []).map(function (r) { return { gene_id: r }; });
+    return {
+      available: true,
+      title: hm.label || key,
+      rows: hm.rows || [],
+      cols: hm.cols || [],
+      values: hm.values || [],
+      row_annotations: rowAnn,
+      col_annotations: colAnn,
+      value_label: hm.value_label || "value",
+      value_mode: "diverging",
+      truncated: !!hm.truncated,
+      total_rows: hm.total_rows || 0,
+      shown_rows: hm.shown_rows || 0,
+      strategy: hm.strategy || ""
+    };
+  }
+  function wireHeatmaps() {
+    perModelHeatmapView = new HeatmapView({
+      prefix: "heatmap", kind: "model",
+      valuesTable: $("heatmap-values-table")
+    });
+    crossHeatmapView = new HeatmapView({
+      prefix: "cross-heatmap", kind: "cross"
+    });
+    var sel = $("cross-heatmap-select");
+    if (sel) {
+      var hms = (DATA.cross_model && DATA.cross_model.heatmaps) || {};
+      var keys = Object.keys(hms);
+      clear(sel);
+      if (!keys.length) {
+        sel.appendChild(el("option", { value: "" }, "— cross_model недоступен —"));
+        sel.disabled = true;
+      } else {
+        keys.forEach(function (k) {
+          var hm = hms[k];
+          sel.appendChild(el("option", { value: k }, hm.label + (hm.available ? "" : " [недоступно: " + (hm.reason || "нет данных") + "]")));
+        });
+        sel.addEventListener("change", function () {
+          if (crossHeatmapView) { crossHeatmapView.setData(crossHeatmapData(sel.value), true); }
+        });
+      }
+    }
+    var crossSel = $("cross-heatmap-select");
+    if (crossHeatmapView) {
+      var initialKey = crossSel && crossSel.value ? crossSel.value : "gene_effect_inferential";
+      crossHeatmapView.setData(crossHeatmapData(initialKey), true);
+    }
+  }
+
+  // ---------------------------------------------------------------------
+  // Table explorer & init
+  // ---------------------------------------------------------------------
+  function populateExplorer() {
+    var sel = $("table-select");
+    if (!sel) { return; }
+    clear(sel);
+    (DATA.table_groups || []).forEach(function (group) {
+      if (!(group.tables || []).length) { return; }
+      var og = el("optgroup", { label: group.label || group.id });
+      group.tables.forEach(function (tid) {
+        var t = (DATA.tables || {})[tid];
+        if (!t) { return; }
+        var suffix = t.status && t.status !== "ok" ? " [" + t.status + "]" : "";
+        og.appendChild(el("option", { value: tid }, (t.label || tid) + suffix));
+      });
+      if (og.childNodes.length) { sel.appendChild(og); }
+    });
+    var preferred = null;
+    if ((DATA.tables || {})["models.overview"]) { preferred = "models.overview"; }
+    if (!preferred) {
+      var keys = Object.keys(DATA.tables || {});
+      preferred = keys.length ? keys[0] : "";
+    }
+    if (preferred) { sel.value = preferred; }
+    sel.addEventListener("change", function () {
+      if (state.explorerView) { state.explorerView.setTable(sel.value); }
+    });
+  }
+  function init() {
+    renderOverview();
+    state.modelsView = new TableView("models", "models.overview");
+    state.modelsView.populateColumnFilter();
+    state.modelsView.render();
+    state.deView = new TableView("de", null);
+    state.explorerView = new TableView("explorer", null);
+    populateModelSelect();
+    var modelSel = $("model-select");
+    if (modelSel) {
+      modelSel.addEventListener("change", function () {
+        var idx = parseInt(modelSel.value, 10);
+        if (isFinite(idx) && idx >= 0) {
+          state.modelIndex = idx;
+          state.methodKey = null;
+          onSelectionChange();
+        }
+      });
+    }
+    var methodSel = $("method-select");
+    if (methodSel) {
+      methodSel.addEventListener("change", function () {
+        state.methodKey = methodSel.value || null;
+        onSelectionChange();
+      });
+    }
+    if (DATA.models && DATA.models.length) {
+      state.modelIndex = 0;
+      state.methodKey = null;
+    }
+    populateMethodSelect();
+    renderModelDetails();
+    renderDeSection();
+    wireVolcano();
+    drawVolcano();
+    wireHeatmaps();
+    drawHeatmap();
+    renderGenesets();
+    renderGlobalSummaryBox("qc-summary", DATA.qc, "QC");
+    renderGlobalSummaryBox("cross-model-summary", DATA.cross_model, "cross_model");
+    renderLinks();
+    populateExplorer();
+    if (state.explorerView) {
+      var sel = $("table-select");
+      state.explorerView.setTable(sel && sel.value ? sel.value : null);
+    }
+    // Order: wire selection after views created.
+    onSelectionChange();
+    window.addEventListener("resize", function () {
+      drawVolcano();
+      if (perModelHeatmapView) { perModelHeatmapView.render(); }
+      if (crossHeatmapView) { crossHeatmapView.render(); }
+    });
+    var staticFallback = $("static-fallback");
+    if (staticFallback) { staticFallback.hidden = true; }
+    document.body.setAttribute("data-dashboard-ready", "true");
+  }
+  try {
+    init();
+  } catch (err) {
+    var badge = $("overview-badge");
+    if (badge) {
+      badge.textContent = "Ошибка интерактивного режима: " + err + " — показана статическая версия ниже.";
+      badge.className = "badge status-partial";
+    }
+    var sf = $("static-fallback");
+    if (sf) { sf.hidden = false; }
+  }
+})();
+</script>
+</body>
+</html>

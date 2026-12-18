@@ -330,6 +330,7 @@ def _flag_mapping(cfg):
         ("cross_model", "cross_model", True),
         ("gene_lookup", "gene_lookup", True),
         ("reports", "reports", True),
+        ("dashboard", "dashboard", True),
         ("wgcna", "wgcna", False),
         ("annotation_coverage", "annotation_coverage", True),
         ("qc", "qc", True),
@@ -591,6 +592,17 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
     else:
         enabled["reports"] = False
         skip_reasons["reports"] = _skip(
+            _SKIP_DISABLED, f"{flag_path}=false ({flag_src})"
+        )
+
+    # dashboard (offline interactive HTML dashboard over declared active
+    # outputs; independent of Quarto/reports and of modern_de being enabled)
+    flag_path, flag_val, flag_src = flags["dashboard"]
+    if flag_val:
+        enabled["dashboard"] = True
+    else:
+        enabled["dashboard"] = False
+        skip_reasons["dashboard"] = _skip(
             _SKIP_DISABLED, f"{flag_path}=false ({flag_src})"
         )
 
@@ -1318,6 +1330,60 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         outputs_root=[result_root(r) for r in pub_results],
     )
 
+    # dashboard (offline interactive HTML dashboard; reads only declared
+    # active outputs/manifests from enabled steps; no Quarto/R server needed)
+    dashboard_deps = [
+        sid for sid in (
+            "modern_de", "de_comparison", "enrichplot_viz", "qc",
+            "cross_model", "annotation_coverage", "wgcna", "summaries",
+        )
+        if enabled.get(sid)
+    ]
+    dashboard_inputs = [
+        "config/config.yaml",
+        "workflow/scripts/dashboard.py",
+        "workflow/scripts/dashboard_template.html",
+    ]
+    if samples_in:
+        dashboard_inputs.append(samples_in)
+    for slug in slugs:
+        if enabled.get("modern_de"):
+            dashboard_inputs.append(
+                result_root(f"models/{slug}/modern/modern_de.manifest.json")
+            )
+        if enabled.get("de_comparison"):
+            dashboard_inputs.append(
+                result_root(f"models/{slug}/de_comparison/de_comparison.manifest.json")
+            )
+        if enabled.get("enrichplot_viz"):
+            dashboard_inputs.append(
+                result_root(f"models/{slug}/enrichplot/enrichplot.manifest.json")
+            )
+    for sid, rel in (
+        ("summaries", "summaries/summaries.manifest.json"),
+        ("wgcna", "wgcna/wgcna.manifest.json"),
+        ("annotation_coverage", "annotation_coverage/annotation_coverage.manifest.json"),
+        ("qc", "qc/qc.manifest.json"),
+        ("cross_model", "cross_model/cross_model.manifest.json"),
+    ):
+        if enabled.get(sid):
+            dashboard_inputs.append(result_root(rel))
+    dashboard_rels = [
+        "dashboard/dashboard.manifest.json",
+        "dashboard/dashboard.html",
+        "dashboard/dashboard_data.json",
+    ]
+    add_step(
+        "dashboard",
+        kind="reports",
+        scope="global",
+        applicable=True,
+        depends_on=dashboard_deps,
+        inputs=dashboard_inputs,
+        outputs_results_rel=dashboard_rels,
+        outputs_root=[result_root(r) for r in dashboard_rels],
+    )
+
     # run_manifest (provenance of the whole run: config/plan/git/env/checksums)
     run_manifest_step_ids = (
         ["prepare", "de", "heatmaps", "indetails", "kegg_viz"]
@@ -1332,7 +1398,7 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
             "annotation_coverage",
             "modern_de_design", "modern_de_de", "modern_de_genesets",
             "modern_de_plots", "modern_de", "de_comparison", "enrichplot_viz",
-            "cross_model", "gene_lookup", "wgcna", "reports",
+            "cross_model", "gene_lookup", "wgcna", "reports", "dashboard",
         ]
     )
     run_manifest_deps = [
@@ -1364,7 +1430,7 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         "modern_de_design", "modern_de_de", "modern_de_genesets",
         "modern_de_plots", "modern_de", "de_comparison",
         "enrichplot_viz", "cross_model", "gene_lookup", "wgcna", "reports",
-        "run_manifest", "publication",
+        "dashboard", "run_manifest", "publication",
     ]
     steps = {sid: step_defs[sid] for sid in step_order if sid in step_defs}
 
@@ -1432,6 +1498,12 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         top_manifests.append({
             "label": "(gene_lookup)", "step": "gene_lookup",
             "path": "gene_lookup/gene_lookup.manifest.json",
+        })
+
+    if enabled.get("dashboard"):
+        top_manifests.append({
+            "label": "(dashboard)", "step": "dashboard",
+            "path": "dashboard/dashboard.manifest.json",
         })
     if enabled.get("run_manifest"):
         top_manifests.append({
@@ -1511,6 +1583,7 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
                 "gene_sets": resolve_modern_gene_sets(cfg, profile),
             },
             "cross_model": copy.deepcopy(cfg.get("cross_model") or {}),
+            "dashboard": copy.deepcopy(cfg.get("dashboard") or {}),
         },
         "expected_outputs": {
             "model_manifests": model_manifests,

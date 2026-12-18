@@ -444,6 +444,7 @@ FULL_STEPS = {
     "de_comparison": True, "enrichplot_viz": True, "cross_model": True,
     "annotation_coverage": True, "qc": True, "run_manifest": True,
     "reports": True, "publication": True, "gene_lookup": False,
+    "dashboard": False,
 }
 
 

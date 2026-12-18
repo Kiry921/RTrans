@@ -360,6 +360,7 @@ class SummarizeBenchmarksTests(unittest.TestCase):
         self.assertEqual(sb.rule_category("enrichment_go_classic"), "enrichment")
         self.assertEqual(sb.rule_category("annotation_resources"), "annotation")
         self.assertEqual(sb.rule_category("summary_report"), "reports")
+        self.assertEqual(sb.rule_category("dashboard"), "reports")
         self.assertEqual(sb.rule_category("unknown_rule"), "other")
 
 

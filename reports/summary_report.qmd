@@ -542,3 +542,7 @@ if (file.exists(gl_manifest_path) && file.exists(gl_html_path)) {
   cat("\nМанифест/HTML `gene_lookup/gene_lookup.manifest.json` / `gene_lookup/gene_lookup.html` отсутствует (шаг не запускался или отключён `steps.gene_lookup`).\n")
 }
 ```
+
+## Интерактивный офлайн-дашборд
+
+Результаты также доступны в самодостаточном офлайн-дашборде (без запущенного R/Quarto-сервера, без внешних CDN): [открыть `dashboard.html`](../dashboard/dashboard.html) и [машиночитаемые данные `dashboard_data.json`](../dashboard/dashboard_data.json). Дашборд строится шагом `dashboard` (`steps.dashboard: true` по умолчанию, цель `dashboard_all` включена в `all`) только из активных манифестов и объявленных в них файлов; отсутствующие/пропущенные методы и `NA` показываются явно, descriptive two-sample модели отделены от inferential. При отключённом JavaScript доступна статическая версия на той же странице, а при `steps.dashboard: false` ссылка ведёт на не созданный файл — проверяйте `results/dashboard/dashboard.manifest.json`.

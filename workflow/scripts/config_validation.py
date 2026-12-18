@@ -432,6 +432,61 @@ def _validate_cross_model_config(config):
     return errors
 
 
+def _validate_dashboard_config(config):
+    """Validate optional `dashboard:` options and steps.dashboard flag.
+
+    Runs independently of jsonschema so the fallback check rejects the same
+    invalid values.
+    """
+    errors = []
+    steps = config.get("steps")
+    if isinstance(steps, dict) and "dashboard" in steps and not isinstance(steps["dashboard"], bool):
+        errors.append("`steps.dashboard` must be a boolean")
+    dash = config.get("dashboard")
+    if dash is None:
+        return errors
+    if not isinstance(dash, dict):
+        errors.append("`dashboard` must be a mapping")
+        return errors
+    allowed = {
+        "padj_threshold", "lfc_threshold", "max_volcano_points",
+        "max_heatmap_genes", "max_geneset_heatmap_rows", "max_table_rows",
+    }
+    for key in dash:
+        if key not in allowed:
+            errors.append(f"unknown `dashboard` configuration key: {key!r}")
+    numbers = {
+        "padj_threshold": (0, 1, True),
+        "lfc_threshold": (0, None, False),
+    }
+    for key, (lower, upper, exclusive_lower) in numbers.items():
+        if key not in dash:
+            continue
+        val = dash[key]
+        if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
+            errors.append(f"`dashboard.{key}` must be a finite number")
+            continue
+        if (exclusive_lower and val <= lower) or (not exclusive_lower and val < lower):
+            errors.append(f"`dashboard.{key}` must be {'>' if exclusive_lower else '>='} {lower}")
+        if upper is not None and val > upper:
+            errors.append(f"`dashboard.{key}` must be <= {upper}")
+    ints = {
+        "max_volcano_points": 10,
+        "max_heatmap_genes": 2,
+        "max_geneset_heatmap_rows": 1,
+        "max_table_rows": 10,
+    }
+    for key, lower in ints.items():
+        if key not in dash:
+            continue
+        val = dash[key]
+        if isinstance(val, bool) or not isinstance(val, int):
+            errors.append(f"`dashboard.{key}` must be an integer")
+        elif val < lower:
+            errors.append(f"`dashboard.{key}` must be >= {lower}")
+    return errors
+
+
 def validate_schema(config, root, schema_path=None) -> None:
     schema_path = Path(schema_path) if schema_path else Path(root) / "workflow" / "schemas" / "config.schema.yaml"
     if not schema_path.exists():
@@ -1290,6 +1345,12 @@ def validate_workflow_config(
     checks.append({
         "name": "publication_config",
         "status": "failed" if len(errors) > pub_before else "passed",
+    })
+    dash_before = len(errors)
+    errors.extend(_validate_dashboard_config(config))
+    checks.append({
+        "name": "dashboard_config",
+        "status": "failed" if len(errors) > dash_before else "passed",
     })
     structure_before = len(errors)
     errors.extend(_validate_models_and_samples(config, root))
