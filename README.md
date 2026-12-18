@@ -56,6 +56,9 @@ snakemake all --cores 8                     # всё, что включено в
 # полный список ожидаемых манифестов/отчётов, размеры файлов, отсутствие stale-файлов)
 python bin/check_config.py config/config.yaml
 python bin/check_results.py --results results --config config/config.yaml
+python bin/check_run.py --results results          # integrity: missing / same-size modified artifacts (SHA-256)
+python bin/check_run.py --results results --list-runs
+python bin/check_run.py --results results --export-rocrate ro-crate   # optional RO-Crate 1.1 export
 ```
 
 Для не-модельных организмов (растения, грибы, дрожжи) legacy-шаги (`prepare`,
@@ -99,8 +102,14 @@ reports`).
   с просьбой перегенерировать `config/`);
 - `steps` — какие шаги включать (DE, heatmaps, inDetails, обогащение по БД и
   видам classic/trends, expression profiles, KEGG-визуализация, сводные отчёты,
-  WGCNA, modern_de, qc, reports). `steps.qc` по умолчанию `true` (QC доступен
-  для всех организмов; отключается `steps.qc: false`);
+  WGCNA, modern_de, qc, run_manifest, reports). `steps.qc` по умолчанию `true`
+  (QC доступен для всех организмов; отключается `steps.qc: false`);
+  `steps.run_manifest` по умолчанию `true` (версионируемый `run_manifest.json`
+  и архив `results/runs/`; отключается `steps.run_manifest: false`);
+- `run_manifest` — необязательные опции шага провенанса: `collect_r_packages`
+  (по умолчанию `true`), `rscript_timeout_seconds` (60), `env_file`
+  (`workflow/envs/rtrans.yaml`); неизвестные ключи отклоняются схемой и
+  `config_validation.py`;
 - `qc` — необязательные пороги и переопределения QC (см. «QC эксперимента и
   диагностика дизайна»): `max_genes` (по умолчанию 500), `low_library_factor`
   (0.25), `high_library_factor` (4), `low_detected_factor` (0.25),
@@ -544,6 +553,10 @@ results/
   qc/design_rank.tsv, warning_summary.tsv, qc_thresholds.tsv,
   qc/plots/*.png, qc_report.html, qc.manifest.json       # QC (steps.qc)
   wgcna/...                                              # WGCNA (если включена)
+  run_manifest.json                                      # run_manifest (steps.run_manifest)
+  runs/index.json, runs/active_run.json                  # история/активный запуск
+  runs/<run_id>/run_manifest.json, resolved_config.json,
+  runs/<run_id>/analysis_plan.json, environment.lock.yaml  # архив запуска
   .legacy/~ <Model>, results/                            # скрытый scratch legacy-шагов
   .legacy/.locks/                                        # блокировки сериализации legacy-шагов
 resources/
@@ -578,7 +591,7 @@ snakemake all --until enrichment_all --cores 8
 Цели (target-правила): `all`, `prepare`, `de_all`, `heatmaps_all`,
 `indetails_all`, `enrichment_all`, `kegg_viz_all`, `profiles_all`,
 `modern_de_all`, `enrichplot_all`, `annotation_coverage_all`, `wgcna_all`,
-`qc_all`, `reports_all`, `analysis_plan`. Отчёт по покрытию аннотаций можно
+`qc_all`, `reports_all`, `run_manifest_all`, `analysis_plan`. Отчёт по покрытию аннотаций можно
 пересобрать отдельно: `snakemake annotation_coverage_all --cores 1` (выходы в
 `results/annotation_coverage/`).
 
@@ -715,6 +728,97 @@ DESeq2 (apeglm-shrunken или явный MLE-fallback), limma-voom и limma-tre
   новых образцов/экспериментов или ортогональных измерений. Это явно указано в
   HTML-отчёте, `de_comparison.manifest.json`, модели отчёта Quarto и разделе
   документации.
+### Версионируемые запуски: `run_manifest`, провенанс и целостность артефактов
+
+Шаг `run_manifest` (правило `workflow/rules/run_manifest.smk`, цель
+`run_manifest_all`, флаг `steps.run_manifest: true` по умолчанию, для любого
+организма) входит в `all` и выполняется после всех включённых выходов. Он
+пишет `results/run_manifest.json` и сохраняет архив текущего запуска в
+`results/runs/<run_id>/` (`run_manifest.json`, `resolved_config.json`,
+`analysis_plan.json`, `environment.lock.yaml`), общий индекс
+`results/runs/index.json` и указатель `results/runs/active_run.json`.
+
+Run manifest (`schema_version: 1`, `kind: rtrans_run_manifest`) содержит:
+
+- `run_id` (уникальный), `mode` (`new`/`resume`), `initial_mode`,
+  `parent_run_id` (предыдущий запуск), `resume_count`, `status`
+  (`completed`/`in_progress`/`failed`), `reason`, временные метки;
+- `experiment_fingerprint` и его компоненты (SHA-256 эффективного конфига,
+  `analysis_plan.json`, входных файлов, environment lock/рантайма, кода
+  workflow и Git SHA);
+- `resolved_config` (полный эффективный конфиг, включая merged
+  `--configfile`) + `resolved_config_sha256` и `config_sources`;
+- `analysis_plan` — ссылка/`sha256` плана, снимок
+  `runs/<run_id>/analysis_plan.json`, `enabled_steps`, `skip_reasons`,
+  `model_manifests`/`top_manifests`/`reports`;
+- `git` — SHA, ветка, dirty state и список изменённых файлов (в git-worktree
+  определяется `is_worktree`); если git недоступен или каталог не является
+  репозиторием — явный `available: false`, `status: "unavailable"` и причина
+  (без выдуманного SHA);
+- `environment` — lock-файл (`workflow/envs/rtrans.yaml` или
+  `run_manifest.env_file`): путь, `sha256`, размер, зависимости, полное
+  содержимое и архивный снимок; `runtime` — версии Python/R (R запрашивается
+  через `Rscript`, при отсутствии — явный `unavailable` с причиной) и версии
+  пакетов (`packageVersion()`/`importlib.metadata`, отсутствующие пакеты —
+  `not_installed`, не `NA`); `package_versions` дублирует пакеты отдельно;
+- `annotation_versions` — профиль организма, `annotation.manifest.json`
+  (путь/`sha256`/содержимое), статусы коллекций, версии источников профиля,
+  WikiPathways GMT/meta из плана;
+- `inputs` — SHA-256/размеры входных файлов (config, samples, parameters_file,
+  counts, annotation manifest, WikiPathways) и список отсутствующих;
+- `artifacts` — SHA-256 и размеры всех файлов `results/` (кроме самого
+  `run_manifest.json` и `runs/**`);
+- `timings` — время генерации манифеста, mtime последнего артефакта и
+  длительности шагов из `.snakemake/metadata` (если каталог доступен; иначе
+  явный `available: false` и причина);
+- `warnings`/`warnings_by_code`/`warning_count` и
+  `fallbacks`/`fallback_count`: причины пропуска шагов плана (`step_skipped`),
+  waivers/failed/missing проверки валидации конфигурации и fallback
+  `replacement_experiment`, статусы коллекций аннотаций, недоступные источники
+  и статусы `annotation_coverage`, предупреждения QC (`warning_summary.tsv` /
+  `qc.manifest.json`, флаги образцов), округление дробных counts, DESeq2
+  shrinkage-fallback (`deseq2_shrinkage_mle` из `modern_de.manifest.json`);
+- `validation` — отчёт `validate_workflow_config` (override/waivers/checks);
+- `archive` — пути снимков в `runs/<run_id>/`.
+
+Новый запуск или продолжение (`resume`): в режиме `auto` активный
+незавершённый/упавший запуск с тем же `experiment_fingerprint` продолжается с
+тем же `run_id` (`mode: "resume"`, `resume_count` увеличивается); после
+успешного завершения или при изменившемся fingerprint создаётся новый
+`run_id` с `parent_run_id`, а архив предыдущего запуска не изменяется. Явные
+режимы: `python workflow/scripts/run_manifest.py --mode new|resume [--run-id ID]`
+(при несовпадении fingerprint resume отклоняется, чтобы не смешивать
+эксперименты). Прежние запуски доступны через `results/runs/<run_id>/` и
+`python bin/check_run.py --results results --list-runs`.
+
+Проверка целостности (`bin/check_run.py`, также встроена в
+`bin/check_results.py --config` для текущего манифеста):
+
+```bash
+python bin/check_run.py --results results
+# архив конкретного запуска / проверка на лишние файлы / JSON
+python bin/check_run.py --results results --run-id <run_id>
+python bin/check_run.py --results results --check-extras --json
+```
+
+Проверяются отсутствующие артефакты, изменение размера и **изменение
+содержимого при том же размере** (сравнение SHA-256, а не только размера);
+опционально — файлы, не перечисленные в манифесте. Ненулевой код возврата при
+любой проблеме.
+
+Опциональный экспорт RO-Crate 1.1 (без внешних зависимостей):
+
+```bash
+python bin/check_run.py --results results --export-rocrate ro-crate
+python bin/check_run.py --results results --export-rocrate ro-crate --rocrate-skip-artifacts
+```
+
+В каталоге экспорта создаются `ro-crate-metadata.json` (контекст RO-Crate
+1.1, корневой `Dataset` с `hasPart`, файловые сущности с `contentSize` и
+`sha256`) и payload: `run_manifest.json`, `resolved_config.json`,
+`analysis_plan.json`, `environment.lock.yaml`, а также артефакты в
+`artifacts/<путь>` (если не указан `--rocrate-skip-artifacts`; отсутствующие
+файлы перечисляются в `missing_artifacts` и не подменяются).
 
 ## Тесты и CI
 
@@ -731,6 +835,11 @@ DESeq2 (apeglm-shrunken или явный MLE-fallback), limma-voom и limma-tre
   (`tests/test_analysis_plan.py`: профили human/Arabidopsis/custom, default/
   overridden-флаги, `legacy: false`, WGCNA, `enrichplot_viz`/`modern_de`,
   экспорт `analysis_plan.json`, конвертер и `check_results --config`);
+  `tests/test_run_manifest.py` и `tests/test_run_manifest_wiring.py`:
+  провенанс run manifest, явные unavailable-статусы git/R/lock, resume vs
+  new run, сохранение прошлых запусков, SHA-256 проверка missing/same-size
+  modified/extra артефактов, `bin/check_run.py` CLI, RO-Crate export,
+  интеграция с `check_results.py --config`;
 - **R-интеграционные тесты** (`tests/test_modern_de.R`): запуск
   `step_modern_de.R` на синтетических данных без Bioconductor-пакетов —
   простая модель, контраст/референс, ошибка неоднозначного эффекта, явный
@@ -779,7 +888,10 @@ workflow/schemas/              JSON-схема config.yaml
 config/                        сконвертированная конфигурация примера
 bin/rtrans-params-to-yaml.py   конвертер Excel → config/
 bin/check_config.py            проверка config.yaml (схема, модели, consistency; --configfile/--json)
-bin/check_results.py           проверка манифестов/файлов/отчётов (--config)
+bin/check_results.py           проверка манифестов/файлов/отчётов (--config, включая run_manifest)
+bin/check_run.py               проверка целостности run_manifest (SHA-256, same-size) и RO-Crate экспорт
+workflow/scripts/run_manifest.py  run manifest/провенанс, архив запусков, resume/new run, RO-Crate
+workflow/rules/run_manifest.smk   правило run_manifest/run_manifest_all
 workflow/scripts/analysis_plan.py  единый organism-aware план анализа (analysis_plan.json)
 workflow/scripts/config_validation.py  валидация конфигурации для Snakefile/CLI
 workflow/scripts/count_io.R    валидация/чтение counts (modern_de, WGCNA, qc)

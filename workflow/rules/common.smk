@@ -55,6 +55,11 @@ print(format_validation_report(VALIDATION_REPORT), file=sys.stderr)
 
 RESULTS = config.get("results_dir", "results").rstrip("/")
 LOGS = config.get("log_dir", "logs")
+ANALYSIS_PLAN_TARGET = os.path.join(RESULTS, "analysis_plan.json")
+CONFIG_SOURCES = list(dict.fromkeys(
+    [os.path.abspath(os.path.join(ROOT, "config", "config.yaml"))]
+    + [os.path.abspath(str(p)) for p in _loaded_cfgfiles]
+))
 
 MODELS = config.get("models", [])
 MODEL_NAMES = [m["name"] for m in MODELS]
@@ -354,6 +359,77 @@ def annotation_coverage_inputs(wildcards=None):
         pass
     for i, p in enumerate(counts_inputs()):
         inputs[f"counts_{i}"] = p
+    return inputs
+
+
+def pipeline_output_targets():
+    """All configured step/report outputs (everything `all` builds)."""
+    summaries = []
+    if (plan_step_state("summaries") or {}).get("enabled"):
+        summaries = [os.path.join(RESULTS, "summaries", "summaries.manifest.json")]
+    return (
+        legacy_prepare_targets()
+        + legacy_de_manifests()
+        + per_model_targets("heatmaps", "heatmaps")
+        + per_model_targets("indetails", "indetails")
+        + enrichment_targets()
+        + per_model_targets("kegg_viz", "kegg_viz")
+        + profile_targets()
+        + annotation_coverage_targets()
+        + summaries
+        + modern_de_targets()
+        + de_comparison_targets()
+        + enrichplot_targets()
+        + wgcna_targets()
+        + qc_targets()
+        + report_targets()
+    )
+
+
+def run_manifest_targets():
+    state = plan_step_state("run_manifest")
+    if state is not None:
+        if state.get("enabled"):
+            return [os.path.join(RESULTS, "run_manifest.json")]
+        return []
+    if step_enabled("run_manifest", True):
+        return [os.path.join(RESULTS, "run_manifest.json")]
+    return []
+
+
+def all_targets():
+    """Targets built by the default `all` rule (pipeline + run manifest)."""
+    return [ANALYSIS_PLAN_TARGET] + pipeline_output_targets() + run_manifest_targets()
+
+
+def run_manifest_inputs(wildcards=None):
+    """Inputs of the run_manifest rule: plan/config/code + all enabled outputs."""
+    inputs = {
+        "plan": ANALYSIS_PLAN_TARGET,
+        "config": os.path.join(ROOT, "config", "config.yaml"),
+        "scripts": script_list(
+            "run_manifest.py", "analysis_plan.py", "config_validation.py"
+        ),
+    }
+    base_config = os.path.abspath(os.path.join(ROOT, "config", "config.yaml"))
+    for i, p in enumerate(CONFIG_SOURCES):
+        ap = os.path.abspath(str(p))
+        if os.path.exists(ap) and ap != base_config:
+            inputs[f"config_source_{i}"] = ap
+    profile_file = (ANALYSIS_PLAN.get("profile_source") or {}).get("path") or os.path.join(
+        "workflow", "organisms.yaml"
+    )
+    if not os.path.isabs(profile_file):
+        profile_file = os.path.join(ROOT, profile_file)
+    if os.path.exists(profile_file):
+        inputs["organisms"] = profile_file
+    rm_opts = config.get("run_manifest", {}) if isinstance(config.get("run_manifest"), dict) else {}
+    env_rel = rm_opts.get("env_file", "workflow/envs/rtrans.yaml")
+    env_path = env_rel if os.path.isabs(str(env_rel)) else os.path.join(ROOT, str(env_rel))
+    if os.path.exists(env_path):
+        inputs["env_lock"] = env_path
+    for i, target in enumerate(pipeline_output_targets()):
+        inputs[f"output_{i}"] = target
     return inputs
 
 

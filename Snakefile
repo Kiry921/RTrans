@@ -28,8 +28,10 @@ include: os.path.join(ROOT, "workflow", "rules", "enrichplot.smk")
 include: os.path.join(ROOT, "workflow", "rules", "qc.smk")
 include: os.path.join(ROOT, "workflow", "rules", "wgcna.smk")
 include: os.path.join(ROOT, "workflow", "rules", "reports.smk")
+include: os.path.join(ROOT, "workflow", "rules", "run_manifest.smk")
 
 
+# ANALYSIS_PLAN_TARGET is also defined in common.smk (same path).
 ANALYSIS_PLAN_TARGET = os.path.join(RESULTS, "analysis_plan.json")
 
 
@@ -132,23 +134,12 @@ rule reports_all:
         report_targets()
 
 
+rule run_manifest_all:
+    input:
+        run_manifest_targets()
+
+
 rule all:
     default_target: True
     input:
-        ANALYSIS_PLAN_TARGET,
-        legacy_prepare_targets(),
-        legacy_de_manifests(),
-        per_model_targets("heatmaps", "heatmaps"),
-        per_model_targets("indetails", "indetails"),
-        enrichment_targets(),
-        per_model_targets("kegg_viz", "kegg_viz"),
-        profile_targets(),
-        annotation_coverage_targets(),
-        ([os.path.join(RESULTS, "summaries", "summaries.manifest.json")]
-         if (plan_step_state("summaries") or {}).get("enabled") else []),
-        modern_de_targets(),
-        de_comparison_targets(),
-        enrichplot_targets(),
-        wgcna_targets(),
-        qc_targets(),
-        report_targets(),
+        all_targets(),

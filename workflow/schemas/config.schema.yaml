@@ -158,6 +158,7 @@ properties:
       enrichplot_viz: {type: boolean}
       annotation_coverage: {type: boolean}
       qc: {type: boolean}
+      run_manifest: {type: boolean}
       reports: {type: boolean}
   modern_de:
     type: object
@@ -250,6 +251,28 @@ properties:
         type: integer
         minimum: 1
         description: Maximum number of intersections displayed in the UpSet plot (full table is not truncated)
+  run_manifest:
+    type: object
+    additionalProperties: false
+    description: >-
+      Options for the versioned run manifest/provenance step
+      (results/run_manifest.json + results/runs/<run_id>/ archives).
+      The step itself is controlled by steps.run_manifest (default true).
+    properties:
+      collect_r_packages:
+        type: boolean
+        default: true
+        description: Query R/Rscript versions and packageVersion() at run time.
+      rscript_timeout_seconds:
+        type: number
+        exclusiveMinimum: 0
+        default: 60
+        description: Timeout for the R version/package query.
+      env_file:
+        type: string
+        minLength: 1
+        default: workflow/envs/rtrans.yaml
+        description: Environment lock file to hash and archive.
   consistency:
     type: object
     additionalProperties: true

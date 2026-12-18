@@ -7,6 +7,9 @@ Checks:
   * canonical step folders contain no files that are not listed in the manifest
     (stale/foreign files from previous runs or configs);
   * report HTML files exist and are non-empty;
+  * run_manifest.json (when steps.run_manifest is enabled) is structurally
+    valid and its artifact sizes/SHA-256 checksums match the files on disk,
+    including same-size content modifications;
   * with --config: builds the full expected list of manifests/reports from the
     configuration (models + enabled steps) and reports completely missing
     directories/manifests as errors too.
@@ -28,6 +31,10 @@ if str(_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_DIR))
 
 from analysis_plan import build_analysis_plan  # noqa: E402
+from run_manifest import (  # noqa: E402
+    verify_manifest_integrity,
+    validate_run_manifest,
+)
 
 ENRICHMENT_DBS = ["go", "kegg", "reactome", "disease_ontology", "wikipathways", "disgenet", "ncg"]
 PROFILE_DBS = ["go", "kegg", "reactome", "topgo", "topgo_enriched"]
@@ -116,6 +123,23 @@ def check_html(path: Path):
     if path.stat().st_size <= 0:
         return ["report HTML is empty"]
     return []
+
+
+def check_run_manifest_file(manifest_path: Path, results_dir: Path):
+    """Validate run_manifest.json and verify artifact checksums/sizes."""
+    try:
+        payload = json.loads(manifest_path.read_text(encoding="utf-8"))
+        validate_run_manifest(payload)
+    except Exception as exc:
+        return 0, 0, [f"invalid run manifest {manifest_path}: {exc}"], {}
+    try:
+        result = verify_manifest_integrity(payload, results_dir, check_extras=False)
+    except Exception as exc:
+        return 0, 0, [f"run manifest verification failed: {exc}"], payload
+    problems = list(result["problems"])
+    files = payload["artifacts"]["files"]
+    n_real = sum(1 for e in files if (results_dir / e["path"]).is_file())
+    return n_real, len(files), problems, payload
 
 
 def _read_config(config_path: Path):
@@ -240,6 +264,11 @@ def main() -> int:
                              0, 0, [f"expected manifest missing: {rel}"]))
                 total_problems += 1
                 continue
+            if rel == "run_manifest.json" or label == "(run_manifest)":
+                n_real, n_listed, probs, _ = check_run_manifest_file(manifest_path, res)
+                total_problems += len(probs)
+                rows.append((label, "run_manifest", n_real, n_listed, probs))
+                continue
             step_dir = manifest_path.parent
             # prepare manifest lives in the results root: check listed files only
             check_extras = step_dir.resolve() != res.resolve()
@@ -316,6 +345,11 @@ def main() -> int:
             total_problems += len(probs)
             rows.append(("(annotation_coverage)", "annotation_coverage",
                          n_real, n_listed, probs))
+        rm_path = res / "run_manifest.json"
+        if rm_path.exists():
+            n_real, n_listed, probs, _ = check_run_manifest_file(rm_path, res)
+            total_problems += len(probs)
+            rows.append(("(run_manifest)", "run_manifest", n_real, n_listed, probs))
 
     width = max([len("model")] + [len(str(r[0])) for r in rows]) if rows else 10
     print(f"{'model':<{width}}  {'step':<38} {'real':>5} {'manifest':>8}  status")

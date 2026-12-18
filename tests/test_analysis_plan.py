@@ -8,7 +8,7 @@ from pathlib import Path
 
 import yaml
 
-from helpers import ROOT, make_workbook
+from helpers import ROOT, make_workbook, write_minimal_run_manifest
 
 sys.path.insert(0, str(ROOT / "workflow" / "scripts"))
 from analysis_plan import (  # noqa: E402
@@ -104,6 +104,21 @@ class AnalysisPlanProfileAndStepsTests(unittest.TestCase):
             plan["skip_reasons"]["enrichment_go_classic"]["code"],
             "disabled_by_config",
         )
+        # run_manifest is enabled for any organism and depends on enabled steps
+        self.assertTrue(plan["steps"]["run_manifest"]["enabled"])
+        self.assertEqual(plan["steps"]["run_manifest"]["kind"], "provenance")
+        self.assertIn("modern_de", plan["dependencies"]["run_manifest"])
+        self.assertIn("run_manifest", plan["enabled_steps"])
+        cfg_rm_off = base_cfg("human", "human", steps={"run_manifest": False})
+        plan_rm_off = plan_for(cfg_rm_off)
+        self.assertFalse(plan_rm_off["steps"]["run_manifest"]["enabled"])
+        self.assertEqual(
+            plan_rm_off["skip_reasons"]["run_manifest"]["code"], "disabled_by_config"
+        )
+        self.assertIsNone(plan_rm_off["expected_outputs"]["run_manifest"])
+        self.assertNotIn("run_manifest.json",
+                         [x["path"] for x in plan_rm_off["expected_outputs"]["top_manifests"]])
+
         mp = plan["expected_outputs"]["model_manifests"]["m1"]
         self.assertIn("modern", mp)
         self.assertIn("de_comparison", mp)
@@ -121,8 +136,12 @@ class AnalysisPlanProfileAndStepsTests(unittest.TestCase):
                 "summaries/summaries.manifest.json",
                 "annotation_coverage/annotation_coverage.manifest.json",
                 "qc/qc.manifest.json",
+                "run_manifest.json",
             ],
         )
+        self.assertTrue(plan["steps"]["run_manifest"]["enabled"])
+        self.assertEqual(plan["expected_outputs"]["run_manifest"],
+                         {"path": "run_manifest.json", "runs_dir": "runs"})
         self.assertEqual(
             [x["path"] for x in plan["expected_outputs"]["reports"]],
             ["models/m1/report/model_report.html", "reports/summary_report.html"],
@@ -139,6 +158,7 @@ class AnalysisPlanProfileAndStepsTests(unittest.TestCase):
             "expression_profiles": {"kegg": True},
             "modern_de": True, "enrichplot_viz": False, "reports": True,
             "wgcna": False, "annotation_coverage": False, "qc": False,
+            "run_manifest": False,
         })
         plan2 = plan_for(cfg)
         self.assertFalse(plan2["steps"]["prepare"]["enabled"])
@@ -230,6 +250,7 @@ class AnalysisPlanProfileAndStepsTests(unittest.TestCase):
             [
                 "annotation_coverage/annotation_coverage.manifest.json",
                 "qc/qc.manifest.json",
+                "run_manifest.json",
             ],
         )
         self.assertEqual(
@@ -293,6 +314,7 @@ class AnalysisPlanProfileAndStepsTests(unittest.TestCase):
                 "wgcna/wgcna.manifest.json",
                 "annotation_coverage/annotation_coverage.manifest.json",
                 "qc/qc.manifest.json",
+                "run_manifest.json",
             ],
         )
         self.assertIn("config/wgcna_groups.tsv", plan["inputs"]["wgcna_groups"])
@@ -450,7 +472,8 @@ class AnalysisPlanExportAndCheckResultsTests(unittest.TestCase):
             tops,
             [("(annotation_coverage)",
               "annotation_coverage/annotation_coverage.manifest.json"),
-             ("(qc)", "qc/qc.manifest.json")],
+             ("(qc)", "qc/qc.manifest.json"),
+             ("(run_manifest)", "run_manifest.json")],
         )
         self.assertEqual(
             reports,
@@ -505,6 +528,7 @@ class AnalysisPlanExportAndCheckResultsTests(unittest.TestCase):
                             "annotation_coverage.tsv": "metric\tstatus\n"})
             write_manifest(res / "qc", "qc", None,
                            {"qc_report.html": "<html>ok</html>"})
+            write_minimal_run_manifest(res)
 
             cfg = {
                 "species": "arabidopsis",

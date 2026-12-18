@@ -312,6 +312,40 @@ def _validate_de_comparison_config(config):
     return errors
 
 
+def _validate_run_manifest_config(config):
+    """Validate optional `run_manifest:` options and steps.run_manifest flag.
+
+    Runs independently of jsonschema so the fallback schema check rejects the
+    same invalid values.
+    """
+    errors = []
+    steps = config.get("steps")
+    if isinstance(steps, dict) and "run_manifest" in steps and not isinstance(steps["run_manifest"], bool):
+        errors.append("`steps.run_manifest` must be a boolean")
+    section = config.get("run_manifest")
+    if section is None:
+        return errors
+    if not isinstance(section, dict):
+        errors.append("`run_manifest` must be a mapping")
+        return errors
+    allowed = {"collect_r_packages", "rscript_timeout_seconds", "env_file"}
+    for key in section:
+        if key not in allowed:
+            errors.append(f"unknown `run_manifest` configuration key: {key!r}")
+    if "collect_r_packages" in section and not isinstance(section["collect_r_packages"], bool):
+        errors.append("`run_manifest.collect_r_packages` must be a boolean")
+    if "rscript_timeout_seconds" in section:
+        val = section["rscript_timeout_seconds"]
+        if (isinstance(val, bool) or not isinstance(val, (int, float))
+                or not math.isfinite(val) or val <= 0):
+            errors.append("`run_manifest.rscript_timeout_seconds` must be a finite number > 0")
+    if "env_file" in section:
+        val = section["env_file"]
+        if not isinstance(val, str) or not val.strip():
+            errors.append("`run_manifest.env_file` must be a non-empty string")
+    return errors
+
+
 def validate_schema(config, root, schema_path=None) -> None:
     schema_path = Path(schema_path) if schema_path else Path(root) / "workflow" / "schemas" / "config.schema.yaml"
     if not schema_path.exists():
@@ -1141,6 +1175,12 @@ def validate_workflow_config(
     checks.append({
         "name": "de_comparison_config",
         "status": "failed" if len(errors) > dc_before else "passed",
+    })
+    rm_before = len(errors)
+    errors.extend(_validate_run_manifest_config(config))
+    checks.append({
+        "name": "run_manifest_config",
+        "status": "failed" if len(errors) > rm_before else "passed",
     })
     structure_before = len(errors)
     errors.extend(_validate_models_and_samples(config, root))

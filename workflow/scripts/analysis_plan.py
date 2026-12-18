@@ -309,6 +309,7 @@ def _flag_mapping(cfg):
         ("wgcna", "wgcna", False),
         ("annotation_coverage", "annotation_coverage", True),
         ("qc", "qc", True),
+        ("run_manifest", "run_manifest", True),
     ]:
         flags[sid] = (flag, *_lookup_step_flag(cfg, flag, default))
     for db in ENRICHMENT_DBS:
@@ -539,6 +540,16 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
     else:
         enabled["qc"] = False
         skip_reasons["qc"] = _skip(
+            _SKIP_DISABLED, f"{flag_path}=false ({flag_src})"
+        )
+
+    # run_manifest (versioned run provenance; organism-independent)
+    flag_path, flag_val, flag_src = flags["run_manifest"]
+    if flag_val:
+        enabled["run_manifest"] = True
+    else:
+        enabled["run_manifest"] = False
+        skip_reasons["run_manifest"] = _skip(
             _SKIP_DISABLED, f"{flag_path}=false ({flag_src})"
         )
 
@@ -1006,6 +1017,35 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         outputs_root=report_outs,
     )
 
+    # run_manifest (provenance of the whole run: config/plan/git/env/checksums)
+    run_manifest_step_ids = (
+        ["prepare", "de", "heatmaps", "indetails", "kegg_viz"]
+        + [
+            f"enrichment_{db}_{kind}"
+            for db in ENRICHMENT_DBS for kind in ("classic", "trends")
+        ]
+        + ["enrichment_topgo"]
+        + [f"profile_{db}" for db in PROFILE_DBS]
+        + [
+            "summaries", "annotation_resources", "wikipathways_gmt", "qc",
+            "annotation_coverage", "modern_de", "de_comparison", "enrichplot_viz",
+            "wgcna", "reports",
+        ]
+    )
+    run_manifest_deps = [
+        sid for sid in run_manifest_step_ids if enabled.get(sid)
+    ]
+    add_step(
+        "run_manifest",
+        kind="provenance",
+        scope="global",
+        applicable=True,
+        depends_on=run_manifest_deps,
+        inputs=["config/config.yaml", profile_file_path, annotation_manifest_in],
+        outputs_results_rel=["run_manifest.json"],
+        outputs_root=[result_root("run_manifest.json")],
+    )
+
     step_order = [
         "prepare", "de", "heatmaps", "indetails", "kegg_viz",
     ]
@@ -1018,7 +1058,7 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
     step_order += [
         "summaries", "annotation_resources", "wikipathways_gmt",
         "qc", "annotation_coverage", "modern_de", "de_comparison",
-        "enrichplot_viz", "wgcna", "reports",
+        "enrichplot_viz", "wgcna", "reports", "run_manifest",
     ]
     steps = {sid: step_defs[sid] for sid in step_order if sid in step_defs}
 
@@ -1076,6 +1116,11 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         top_manifests.append({
             "label": "(qc)", "step": "qc",
             "path": "qc/qc.manifest.json",
+        })
+    if enabled.get("run_manifest"):
+        top_manifests.append({
+            "label": "(run_manifest)", "step": "run_manifest",
+            "path": "run_manifest.json",
         })
 
     expected_reports = []
@@ -1147,6 +1192,10 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         "expected_outputs": {
             "model_manifests": model_manifests,
             "top_manifests": top_manifests,
+            "run_manifest": (
+                {"path": "run_manifest.json", "runs_dir": "runs"}
+                if enabled.get("run_manifest") else None
+            ),
             "reports": expected_reports,
             "resources": resource_outputs,
             "all_results_outputs": [
