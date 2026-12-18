@@ -31,6 +31,7 @@ include: os.path.join(ROOT, "workflow", "rules", "gene_lookup.smk")
 include: os.path.join(ROOT, "workflow", "rules", "wgcna.smk")
 include: os.path.join(ROOT, "workflow", "rules", "reports.smk")
 include: os.path.join(ROOT, "workflow", "rules", "run_manifest.smk")
+include: os.path.join(ROOT, "workflow", "rules", "publication.smk")
 include: os.path.join(ROOT, "workflow", "rules", "benchmarks.smk")
 
 
@@ -172,6 +173,11 @@ rule reports_all:
 rule run_manifest_all:
     input:
         run_manifest_targets()
+
+
+rule publication_all:
+    input:
+        publication_targets()
 
 
 rule all:

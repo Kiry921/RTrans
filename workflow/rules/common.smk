@@ -20,6 +20,7 @@ from analysis_plan import (
     ENRICHMENT_DBS as PLAN_ENRICHMENT_DBS,
     MODERN_FEATURES as PLAN_MODERN_FEATURES,
     PROFILE_DBS as PLAN_PROFILE_DBS,
+    PUBLICATION_STEP_OUTPUTS,
     build_analysis_plan,
     resolve_modern_features as _plan_modern_features,
     resolve_modern_gene_sets as _plan_modern_gene_sets,
@@ -451,7 +452,8 @@ def annotation_coverage_inputs(wildcards=None):
 
 
 def pipeline_output_targets():
-    """All configured step/report outputs (everything `all` builds)."""
+    """All configured step/report outputs (everything `all` builds, except
+    run_manifest/publication ordering is handled by dependency edges)."""
     summaries = []
     if (plan_step_state("summaries") or {}).get("enabled"):
         summaries = [os.path.join(RESULTS, "summaries", "summaries.manifest.json")]
@@ -473,7 +475,76 @@ def pipeline_output_targets():
         + wgcna_targets()
         + qc_targets()
         + report_targets()
+        + publication_targets()
     )
+
+
+def publication_targets():
+    """Canonical outputs of the global publication materials step."""
+    state = plan_step_state("publication")
+    if state is not None and not state.get("enabled"):
+        return []
+    if state is None and not step_enabled("publication", True):
+        return []
+    return [os.path.join(RESULTS, rel) for rel in PUBLICATION_STEP_OUTPUTS]
+
+
+def publication_inputs(wildcards=None):
+    """Inputs of the publication rule: config/profile/samples + enabled step
+    manifests (+ fresh run_manifest/reports outputs when enabled)."""
+    inputs = {
+        "config": os.path.join(ROOT, "config", "config.yaml"),
+        "scripts": norm_smk_paths(script_list(
+            "publication.py", "publication_docx.py", "analysis_plan.py"
+        )),
+    }
+    profile_file = (ANALYSIS_PLAN.get("profile_source") or {}).get("path") or os.path.join(
+        "workflow", "organisms.yaml"
+    )
+    profile_abs = _root_path(profile_file)
+    if os.path.exists(profile_abs):
+        inputs["organisms"] = norm_smk_path(profile_abs)
+    try:
+        samples = config.get("samples")
+        if samples:
+            sp = _root_path(str(samples))
+            if os.path.exists(sp):
+                inputs["samples"] = norm_smk_path(sp)
+    except Exception:
+        pass
+    rm_opts = config.get("run_manifest", {}) if isinstance(config.get("run_manifest"), dict) else {}
+    env_file = rm_opts.get("env_file", "workflow/envs/rtrans.yaml")
+    env_abs = _root_path(str(env_file))
+    if os.path.exists(env_abs):
+        inputs["env_lock"] = norm_smk_path(env_abs)
+    if (plan_step_state("run_manifest") or {}).get("enabled"):
+        inputs["run_manifest"] = norm_smk_path(os.path.join(RESULTS, "run_manifest.json"))
+    # Declare every enabled step manifest plus generated report HTMLs so the
+    # DAG enforces ordering and never uses stale artifacts from disabled steps.
+    idx = 0
+    seen = set()
+    for sid, sd in (ANALYSIS_PLAN.get("steps") or {}).items():
+        if sid in ("publication", "run_manifest") or not isinstance(sd, dict):
+            continue
+        if not sd.get("enabled"):
+            continue
+        for rel in sd.get("outputs") or []:
+            if not str(rel).endswith(".manifest.json") and sid != "wikipathways_gmt":
+                continue
+            ap = norm_smk_path(str(rel))
+            if ap in seen:
+                continue
+            seen.add(ap)
+            inputs[f"manifest_{idx}"] = ap
+            idx += 1
+    for rep in report_targets():
+        rp = norm_smk_path(str(rep))
+        if rp in seen:
+            continue
+        seen.add(rp)
+        inputs[f"report_{idx}"] = rp
+        idx += 1
+    return inputs
 
 
 def run_manifest_targets():
@@ -518,7 +589,15 @@ def run_manifest_inputs(wildcards=None):
     env_path = env_rel if os.path.isabs(str(env_rel)) else os.path.join(ROOT, str(env_rel))
     if os.path.exists(env_path):
         inputs["env_lock"] = env_path
-    for i, target in enumerate(pipeline_output_targets()):
+    try:
+        pub_targets = set(publication_targets())
+    except NameError:
+        pub_targets = set()
+    run_manifest_outputs = [
+        target for target in pipeline_output_targets()
+        if target not in pub_targets
+    ]
+    for i, target in enumerate(run_manifest_outputs):
         inputs[f"output_{i}"] = target
     return inputs
 

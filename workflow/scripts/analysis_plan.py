@@ -51,6 +51,25 @@ MODERN_DE_STAGE_IDS = (
     "modern_de_design", "modern_de_de", "modern_de_genesets", "modern_de_plots",
 )
 
+# Canonical publication outputs (results-relative) produced by the global
+# `publication` step.  Keep this list in sync with
+# workflow/scripts/publication.py:PUBLICATION_OUTPUTS.
+PUBLICATION_STEP_OUTPUTS = (
+    "publication/publication.manifest.json",
+    "publication/methods.md",
+    "publication/methods.docx",
+    "publication/software_versions.tsv",
+    "publication/references.bib",
+    "publication/supplementary_tables/samples.tsv",
+    "publication/supplementary_tables/sample_groups.tsv",
+    "publication/supplementary_tables/models_design.tsv",
+    "publication/supplementary_tables/de_methods.tsv",
+    "publication/supplementary_tables/de_comparison.tsv",
+    "publication/supplementary_tables/qc_summary.tsv",
+    "publication/supplementary_tables/resources_timings.tsv",
+    "publication/supplementary_tables/skipped_fallbacks.tsv",
+)
+
 LEGACY_MODEL_STEPS = ("de", "heatmaps", "indetails", "kegg_viz")
 LEGACY_GLOBAL_STEPS = ("prepare", "summaries")
 
@@ -315,6 +334,7 @@ def _flag_mapping(cfg):
         ("annotation_coverage", "annotation_coverage", True),
         ("qc", "qc", True),
         ("run_manifest", "run_manifest", True),
+        ("publication", "publication", True),
     ]:
         flags[sid] = (flag, *_lookup_step_flag(cfg, flag, default))
     for db in ENRICHMENT_DBS:
@@ -1235,6 +1255,69 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         outputs_root=report_outs,
     )
 
+    # publication (global publication materials generated from manifests/config;
+    # runs after run_manifest when that provenance step is enabled so recorded
+    # versions/fallbacks/timings are available).
+    flag_path, flag_val, flag_src = flags["publication"]
+    if flag_val:
+        enabled["publication"] = True
+    else:
+        enabled["publication"] = False
+        skip_reasons["publication"] = _skip(
+            _SKIP_DISABLED, f"{flag_path}=false ({flag_src})"
+        )
+
+    pub_inputs = ["config/config.yaml", profile_file_path]
+    if samples_in:
+        pub_inputs.append(samples_in)
+    rm_opts_pub = cfg.get("run_manifest") if isinstance(cfg.get("run_manifest"), dict) else {}
+    pub_env_file = str(rm_opts_pub.get("env_file", "workflow/envs/rtrans.yaml"))
+    pub_env_abs = Path(pub_env_file)
+    if not pub_env_abs.is_absolute():
+        pub_env_abs = root / pub_env_abs
+    pub_env_display = _display_path(pub_env_abs, root)
+    if pub_env_display:
+        pub_inputs.append(pub_env_display)
+    pub_depends = []
+    for sid, sd in step_defs.items():
+        if sid == "publication" or not enabled.get(sid):
+            continue
+        manifest_outs = [
+            o for o in (sd.get("outputs") or [])
+            if str(o).endswith(".manifest.json")
+        ]
+        if sid == "wikipathways_gmt":
+            manifest_outs = list(sd.get("outputs") or [])
+        if manifest_outs:
+            pub_inputs.extend(manifest_outs)
+            pub_depends.append(sid)
+    if enabled.get("reports"):
+        for slug in slugs:
+            report_rel = result_root(f"models/{slug}/report/model_report.html")
+            if report_rel:
+                pub_inputs.append(report_rel)
+        summary_rep = result_root("reports/summary_report.html")
+        if summary_rep:
+            pub_inputs.append(summary_rep)
+        pub_depends.append("reports")
+    if enabled.get("run_manifest"):
+        pub_inputs.append(result_root("run_manifest.json"))
+        pub_depends.append("run_manifest")
+    # Stable unique dependency/input ordering.
+    pub_depends = list(dict.fromkeys(pub_depends))
+    pub_inputs = list(dict.fromkeys([p for p in pub_inputs if p]))
+    pub_results = list(PUBLICATION_STEP_OUTPUTS)
+    add_step(
+        "publication",
+        kind="publication",
+        scope="global",
+        applicable=True,
+        depends_on=pub_depends,
+        inputs=pub_inputs,
+        outputs_results_rel=pub_results,
+        outputs_root=[result_root(r) for r in pub_results],
+    )
+
     # run_manifest (provenance of the whole run: config/plan/git/env/checksums)
     run_manifest_step_ids = (
         ["prepare", "de", "heatmaps", "indetails", "kegg_viz"]
@@ -1281,7 +1364,7 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         "modern_de_design", "modern_de_de", "modern_de_genesets",
         "modern_de_plots", "modern_de", "de_comparison",
         "enrichplot_viz", "cross_model", "gene_lookup", "wgcna", "reports",
-        "run_manifest",
+        "run_manifest", "publication",
     ]
     steps = {sid: step_defs[sid] for sid in step_order if sid in step_defs}
 
@@ -1354,6 +1437,11 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         top_manifests.append({
             "label": "(run_manifest)", "step": "run_manifest",
             "path": "run_manifest.json",
+        })
+    if enabled.get("publication"):
+        top_manifests.append({
+            "label": "(publication)", "step": "publication",
+            "path": "publication/publication.manifest.json",
         })
 
     expected_reports = []

@@ -829,6 +829,7 @@ class GeneLookupGenerationTests(unittest.TestCase):
                     "enrichplot_viz": False, "cross_model": False,
                     "gene_lookup": True, "annotation_coverage": False,
                     "qc": False, "run_manifest": False, "reports": False,
+                    "publication": False,
                 },
             }
             # Keep only the models/steps relevant to this config so
