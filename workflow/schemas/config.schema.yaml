@@ -156,6 +156,7 @@ properties:
       modern_de: {type: boolean}
       enrichplot_viz: {type: boolean}
       annotation_coverage: {type: boolean}
+      qc: {type: boolean}
       reports: {type: boolean}
   modern_de:
     type: object
@@ -182,6 +183,48 @@ properties:
   wgcna:
     type: object
     additionalProperties: true
+  qc:
+    type: object
+    additionalProperties: false
+    description: >-
+      Optional QC thresholds and pairing overrides for step_qc.R (the QC step
+      itself is controlled by steps.qc, default true). Thresholds are also
+      listed in results/qc/qc_thresholds.tsv and qc_report.html.
+    properties:
+      max_genes:
+        type: integer
+        minimum: 2
+        description: Top-variable genes used for PCA/MDS/correlations/clustering
+      low_library_factor:
+        type: number
+        exclusiveMinimum: 0
+      high_library_factor:
+        type: number
+        exclusiveMinimum: 0
+      low_detected_factor:
+        type: number
+        exclusiveMinimum: 0
+      correlation_threshold:
+        type: number
+        minimum: -1
+        maximum: 1
+      clustering_correlation_threshold:
+        type: number
+        minimum: -1
+        maximum: 1
+      confounding_threshold:
+        type: number
+        minimum: 0
+        maximum: 1
+      outlier_z:
+        type: number
+        exclusiveMinimum: 0
+      min_samples:
+        type: integer
+        minimum: 1
+      pairing_columns:
+        type: array
+        items: {type: string, minLength: 1}
   consistency:
     type: object
     additionalProperties: true

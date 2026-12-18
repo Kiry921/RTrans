@@ -627,6 +627,7 @@ def main():
             "modern_de": True,
             "enrichplot_viz": True,
             "annotation_coverage": True,
+            "qc": True,
             "reports": True,
         }
     else:
@@ -646,6 +647,7 @@ def main():
             "modern_de": True,
             "enrichplot_viz": True,
             "annotation_coverage": True,
+            "qc": True,
             "reports": True,
         }
 

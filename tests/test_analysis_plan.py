@@ -110,12 +110,14 @@ class AnalysisPlanProfileAndStepsTests(unittest.TestCase):
         self.assertIn("de", mp)
         self.assertIn("heatmaps", mp)
         self.assertTrue(plan["steps"]["annotation_coverage"]["enabled"])
+        self.assertTrue(plan["steps"]["qc"]["enabled"])
         self.assertEqual(
             [x["path"] for x in plan["expected_outputs"]["top_manifests"]],
             [
                 "prepare.manifest.json",
                 "summaries/summaries.manifest.json",
                 "annotation_coverage/annotation_coverage.manifest.json",
+                "qc/qc.manifest.json",
             ],
         )
         self.assertEqual(
@@ -133,7 +135,7 @@ class AnalysisPlanProfileAndStepsTests(unittest.TestCase):
             "enrichment": {"go_classic": True},
             "expression_profiles": {"kegg": True},
             "modern_de": True, "enrichplot_viz": False, "reports": True,
-            "wgcna": False, "annotation_coverage": False,
+            "wgcna": False, "annotation_coverage": False, "qc": False,
         })
         plan2 = plan_for(cfg)
         self.assertFalse(plan2["steps"]["prepare"]["enabled"])
@@ -152,8 +154,12 @@ class AnalysisPlanProfileAndStepsTests(unittest.TestCase):
         self.assertIn("profile_kegg", mp2)
         self.assertNotIn("enrichplot", mp2)
         self.assertFalse(plan2["steps"]["annotation_coverage"]["enabled"])
+        self.assertFalse(plan2["steps"]["qc"]["enabled"])
         self.assertEqual(
             plan2["skip_reasons"]["annotation_coverage"]["code"], "disabled_by_config"
+        )
+        self.assertEqual(
+            plan2["skip_reasons"]["qc"]["code"], "disabled_by_config"
         )
         self.assertEqual(plan2["expected_outputs"]["top_manifests"], [])
 
@@ -218,7 +224,10 @@ class AnalysisPlanProfileAndStepsTests(unittest.TestCase):
         )
         self.assertEqual(
             [x["path"] for x in plan["expected_outputs"]["top_manifests"]],
-            ["annotation_coverage/annotation_coverage.manifest.json"],
+            [
+                "annotation_coverage/annotation_coverage.manifest.json",
+                "qc/qc.manifest.json",
+            ],
         )
         self.assertEqual(
             [x["path"] for x in plan["expected_outputs"]["reports"]],
@@ -280,6 +289,7 @@ class AnalysisPlanProfileAndStepsTests(unittest.TestCase):
             [
                 "wgcna/wgcna.manifest.json",
                 "annotation_coverage/annotation_coverage.manifest.json",
+                "qc/qc.manifest.json",
             ],
         )
         self.assertIn("config/wgcna_groups.tsv", plan["inputs"]["wgcna_groups"])
@@ -433,7 +443,8 @@ class AnalysisPlanExportAndCheckResultsTests(unittest.TestCase):
         self.assertEqual(
             tops,
             [("(annotation_coverage)",
-              "annotation_coverage/annotation_coverage.manifest.json")],
+              "annotation_coverage/annotation_coverage.manifest.json"),
+             ("(qc)", "qc/qc.manifest.json")],
         )
         self.assertEqual(
             reports,
@@ -484,6 +495,8 @@ class AnalysisPlanExportAndCheckResultsTests(unittest.TestCase):
             write_manifest(res / "annotation_coverage", "annotation_coverage", None,
                            {"annotation_coverage.html": "<html>ok</html>",
                             "annotation_coverage.tsv": "metric\tstatus\n"})
+            write_manifest(res / "qc", "qc", None,
+                           {"qc_report.html": "<html>ok</html>"})
 
             cfg = {
                 "species": "arabidopsis",

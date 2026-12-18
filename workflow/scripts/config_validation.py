@@ -27,6 +27,7 @@ import copy
 import csv
 import hashlib
 import json
+import math
 import os
 import re
 from pathlib import Path
@@ -204,6 +205,69 @@ def _fallback_schema_check(config, schema):
         sep = config.get("merge_samples_separator")
         if sep is not None and not isinstance(sep, str):
             errors.append("merge_samples_separator: must be a string or null")
+    return errors
+
+
+def _validate_qc_config(config):
+    """Validate optional `qc:` thresholds/pairing and steps.qc flag.
+
+    Runs independently of jsonschema so the fallback check (when jsonschema is
+    not installed) rejects the same invalid values.
+    """
+    errors = []
+    steps = config.get("steps")
+    if isinstance(steps, dict) and "qc" in steps and not isinstance(steps["qc"], bool):
+        errors.append("`steps.qc` must be a boolean")
+    qc_cfg = config.get("qc")
+    if qc_cfg is None:
+        return errors
+    if not isinstance(qc_cfg, dict):
+        errors.append("`qc` must be a mapping")
+        return errors
+    allowed = {
+        "max_genes", "low_library_factor", "high_library_factor",
+        "low_detected_factor", "correlation_threshold",
+        "clustering_correlation_threshold", "confounding_threshold",
+        "outlier_z", "min_samples", "pairing_columns",
+    }
+    for key in qc_cfg:
+        if key not in allowed:
+            errors.append(f"unknown `qc` configuration key: {key!r}")
+    ints = {"max_genes": (2, None), "min_samples": (1, None)}
+    for key, (lower, upper) in ints.items():
+        if key not in qc_cfg:
+            continue
+        val = qc_cfg[key]
+        if isinstance(val, bool) or not isinstance(val, int):
+            errors.append(f"`qc.{key}` must be an integer")
+        elif val < lower or (upper is not None and val > upper):
+            errors.append(f"`qc.{key}` must be >= {lower}")
+    ranges = {
+        "low_library_factor": (0, None, True),
+        "high_library_factor": (0, None, True),
+        "low_detected_factor": (0, None, True),
+        "correlation_threshold": (-1, 1, False),
+        "clustering_correlation_threshold": (-1, 1, False),
+        "confounding_threshold": (0, 1, False),
+        "outlier_z": (0, None, True),
+    }
+    for key, (lower, upper, exclusive_lower) in ranges.items():
+        if key not in qc_cfg:
+            continue
+        val = qc_cfg[key]
+        if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
+            errors.append(f"`qc.{key}` must be a finite number")
+            continue
+        if (exclusive_lower and val <= lower) or (not exclusive_lower and val < lower):
+            errors.append(f"`qc.{key}` must be {'>' if exclusive_lower else '>='} {lower}")
+        if upper is not None and val > upper:
+            errors.append(f"`qc.{key}` must be <= {upper}")
+    if "pairing_columns" in qc_cfg:
+        pc = qc_cfg["pairing_columns"]
+        if not isinstance(pc, list) or any(
+            not isinstance(x, str) or not x.strip() for x in pc
+        ):
+            errors.append("`qc.pairing_columns` must be a list of non-empty strings")
     return errors
 
 
@@ -1025,6 +1089,12 @@ def validate_workflow_config(
     sep = config.get("merge_samples_separator", ",")
     if sep is not None and not isinstance(sep, str):
         errors.append("`merge_samples_separator` must be a string or null")
+    qc_before = len(errors)
+    errors.extend(_validate_qc_config(config))
+    checks.append({
+        "name": "qc_config",
+        "status": "failed" if len(errors) > qc_before else "passed",
+    })
     structure_before = len(errors)
     errors.extend(_validate_models_and_samples(config, root))
     checks.append({

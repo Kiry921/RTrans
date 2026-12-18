@@ -294,6 +294,11 @@ def main() -> int:
             n_real, n_listed, probs, _ = check_step_dir(summ, args.allow_empty)
             total_problems += len(probs)
             rows.append(("(summaries)", "summaries", n_real, n_listed, probs))
+        qc_dir = res / "qc"
+        if qc_dir.exists():
+            n_real, n_listed, probs, _ = check_step_dir(qc_dir, args.allow_empty)
+            total_problems += len(probs)
+            rows.append(("(qc)", "qc", n_real, n_listed, probs))
         prep = res / "prepare.manifest.json"
         if prep.exists():
             n_real, n_listed, probs, _ = check_manifest_files(prep, res, args.allow_empty, check_extras=False)

@@ -65,6 +65,32 @@ class CheckResultsTests(unittest.TestCase):
         self.assertIn("modern", model_steps["m1"])
         self.assertNotIn("enrichplot", model_steps["m1"])
 
+    def test_qc_manifest_expected_by_default_and_when_enabled(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "check_results_module_qc", ROOT / "bin" / "check_results.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        cfg = {
+            "models": [{"name": "M1", "slug": "m1"}],
+            "steps": {
+                "prepare": False, "de": False, "heatmaps": False, "indetails": False,
+                "kegg_viz": False, "enrichment": {}, "expression_profiles": {},
+                "summaries": False, "wgcna": False, "modern_de": False,
+                "enrichplot_viz": False, "reports": False,
+            },
+        }
+        _, top_manifests, _ = mod.expected_from_config(cfg)
+        self.assertIn(("(qc)", "qc/qc.manifest.json"), top_manifests,
+                      "steps.qc defaults to true")
+        cfg["steps"]["qc"] = True
+        _, top_manifests, _ = mod.expected_from_config(cfg)
+        self.assertIn(("(qc)", "qc/qc.manifest.json"), top_manifests)
+        cfg["steps"]["qc"] = False
+        _, top_manifests, _ = mod.expected_from_config(cfg)
+        self.assertNotIn(("(qc)", "qc/qc.manifest.json"), top_manifests,
+                         "steps.qc: false disables the QC expectation")
+
     def test_scan_mode_integrity_checks(self):
         with tempfile.TemporaryDirectory() as td:
             res = Path(td) / "results"
@@ -110,7 +136,7 @@ class CheckResultsTests(unittest.TestCase):
                     "kegg_viz": False, "enrichment": {}, "expression_profiles": {},
                     "summaries": False, "wgcna": False, "modern_de": True,
                     "enrichplot_viz": False, "annotation_coverage": False,
-                    "reports": True,
+                    "qc": False, "reports": True,
                 },
             }
             cfg_path = tmp / "config.yaml"
@@ -178,7 +204,7 @@ class CheckResultsTests(unittest.TestCase):
                 "models": [],
                 "steps": {
                     "prepare": False, "summaries": False, "wgcna": False,
-                    "modern_de": False, "reports": False,
+                    "modern_de": False, "qc": False, "reports": False,
                     "annotation_coverage": True,
                 },
             }

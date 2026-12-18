@@ -307,6 +307,7 @@ def _flag_mapping(cfg):
         ("reports", "reports", True),
         ("wgcna", "wgcna", False),
         ("annotation_coverage", "annotation_coverage", True),
+        ("qc", "qc", True),
     ]:
         flags[sid] = (flag, *_lookup_step_flag(cfg, flag, default))
     for db in ENRICHMENT_DBS:
@@ -511,6 +512,16 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
     else:
         enabled["annotation_coverage"] = False
         skip_reasons["annotation_coverage"] = _skip(
+            _SKIP_DISABLED, f"{flag_path}=false ({flag_src})"
+        )
+
+    # qc (experiment QC and model design diagnostics)
+    flag_path, flag_val, flag_src = flags["qc"]
+    if flag_val:
+        enabled["qc"] = True
+    else:
+        enabled["qc"] = False
+        skip_reasons["qc"] = _skip(
             _SKIP_DISABLED, f"{flag_path}=false ({flag_src})"
         )
 
@@ -795,6 +806,23 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         outputs_root=[wp_gmt_in, wp_meta_in] if enabled["wikipathways_gmt"] else [],
     )
 
+    # qc (experiment QC + design diagnostics)
+    qc_rels = [
+        "qc/qc.manifest.json",
+        "qc/qc_report.html",
+    ]
+    qc_inputs = [samples_in, "config/config.yaml", *counts_inputs]
+    add_step(
+        "qc",
+        kind="resource",
+        scope="global",
+        applicable=True,
+        depends_on=[],
+        inputs=qc_inputs,
+        outputs_results_rel=qc_rels,
+        outputs_root=[result_root(r) for r in qc_rels],
+    )
+
     # annotation_coverage
     ann_cov_rels = [
         "annotation_coverage/annotation_coverage.manifest.json",
@@ -946,7 +974,7 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
     step_order += [f"profile_{db}" for db in PROFILE_DBS]
     step_order += [
         "summaries", "annotation_resources", "wikipathways_gmt",
-        "annotation_coverage", "modern_de", "enrichplot_viz", "wgcna", "reports",
+        "qc", "annotation_coverage", "modern_de", "enrichplot_viz", "wgcna", "reports",
     ]
     steps = {sid: step_defs[sid] for sid in step_order if sid in step_defs}
 
@@ -997,6 +1025,11 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         top_manifests.append({
             "label": "(annotation_coverage)", "step": "annotation_coverage",
             "path": "annotation_coverage/annotation_coverage.manifest.json",
+        })
+    if enabled.get("qc"):
+        top_manifests.append({
+            "label": "(qc)", "step": "qc",
+            "path": "qc/qc.manifest.json",
         })
 
     expected_reports = []

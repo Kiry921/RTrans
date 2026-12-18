@@ -57,6 +57,7 @@ steps:
   modern_de: true
   enrichplot_viz: true
   annotation_coverage: true
+  qc: true
   reports: true
 modern_de:
   features:
