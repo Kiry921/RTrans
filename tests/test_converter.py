@@ -33,6 +33,7 @@ class ConverterTests(unittest.TestCase):
                 ["M1c vs M1b", "days to last follow up", "days to recurrence", "Bone vs LN"],
             )
             self.assertTrue(cfg["steps"]["prepare"])
+            self.assertTrue(cfg["steps"]["annotation_coverage"])
             self.assertEqual(cfg["modern_de"]["gene_sets"], ["H"])
             self.assertIn("consistency", cfg)
             self.assertEqual(cfg["consistency"]["converter"], "rtrans-params-to-yaml.py")

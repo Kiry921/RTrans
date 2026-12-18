@@ -18,6 +18,7 @@ configfile: os.path.join(ROOT, "config", "config.yaml")
 
 include: os.path.join(ROOT, "workflow", "rules", "common.smk")
 include: os.path.join(ROOT, "workflow", "rules", "resources.smk")
+include: os.path.join(ROOT, "workflow", "rules", "annotation_coverage.smk")
 include: os.path.join(ROOT, "workflow", "rules", "prepare.smk")
 include: os.path.join(ROOT, "workflow", "rules", "de.smk")
 include: os.path.join(ROOT, "workflow", "rules", "model_steps.smk")
@@ -30,6 +31,11 @@ include: os.path.join(ROOT, "workflow", "rules", "reports.smk")
 rule annotations_all:
     input:
         ANNOTATION_MANIFEST
+
+
+rule annotation_coverage_all:
+    input:
+        annotation_coverage_targets()
 
 
 rule de_all:
@@ -93,6 +99,7 @@ rule all:
         enrichment_targets(),
         per_model_targets("kegg_viz", "kegg_viz"),
         profile_targets(),
+        annotation_coverage_targets(),
         ([os.path.join(RESULTS, "summaries", "summaries.manifest.json")]
          if LEGACY_ENABLED and step_enabled("summaries", True) else []),
         modern_de_targets(),

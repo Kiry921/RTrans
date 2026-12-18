@@ -642,6 +642,7 @@ def main():
             "wgcna": not wgcna_df.empty,
             "modern_de": True,
             "enrichplot_viz": True,
+            "annotation_coverage": True,
             "reports": True,
         }
     else:
@@ -659,6 +660,7 @@ def main():
             "wgcna": False,
             "modern_de": True,
             "enrichplot_viz": True,
+            "annotation_coverage": True,
             "reports": True,
         }
 

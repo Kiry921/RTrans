@@ -109,7 +109,8 @@ class CheckResultsTests(unittest.TestCase):
                     "prepare": False, "de": False, "heatmaps": False, "indetails": False,
                     "kegg_viz": False, "enrichment": {}, "expression_profiles": {},
                     "summaries": False, "wgcna": False, "modern_de": True,
-                    "enrichplot_viz": False, "reports": True,
+                    "enrichplot_viz": False, "annotation_coverage": False,
+                    "reports": True,
                 },
             }
             cfg_path = tmp / "config.yaml"
@@ -135,6 +136,92 @@ class CheckResultsTests(unittest.TestCase):
             write_manifest(res / "wgcna", "wgcna", None, {"wgcna.tsv": "x\n"})
             r = run_check("--results", res, "--config", cfg_path)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_config_mode_expected_annotation_coverage_manifest_and_html(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "check_results_module_cov", ROOT / "bin" / "check_results.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        # Default enabled when the flag is omitted, and disabled explicitly.
+        _, top, _ = mod.expected_from_config({"models": [], "steps": {}})
+        labels = dict(top)
+        self.assertIn("annotation_coverage/annotation_coverage.manifest.json",
+                      labels.get("(annotation_coverage)", ""))
+        _, top_off, _ = mod.expected_from_config(
+            {"models": [], "steps": {"annotation_coverage": False}})
+        self.assertNotIn("(annotation_coverage)", [lbl for lbl, _ in top_off])
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            res = tmp / "results"
+            cov_dir = res / "annotation_coverage"
+            cov_dir.mkdir(parents=True)
+            (cov_dir / "annotation_coverage.tsv").write_text(
+                "source\tcollection\tstatus\nGO\tgo_bp\tok\n", encoding="utf-8")
+            (cov_dir / "annotation_coverage.html").write_text(
+                "<html><body>ok</body></html>", encoding="utf-8")
+            files = {
+                "annotation_coverage.tsv": (cov_dir / "annotation_coverage.tsv").stat().st_size,
+                "annotation_coverage.html": (cov_dir / "annotation_coverage.html").stat().st_size,
+            }
+            manifest = {
+                "step": "annotation_coverage",
+                "files": list(files),
+                "file_sizes": files,
+                "status": "ok",
+            }
+            (cov_dir / "annotation_coverage.manifest.json").write_text(
+                json.dumps(manifest), encoding="utf-8")
+            cfg = {
+                "species": "human", "results_dir": str(res),
+                "models": [],
+                "steps": {
+                    "prepare": False, "summaries": False, "wgcna": False,
+                    "modern_de": False, "reports": False,
+                    "annotation_coverage": True,
+                },
+            }
+            cfg_path = tmp / "config.yaml"
+            cfg_path.write_text(yaml.safe_dump(cfg), encoding="utf-8")
+            r = run_check("--results", res, "--config", cfg_path)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+            # stale file in annotation_coverage directory detected
+            (cov_dir / "stale.tsv").write_text("x\n", encoding="utf-8")
+            r = run_check("--results", res, "--config", cfg_path)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("not listed in manifest", r.stdout)
+            (cov_dir / "stale.tsv").unlink()
+
+            # manifest-declared HTML missing detected
+            (cov_dir / "annotation_coverage.html").unlink()
+            r = run_check("--results", res, "--config", cfg_path)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("annotation_coverage.html", r.stdout)
+
+    def test_scan_mode_checks_annotation_coverage_directory(self):
+        with tempfile.TemporaryDirectory() as td:
+            res = Path(td) / "results"
+            (res / "models").mkdir(parents=True)
+            cov_dir = res / "annotation_coverage"
+            cov_dir.mkdir(parents=True)
+            (cov_dir / "annotation_coverage.tsv").write_text("x\n", encoding="utf-8")
+            (cov_dir / "annotation_coverage.html").write_text("<html>ok</html>", encoding="utf-8")
+            sizes = {
+                "annotation_coverage.tsv": (cov_dir / "annotation_coverage.tsv").stat().st_size,
+                "annotation_coverage.html": (cov_dir / "annotation_coverage.html").stat().st_size,
+            }
+            (cov_dir / "annotation_coverage.manifest.json").write_text(
+                json.dumps({"step": "annotation_coverage", "files": list(sizes),
+                            "file_sizes": sizes}), encoding="utf-8")
+            r = run_check("--results", res)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            (cov_dir / "annotation_coverage.html").write_text("<html>changed longer</html>",
+                                                              encoding="utf-8")
+            r = run_check("--results", res)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("changed size", r.stdout)
 
 
 if __name__ == "__main__":

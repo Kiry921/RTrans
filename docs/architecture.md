@@ -605,3 +605,66 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   `tests/test_deseq2_shrinkage.R` — OK; merged smoke `all` (2 модели) — 12
   шагов, 59 с; манифесты содержат `counts_validation`, `deseq2_shrinkage`,
   `legacy_cpm_alignment` (где применимо).
+
+## 11. P1 issue #15: покрытие аннотаций и качество маппинга идентификаторов
+
+- Добавлены `workflow/scripts/annotation_coverage.R` (чистые функции без сети
+  и Bioconductor), `workflow/scripts/step_annotation_coverage.R`,
+  `workflow/rules/annotation_coverage.smk`; правило `annotation_coverage`
+  включено в `all` и отдельную цель `annotation_coverage_all`
+  (`steps.annotation_coverage`, по умолчанию `true`; добавлено в схему
+  конфигурации и генератор `bin/rtrans-params-to-yaml.py`). Входы правила:
+  `annotation.manifest.json` (через `annotation_resources`), `config.yaml`,
+  `workflow/organisms.yaml`, `samples`/counts-файлы из `counts_inputs()`.
+- Выходы в `results/annotation_coverage/`:
+  - `annotation_coverage.tsv` — строки по коллекциям/источникам (GO BP/CC/MF,
+    KEGG, InterPro, коллекции профиля и обнаруженные `sets/*.tsv.gz`):
+    `status`/`status_reason`, `n_terms`, `n_genes`, `n_pairs`,
+    `valid_pairs`, `duplicate_pairs`, `invalid_pairs`, `ambiguous_terms`,
+    `annotation_universe_genes`/`annotation_universe_covered_genes`/
+    `coverage_annotation_universe`, `genes_in_collection_*`/
+    `collection_mapping_fraction`, `input_universe_*`/`input_genes_*`/
+    `coverage_input_universe`, `set_size_min/median/max`, `size_filter_min/max`,
+    `n_sets_before_filter/in_size_range/below_min/above_max`,
+    `source_url`, `resource_version`;
+  - `identifier_mapping.tsv` — total/unique/present/missing/duplicate/
+    ambiguous/matched/unmatched/denominator/fraction для `gene_id`, `symbol`,
+    `description`, `biotype`, `entrez`, входного universe (exact + normalized
+    ambiguous matches) и коллекций;
+  - `resource_versions.tsv` — organism profile/annotation table/set files/raw
+    downloads (`_raw` mtime/size/md5 для файлов <=50 МБ) и версии R-пакетов
+    `GO.db`, `AnnotationDbi`, `data.table` (отсутствующий пакет — явный статус
+    `not available (package not installed)`, не пустая версия);
+  - `annotation_coverage.html` — самостоятельный HTML (inline CSS) с
+    пояснениями, долями вида `xx.x% (числитель / знаменатель)`, списком
+    недоступных источников, таблицами идентификаторов и версий;
+  - `annotation_coverage.manifest.json` (через `write_manifest`,
+    `file_sizes`), проверяется `bin/check_results.py` в scan/config режимах
+    (`--config` ожидает верхнеуровневый манифест при включённом шаге).
+- Научные правила: недоступный/пропущенный/упавший источник сохраняет статус
+  из `annotation.manifest.json` (`skipped (...)`/`failed (...)`) либо
+  получает явный `not available (...)`; его числовые метрики — `NA`, не 0;
+  знаменатели (`annotation.tsv` universe, входной counts universe, уникальные
+  гены коллекции) пишутся отдельными колонками и в HTML; частичный маппинг
+  отражается статусом `ok (partial mapping)` и `missing`-метриками; пустая
+  коллекция (файл с 0 строк/пар) — статус `empty collection (0 pairs)`, нули
+  при положительном знаменателе и `NA` для долей при знаменателе 0; для
+  custom genome (например, InterPro-only) GO/KEGG строки показывают
+  недоступность/`NA`, а не ложный ноль.
+- Входной universe берётся из `counts.table` или первого образца counts
+  (`counts.dir`/`counts.suffix`, приоритет прямого файла над merged-частями по
+  `merge_samples_separator`); ошибки/отсутствие counts фиксируются как
+  `not available (...)` без подмены universe аннотации.
+- Тесты: `tests/test_annotation_coverage.R` (partial mappings, дубликаты и
+  неоднозначные symbol/entrez/term mappings, пустая коллекция, skipped/failed
+  и missing-file статусы с `NA`, InterPro-only custom genome, входной
+  universe/знаменатели, размеры наборов/фильтр, версии, TSV/HTML/манифест,
+  чтение counts universe из конфигурации) добавлены в CI (`r-tests`);
+  обновлены `tests/test_check_results.py` (ожидание/валидация
+  `annotation_coverage` манифеста и stale/HTML-ошибок) и
+  `tests/test_converter.py`. Документация: README (раздел про
+  `annotation_coverage`), этот раздел.
+- Локальная проверка (Windows, без R): Python `unittest` и `check_config.py`
+  пройдены; R-тест `tests/test_annotation_coverage.R` и Snakemake dry-run
+  нужно выполнить на сервере с R (`Rscript tests/test_annotation_coverage.R`,
+  `snakemake -n --cores 1`).

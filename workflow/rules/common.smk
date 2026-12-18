@@ -157,6 +157,8 @@ ORGANISM_B64 = base64.b64encode(
 
 ANNOTATION_CDIR = os.path.join(ROOT, "resources", "annotation_cache", ORGANISM_CODE)
 ANNOTATION_MANIFEST = os.path.join(ANNOTATION_CDIR, "annotation.manifest.json")
+ANNOTATION_COVERAGE_DIR = os.path.join(RESULTS, "annotation_coverage")
+ANNOTATION_COVERAGE_MANIFEST = os.path.join(ANNOTATION_COVERAGE_DIR, "annotation_coverage.manifest.json")
 
 wildcard_constraints:
     model = "|".join(re.escape(m["slug"]) for m in MODELS) if MODELS else r"[A-Za-z0-9_]+",
@@ -320,6 +322,33 @@ def annotation_rule_inputs(wildcards=None):
     gs = [str(g) for g in (ORGANISM.get("gene_sets", []) or [])]
     if "wikipathways" in gs:
         inputs["wp_gmt"] = WIKIPATHWAYS_GMT
+    return inputs
+
+
+def annotation_coverage_targets():
+    if not step_enabled("annotation_coverage", True):
+        return []
+    return [ANNOTATION_COVERAGE_MANIFEST]
+
+
+def annotation_coverage_inputs(wildcards=None):
+    inputs = {
+        "config": os.path.join(ROOT, "config", "config.yaml"),
+        "organisms": os.path.join(ROOT, "workflow", "organisms.yaml"),
+        "manifest": ANNOTATION_MANIFEST,
+        "scripts": script_list("step_annotation_coverage.R", "annotation_coverage.R", "common.R"),
+    }
+    try:
+        samples = config.get("samples")
+        if samples:
+            sp = str(samples)
+            ap = sp if os.path.isabs(sp) else os.path.join(ROOT, sp)
+            if os.path.exists(ap):
+                inputs["samples"] = ap
+    except Exception:
+        pass
+    for i, p in enumerate(counts_inputs()):
+        inputs[f"counts_{i}"] = p
     return inputs
 
 

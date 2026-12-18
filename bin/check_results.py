@@ -146,6 +146,7 @@ def expected_from_config(cfg):
     modern_enabled = _step_flag(steps, "modern_de", True)
     enrichplot_enabled = _step_flag(steps, "enrichplot_viz", True)
     reports_enabled = _step_flag(steps, "reports", True)
+    annotation_coverage_enabled = _step_flag(steps, "annotation_coverage", True)
 
     model_steps = {}
     for m in models:
@@ -182,6 +183,9 @@ def expected_from_config(cfg):
         top_manifests.append(("(summaries)", "summaries/summaries.manifest.json"))
     if _step_flag(steps, "wgcna", False) and cfg.get("wgcna_groups"):
         top_manifests.append(("(wgcna)", "wgcna/wgcna.manifest.json"))
+    if annotation_coverage_enabled:
+        top_manifests.append(("(annotation_coverage)",
+                              "annotation_coverage/annotation_coverage.manifest.json"))
 
     reports = []
     if reports_enabled:
@@ -312,6 +316,12 @@ def main() -> int:
             if probs:
                 total_problems += len(probs)
             rows.append(("(summary)", "report", 1 if srep.exists() else 0, 0, probs))
+        ann_cov_dir = res / "annotation_coverage"
+        if ann_cov_dir.exists():
+            n_real, n_listed, probs, _ = check_step_dir(ann_cov_dir, args.allow_empty)
+            total_problems += len(probs)
+            rows.append(("(annotation_coverage)", "annotation_coverage",
+                         n_real, n_listed, probs))
 
     width = max([len("model")] + [len(str(r[0])) for r in rows]) if rows else 10
     print(f"{'model':<{width}}  {'step':<38} {'real':>5} {'manifest':>8}  status")
