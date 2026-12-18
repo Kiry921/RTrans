@@ -205,13 +205,27 @@ Outputs under `--out-dir`:
 - `counts_cache_benchmark.manifest.json` — status (`ok`/`partial`/`failed`/
   `empty`), issues, files/sizes, host/platform/R version/parameters/commands.
 
-No numbers are prefilled or committed here; record real server measurements
-separately after review. On Windows/without R only `generate` and the Python
-unit tests (`tests/test_counts_cache_benchmark.py`, fixture generation,
-summarisation, `NA` handling, manifest status) run; they do not claim R
-measurements. The cache is stored in an isolated `--out-dir/cache` directory
-during the benchmark (not in repository `resources/`). `runtime` does not
-change `resources:` defaults (issue #11 policy).
+Recorded server measurement (2026-12-18, `eimb2-internal`, R 4.5.3, 9
+consumers, 8 samples, 300 genes, 2 disjoint samples; snapshot
+`benchmarks/baselines/counts_cache_measured.yaml`):
+
+| Scenario | Hits/misses | Cache elapsed (s) | Direct elapsed (s) | Cache rchar (bytes) | Direct rchar (bytes) | Peak RSS cache/direct (MB) | Preferred |
+|---|---|---|---|---|---|---|---|
+| overlapping | 8/1 | 1.408 | 1.188 | 4,921,141 | 6,902,001 | 93.51 / 93.25 | I/O: cache; elapsed: direct (small files) |
+| disjoint | 0/9 | 2.344 | 1.163 | 9,450,989 | 6,680,817 | 93.52 / 93.27 | direct |
+
+`all_matrices_equal=true` in both scenarios; cache hits avoid re-parsing but
+hash/publication overhead dominates for tiny fixtures and disjoint models.
+The cache remains opt-out via `counts.cache: "off"` (direct-read path), and
+`resources:` defaults are unchanged. Raw artifacts live under
+`/local/klimovKA/rtrans_trials/counts_cache_bench/`. No numbers are prefilled
+in code or defaults; regenerate with the command above after fixture/reader
+changes and review before recording. On Windows/without R only `generate` and
+the Python unit tests (`tests/test_counts_cache_benchmark.py`, fixture
+generation, summarisation, `NA` handling, manifest status) run; they do not
+claim R measurements. The cache is stored in an isolated `--out-dir/cache`
+directory during the benchmark (not in repository `resources/`). `runtime`
+does not change `resources:` defaults (issue #11 policy).
 
 ## Updating measured baselines and documentation
 

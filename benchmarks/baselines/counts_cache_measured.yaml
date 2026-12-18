@@ -1,0 +1,75 @@
+schema_version: 1
+status: measured
+measured_on: 2026-12-18
+host: eimb2-internal
+snakemake_version: 9.27.2
+r_version: 4.5.3
+python_version: 3.12.16
+environment: workflow/envs/rtrans.yaml
+command: python benchmarks/counts_cache_benchmark.py run --out-dir /local/klimovKA/rtrans_trials/counts_cache_bench --consumers 9 --samples 8 --genes 300 --disjoint-samples 2
+raw_dir: /local/klimovKA/rtrans_trials/counts_cache_bench
+params:
+  consumers: 9
+  samples: 8
+  genes: 300
+  disjoint_samples: 2
+  modes: [cache, direct]
+scenarios:
+  overlapping:
+    cache_hits: 8
+    cache_misses: 1
+    cache_fallbacks: 0
+    published_entries: 1
+    n_consumers: 9
+    all_matrices_equal: true
+    cache:
+      elapsed_s: 1.408
+      cpu_user_s: 1.389
+      cpu_sys_s: 0.019
+      peak_rss_mb: 93.5117
+      rchar_bytes: 4921141
+      wchar_bytes: 35814
+      cache_total_bytes: 322326
+    direct:
+      elapsed_s: 1.188
+      cpu_user_s: 1.18
+      cpu_sys_s: 0.008
+      peak_rss_mb: 93.2461
+      rchar_bytes: 6902001
+    elapsed_ratio_cache_vs_direct: 1.185185185
+    io_read_ratio_cache_vs_direct: 0.71300207
+    preferred_by_elapsed: direct
+    preferred_by_io: cache
+  disjoint:
+    cache_hits: 0
+    cache_misses: 9
+    cache_fallbacks: 0
+    published_entries: 9
+    n_consumers: 9
+    all_matrices_equal: true
+    cache:
+      elapsed_s: 2.344
+      cpu_user_s: 2.326
+      cpu_sys_s: 0.022
+      peak_rss_mb: 93.5195
+      rchar_bytes: 9450989
+      wchar_bytes: 146736
+      cache_total_bytes: 146736
+    direct:
+      elapsed_s: 1.163
+      cpu_user_s: 1.158
+      cpu_sys_s: 0.005
+      peak_rss_mb: 93.2656
+      rchar_bytes: 6680817
+    elapsed_ratio_cache_vs_direct: 2.015477214
+    io_read_ratio_cache_vs_direct: 1.414645694
+    preferred_by_elapsed: direct
+    preferred_by_io: direct
+notes: >-
+  Synthetic 300-gene / 8-sample fixture with 9 consumer R processes.
+  Overlapping cache reduced read I/O by 28.7% (8 hits / 1 miss) but was
+  slightly slower in wall time because parsing 28KB count files is cheap;
+  disjoint cache paid fingerprint/publication overhead with no reuse and was
+  ~2x slower. All cache/direct result matrices were identical. These
+  measurements justify keeping counts.cache=auto default with an explicit
+  off/direct path; they do not justify changing resources defaults.

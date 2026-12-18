@@ -1129,8 +1129,18 @@ python benchmarks/counts_cache_benchmark.py run \
   --consumers 9 --samples 8 --genes 300 --disjoint-samples 2
 ```
 
-Локально (без R) доступен `generate` и Python-тесты; реальные замеры не
-выдумываются и выполняются на сервере/CI (см. `benchmarks/README.md`).
+Реальные замеры выполнены на сервере `eimb2-internal` (2026-12-18, R 4.5.3,
+9 потребителей × 8 образцов × 300 генов, 2 disjoint-образца):
+- `overlapping`: 8 hits / 1 miss; cache vs direct — elapsed 1.408 vs 1.188 с,
+  чтение 4.92 vs 6.90 МБ (`rchar`, −28.7%), peak RSS 93.51 vs 93.25 МБ;
+  матрицы идентичны.
+- `disjoint`: 0 hits / 9 misses; cache vs direct — elapsed 2.344 vs 1.163 с,
+  чтение 9.45 vs 6.68 МБ, peak RSS 93.52 vs 93.27 МБ; матрицы идентичны.
+Вывод: кэш снижает I/O для overlapping на крупных/повторных чтениях, но на
+маленьких файлах и disjoint-моделях прямой путь (`counts.cache: "off"`)
+предпочтительнее; дефолт `auto` оставлен. Снимок —
+`benchmarks/baselines/counts_cache_measured.yaml`, сырые результаты —
+`/local/klimovKA/rtrans_trials/counts_cache_bench/`.
 
 **Ресурсные дефолты (текущие запрошенные значения, не измерения):**
 

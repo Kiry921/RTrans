@@ -1492,6 +1492,18 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   реальные R-измерения не выдумываются и запускаются на сервере/CI:
   `python benchmarks/counts_cache_benchmark.py run --out-dir /tmp/rtrans_counts_bench --consumers 9 --samples 8 --genes 300 --disjoint-samples 2`.
   Дефолты `resources:` не менялись (измерений недостаточно).
+  **Серверные измерения (2026-12-18, `eimb2-internal`, R 4.5.3,
+  9 потребителей × 8 образцов × 300 генов, 2 disjoint-образца):**
+  `overlapping` — 8 hits / 1 miss, cache vs direct: elapsed 1.408 с vs
+  1.188 с (ratio 1.19), прочитано 4.92 МБ vs 6.90 МБ (`rchar`, −28.7%),
+  peak RSS 93.51 vs 93.25 МБ; `disjoint` — 0 hits / 9 misses, cache vs direct:
+  elapsed 2.344 с vs 1.163 с (ratio 2.02), прочитано 9.45 МБ vs 6.68 МБ
+  (ratio 1.41), peak RSS 93.52 vs 93.27 МБ; `all_matrices_equal=true` в обоих
+  сценариях. Вывод: на маленьких файлах кэш снижает I/O для overlapping, но
+  проигрывает по времени; для disjoint прямой путь (`counts.cache: "off"`)
+  предпочтительнее. Снимок измерений —
+  `benchmarks/baselines/counts_cache_measured.yaml`;
+  сырые артефакты — `/local/klimovKA/rtrans_trials/counts_cache_bench/`.
 - **Тесты/CI/документация.** R: `tests/test_count_cache.R` (хит/мисс,
   идентичность значений/порядка/валидации для per-sample/merged/table,
   инвалидация по содержимому/образцам/разделителю/fractional/reader/counts
