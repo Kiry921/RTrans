@@ -896,7 +896,9 @@ class PublicationFullStackTests(unittest.TestCase):
             for needle in ("def publication_targets():",
                            "def publication_inputs(wildcards=None):",
                            "publication_targets()", '"publication.py"',
-                           '"publication_docx.py"'):
+                           '"publication_docx.py"',
+                           'startswith("resources/")',
+                           "os.path.normpath(_root_path(raw_rel))"):
                 self.assertIn(needle, common)
             rule = (ROOT / "workflow" / "rules" / "publication.smk").read_text(
                 encoding="utf-8")

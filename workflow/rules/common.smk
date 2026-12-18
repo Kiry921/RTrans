@@ -666,7 +666,15 @@ def publication_inputs(wildcards=None):
         for rel in sd.get("outputs") or []:
             if not str(rel).endswith(".manifest.json") and sid != "wikipathways_gmt":
                 continue
-            ap = norm_smk_path(str(rel))
+            raw_rel = str(rel)
+            # Resource rules (annotation_resources, wikipathways_gmt) declare
+            # absolute outputs under ROOT; resolve root-relative plan paths the
+            # same way so the DAG links to the producing rule. Results paths
+            # stay relative to match the other rule outputs.
+            if raw_rel.replace("\\", "/").startswith("resources/"):
+                ap = os.path.normpath(_root_path(raw_rel))
+            else:
+                ap = norm_smk_path(raw_rel)
             if ap in seen:
                 continue
             seen.add(ap)
