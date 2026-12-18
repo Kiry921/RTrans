@@ -55,7 +55,9 @@ steps:
   summaries: true
   wgcna: false
   modern_de: true
+  de_comparison: true
   enrichplot_viz: true
+  cross_model: true
   annotation_coverage: true
   qc: true
   run_manifest: true

@@ -1220,7 +1220,7 @@
       "enabled": true,
       "flag": "de_comparison",
       "flag_value": true,
-      "flag_source": "default",
+      "flag_source": "config",
       "manifest_key": "de_comparison",
       "depends_on": [
         "modern_de"
@@ -1294,7 +1294,7 @@
       "enabled": true,
       "flag": "cross_model",
       "flag_value": true,
-      "flag_source": "default",
+      "flag_source": "config",
       "manifest_key": null,
       "depends_on": [
         "modern_de"
