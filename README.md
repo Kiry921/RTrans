@@ -396,6 +396,20 @@ snakemake all --until enrichment_all --cores 8
 `indetails_all`, `enrichment_all`, `kegg_viz_all`, `profiles_all`,
 `modern_de_all`, `enrichplot_all`, `wgcna_all`, `reports_all`.
 
+Параметры Quarto-отчётов передаются не через длинные Base64-аргументы, а через
+отслеживаемые JSON-файлы (правила `report_params` и
+`summary_report_params`):
+`results/models/<slug>/report/report_params.json` и
+`results/reports/summary_report_params.json`. В JSON (`schema_version: 1`)
+записаны `root`, `results_dir`, модель/организм и карта манифестов; Python
+(`workflow/scripts/report_params.py`) и R-шаблоны проверяют схему, slug,
+ключи шагов и пути (`*.manifest.json`, без управляющих символов). В Quarto
+передаётся только короткий путь `-P params_file:<путь>`, поэтому сотни
+моделей и длинные пути/Unicode не упираются в лимит длины аргументов ОС.
+При изменении только манифеста пересобирается отчёт без пересоздания
+JSON-параметров; при ручном рендере без Snakemake сохранён fallback на
+старые параметры.
+
 ## Тесты и CI
 
 В репозитории добавлены автотесты и GitHub Actions workflow
@@ -406,7 +420,8 @@ snakemake all --until enrichment_all --cores 8
   проверка профиля, ошибки дизайна), валидация конфигурации (схема,
   дубликаты slug, дрейф `consistency`, явный профиль организма),
   `check_results.py` (размеры файлов, stale-файлы, ожидаемые манифесты/отчёты,
-  WGCNA);
+  WGCNA), JSON-параметры отчётов (схема, 300 моделей, длинные пути,
+  пробелы/Unicode, отклонение некорректных данных);
 - **R-интеграционные тесты** (`tests/test_modern_de.R`): запуск
   `step_modern_de.R` на синтетических данных без Bioconductor-пакетов —
   простая модель, контраст/референс, ошибка неоднозначного эффекта, явный

@@ -459,3 +459,16 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   модельных + сводный отчёт; `check_results.py --config` — все 268 строк OK;
   старые результаты в `drought_atlant/results` не затронуты.
   Логи: `retest/logs/`, основной лог: `retest/run.log`.
+- **Issue #13 — Quarto params через JSON** (`workflow/scripts/report_params.py`,
+  `workflow/rules/reports.smk`, `reports/*.qmd`): добавлены правила
+  `report_params` / `summary_report_params`, пишущие атомарно
+  `report_params.json` (`results/models/<slug>/report/`) и
+  `summary_report_params.json` (`results/reports/`) со схемой
+  `schema_version: 1`; Python и R валидируют обязательные поля, slug,
+  ключи шагов, пути `*.manifest.json`, отсутствие управляющих символов.
+  В Quarto передаётся только `-P params_file:<короткий путь>`; старые
+  Base64-параметры оставлены только как fallback для ручного рендера.
+  Тесты: `tests/test_report_params.py` (300 моделей, длинные пути,
+  пробелы/Unicode, некорректные схемы/пути/дубликаты); на сервере
+  `snakemake reports_all` на smoke-результатах — 12 шагов, 59 с, оба
+  `report_params.json` и оба отчёта пересобраны успешно.

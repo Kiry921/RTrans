@@ -9,6 +9,7 @@ format:
 params:
   root: "."
   results_dir: "results"
+  params_file: ""
   models_b64: ""
   manifests_b64: ""
 ---
@@ -27,20 +28,127 @@ knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE,
                       fig.width = 9, fig.height = 5.5, dpi = 120)
 options(stringsAsFactors = FALSE)
 
-root <- normalizePath(params$root, winslash = "/", mustWork = TRUE)
-results_dir <- params$results_dir
-res <- if (grepl("^(/|[A-Za-z]:)", results_dir)) results_dir else file.path(root, results_dir)
-models <- NULL
-if (!is.null(params$models_b64) && nzchar(params$models_b64) &&
-    requireNamespace("base64enc", quietly = TRUE)) {
-  models <- tryCatch(
-    jsonlite::fromJSON(rawToChar(base64enc::base64decode(params$models_b64)),
-                       simplifyVector = FALSE),
-    error = function(e) NULL)
+read_summary_report_params <- function(path) {
+  if (!file.exists(path)) stop("Report parameter file not found: ", path)
+  payload <- tryCatch(jsonlite::fromJSON(path, simplifyVector = FALSE),
+                      error = function(e) stop("Cannot parse report parameter file ", path, ": ", conditionMessage(e)))
+  s1 <- function(x, field, allow_empty = FALSE) {
+    if (is.null(x) || length(x) != 1L || is.na(x) || !is.character(x)) {
+      stop("Report parameter file ", path, ": invalid field ", field)
+    }
+    if (!allow_empty && !nzchar(x)) stop("Report parameter file ", path, ": empty field ", field)
+    if (grepl("[[:cntrl:]]", x)) stop("Report parameter file ", path, ": control characters in ", field)
+    x
+  }
+  if (!is.list(payload) || is.null(payload$schema_version) ||
+      is.logical(payload$schema_version) || length(payload$schema_version) != 1L ||
+      is.na(payload$schema_version) || !identical(as.integer(payload$schema_version), 1L)) {
+    stop("Unsupported report parameter file schema: ", path)
+  }
+  req <- c("root", "results_dir", "models", "manifests")
+  miss <- setdiff(req, names(payload))
+  if (length(miss)) stop("Report parameter file ", path, " is missing fields: ", paste(miss, collapse = ", "))
+  out <- list(
+    root = s1(payload$root, "root"),
+    results_dir = s1(payload$results_dir, "results_dir"),
+    models = list(),
+    manifests = list()
+  )
+  raw_models <- payload$models
+  if (!is.list(raw_models) || !length(raw_models)) {
+    stop("Report parameter file ", path, ": models must be a non-empty list")
+  }
+  slugs <- character()
+  for (i in seq_along(raw_models)) {
+    m <- raw_models[[i]]
+    if (!is.list(m)) stop("Report parameter file ", path, ": models[", i, "] must be an object")
+    name <- s1(m$name, paste0("models[", i, "].name"))
+    slug <- s1(m$slug, paste0("models[", i, "].slug"))
+    if (!grepl("^[a-z0-9_]+$", slug)) stop("Report parameter file ", path, ": invalid model slug ", slug)
+    if (slug %in% slugs) stop("Report parameter file ", path, ": duplicate model slug ", slug)
+    slugs <- c(slugs, slug)
+    out$models[[length(out$models) + 1L]] <- list(name = name, slug = slug)
+  }
+  mp <- payload$manifests
+  if (!is.list(mp) || is.null(names(mp)) || !setequal(names(mp), slugs)) {
+    stop("Report parameter file ", path, ": manifests keys must match model slugs")
+  }
+  for (slug in names(mp)) {
+    steps <- mp[[slug]]
+    if (!is.list(steps)) stop("Report parameter file ", path, ": manifests.", slug, " must be an object")
+    if (length(steps) > 0L && (is.null(names(steps)) || any(!nzchar(names(steps))))) {
+      stop("Report parameter file ", path, ": manifests.", slug, " must be a named mapping")
+    }
+    clean_steps <- list()
+    for (k in names(steps)) {
+      if (!grepl("^[A-Za-z0-9_]+$", k)) stop("Report parameter file ", path, ": invalid manifest key ", k)
+      v <- s1(steps[[k]], paste0("manifests.", slug, ".", k))
+      if (!endsWith(v, ".manifest.json")) {
+        stop("Report parameter file ", path, ": manifest path must end with .manifest.json")
+      }
+      clean_steps[[k]] <- v
+    }
+    out$manifests[[slug]] <- clean_steps
+  }
+  out
 }
-if (is.null(models)) {
-  cfg <- yaml::read_yaml(file.path(root, "config", "config.yaml"))
-  models <- cfg$models
+
+report_params_file <- if (!is.null(params$params_file) && length(params$params_file) &&
+                          nzchar(as.character(params$params_file)[1])) {
+  as.character(params$params_file)[1]
+} else ""
+report_params <- if (nzchar(report_params_file)) read_summary_report_params(report_params_file) else NULL
+models <- NULL
+manifest_map <- list()
+if (!is.null(report_params)) {
+  root_input <- report_params$root
+  results_dir <- report_params$results_dir
+  root <- normalizePath(root_input, winslash = "/", mustWork = TRUE)
+  res <- if (grepl("^(/|[A-Za-z]:)", results_dir)) results_dir else file.path(root, results_dir)
+  models <- report_params$models
+  manifest_map <- report_params$manifests
+} else {
+  root <- normalizePath(params$root, winslash = "/", mustWork = TRUE)
+  results_dir <- params$results_dir
+  res <- if (grepl("^(/|[A-Za-z]:)", results_dir)) results_dir else file.path(root, results_dir)
+  if (!is.null(params$models_b64) && length(params$models_b64) &&
+      nzchar(as.character(params$models_b64)[1]) &&
+      requireNamespace("base64enc", quietly = TRUE)) {
+    models <- tryCatch(
+      jsonlite::fromJSON(rawToChar(base64enc::base64decode(as.character(params$models_b64)[1])),
+                         simplifyVector = FALSE),
+      error = function(e) NULL)
+  }
+  if (is.null(models)) {
+    cfg <- yaml::read_yaml(file.path(root, "config", "config.yaml"))
+    models <- cfg$models
+  }
+  manifests_payload <- NULL
+  if (!is.null(params$manifests_b64) && length(params$manifests_b64) &&
+      nzchar(as.character(params$manifests_b64)[1]) &&
+      requireNamespace("base64enc", quietly = TRUE)) {
+    manifests_payload <- tryCatch(
+      jsonlite::fromJSON(rawToChar(base64enc::base64decode(as.character(params$manifests_b64)[1])),
+                         simplifyVector = FALSE),
+      error = function(e) NULL)
+  }
+  if (!is.null(manifests_payload) && is.list(manifests_payload) && !is.null(manifests_payload$models)) {
+    models <- manifests_payload$models
+  }
+  manifest_map <- if (!is.null(manifests_payload) && is.list(manifests_payload$manifests)) {
+    manifests_payload$manifests
+  } else list()
+  if (!length(manifest_map) && length(models)) {
+    # Fallback only when the qmd is rendered manually without Snakemake params.
+    manifest_map <- lapply(models, function(m) {
+      base <- file.path(res, "models", m$slug)
+      cand <- list(modern = file.path(base, "modern", "modern_de.manifest.json"),
+                   enrichplot = file.path(base, "enrichplot", "enrichplot.manifest.json"),
+                   de = file.path(base, "de", "de.manifest.json"))
+      cand[file.exists(unlist(cand))]
+    })
+    names(manifest_map) <- vapply(models, function(m) m$slug, character(1))
+  }
 }
 read_tsv_safe <- function(path) {
   if (!file.exists(path)) return(NULL)
@@ -52,30 +160,6 @@ read_manifest <- function(path) {
   tryCatch(jsonlite::fromJSON(path, simplifyVector = FALSE), error = function(e) NULL)
 }
 resolve_rel <- function(p) if (grepl("^(/|[A-Za-z]:)", p)) p else file.path(root, p)
-manifests_payload <- NULL
-if (!is.null(params$manifests_b64) && nzchar(params$manifests_b64) &&
-    requireNamespace("base64enc", quietly = TRUE)) {
-  manifests_payload <- tryCatch(
-    jsonlite::fromJSON(rawToChar(base64enc::base64decode(params$manifests_b64)), simplifyVector = FALSE),
-    error = function(e) NULL)
-}
-if (!is.null(manifests_payload) && is.list(manifests_payload) && !is.null(manifests_payload$models)) {
-  models <- manifests_payload$models
-}
-manifest_map <- if (!is.null(manifests_payload) && is.list(manifests_payload$manifests)) {
-  manifests_payload$manifests
-} else list()
-if (!length(manifest_map) && length(models)) {
-  # Fallback only when the qmd is rendered manually without Snakemake params.
-  manifest_map <- lapply(models, function(m) {
-    base <- file.path(res, "models", m$slug)
-    cand <- list(modern = file.path(base, "modern", "modern_de.manifest.json"),
-                 enrichplot = file.path(base, "enrichplot", "enrichplot.manifest.json"),
-                 de = file.path(base, "de", "de.manifest.json"))
-    cand[file.exists(unlist(cand))]
-  })
-  names(manifest_map) <- vapply(models, function(m) m$slug, character(1))
-}
 read_manifest_info <- function(path) {
   if (is.null(path) || !nzchar(path)) return(NULL)
   p <- resolve_rel(path)
