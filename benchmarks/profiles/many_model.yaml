@@ -1,0 +1,33 @@
+# Runnable benchmark fixture profile: many-model scaling workload (9 models).
+# Same 8 samples (4v4) as the replicated fixture, but 9 balanced binary
+# predictors (Condition + Response2..Response9) so per-model stages scale
+# linearly with the number of configured models.
+schema_version: 1
+name: many_model
+description: >-
+  Many-model scaling workload: 8 samples (4v4), 9 balanced models
+  (Condition + Response2..Response9), inferential DE + gene sets per model.
+seed: 20261218
+n_genes: 300
+n_sets: 10
+set_size: 20
+samples:
+  - {sample: ctrl_1, Condition: control, Response2: low, Response3: low, Response4: high, Response5: high, Response6: low, Response7: high, Response8: low, Response9: high}
+  - {sample: ctrl_2, Condition: control, Response2: low, Response3: high, Response4: high, Response5: low, Response6: high, Response7: low, Response8: high, Response9: low}
+  - {sample: ctrl_3, Condition: control, Response2: high, Response3: high, Response4: low, Response5: high, Response6: low, Response7: high, Response8: low, Response9: low}
+  - {sample: ctrl_4, Condition: control, Response2: high, Response3: low, Response4: high, Response5: low, Response6: high, Response7: low, Response8: low, Response9: high}
+  - {sample: treat_1, Condition: treatment, Response2: low, Response3: high, Response4: low, Response5: high, Response6: low, Response7: low, Response8: high, Response9: high}
+  - {sample: treat_2, Condition: treatment, Response2: high, Response3: low, Response4: high, Response5: low, Response6: low, Response7: high, Response8: high, Response9: low}
+  - {sample: treat_3, Condition: treatment, Response2: low, Response3: high, Response4: low, Response5: low, Response6: high, Response7: high, Response8: low, Response9: high}
+  - {sample: treat_4, Condition: treatment, Response2: high, Response3: low, Response4: low, Response5: high, Response6: high, Response7: low, Response8: high, Response9: low}
+models:
+  - {name: Condition, slug: condition}
+  - {name: Response2, slug: response2}
+  - {name: Response3, slug: response3}
+  - {name: Response4, slug: response4}
+  - {name: Response5, slug: response5}
+  - {name: Response6, slug: response6}
+  - {name: Response7, slug: response7}
+  - {name: Response8, slug: response8}
+  - {name: Response9, slug: response9}
+features: [deseq2, limma_voom, limma_trend, fgsea, ssgsea, gsva, plots]

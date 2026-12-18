@@ -30,6 +30,7 @@ include: os.path.join(ROOT, "workflow", "rules", "cross_model.smk")
 include: os.path.join(ROOT, "workflow", "rules", "wgcna.smk")
 include: os.path.join(ROOT, "workflow", "rules", "reports.smk")
 include: os.path.join(ROOT, "workflow", "rules", "run_manifest.smk")
+include: os.path.join(ROOT, "workflow", "rules", "benchmarks.smk")
 
 
 # ANALYSIS_PLAN_TARGET is also defined in common.smk (same path).
@@ -59,6 +60,8 @@ rule analysis_plan:
     threads: 1
     resources:
         mem_mb = 200,
+    benchmark:
+        os.path.join(LOGS, "benchmarks", "analysis_plan.tsv")
     run:
         from analysis_plan import write_analysis_plan
         write_analysis_plan(output.plan, ANALYSIS_PLAN)

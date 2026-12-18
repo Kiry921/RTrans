@@ -21,6 +21,8 @@ rule heatmaps:
     threads: 1
     resources:
         mem_mb = config.get("resources", {}).get("step_mem_mb", 12000),
+    benchmark:
+        os.path.join(LOGS, "benchmarks", "models", "{model}", "heatmaps.tsv")
     log:
         os.path.join(LOGS, "models", "{model}", "heatmaps.log"),
     shell:
@@ -48,6 +50,8 @@ rule indetails:
     threads: 1
     resources:
         mem_mb = config.get("resources", {}).get("step_mem_mb", 12000),
+    benchmark:
+        os.path.join(LOGS, "benchmarks", "models", "{model}", "indetails.tsv")
     log:
         os.path.join(LOGS, "models", "{model}", "indetails.log"),
     shell:
@@ -76,6 +80,8 @@ rule enrichment:
     threads: 1
     resources:
         mem_mb = config.get("resources", {}).get("step_mem_mb", 12000),
+    benchmark:
+        os.path.join(LOGS, "benchmarks", "models", "{model}", "enrichment_{db}_{kind}.tsv")
     log:
         os.path.join(LOGS, "models", "{model}", "enrichment_{db}_{kind}.log"),
     shell:
@@ -102,6 +108,8 @@ rule topgo_enrichment:
     threads: 1
     resources:
         mem_mb = config.get("resources", {}).get("step_mem_mb", 12000),
+    benchmark:
+        os.path.join(LOGS, "benchmarks", "models", "{model}", "enrichment_topgo.tsv")
     log:
         os.path.join(LOGS, "models", "{model}", "enrichment_topgo.log"),
     shell:
@@ -129,6 +137,8 @@ rule kegg_viz:
     threads: 1
     resources:
         mem_mb = config.get("resources", {}).get("step_mem_mb", 12000),
+    benchmark:
+        os.path.join(LOGS, "benchmarks", "models", "{model}", "kegg_viz.tsv")
     log:
         os.path.join(LOGS, "models", "{model}", "kegg_viz.log"),
     shell:
@@ -156,6 +166,8 @@ rule profile:
     threads: 1
     resources:
         mem_mb = config.get("resources", {}).get("step_mem_mb", 12000),
+    benchmark:
+        os.path.join(LOGS, "benchmarks", "models", "{model}", "profile_{db}.tsv")
     log:
         os.path.join(LOGS, "models", "{model}", "profile_{db}.log"),
     shell:
@@ -181,6 +193,8 @@ rule summaries:
     threads: 1
     resources:
         mem_mb = config.get("resources", {}).get("step_mem_mb", 12000),
+    benchmark:
+        os.path.join(LOGS, "benchmarks", "summaries.tsv")
     log:
         os.path.join(LOGS, "summaries.log"),
     shell:

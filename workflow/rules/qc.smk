@@ -32,6 +32,8 @@ rule qc:
     threads: 1
     resources:
         mem_mb = config.get("resources", {}).get("qc_mem_mb", 4000),
+    benchmark:
+        os.path.join(LOGS, "benchmarks", "qc.tsv")
     log:
         os.path.join(LOGS, "qc.log"),
     shell:

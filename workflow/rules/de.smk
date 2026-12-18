@@ -20,6 +20,8 @@ rule de:
     threads: config.get("resources", {}).get("de_threads", 1)
     resources:
         mem_mb = config.get("resources", {}).get("de_mem_mb", 12000),
+    benchmark:
+        os.path.join(LOGS, "benchmarks", "models", "{model}", "de.tsv")
     log:
         os.path.join(LOGS, "models", "{model}", "de.log"),
     shell:

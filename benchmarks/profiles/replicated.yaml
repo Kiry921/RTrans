@@ -1,0 +1,25 @@
+# Runnable benchmark fixture profile: replicated 4v4 inferential workload.
+# Eight samples (4 control / 4 treatment), 2 inferential models
+# (Condition and balanced Batch), DESeq2 + limma-voom/trend + fgsea/GSVA.
+schema_version: 1
+name: replicated
+description: >-
+  Replicated inferential workload (4v4): 8 samples, 2 models
+  (Condition, balanced Batch), inferential DE methods and gene-set features.
+seed: 20261218
+n_genes: 300
+n_sets: 10
+set_size: 20
+samples:
+  - {sample: ctrl_1, Condition: control, Batch: A}
+  - {sample: ctrl_2, Condition: control, Batch: B}
+  - {sample: ctrl_3, Condition: control, Batch: A}
+  - {sample: ctrl_4, Condition: control, Batch: B}
+  - {sample: treat_1, Condition: treatment, Batch: A}
+  - {sample: treat_2, Condition: treatment, Batch: B}
+  - {sample: treat_3, Condition: treatment, Batch: A}
+  - {sample: treat_4, Condition: treatment, Batch: B}
+models:
+  - {name: Condition, slug: condition}
+  - {name: Batch, slug: batch}
+features: [deseq2, limma_voom, limma_trend, fgsea, ssgsea, gsva, plots]

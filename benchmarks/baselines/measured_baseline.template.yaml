@@ -1,0 +1,23 @@
+# Template for recording server-side benchmark measurements (issue #11).
+#
+# Copy to `measured_baseline.yaml` (or another dated file) ONLY after running
+# the fixtures on the server.  Do NOT fill in invented numbers: every profile
+# is `null` until an actual run is reviewed.  Keep the command, host,
+# Snakemake/R versions and `--cores` used so results are reproducible.
+schema_version: 1
+status: unmeasured          # change to `measured` after a real server run
+measured_on: null           # ISO date, e.g. "2026-12-19"
+host: null                  # e.g. "eimb2-internal"
+snakemake_version: null     # e.g. "9.27.2"
+r_version: null             # e.g. "4.5.3"
+environment: null           # e.g. "workflow/envs/rtrans.yaml"
+cores: null                 # Snakemake --cores used for every profile
+command: null               # exact command template used
+profiles:
+  descriptive: null         # observed timings/memory per rule after server run
+  replicated: null
+  many_model: null
+notes: >-
+  Fixture profiles are synthetic and offline; they compare relative scaling
+  across descriptive, replicated and many-model workloads, not absolute values
+  for real studies.  Record real-project measurements separately if needed.

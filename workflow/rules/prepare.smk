@@ -21,6 +21,8 @@ rule prepare:
     threads: 1
     resources:
         mem_mb = config.get("resources", {}).get("prepare_mem_mb", 16000)
+    benchmark:
+        os.path.join(LOGS, "benchmarks", "prepare.tsv")
     log:
         os.path.join(LOGS, "prepare.log"),
     shell:

@@ -28,6 +28,8 @@ rule run_manifest:
     threads: 1
     resources:
         mem_mb = config.get("resources", {}).get("run_manifest_mem_mb", 500),
+    benchmark:
+        os.path.join(LOGS, "benchmarks", "run_manifest.tsv")
     run:
         import os as _os
         from run_manifest import write_run_manifest

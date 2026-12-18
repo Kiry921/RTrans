@@ -1124,3 +1124,175 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   R-скриптов выполнены; фактический прогон
   `Rscript tests/test_bioc_integration.R` и Quarto-рендеринг нужно выполнить
   на сервере/в CI (job `bioc-integration`).
+
+## 18. P1 issue #11: бенчмарки стадий и профили ресурсов
+
+Задача: собрать измерения перед изменением дефолтных запросов памяти/потоков
+(по умолчанию `modern_de` запрашивает 16 GB независимо от нагрузки),
+суммаризировать время/CPU/память/I/O/число job'ов и сравнить профили
+`descriptive`, `replicated`, `many-model`. Дефолты ресурсов в этом разделе
+**не изменялись** до фактических замеров на сервере.
+
+- **Snakemake `benchmark:`**: добавлены директивы для дорогих и
+  инфраструктурных правил: `analysis_plan`, `prepare`, `de`, `heatmaps`,
+  `indetails`, `enrichment_{db}_{kind}`, `enrichment_topgo`, `kegg_viz`,
+  `profile_{db}`, `summaries`, `annotation_resources`, `wikipathways_gmt`,
+  `annotation_coverage`, `qc`, `modern_de`, `de_comparison`, `enrichplot_viz`,
+  `cross_model`, `wgcna`, `report_params`, `report`, `summary_report_params`,
+  `summary_report`, `run_manifest`. Сырые файлы пишутся в
+  `logs/benchmarks/models/<slug>/<rule>.tsv` (per-model) и
+  `logs/benchmarks/<rule>.tsv` (глобальные). `logs/` в `.gitignore` и не
+  входит в `results/`, поэтому `check_results.py`, канонические манифесты и
+  `results/run_manifest.json` не затрагиваются; файл перезаписывается при
+  каждом запуске правила. Поддерживаются стандартные колонки Snakemake
+  (`s`, `h:m:s`, `max_rss`, `max_vms`, `max_uss`, `max_pss`, `io_in`,
+  `io_out`, `mean_load`, `cpu_time`) и `--benchmark-extended`
+  (`job`, `rule`, `wildcards`, `threads`, ...).
+- **Суммаризация**: `workflow/scripts/summarize_benchmarks.py` (stdlib) читает
+  `logs/benchmarks/**/*.tsv`, определяет правило/модель по пути
+  (`models/<slug>/<rule>.tsv`) или extended-колонкам `rule`/`wildcards`,
+  нормализует единицы (память Snakemake — MB, I/O — bytes, время — s;
+  значения с суффиксом единиц конвертируются), не подменяет пропуски нулём
+  (`NA` + счётчики `n_missing_*`), явно фиксирует пустые/битые/частичные
+  файлы и отсутствующие колонки в `issues`/`files_detail`. Результаты в
+  `logs/benchmarks/summary/`: `benchmark_jobs.tsv`, `benchmark_summary.tsv`
+  (rule + model: elapsed total/mean/max/share, CPU total/mean/max, peak
+  RSS/VMS/USS/PSS, I/O, mean_load, threads, job_count, n_missing_*),
+  `benchmark_by_rule.tsv` (агрегация по правилу через модели, сортировка по
+  elapsed — top-стадии), `benchmark_summary.html` (самодостаточный отчёт с
+  карточками, таблицами, issues и действующим `resources:` из конфига) и
+  `benchmark_summary.manifest.json` (`schema_version`, `kind`,
+  `status` = `ok|partial|failed|empty`, `files`, `file_sizes`, `issues`,
+  `files_detail`, счётчики, `resources_config`). CLI:
+  `python workflow/scripts/summarize_benchmarks.py [--benchmarks-dir ...]
+  [--out-dir ...] [--config ...] [--strict] [--json]`; `--strict` возвращает
+  код 2 при статусе не `ok`. Правило Snakemake `benchmark_summary`
+  (`workflow/rules/benchmarks.smk`, алиас `benchmarks_all`) — опциональная
+  цель, **не входит в `all`** и не меняет `analysis_plan.json`/существующие
+  цели, чтобы не ломать контракты #2–#8/#12–#17. Входные benchmark-файлы
+  подключаются динамически (только существующие, без summary-подкаталога),
+  поэтому сводка пересчитывается при появлении/изменении файлов.
+- **Фикстуры и сравнение**: `benchmarks/profiles/{descriptive,replicated,many_model}.yaml`
+  задают детерминированные (seed `20261218`) нагрузки:
+  - `descriptive` — 2 образца (1 vs 1), 2 описательные модели
+    (`Condition`, `Contrast2`), 120 генов, two-sample log2FC-only;
+  - `replicated` — 8 образцов (4 control / 4 treatment), 2 инференциальные
+    модели (`Condition`, сбалансированный `Batch`), 300 генов, DESeq2 +
+    limma-voom/limma-trend + fgsea/GSVA/ssGSEA;
+  - `many_model` — те же 8 образцов, 9 сбалансированных моделей
+    (`Condition` + `Response2..Response9`), 300 генов — масштабирование по
+    числу моделей.
+  `benchmarks/run_fixture.py` (`generate`/`run`) создаёт временный проект
+  (линкует или копирует реальные `Snakefile`, `workflow/`, `reports/`,
+  пишет samples, headerless two-column counts, синтетический офлайн-кэш
+  `resources/annotation_cache/bench/` с `annotation.tsv`,
+  `sets/bench_sets.tsv.gz` и `annotation.manifest.json`, а также
+  `config/config.yaml` с настройками custom-профиля `legacy: false`,
+  `msigdb: false`, `gene_sets: [bench_sets]`, отключёнными legacy-шагами и
+  `annotation_coverage`; legacy-шаги не требуют Excel и сеть не используется).
+  Манифест аннотации пишется последним, чтобы `annotation_resources` считался
+  актуальным; `--forceall` для фикстур не используется. `run` вызывает
+  `snakemake --benchmark-extended --cores N` из каталога проекта и затем
+  суммаризатор. `benchmarks/compare_fixtures.py` собирает
+  `profiles_summary.tsv`, `comparison.tsv` и `comparison.md` с явными `NA` и
+  статусами `missing_summary`/`missing_manifest` (отсутствующие данные не
+  считаются нулём). Команды серверного прогона — в `benchmarks/README.md`,
+  README и ниже.
+- **Методика измерений**: запускать на `eimb2-internal` в закреплённом
+  окружении `workflow/envs/rtrans.yaml` (Snakemake 9.27.2, R 4.5.3/Bioc 3.22,
+  Quarto после `bin/postinstall-quarto-fix.sh`), фиксировать `--cores`,
+  версии, хост, seed/профиль; для сравнения профилей использовать одинаковый
+  `--cores` (например 4), отдельно проверять `--cores 1` для thread-scaling;
+  каждый профиль запускать в чистом каталоге `/tmp/rtrans_bench/<profile>`,
+  при необходимости повторять 3 раза и брать медиану; фиксировать холодный
+  (первый) и тёплый прогоны отдельно; Synthetic-фикстуры показывают
+  относительное масштабирование, а не абсолютные требования реальных данных
+  (для реального проекта запускать обычный workflow с `--benchmark-extended`
+  и затем `snakemake benchmarks_all --cores 1`). Единицы: elapsed/CPU — s,
+  память — MB, I/O — bytes; доля (`elapsed_share_pct`) считается от суммы
+  elapsed всех валидных job'ов.
+- **Измеренные значения (заполняется только после серверного прогона)**:
+  локально R/Snakemake недоступны; никакие числа не выдуманы. Шаблон:
+  `benchmarks/baselines/measured_baseline.template.yaml`
+  (`status: unmeasured`, все профили `null`). После прогона скопировать
+  шаблон в `benchmarks/baselines/measured_baseline.yaml`, заполнить
+  host/versions/cores/command и observed-метрики, приложить артефакты
+  `benchmark_summary.{tsv,html,manifest.json}`/`benchmark_by_rule.tsv` и
+  обновить таблицу ниже (с указанием даты, `--cores`, версий):
+
+  | Профиль | Правило | Elapsed (s) | CPU (s) | Peak RSS (MB) | Peak USS/PSS (MB) | I/O (bytes) | Статус |
+  |---|---|---|---|---|---|---|---|
+  | descriptive | modern_de | TBD (не измерено) | TBD | TBD | TBD | TBD | ожидает сервер |
+  | descriptive | report (Quarto) | TBD (не измерено) | TBD | TBD | TBD | TBD | ожидает сервер |
+  | replicated | modern_de | TBD (не измерено) | TBD | TBD | TBD | TBD | ожидает сервер |
+  | replicated | enrichplot_viz | TBD (не измерено) | TBD | TBD | TBD | TBD | ожидает сервер |
+  | replicated | report (Quarto) | TBD (не измерено) | TBD | TBD | TBD | TBD | ожидает сервер |
+  | many_model | modern_de (на модель) | TBD (не измерено) | TBD | TBD | TBD | TBD | ожидает сервер |
+  | many_model | cross_model / reports | TBD (не измерено) | TBD | TBD | TBD | TBD | ожидает сервер |
+
+  Команды серверного прогона (Linux, `eimb2-internal`):
+
+  ```bash
+  export PATH=/local/klimovKA/envs/rtrans/bin:$PATH
+  for p in descriptive replicated many_model; do
+    python benchmarks/run_fixture.py generate --profile "$p" --out-dir "/tmp/rtrans_bench/$p" --force
+    python benchmarks/run_fixture.py run --profile "$p" --out-dir "/tmp/rtrans_bench/$p" --cores 4 --target all
+    # опционально вручную:
+    python workflow/scripts/summarize_benchmarks.py \
+      --benchmarks-dir "/tmp/rtrans_bench/$p/logs/benchmarks" \
+      --out-dir "/tmp/rtrans_bench/$p/logs/benchmarks/summary" \
+      --config "/tmp/rtrans_bench/$p/config/config.yaml"
+  done
+  python benchmarks/compare_fixtures.py \
+    --project descriptive=/tmp/rtrans_bench/descriptive \
+    --project replicated=/tmp/rtrans_bench/replicated \
+    --project many_model=/tmp/rtrans_bench/many_model \
+    --out-dir /tmp/rtrans_bench/comparison
+  ```
+- **Дефолты ресурсов (запрошенные значения, не измерения)**:
+  снимок и тест соответствия правилам — `benchmarks/resource_defaults.yaml`,
+  `tests/test_benchmarks_wiring.py`; таблица продублирована в README и
+  `benchmarks/README.md`. Текущие fallback'и: `de_threads=1`,
+  `de_mem_mb=12000`, `modern_de_threads=1`, `modern_de_mem_mb=16000`,
+  `enrichplot_mem_mb=12000`, `de_comparison_mem_mb=4000`,
+  `annotation_mem_mb=16000`, `annotation_coverage_mem_mb=4000`,
+  `qc_mem_mb=4000`, `cross_model_mem_mb=8000`, `wgcna_threads=4`,
+  `wgcna_mem_mb=32000`, `report_mem_mb=8000`, `step_mem_mb=12000`,
+  `prepare_mem_mb=16000`, `run_manifest_mem_mb=500`; литералы
+  `wikipathways_gmt=2000`, `report_params`/`summary_report_params=200`,
+  `analysis_plan=200`, `benchmark_summary=500`. `resources.mem_mb` из
+  примера конфига не читается правилами (оставлен для совместимости; не
+  использовать как лимит). Пороговые предупреждения о превышении лимитов
+  намеренно не добавлены до появления измеренных baseline'ов; после
+  серверных замеров можно ввести опциональные thresholds/пресеты отдельным
+  issue, не меняя текущую схему.
+- **Потоки и overrides**: `threads:` правила — верхний предел на job;
+  фактический параллелизм — `--cores N` (и `--jobs`/cluster limits), поэтому
+  `wgcna_threads: 4` действует только при `--cores >= 4`. Пользовательские
+  переопределения: YAML-override через `--configfile`/`--configfiles`
+  (ресурсный override сохраняет consistency-проверки базы; пример
+  `config/local/resources-*.yaml`, каталог `config/local/` в `.gitignore`)
+  через `--configfile`/`--configfiles` (Snakemake сливает override поверх
+  базы; ресурсный override сохраняет consistency-проверки; `--config
+  key=value` — только для скалярных ключей верхнего уровня, поэтому для
+  вложенного `resources:` используйте YAML-override); перед запуском —
+  `python bin/check_config.py config/config.yaml --configfile <override.yaml>`.
+  Готовые пресеты по профилям в репозиторий не добавлялись до измерений;
+  после них их можно оформить в `config/presets/` и привязать к
+  задокументированным measured baseline.
+- **Тесты и проверки**: `tests/test_benchmarks_wiring.py` (наличие
+  `benchmark:` у всех целевых правил, пути только под `logs/benchmarks`, цель
+  `benchmark_summary`/`benchmarks_all` вне `all`, snapshot дефолтов совпадает
+  с fallback'ами правил, дефолты не изменены), `tests/test_summarize_benchmarks.py`
+  (нормальные/alt/extended/minimal колонки, много job'ов/моделей, missing
+  значения как `NA`, пустой/отсутствующий каталог, битые/частичные файлы,
+  HTML-экранирование, manifest files/file_sizes/status, CLI `--config/--json/--strict`),
+  `tests/test_benchmark_fixtures.py` (валидность и воспроизводимость трёх
+  профилей, генерация проекта и валидация `config.yaml`/`analysis_plan`,
+  headerless counts, офлайн-кэш аннотаций, аргументы Snakemake, сравнение
+  профилей с явными `missing_summary`/`NA`, шаблон baseline остаётся
+  `unmeasured`). R-код не менялся, новые R-тесты не требуются. Локально
+  (Windows, без R/Snakemake) выполнены `python -m unittest discover -s tests
+  -p "test_*.py" -v`, `python -m py_compile ...`, `python bin/check_config.py
+  config/config.yaml`; реальные benchmark-прогоны, `snakemake -n --cores 1`
+  и серверные замеры требуются на `eimb2-internal`.

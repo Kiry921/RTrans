@@ -13,6 +13,8 @@ rule wikipathways_gmt:
     threads: 1
     resources:
         mem_mb = 2000,
+    benchmark:
+        os.path.join(LOGS, "benchmarks", "wikipathways_gmt.tsv")
     log:
         os.path.join(LOGS, "wikipathways_gmt.log"),
     shell:
@@ -38,6 +40,8 @@ rule annotation_resources:
     threads: 1
     resources:
         mem_mb = config.get("resources", {}).get("annotation_mem_mb", 16000),
+    benchmark:
+        os.path.join(LOGS, "benchmarks", "annotation_resources.tsv")
     log:
         os.path.join(LOGS, "annotation_resources.log"),
     shell:

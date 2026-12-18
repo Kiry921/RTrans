@@ -46,6 +46,8 @@ rule enrichplot_viz:
     threads: 1
     resources:
         mem_mb = config.get("resources", {}).get("enrichplot_mem_mb", 12000),
+    benchmark:
+        os.path.join(LOGS, "benchmarks", "models", "{model}", "enrichplot_viz.tsv")
     log:
         os.path.join(LOGS, "models", "{model}", "enrichplot_viz.log"),
     shell:

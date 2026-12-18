@@ -45,6 +45,8 @@ rule wgcna:
     threads: config.get("resources", {}).get("wgcna_threads", 4)
     resources:
         mem_mb = config.get("resources", {}).get("wgcna_mem_mb", 32000),
+    benchmark:
+        os.path.join(LOGS, "benchmarks", "wgcna.tsv")
     log:
         os.path.join(LOGS, "wgcna.log"),
     shell:
