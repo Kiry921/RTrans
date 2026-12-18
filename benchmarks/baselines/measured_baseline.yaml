@@ -1,0 +1,442 @@
+schema_version: 1
+status: measured
+measured_on: '2026-12-18'
+host: eimb2-internal
+snakemake_version: 9.27.2
+r_version: 4.5.3
+python_version: 3.12.16
+quarto_version: 1.11.9
+environment: workflow/envs/rtrans.yaml + bin/postinstall-quarto-fix.sh
+cores: 4
+command: python benchmarks/run_fixture.py run --profile <profile> --out-dir /local/klimovKA/rtrans_trials/benchmark_issue11/<profile>
+  --cores 4 --target all
+comparison_dir: /local/klimovKA/rtrans_trials/benchmark_issue11/comparison
+profiles:
+  descriptive:
+    summary_status: ok
+    n_rules: 11
+    job_count: 16
+    elapsed_total_s: 35.43
+    cpu_total_s: 103.52
+    peak_rss_mb: 950.24
+    elapsed_top_rule: modern_de
+    rules:
+      modern_de:
+        category: de
+        jobs: 2
+        model_count: 2
+        elapsed_s: 18.15
+        elapsed_share_pct: 51.22777307
+        cpu_s: 17.1
+        peak_rss_mb: 950.24
+        peak_uss_mb: 918.53
+        peak_pss_mb: 929.35
+        io_in_bytes: 0
+        io_out_bytes: 0.09
+      report:
+        category: reports
+        jobs: 2
+        model_count: 2
+        elapsed_s: 8.21
+        elapsed_share_pct: 23.17245272
+        cpu_s: 7.31
+        peak_rss_mb: 377.68
+        peak_uss_mb: 334.07
+        peak_pss_mb: 340.2
+        io_in_bytes: 0
+        io_out_bytes: 9.09
+      summary_report:
+        category: reports
+        jobs: 1
+        model_count: 1
+        elapsed_s: 3.66
+        elapsed_share_pct: 10.33022862
+        cpu_s: 3.05
+        peak_rss_mb: 262.33
+        peak_uss_mb: 180.78
+        peak_pss_mb: 210.3
+        io_in_bytes: 0
+        io_out_bytes: 2.2
+      de_comparison:
+        category: de
+        jobs: 2
+        model_count: 2
+        elapsed_s: 1.48
+        elapsed_share_pct: 4.177250917
+        cpu_s: 0.24
+        peak_rss_mb: 80.79
+        peak_uss_mb: 59.94
+        peak_pss_mb: 64.23
+        io_in_bytes: 0
+        io_out_bytes: 0
+      enrichplot_viz:
+        category: enrichment
+        jobs: 2
+        model_count: 2
+        elapsed_s: 1.36
+        elapsed_share_pct: 3.838554897
+        cpu_s: 0.22
+        peak_rss_mb: 77.46
+        peak_uss_mb: 57.39
+        peak_pss_mb: 61.34
+        io_in_bytes: 0
+        io_out_bytes: 0
+      cross_model:
+        category: cross_model
+        jobs: 1
+        model_count: 1
+        elapsed_s: 1.04
+        elapsed_share_pct: 2.935365509
+        cpu_s: null
+        peak_rss_mb: null
+        peak_uss_mb: null
+        peak_pss_mb: null
+        io_in_bytes: null
+        io_out_bytes: null
+      qc:
+        category: qc
+        jobs: 1
+        model_count: 1
+        elapsed_s: 0.92
+        elapsed_share_pct: 2.596669489
+        cpu_s: 0.79
+        peak_rss_mb: 95.59
+        peak_uss_mb: 73.66
+        peak_pss_mb: 77.95
+        io_in_bytes: 0
+        io_out_bytes: 0.06
+      run_manifest:
+        category: provenance
+        jobs: 1
+        model_count: 1
+        elapsed_s: 0.31
+        elapsed_share_pct: 0.8749647192
+        cpu_s: 15.05
+        peak_rss_mb: 130.89
+        peak_uss_mb: 93.29
+        peak_pss_mb: 109.59
+        io_in_bytes: 0
+        io_out_bytes: 0.01
+      report_params:
+        category: reports
+        jobs: 2
+        model_count: 2
+        elapsed_s: 0.16
+        elapsed_share_pct: 0.4515946938
+        cpu_s: 29.8
+        peak_rss_mb: 130.93
+        peak_uss_mb: 93.19
+        peak_pss_mb: 101.4
+        io_in_bytes: 0
+        io_out_bytes: 0.01
+      analysis_plan:
+        category: plan
+        jobs: 1
+        model_count: 1
+        elapsed_s: 0.07
+        elapsed_share_pct: 0.1975726785
+        cpu_s: 14.92
+        peak_rss_mb: 130.77
+        peak_uss_mb: 93.15
+        peak_pss_mb: 101.28
+        io_in_bytes: 0
+        io_out_bytes: 0
+      summary_report_params:
+        category: reports
+        jobs: 1
+        model_count: 1
+        elapsed_s: 0.07
+        elapsed_share_pct: 0.1975726785
+        cpu_s: 15.04
+        peak_rss_mb: 130.77
+        peak_uss_mb: 93.28
+        peak_pss_mb: 107.85
+        io_in_bytes: 0
+        io_out_bytes: 0
+  replicated:
+    summary_status: ok
+    n_rules: 11
+    job_count: 16
+    elapsed_total_s: 68.1
+    cpu_total_s: 137.24
+    peak_rss_mb: 1197.51
+    elapsed_top_rule: modern_de
+    rules:
+      modern_de:
+        category: de
+        jobs: 2
+        model_count: 2
+        elapsed_s: 32.48
+        elapsed_share_pct: 47.69456681
+        cpu_s: 30.99
+        peak_rss_mb: 1197.51
+        peak_uss_mb: 1172.74
+        peak_pss_mb: 1178.93
+        io_in_bytes: 0
+        io_out_bytes: 1.09
+      report:
+        category: reports
+        jobs: 2
+        model_count: 2
+        elapsed_s: 14.09
+        elapsed_share_pct: 20.69016153
+        cpu_s: 13.82
+        peak_rss_mb: 477.2
+        peak_uss_mb: 466.38
+        peak_pss_mb: 466.92
+        io_in_bytes: 0
+        io_out_bytes: 16.41
+      enrichplot_viz:
+        category: enrichment
+        jobs: 2
+        model_count: 2
+        elapsed_s: 11.78
+        elapsed_share_pct: 17.29809104
+        cpu_s: 10.78
+        peak_rss_mb: 585.33
+        peak_uss_mb: 561
+        peak_pss_mb: 568.54
+        io_in_bytes: 0
+        io_out_bytes: 0.27
+      summary_report:
+        category: reports
+        jobs: 1
+        model_count: 1
+        elapsed_s: 4.32
+        elapsed_share_pct: 6.343612335
+        cpu_s: 4.47
+        peak_rss_mb: 329.93
+        peak_uss_mb: 238.61
+        peak_pss_mb: 267.67
+        io_in_bytes: 0
+        io_out_bytes: 2.5
+      de_comparison:
+        category: de
+        jobs: 2
+        model_count: 2
+        elapsed_s: 2.89
+        elapsed_share_pct: 4.243759178
+        cpu_s: 0.97
+        peak_rss_mb: 133.35
+        peak_uss_mb: 110.52
+        peak_pss_mb: 115.63
+        io_in_bytes: 0
+        io_out_bytes: 0.03
+      qc:
+        category: qc
+        jobs: 1
+        model_count: 1
+        elapsed_s: 1.01
+        elapsed_share_pct: 1.483113069
+        cpu_s: 0.86
+        peak_rss_mb: 96.55
+        peak_uss_mb: 74.6
+        peak_pss_mb: 78.89
+        io_in_bytes: 0
+        io_out_bytes: 0.11
+      cross_model:
+        category: cross_model
+        jobs: 1
+        model_count: 1
+        elapsed_s: 0.92
+        elapsed_share_pct: 1.350954479
+        cpu_s: 0.7
+        peak_rss_mb: 98.54
+        peak_uss_mb: 77.17
+        peak_pss_mb: 81.6
+        io_in_bytes: 0
+        io_out_bytes: 0.22
+      run_manifest:
+        category: provenance
+        jobs: 1
+        model_count: 1
+        elapsed_s: 0.31
+        elapsed_share_pct: 0.4552129222
+        cpu_s: 15.06
+        peak_rss_mb: 131
+        peak_uss_mb: 93.26
+        peak_pss_mb: 109.66
+        io_in_bytes: 0
+        io_out_bytes: 0
+      report_params:
+        category: reports
+        jobs: 2
+        model_count: 2
+        elapsed_s: 0.16
+        elapsed_share_pct: 0.234948605
+        cpu_s: 30.04
+        peak_rss_mb: 130.89
+        peak_uss_mb: 93.1
+        peak_pss_mb: 101.29
+        io_in_bytes: 0
+        io_out_bytes: 0.01
+      analysis_plan:
+        category: plan
+        jobs: 1
+        model_count: 1
+        elapsed_s: 0.07
+        elapsed_share_pct: 0.1027900147
+        cpu_s: 14.5
+        peak_rss_mb: 131.09
+        peak_uss_mb: 93.16
+        peak_pss_mb: 101.43
+        io_in_bytes: 0
+        io_out_bytes: 0
+      summary_report_params:
+        category: reports
+        jobs: 1
+        model_count: 1
+        elapsed_s: 0.07
+        elapsed_share_pct: 0.1027900147
+        cpu_s: 15.05
+        peak_rss_mb: 131.05
+        peak_uss_mb: 93.38
+        peak_pss_mb: 108
+        io_in_bytes: 0
+        io_out_bytes: 0
+  many_model:
+    summary_status: ok
+    n_rules: 11
+    job_count: 51
+    elapsed_total_s: 276.06
+    cpu_total_s: 438.17
+    peak_rss_mb: 1201.04
+    elapsed_top_rule: modern_de
+    rules:
+      modern_de:
+        category: de
+        jobs: 9
+        model_count: 9
+        elapsed_s: 146.44
+        elapsed_share_pct: 53.04643918
+        cpu_s: 140.89
+        peak_rss_mb: 1201.04
+        peak_uss_mb: 1179.18
+        peak_pss_mb: 1184.08
+        io_in_bytes: 0
+        io_out_bytes: 8.88
+      report:
+        category: reports
+        jobs: 9
+        model_count: 9
+        elapsed_s: 61.88
+        elapsed_share_pct: 22.41541694
+        cpu_s: 59.55
+        peak_rss_mb: 542.47
+        peak_uss_mb: 520.12
+        peak_pss_mb: 520.69
+        io_in_bytes: 0
+        io_out_bytes: 68.33
+      enrichplot_viz:
+        category: enrichment
+        jobs: 9
+        model_count: 9
+        elapsed_s: 53.22
+        elapsed_share_pct: 19.27841774
+        cpu_s: 48.47
+        peak_rss_mb: 585.75
+        peak_uss_mb: 568.76
+        peak_pss_mb: 573.7
+        io_in_bytes: 0
+        io_out_bytes: 2.22
+      de_comparison:
+        category: de
+        jobs: 9
+        model_count: 9
+        elapsed_s: 6.93
+        elapsed_share_pct: 2.510323843
+        cpu_s: 2.33
+        peak_rss_mb: 134.2
+        peak_uss_mb: 111.26
+        peak_pss_mb: 115.13
+        io_in_bytes: 0
+        io_out_bytes: 0.01
+      summary_report:
+        category: reports
+        jobs: 1
+        model_count: 1
+        elapsed_s: 4.32
+        elapsed_share_pct: 1.564877201
+        cpu_s: 4.73
+        peak_rss_mb: 351.82
+        peak_uss_mb: 261.24
+        peak_pss_mb: 298.54
+        io_in_bytes: 0
+        io_out_bytes: 3.45
+      qc:
+        category: qc
+        jobs: 1
+        model_count: 1
+        elapsed_s: 1.04
+        elapsed_share_pct: 0.3767296964
+        cpu_s: 0.63
+        peak_rss_mb: 96.21
+        peak_uss_mb: 74.28
+        peak_pss_mb: 78.97
+        io_in_bytes: 0
+        io_out_bytes: 0.11
+      cross_model:
+        category: cross_model
+        jobs: 1
+        model_count: 1
+        elapsed_s: 1.03
+        elapsed_share_pct: 0.3731072955
+        cpu_s: 0.47
+        peak_rss_mb: 78.57
+        peak_uss_mb: 57.57
+        peak_pss_mb: 61.97
+        io_in_bytes: 0
+        io_out_bytes: 0.47
+      report_params:
+        category: reports
+        jobs: 9
+        model_count: 9
+        elapsed_s: 0.64
+        elapsed_share_pct: 0.2318336593
+        cpu_s: 135.82
+        peak_rss_mb: 131.12
+        peak_uss_mb: 93.36
+        peak_pss_mb: 107.88
+        io_in_bytes: 0
+        io_out_bytes: 0.03
+      run_manifest:
+        category: provenance
+        jobs: 1
+        model_count: 1
+        elapsed_s: 0.42
+        elapsed_share_pct: 0.1521408389
+        cpu_s: 15.11
+        peak_rss_mb: 131.13
+        peak_uss_mb: 93.52
+        peak_pss_mb: 109.86
+        io_in_bytes: 0
+        io_out_bytes: 0
+      analysis_plan:
+        category: plan
+        jobs: 1
+        model_count: 1
+        elapsed_s: 0.07
+        elapsed_share_pct: 0.02535680649
+        cpu_s: 15.08
+        peak_rss_mb: 130.84
+        peak_uss_mb: 93.24
+        peak_pss_mb: 103.15
+        io_in_bytes: 0
+        io_out_bytes: 0
+      summary_report_params:
+        category: reports
+        jobs: 1
+        model_count: 1
+        elapsed_s: 0.07
+        elapsed_share_pct: 0.02535680649
+        cpu_s: 15.09
+        peak_rss_mb: 131.08
+        peak_uss_mb: 93.28
+        peak_pss_mb: 103.24
+        io_in_bytes: 0
+        io_out_bytes: 0
+notes: Synthetic offline fixture profiles (descriptive 1v1 2 models/120 genes; replicated 4v4 2 models/300
+  genes; many_model 4v4 9 models/300 genes) run on 2026-12-18 with Snakemake --benchmark-extended and
+  summarized via benchmarks/compare_fixtures.py. Values show relative stage scaling, not absolute requirements
+  for real datasets. Peak RSS for cross_model was not reported by the benchmark TSV (null); job counts
+  equal model_count except global stages (1). Requested resources defaults were not changed.

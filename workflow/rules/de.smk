@@ -3,7 +3,9 @@
 rule de:
     input:
         startup = os.path.join(RESULTS, "Startup.Data.rds"),
-        parameters = os.path.join(ROOT, config["parameters_file"]),
+        parameters = os.path.join(
+            ROOT, config.get("parameters_file") or "config/__parameters_file_missing__.xlsx"
+        ),
         samples = os.path.join(ROOT, config["samples"]),
         scripts = script_list("step_de.R", "common.R", "annotation.R", "plot_utils.R"),
     output:

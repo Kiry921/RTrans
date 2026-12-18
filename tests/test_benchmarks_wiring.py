@@ -157,6 +157,28 @@ class BenchmarksWiringTests(unittest.TestCase):
                     f"{rule} mem_mb literal drifted",
                 )
 
+    def test_optional_parameters_file_does_not_crash_nonlegacy_dag(self):
+        # Non-legacy organisms (custom/plant/...) have no Excel parameters_file;
+        # prepare/de rules must not subscript config["parameters_file"] at
+        # Snakefile parse time even though those legacy steps are disabled.
+        for name in ("prepare.smk", "de.smk"):
+            text = (ROOT / "workflow" / "rules" / name).read_text(encoding="utf-8")
+            self.assertNotIn('config["parameters_file"]', text)
+            self.assertIn('config.get("parameters_file")', text)
+
+    def test_measured_baseline_snapshot_if_present(self):
+        path = ROOT / "benchmarks" / "baselines" / "measured_baseline.yaml"
+        if not path.exists():
+            self.skipTest("no server measurement recorded yet")
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        self.assertEqual(data["schema_version"], 1)
+        self.assertEqual(data["status"], "measured")
+        self.assertTrue(data.get("host"))
+        self.assertTrue(data.get("measured_on"))
+        for prof in ("descriptive", "replicated", "many_model"):
+            self.assertIsInstance(data["profiles"][prof], dict)
+            self.assertEqual(data["profiles"][prof]["summary_status"], "ok")
+
     def test_defaults_not_changed_without_measurements(self):
         # Issue #11 requires measurements before changing scheduling defaults:
         # these known pre-existing defaults must still be present.

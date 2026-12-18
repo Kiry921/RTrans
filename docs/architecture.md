@@ -1212,24 +1212,39 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   и затем `snakemake benchmarks_all --cores 1`). Единицы: elapsed/CPU — s,
   память — MB, I/O — bytes; доля (`elapsed_share_pct`) считается от суммы
   elapsed всех валидных job'ов.
-- **Измеренные значения (заполняется только после серверного прогона)**:
-  локально R/Snakemake недоступны; никакие числа не выдуманы. Шаблон:
-  `benchmarks/baselines/measured_baseline.template.yaml`
-  (`status: unmeasured`, все профили `null`). После прогона скопировать
-  шаблон в `benchmarks/baselines/measured_baseline.yaml`, заполнить
-  host/versions/cores/command и observed-метрики, приложить артефакты
-  `benchmark_summary.{tsv,html,manifest.json}`/`benchmark_by_rule.tsv` и
-  обновить таблицу ниже (с указанием даты, `--cores`, версий):
+- **Измеренные значения (сервер `eimb2-internal`, 2026-12-18, `--cores 4`)**:
+  снимок сохранён в `benchmarks/baselines/measured_baseline.yaml`
+  (`status: measured`; Snakemake 9.27.2, R 4.5.3, Python 3.12.16,
+  Quarto 1.11.9, окружение `workflow/envs/rtrans.yaml` +
+  `bin/postinstall-quarto-fix.sh`); сырые артефакты сравнения —
+  `/local/klimovKA/rtrans_trials/benchmark_issue11/comparison/`
+  (`profiles_summary.tsv`, `comparison.tsv`, `comparison.md`), сводки —
+  `/local/klimovKA/rtrans_trials/benchmark_issue11/<profile>/logs/benchmarks/summary/`.
+  Все три профиля завершились со статусом `ok` (0 issues). Таблица ниже —
+  фактические наблюдения (`I/O` = in/out bytes; `Peak USS/PSS` — MB):
 
-  | Профиль | Правило | Elapsed (s) | CPU (s) | Peak RSS (MB) | Peak USS/PSS (MB) | I/O (bytes) | Статус |
+  | Профиль | Правило (job'ов) | Elapsed (s) | CPU (s) | Peak RSS (MB) | Peak USS/PSS (MB) | I/O (bytes in/out) | Статус |
   |---|---|---|---|---|---|---|---|
-  | descriptive | modern_de | TBD (не измерено) | TBD | TBD | TBD | TBD | ожидает сервер |
-  | descriptive | report (Quarto) | TBD (не измерено) | TBD | TBD | TBD | TBD | ожидает сервер |
-  | replicated | modern_de | TBD (не измерено) | TBD | TBD | TBD | TBD | ожидает сервер |
-  | replicated | enrichplot_viz | TBD (не измерено) | TBD | TBD | TBD | TBD | ожидает сервер |
-  | replicated | report (Quarto) | TBD (не измерено) | TBD | TBD | TBD | TBD | ожидает сервер |
-  | many_model | modern_de (на модель) | TBD (не измерено) | TBD | TBD | TBD | TBD | ожидает сервер |
-  | many_model | cross_model / reports | TBD (не измерено) | TBD | TBD | TBD | TBD | ожидает сервер |
+  | descriptive (всего) | 11 правил, 16 jobs | 35.43 | 103.52 | 950.24 | — | — | ok |
+  | descriptive | modern_de (2) | 18.15 | 17.10 | 950.24 | 918.53 / 929.35 | 0 / 0.09 | ok |
+  | descriptive | report Quarto (2) | 8.21 | 7.31 | 377.68 | 334.07 / 340.20 | 0 / 9.09 | ok |
+  | replicated (всего) | 11 правил, 16 jobs | 68.10 | 137.24 | 1197.51 | — | — | ok |
+  | replicated | modern_de (2) | 32.48 | 30.99 | 1197.51 | 1172.74 / 1178.93 | 0 / 1.09 | ok |
+  | replicated | enrichplot_viz (2) | 11.78 | 10.78 | 585.33 | 561.00 / 568.54 | 0 / 0.27 | ok |
+  | replicated | report Quarto (2) | 14.09 | 13.82 | 477.20 | 466.38 / 466.92 | 0 / 16.41 | ok |
+  | many_model (всего) | 11 правил, 51 job | 276.06 | 438.17 | 1201.04 | — | — | ok |
+  | many_model | modern_de (9; ~16.3 с и ~15.7 CPU с на модель при 4 cores) | 146.44 | 140.89 | 1201.04 | 1179.18 / 1184.08 | 0 / 8.88 | ok |
+  | many_model | cross_model (1) / report Quarto (9) / summary_report (1) | 1.03 / 61.88 / 4.32 | 0.47 / 59.55 / 4.73 | 542.47 (report) | 520.12 / 520.69 (report) | 0 / 68.33 (report) | ok |
+
+  Вывод: на синтетических фикстурах `modern_de` доминирует по времени
+  (51–53% в descriptive/replicated, 53% в many_model), Quarto `report` —
+  23%/21%/22%, `enrichplot_viz` — 3.8%/17.3%/19.3%; пиковый RSS всех
+  профилей ≤1.21 ГБ (включая Quarto/DE), что ниже запрошенных fallback
+  `modern_de_mem_mb=16000`/`enrichplot_mem_mb=12000`, однако фикстуры
+  синтетические (120–300 генов) и не заменяют замеры на реальных данных;
+  дефолты `resources:` не изменялись до реальных измерений и ревью.
+  Шаблон для будущих прогонов: `benchmarks/baselines/measured_baseline.template.yaml`
+  (`status: unmeasured`, все профили `null`).
 
   Команды серверного прогона (Linux, `eimb2-internal`):
 

@@ -3,7 +3,9 @@
 rule prepare:
     retries: 1
     input:
-        parameters = os.path.join(ROOT, config["parameters_file"]),
+        parameters = os.path.join(
+            ROOT, config.get("parameters_file") or "config/__parameters_file_missing__.xlsx"
+        ),
         samples = os.path.join(ROOT, config["samples"]),
         counts = counts_inputs,
         scripts = script_list("step_prepare.R", "common.R", "annotation.R", "plot_utils.R"),

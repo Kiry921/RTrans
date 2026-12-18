@@ -967,12 +967,14 @@ python benchmarks/compare_fixtures.py \
 ```
 
 Методика, ограничения и порядок обновления эталонов:
-`benchmarks/README.md` и `docs/architecture.md` раздел 18. Локально на
-Windows R/Snakemake недоступны, поэтому **фактические числа не измерены и не
-выдуманы**: шаблон для серверных замеров —
-`benchmarks/baselines/measured_baseline.template.yaml` (`status: unmeasured`),
-таблица измеренных значений в разделе 18 заполняется только после реального
-прогона.
+`benchmarks/README.md` и `docs/architecture.md` раздел 18. Замеры выполнены
+на `eimb2-internal` (2026-12-18, `--cores 4`, Snakemake 9.27.2, R 4.5.3,
+Quarto 1.11.9): все три профиля (`descriptive`, `replicated`, `many_model`)
+завершились `ok`; сводка и per-rule метрики сохранены в
+`benchmarks/baselines/measured_baseline.yaml` (`status: measured`), таблица —
+в разделе 18. Шаблон для будущих замеров остаётся
+`benchmarks/baselines/measured_baseline.template.yaml` (`status: unmeasured`);
+дефолты `resources:` не изменялись до ревью измерений на реальных данных.
 
 **Ресурсные дефолты (текущие запрошенные значения, не измерения):**
 

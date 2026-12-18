@@ -145,6 +145,26 @@ Notes for server runs:
   `python workflow/scripts/summarize_benchmarks.py ...`.
 - See also `docs/architecture.md` section 18 and `benchmarks/README.md`.
 
+### Recorded server measurement (2026-12-18)
+
+First server run on `eimb2-internal` (`--cores 4`, Snakemake 9.27.2, R 4.5.3,
+Python 3.12.16, Quarto 1.11.9, environment `workflow/envs/rtrans.yaml` +
+`bin/postinstall-quarto-fix.sh`) completed all three profiles with summary
+status `ok` (0 issues).  Raw comparison artifacts are on the server under
+`/local/klimovKA/rtrans_trials/benchmark_issue11/comparison/`; the reviewed
+per-rule snapshot is committed as
+`benchmarks/baselines/measured_baseline.yaml` (`status: measured`):
+
+| Profile | Rules / jobs | Elapsed (s) | CPU (s) | Peak RSS (MB) | Top rule |
+|---|---|---|---|---|---|
+| `descriptive` | 11 / 16 | 35.43 | 103.52 | 950.24 | `modern_de` (18.15 s) |
+| `replicated` | 11 / 16 | 68.10 | 137.24 | 1197.51 | `modern_de` (32.48 s) |
+| `many_model` | 11 / 51 | 276.06 | 438.17 | 1201.04 | `modern_de` (146.44 s for 9 models) |
+
+These are synthetic-fixture observations for relative scaling, not real-study
+resource requirements; requested `resources:` defaults were kept unchanged.
+The empty template `measured_baseline.template.yaml` remains for future runs.
+
 ## Updating measured baselines and documentation
 
 1. Run the three profiles on the server with a fixed `--cores` value (start
