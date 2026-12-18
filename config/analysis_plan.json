@@ -50,7 +50,7 @@
   },
   "profile_source": {
     "path": "workflow/organisms.yaml",
-    "sha256": "a133c171cd53df076043916227fdd8c1bbdc9cdfe6f2fae99bf8953b08c75e7a",
+    "sha256": "0685ae2b96c6a4ae5c8569eb53bcda85bb9a921df7d264ea8f9c4c62a67c3c38",
     "resolved": true,
     "warning": null
   },
@@ -1477,6 +1477,55 @@
       ],
       "skip_reason": null
     },
+    "de_excel": {
+      "id": "de_excel",
+      "kind": "modern",
+      "scope": "per_model",
+      "applicable": true,
+      "enabled": true,
+      "flag": "de_excel",
+      "flag_value": true,
+      "flag_source": "config",
+      "manifest_key": "de_excel",
+      "depends_on": [
+        "modern_de"
+      ],
+      "inputs": [
+        "config/config.yaml",
+        "config/samples.tsv",
+        "results/models/m1c_vs_m1b/modern/modern_de.manifest.json",
+        "results/models/days_to_last_follow_up/modern/modern_de.manifest.json",
+        "results/models/days_to_recurrence/modern/modern_de.manifest.json",
+        "results/models/bone_vs_ln/modern/modern_de.manifest.json",
+        "results/CPMs.tsv",
+        "results/prepare.manifest.json"
+      ],
+      "outputs": [
+        "results/models/m1c_vs_m1b/de_excel/de_excel.xlsx",
+        "results/models/m1c_vs_m1b/de_excel/de_excel.manifest.json",
+        "results/models/days_to_last_follow_up/de_excel/de_excel.xlsx",
+        "results/models/days_to_last_follow_up/de_excel/de_excel.manifest.json",
+        "results/models/days_to_recurrence/de_excel/de_excel.xlsx",
+        "results/models/days_to_recurrence/de_excel/de_excel.manifest.json",
+        "results/models/bone_vs_ln/de_excel/de_excel.xlsx",
+        "results/models/bone_vs_ln/de_excel/de_excel.manifest.json",
+        "results/de_excel/de_excel.xlsx",
+        "results/de_excel/de_excel.manifest.json"
+      ],
+      "results_outputs": [
+        "models/m1c_vs_m1b/de_excel/de_excel.xlsx",
+        "models/m1c_vs_m1b/de_excel/de_excel.manifest.json",
+        "models/days_to_last_follow_up/de_excel/de_excel.xlsx",
+        "models/days_to_last_follow_up/de_excel/de_excel.manifest.json",
+        "models/days_to_recurrence/de_excel/de_excel.xlsx",
+        "models/days_to_recurrence/de_excel/de_excel.manifest.json",
+        "models/bone_vs_ln/de_excel/de_excel.xlsx",
+        "models/bone_vs_ln/de_excel/de_excel.manifest.json",
+        "de_excel/de_excel.xlsx",
+        "de_excel/de_excel.manifest.json"
+      ],
+      "skip_reason": null
+    },
     "enrichplot_viz": {
       "id": "enrichplot_viz",
       "kind": "modern",
@@ -1605,6 +1654,7 @@
         "profile_topgo",
         "modern_de",
         "de_comparison",
+        "de_excel",
         "enrichplot_viz",
         "cross_model"
       ],
@@ -1646,6 +1696,11 @@
         "results/models/days_to_last_follow_up/de_comparison/de_comparison.manifest.json",
         "results/models/days_to_recurrence/de_comparison/de_comparison.manifest.json",
         "results/models/bone_vs_ln/de_comparison/de_comparison.manifest.json",
+        "results/models/m1c_vs_m1b/de_excel/de_excel.manifest.json",
+        "results/models/days_to_last_follow_up/de_excel/de_excel.manifest.json",
+        "results/models/days_to_recurrence/de_excel/de_excel.manifest.json",
+        "results/models/bone_vs_ln/de_excel/de_excel.manifest.json",
+        "results/de_excel/de_excel.manifest.json",
         "results/cross_model/cross_model.manifest.json"
       ],
       "outputs": [
@@ -1708,6 +1763,7 @@
         "modern_de_plots",
         "modern_de",
         "de_comparison",
+        "de_excel",
         "enrichplot_viz",
         "cross_model",
         "reports"
@@ -1760,6 +1816,7 @@
     "modern_de_plots",
     "modern_de",
     "de_comparison",
+    "de_excel",
     "enrichplot_viz",
     "cross_model",
     "reports",
@@ -1918,6 +1975,9 @@
     "de_comparison": [
       "modern_de"
     ],
+    "de_excel": [
+      "modern_de"
+    ],
     "enrichplot_viz": [
       "modern_de",
       "annotation_resources",
@@ -1953,6 +2013,7 @@
       "profile_topgo",
       "modern_de",
       "de_comparison",
+      "de_excel",
       "enrichplot_viz",
       "cross_model"
     ],
@@ -1990,6 +2051,7 @@
       "modern_de_plots",
       "modern_de",
       "de_comparison",
+      "de_excel",
       "enrichplot_viz",
       "cross_model",
       "reports"
@@ -2044,13 +2106,26 @@
         "H"
       ]
     },
-    "cross_model": {}
+    "cross_model": {},
+    "de_excel": {
+      "top_n": [
+        5000,
+        1000,
+        100,
+        50
+      ],
+      "padj_threshold": 0.05,
+      "lfc_threshold": 1.0,
+      "max_genes": null,
+      "max_models": null
+    }
   },
   "expected_outputs": {
     "model_manifests": {
       "m1c_vs_m1b": {
         "modern": "models/m1c_vs_m1b/modern/modern_de.manifest.json",
         "de_comparison": "models/m1c_vs_m1b/de_comparison/de_comparison.manifest.json",
+        "de_excel": "models/m1c_vs_m1b/de_excel/de_excel.manifest.json",
         "enrichplot": "models/m1c_vs_m1b/enrichplot/enrichplot.manifest.json",
         "de": "models/m1c_vs_m1b/de/de.manifest.json",
         "heatmaps": "models/m1c_vs_m1b/heatmaps/heatmaps.manifest.json",
@@ -2077,6 +2152,7 @@
       "days_to_last_follow_up": {
         "modern": "models/days_to_last_follow_up/modern/modern_de.manifest.json",
         "de_comparison": "models/days_to_last_follow_up/de_comparison/de_comparison.manifest.json",
+        "de_excel": "models/days_to_last_follow_up/de_excel/de_excel.manifest.json",
         "enrichplot": "models/days_to_last_follow_up/enrichplot/enrichplot.manifest.json",
         "de": "models/days_to_last_follow_up/de/de.manifest.json",
         "heatmaps": "models/days_to_last_follow_up/heatmaps/heatmaps.manifest.json",
@@ -2103,6 +2179,7 @@
       "days_to_recurrence": {
         "modern": "models/days_to_recurrence/modern/modern_de.manifest.json",
         "de_comparison": "models/days_to_recurrence/de_comparison/de_comparison.manifest.json",
+        "de_excel": "models/days_to_recurrence/de_excel/de_excel.manifest.json",
         "enrichplot": "models/days_to_recurrence/enrichplot/enrichplot.manifest.json",
         "de": "models/days_to_recurrence/de/de.manifest.json",
         "heatmaps": "models/days_to_recurrence/heatmaps/heatmaps.manifest.json",
@@ -2129,6 +2206,7 @@
       "bone_vs_ln": {
         "modern": "models/bone_vs_ln/modern/modern_de.manifest.json",
         "de_comparison": "models/bone_vs_ln/de_comparison/de_comparison.manifest.json",
+        "de_excel": "models/bone_vs_ln/de_excel/de_excel.manifest.json",
         "enrichplot": "models/bone_vs_ln/enrichplot/enrichplot.manifest.json",
         "de": "models/bone_vs_ln/de/de.manifest.json",
         "heatmaps": "models/bone_vs_ln/heatmaps/heatmaps.manifest.json",
@@ -2173,6 +2251,11 @@
         "label": "(qc)",
         "step": "qc",
         "path": "qc/qc.manifest.json"
+      },
+      {
+        "label": "(de_excel)",
+        "step": "de_excel",
+        "path": "de_excel/de_excel.manifest.json"
       },
       {
         "label": "(cross_model)",
@@ -2375,6 +2458,16 @@
       "models/days_to_last_follow_up/de_comparison/de_comparison.manifest.json",
       "models/days_to_recurrence/de_comparison/de_comparison.manifest.json",
       "models/bone_vs_ln/de_comparison/de_comparison.manifest.json",
+      "models/m1c_vs_m1b/de_excel/de_excel.xlsx",
+      "models/m1c_vs_m1b/de_excel/de_excel.manifest.json",
+      "models/days_to_last_follow_up/de_excel/de_excel.xlsx",
+      "models/days_to_last_follow_up/de_excel/de_excel.manifest.json",
+      "models/days_to_recurrence/de_excel/de_excel.xlsx",
+      "models/days_to_recurrence/de_excel/de_excel.manifest.json",
+      "models/bone_vs_ln/de_excel/de_excel.xlsx",
+      "models/bone_vs_ln/de_excel/de_excel.manifest.json",
+      "de_excel/de_excel.xlsx",
+      "de_excel/de_excel.manifest.json",
       "models/m1c_vs_m1b/enrichplot/enrichplot.manifest.json",
       "models/days_to_last_follow_up/enrichplot/enrichplot.manifest.json",
       "models/days_to_recurrence/enrichplot/enrichplot.manifest.json",
@@ -2392,7 +2485,7 @@
   "resources": {
     "organism_profiles": {
       "file": "workflow/organisms.yaml",
-      "sha256": "a133c171cd53df076043916227fdd8c1bbdc9cdfe6f2fae99bf8953b08c75e7a",
+      "sha256": "0685ae2b96c6a4ae5c8569eb53bcda85bb9a921df7d264ea8f9c4c62a67c3c38",
       "profile_key": "human",
       "code": "hsa",
       "name": "Homo sapiens",

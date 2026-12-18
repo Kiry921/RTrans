@@ -57,6 +57,7 @@ steps:
   wgcna: false
   modern_de: true
   de_comparison: true
+  de_excel: true
   enrichplot_viz: true
   cross_model: true
   annotation_coverage: true
@@ -74,6 +75,16 @@ modern_de:
   - plots
   gene_sets:
   - H
+de_excel:
+  top_n:
+  - 5000
+  - 1000
+  - 100
+  - 50
+  padj_threshold: 0.05
+  lfc_threshold: 1.0
+  max_genes: null
+  max_models: null
 wikipathways:
   gmt_file: resources/wikipathways/wikipathways-current.gmt
 resources:

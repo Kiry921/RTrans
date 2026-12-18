@@ -509,6 +509,11 @@ def main() -> int:
                 probs = probs + check_html(cm_html)
             total_problems += len(probs)
             rows.append(("(cross_model)", "cross_model", n_real, n_listed, probs))
+        de_excel_dir = res / "de_excel"
+        if de_excel_dir.exists():
+            n_real, n_listed, probs, _ = check_step_dir(de_excel_dir, args.allow_empty)
+            total_problems += len(probs)
+            rows.append(("(de_excel)", "de_excel", n_real, n_listed, probs))
 
     width = max([len("model")] + [len(str(r[0])) for r in rows]) if rows else 10
     print(f"{'model':<{width}}  {'step':<38} {'real':>5} {'manifest':>8}  status")

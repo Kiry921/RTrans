@@ -24,6 +24,7 @@ include: os.path.join(ROOT, "workflow", "rules", "de.smk")
 include: os.path.join(ROOT, "workflow", "rules", "model_steps.smk")
 include: os.path.join(ROOT, "workflow", "rules", "modern_de.smk")
 include: os.path.join(ROOT, "workflow", "rules", "de_comparison.smk")
+include: os.path.join(ROOT, "workflow", "rules", "de_excel.smk")
 include: os.path.join(ROOT, "workflow", "rules", "enrichplot.smk")
 include: os.path.join(ROOT, "workflow", "rules", "qc.smk")
 include: os.path.join(ROOT, "workflow", "rules", "cross_model.smk")
@@ -136,6 +137,16 @@ rule modern_de_plots_all:
 rule de_comparison_all:
     input:
         de_comparison_targets()
+
+
+rule de_excel_all:
+    input:
+        de_excel_targets()
+
+
+rule de_excel_joint_all:
+    input:
+        de_excel_joint_targets()
 
 
 rule enrichplot_all:

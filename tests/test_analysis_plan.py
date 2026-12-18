@@ -136,6 +136,7 @@ class AnalysisPlanProfileAndStepsTests(unittest.TestCase):
                 "summaries/summaries.manifest.json",
                 "annotation_coverage/annotation_coverage.manifest.json",
                 "qc/qc.manifest.json",
+                "de_excel/de_excel.manifest.json",
                 "cross_model/cross_model.manifest.json",
                 "run_manifest.json",
             ],
@@ -159,7 +160,7 @@ class AnalysisPlanProfileAndStepsTests(unittest.TestCase):
             "expression_profiles": {"kegg": True},
             "modern_de": True, "enrichplot_viz": False, "reports": True,
             "wgcna": False, "annotation_coverage": False, "qc": False,
-            "run_manifest": False, "cross_model": False,
+            "run_manifest": False, "cross_model": False, "de_excel": False,
         })
         plan2 = plan_for(cfg)
         self.assertFalse(plan2["steps"]["prepare"]["enabled"])
@@ -300,13 +301,14 @@ class AnalysisPlanProfileAndStepsTests(unittest.TestCase):
         mp = plan["expected_outputs"]["model_manifests"]["m1"]
         self.assertEqual(
             list(mp.keys()),
-            ["modern", "de_comparison", "enrichplot"],
+            ["modern", "de_comparison", "de_excel", "enrichplot"],
         )
         self.assertEqual(
             [x["path"] for x in plan["expected_outputs"]["top_manifests"]],
             [
                 "annotation_coverage/annotation_coverage.manifest.json",
                 "qc/qc.manifest.json",
+                "de_excel/de_excel.manifest.json",
                 "cross_model/cross_model.manifest.json",
                 "run_manifest.json",
             ],
@@ -406,6 +408,7 @@ class AnalysisPlanProfileAndStepsTests(unittest.TestCase):
         self.assertEqual(plan["expected_outputs"]["model_manifests"]["m1"],
                          {"modern": "models/m1/modern/modern_de.manifest.json",
                           "de_comparison": "models/m1/de_comparison/de_comparison.manifest.json",
+                          "de_excel": "models/m1/de_excel/de_excel.manifest.json",
                           "enrichplot": "models/m1/enrichplot/enrichplot.manifest.json"})
         self.assertIn("interpro", plan["inputs"]["modern_de"]["gene_sets"])
         self.assertIn("resources/annotation_cache/atlant/annotation.manifest.json",
@@ -489,6 +492,7 @@ class AnalysisPlanExportAndCheckResultsTests(unittest.TestCase):
                 payload["expected_outputs"]["model_manifests"]["m1"],
                 {"modern": "models/m1/modern/modern_de.manifest.json",
                  "de_comparison": "models/m1/de_comparison/de_comparison.manifest.json",
+                 "de_excel": "models/m1/de_excel/de_excel.manifest.json",
                  "enrichplot": "models/m1/enrichplot/enrichplot.manifest.json"},
             )
             self.assertNotIn("prepare", payload["enabled_steps"])
@@ -524,13 +528,14 @@ class AnalysisPlanExportAndCheckResultsTests(unittest.TestCase):
         )
         self.assertEqual(
             list(model_steps["m1"].keys()),
-            ["modern", "de_comparison", "enrichplot"],
+            ["modern", "de_comparison", "de_excel", "enrichplot"],
         )
         self.assertEqual(
             tops,
             [("(annotation_coverage)",
               "annotation_coverage/annotation_coverage.manifest.json"),
              ("(qc)", "qc/qc.manifest.json"),
+             ("(de_excel)", "de_excel/de_excel.manifest.json"),
              ("(cross_model)", "cross_model/cross_model.manifest.json"),
              ("(run_manifest)", "run_manifest.json")],
         )
@@ -576,6 +581,10 @@ class AnalysisPlanExportAndCheckResultsTests(unittest.TestCase):
                            {"de_method_pairs.tsv": "pair_id\n"})
             write_manifest(model_dir / "enrichplot", "enrichplot", "m1",
                            {"ora.tsv": "db\tterm\n"})
+            write_manifest(model_dir / "de_excel", "de_excel", "m1",
+                           {"de_excel.xlsx": "xlsx-bytes\n"})
+            write_manifest(res / "de_excel", "de_excel", None,
+                           {"de_excel.xlsx": "joint-xlsx-bytes\n"})
             (model_dir / "report").mkdir(parents=True)
             (model_dir / "report" / "model_report.html").write_text(
                 "<html>ok</html>", encoding="utf-8")
@@ -677,7 +686,7 @@ class AnalysisPlanExportAndCheckResultsTests(unittest.TestCase):
         self.assertEqual(summary["schema_version"], 1)
         self.assertIn("modern_de", summary["enabled_steps"])
         self.assertEqual(summary["model_steps"],
-                         ["modern", "de_comparison", "enrichplot"])
+                         ["modern", "de_comparison", "de_excel", "enrichplot"])
         self.assertTrue(any(x["step"] == "prepare" and
                             x["code"] == "not_applicable_for_organism"
                             for x in summary["skipped_steps"]))

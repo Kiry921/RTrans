@@ -1523,3 +1523,91 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   Документация: README (раздел «Кэш валидированных raw counts (issue #10)»),
   `benchmarks/README.md`. Локально без R выполнены Python-тесты, `py_compile`,
   `check_config.py`, `snakemake -n`; R-тесты и R-бенчмарк требуют сервера/CI.
+
+## 21. P1 issue #27: Excel-книги DE и профилей экспрессии (`de_excel`)
+
+- **Правило/шаг**: `workflow/rules/de_excel.smk` (правила `de_excel` и
+  `de_excel_joint`), `workflow/scripts/step_de_excel.py` (CLI/rule-точка входа)
+  и `workflow/scripts/de_excel.py` (логика на чистом Python + xlsxwriter, без
+  R-зависимости). Цели `de_excel_all`/`de_excel_joint_all` включены в `all`;
+  `steps.de_excel` (по умолчанию `true`) добавлен в схему
+  `workflow/schemas/config.schema.yaml`, `config_validation.py`
+  (`_validate_de_excel_config`, независимо от jsonschema),
+  `bin/rtrans-params-to-yaml.py` и `config/config.yaml`. Секция `de_excel:`
+  задаёт `top_n` (по умолчанию `[5000, 1000, 100, 50]`), `padj_threshold`
+  (0.05), `lfc_threshold` (1.0), `max_genes`, `max_models` и
+  `max_formatted_cells` (35000); неизвестные ключи/неверные типы отклоняются.
+- **План и DAG**: `workflow/scripts/analysis_plan.py` регистрирует шаг
+  `de_excel` (kind `modern`, scope `per_model`, `depends_on: ["modern_de"]`),
+  outputs `models/<slug>/de_excel/de_excel.xlsx|de_excel.manifest.json` и
+  `de_excel/de_excel.xlsx|de_excel.manifest.json`, per-model manifest
+  `de_excel`, top manifest `(de_excel)` и `inputs.de_excel`; при
+  `steps.modern_de: false` — `missing_prerequisite`, при
+  `steps.de_excel: false` — `disabled_by_config`. `common.smk`:
+  `de_excel_config_b64()`, `de_excel_targets()`, `de_excel_joint_targets()`,
+  `de_excel_inputs()`, `de_excel_joint_inputs()` (активные
+  `modern_de.manifest.json` всех моделей, config/samples/plan; для legacy
+  организмов — явные `CPMs.tsv`/`prepare.manifest.json`). `pipeline_output_targets`
+  и `run_manifest` включают `de_excel`; `reports` зависит от `de_excel` и
+  получает per-model/joint манифесты. Снимок `config/analysis_plan.json`
+  обновлён.
+- **Активные входы и научная корректность**: читаются только активные
+  `modern/modern_de.manifest.json` и объявленные в них файлы (с проверкой
+  `files`/`file_sizes`, без сканирования устаревших каталогов). Явные `NA`
+  вместо нулей; `log2CPM = log2(CPM)` при `CPM > 0`, иначе явный `NA` (без
+  pseudocount/zero-fill). Per-model книга: `Summary` (дизайн/формула,
+  коэффициент/контраст, референсные уровни, направление/знак коэффициента,
+  пороги, `counts_validation`, `counts_cache`, skipped/fallbacks, provenance),
+  `Methods`, отдельные листы `DE_DESeq2_apeglm`/`DE_DESeq2_MLE`/`DE_limma_voom`/
+  `DE_limma_trend`/`DE_two_sample_log2FC`, `Expression_CPM`,
+  `Expression_log2CPM`, `Sample_metadata`. Two-sample descriptive явно помечен
+  `descriptive; no p-values`, p-value/FDR — `NA`, без p/FDR шкал; DESeq2 MLE
+  fallback помечен как fallback. CPM берётся из объявленного `cpm_matrix.tsv`
+  либо (только если он не объявлен) из явного legacy `results/CPMs.tsv`,
+  проверенного по `prepare.manifest.json`; источник/fallback пишутся в
+  Summary/манифест. Совместная книга `results/de_excel/de_excel.xlsx`:
+  `Summary`, `Models`, `Methods`, `TopN_status`, `Top_<N>` для каждого N из
+  `top_n`, `Excluded_genes`, `LogFC_inferential`, `Padj_inferential`,
+  `LogFC_descriptive`, `CPM_profiles`, `log2CPM_profiles`, `Sample_metadata`.
+- **Значимость/ранжирование/разделение**: significance = finite
+  `padj < padj_threshold` и `|log2FC| >= lfc_threshold` только для
+  инференциальных методов; ranking = `n_models_significant` desc,
+  `n_methods_significant` desc, `min_padj` asc, `max_abs_log2FC` desc,
+  `gene_id` asc. Гены без валидных инференциальных p-value перечислены в
+  `Excluded_genes` (не в Top-N молча). Если значимых генов меньше N, лист
+  содержит все прошедшие гены, статус/счётчики — в `TopN_status`, `Summary` и
+  манифесте. Descriptive two-sample модели не ранжируются, показываются в
+  `Models`/`Summary` с `descriptive; no p-values` и отдельном
+  `LogFC_descriptive`; при отсутствии инференциальных моделей Top-N листы пустые
+  с явным статусом. Направления/единицы подписаны в каждой колонке
+  модель/метод; при разных направлениях — предупреждение
+  `multiple_directions`. `max_models` исключает модели явно
+  (`excluded_by_max_models`), `max_genes` ограничивает data-листы и эффективный
+  Top-N; обрезки пишутся в манифест/Summary. CPM/log2CPM профили строятся для
+  выбранных топ-генов/моделей; для descriptive-only выбор генов явно помечен.
+- **Форматирование**: закреплённые заголовки, автофильтры, читаемые ширины,
+  direction-aware оранжевые/синие data bars log2FC (`#E26500`/`#1D88EA`),
+  трёхцветные шкалы p/FDR (`#9ECE49`/`#FFE08D`/`#FFFFFF`), цветовые шкалы CPM
+  и data bars `#FFB910` для log2CPM; per-cell data bars ограничены
+  `max_formatted_cells` с явной записью обрезки. Генерация детерминирована
+  (фиксированные свойства книги, без wall-clock timestamp).
+- **Манифесты/проверки/провенанс**: `de_excel.manifest.json` содержит
+  `files`/`file_sizes`, статусы, пороги/ранжирование, методы, лимиты,
+  `warnings`/`fallbacks`, provenance-пути; `bin/check_results.py` проверяет
+  per-model и top-level `results/de_excel/` (включая scan-режим и stale/
+  размеры), `run_manifest.py` подхватывает артефакты и warnings/fallbacks
+  `de_excel`, Quarto-отчёты (`reports/model_report.qmd`,
+  `reports/summary_report.qmd`) показывают статус книг.
+- **Тесты**: `tests/test_de_excel.py` (openpyxl: листы/колонки/форматирование,
+  direction-aware data bars, p/FDR и CPM шкалы, descriptive separation,
+  Top-N ранжирование/tie-break/малое число генов/descriptive-only, `NA`/missing
+  методы, DESeq2 MLE fallback, legacy CPM fallback, joint vs per-model
+  consistency, `max_genes`/`max_models`, манифесты `files`/`file_sizes`,
+  CLI/determinism) и `tests/test_de_excel_wiring.py` (план/схема/валидация/
+  конвертер/Snakefile/check_results/run_manifest/docs/CI/legacy-входы).
+  Обновлены существующие ожидания плана/check_results/benchmarks и
+  `benchmarks/resource_defaults.yaml` (`de_excel`, `de_excel_joint`); в CI
+  `python-tests` и `snakemake-dry-run` добавлен `xlsxwriter`. Локально (Windows,
+  Python 3.12, без R) выполнены Python-тесты, `py_compile`, `check_config.py`,
+  `snakemake -n`; серверный smoke (Atlant/human, размеры книг и Top-N листов)
+  остаётся для CI/сервера.

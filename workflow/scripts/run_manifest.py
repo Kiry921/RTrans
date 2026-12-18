@@ -982,6 +982,54 @@ def collect_warnings_and_fallbacks(root, config: dict, plan: dict,
                 mode=cache_info.get("mode"),
             )
 
+    # de_excel workbooks (issue #27): ingest explicit warnings/fallbacks from
+    # per-model and joint manifests (e.g. legacy CPMs.tsv fallback, missing DE
+    # methods, max_models/max_genes truncation, descriptive-only models).
+    def _ingest_de_excel_manifest(manifest, source_slug=None):
+        if not isinstance(manifest, dict):
+            return
+        for entry in manifest.get("warnings") or []:
+            if not isinstance(entry, dict):
+                continue
+            code = entry.get("code") or "de_excel_warning"
+            details = entry.get("details") if isinstance(entry.get("details"), dict) else {}
+            if source_slug and "model" not in details:
+                details = {**details, "model": source_slug}
+            _add_warning(
+                warnings, f"de_excel_{code}", "de_excel",
+                entry.get("message") or f"de_excel warning {code}",
+                severity=entry.get("severity") or "warning",
+                **({"details": details} if details else {}),
+            )
+        for entry in manifest.get("fallbacks") or []:
+            if not isinstance(entry, dict):
+                continue
+            code = entry.get("code") or "de_excel_fallback"
+            details = entry.get("details") if isinstance(entry.get("details"), dict) else {}
+            model_key = details.get("model") or source_slug
+            if any(
+                isinstance(fb, dict) and fb.get("code") == code
+                and (fb.get("details") or {}).get("model") == model_key
+                for fb in fallbacks
+            ):
+                continue
+            if model_key and "model" not in details:
+                details = {**details, "model": model_key}
+            _add_fallback(
+                fallbacks, code, "de_excel",
+                entry.get("message") or f"de_excel fallback {code}",
+                **({"details": details} if details else {}),
+            )
+
+    for slug in sorted(expected_models):
+        de_excel_rel = (expected_models.get(slug) or {}).get("de_excel")
+        if not de_excel_rel:
+            continue
+        de_excel_manifest = _read_json_if_exists(results_abs / de_excel_rel)
+        _ingest_de_excel_manifest(de_excel_manifest, source_slug=slug)
+    joint_de_excel = _read_json_if_exists(results_abs / "de_excel" / "de_excel.manifest.json")
+    _ingest_de_excel_manifest(joint_de_excel, source_slug=None)
+
     # QC warnings from qc.manifest.json and warning_summary.tsv.
     qc_manifest = _read_json_if_exists(results_abs / "qc" / "qc.manifest.json")
     qc_rows = _tsv_rows(results_abs / "qc" / "warning_summary.tsv")

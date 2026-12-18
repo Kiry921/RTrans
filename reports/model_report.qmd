@@ -259,7 +259,7 @@ val_or <- function(x, default = "—") {
 
 ```{r availability, results='asis'}
 files_modern <- mfiles("modern")
-legacy_keys <- setdiff(names(minfo), c("modern", "enrichplot", "de_comparison"))
+legacy_keys <- setdiff(names(minfo), c("modern", "enrichplot", "de_comparison", "de_excel"))
 legacy_files_count <- sum(vapply(legacy_keys, function(k) length(mfiles(k)), integer(1)))
 avail <- data.frame(
   Компонент = c("Legacy DE (edgeR/DESeq2)", "Modern DE (DESeq2/limma)",
@@ -595,7 +595,7 @@ if (!is.null(de_legacy)) {
   cat("Legacy DE не выполнялся для этой модели (не применимо для организма или шаг отключён).\n")
 }
 
-legacy_keys <- setdiff(names(minfo), c("modern", "enrichplot", "de", "de_comparison"))
+legacy_keys <- setdiff(names(minfo), c("modern", "enrichplot", "de", "de_comparison", "de_excel"))
 legacy_rows <- list()
 for (k in legacy_keys) {
   mi <- minfo[[k]]
@@ -731,6 +731,25 @@ if (!is.null(dc_info)) {
   cat("Пересечения значимых генов: `de_upset_intersections.tsv`; несогласия знаков: `de_sign_disagreements.tsv`.\n\n")
 } else {
   cat("Шаг de_comparison не включён/не выполнялся для этой модели.\n")
+}
+```
+
+## Excel-книги DE и профилей экспрессии (de_excel)
+
+```{r de-excel, results='asis'}
+xe_info <- minfo[["de_excel"]]
+if (!is.null(xe_info)) {
+  xe_manifest <- xe_info$manifest
+  xe_status <- if (!is.null(xe_manifest$status)) as.character(xe_manifest$status)[1] else ""
+  xe_detail <- if (!is.null(xe_manifest$status_detail)) as.character(xe_manifest$status_detail)[1] else ""
+  cat("Современная Excel-книга (`de_excel.xlsx`, Python/xlsxwriter, без R): листы по активным DE-методам, CPM/log2CPM и метаданные образцов; отсутствующие значения — явные `NA`. ")
+  cat("Описательные two-sample модели помечены `descriptive; no p-values` и не ранжируются как значимые. ")
+  cat("Пороги значимости и определение ранжирования записаны в `Summary` и `de_excel.manifest.json`.\n\n")
+  if (nzchar(xe_status)) cat(sprintf("Статус: `%s`%s.\n\n", xe_status,
+                                     if (nzchar(xe_detail)) paste0(" (", xe_detail, ")") else ""))
+  cat(sprintf("Файлы книги: %s.\n\n", paste(xe_info$files, collapse = ", ")))
+} else {
+  cat("Шаг de_excel не включён/не выполнялся для этой модели.\n")
 }
 ```
 

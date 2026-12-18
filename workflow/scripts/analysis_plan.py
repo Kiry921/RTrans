@@ -307,6 +307,7 @@ def _flag_mapping(cfg):
         ("summaries", "summaries", True),
         ("modern_de", "modern_de", True),
         ("de_comparison", "de_comparison", True),
+        ("de_excel", "de_excel", True),
         ("enrichplot_viz", "enrichplot_viz", True),
         ("cross_model", "cross_model", True),
         ("reports", "reports", True),
@@ -512,6 +513,24 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         )
     else:
         enabled["de_comparison"] = True
+
+    # de_excel depends on modern_de (active-manifest-only Python/xlsxwriter
+    # workbooks; no R dependency). steps.de_excel controls both the per-model
+    # and joint workbooks.
+    flag_path, flag_val, flag_src = flags["de_excel"]
+    if not flag_val:
+        enabled["de_excel"] = False
+        skip_reasons["de_excel"] = _skip(
+            _SKIP_DISABLED, f"{flag_path}=false ({flag_src})"
+        )
+    elif not enabled["modern_de"]:
+        enabled["de_excel"] = False
+        skip_reasons["de_excel"] = _skip(
+            _SKIP_PREREQ,
+            "requires enabled step `modern_de` (steps.modern_de=false)",
+        )
+    else:
+        enabled["de_excel"] = True
 
     # enrichplot_viz depends on modern_de (inputs come from its manifest only)
     flag_path, flag_val, flag_src = flags["enrichplot_viz"]
@@ -1046,6 +1065,40 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         manifest_key="de_comparison",
     )
 
+    # de_excel (issue #27): per-model + joint Excel workbooks (Python/xlsxwriter,
+    # no R dependency, active-manifest-only inputs)
+    de_excel_rels = []
+    for slug in slugs:
+        de_excel_rels.extend([
+            f"models/{slug}/de_excel/de_excel.xlsx",
+            f"models/{slug}/de_excel/de_excel.manifest.json",
+        ])
+    de_excel_rels.extend([
+        "de_excel/de_excel.xlsx",
+        "de_excel/de_excel.manifest.json",
+    ])
+    de_excel_inputs = ["config/config.yaml", samples_in]
+    for slug in slugs:
+        de_excel_inputs.append(
+            result_root(f"models/{slug}/modern/modern_de.manifest.json")
+        )
+    if legacy_applicable:
+        de_excel_inputs += [
+            result_root("CPMs.tsv"),
+            result_root("prepare.manifest.json"),
+        ]
+    add_step(
+        "de_excel",
+        kind="modern",
+        scope="per_model",
+        applicable=True,
+        depends_on=["modern_de"],
+        inputs=de_excel_inputs,
+        outputs_results_rel=de_excel_rels,
+        outputs_root=[result_root(r) for r in de_excel_rels],
+        manifest_key="de_excel",
+    )
+
     # enrichplot_viz
     rels = [
         f"models/{slug}/enrichplot/enrichplot.manifest.json" for slug in slugs
@@ -1143,6 +1196,12 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
             result_root(f"models/{slug}/de_comparison/de_comparison.manifest.json")
             for slug in slugs
         )
+    if enabled.get("de_excel"):
+        reports_inputs.extend(
+            result_root(f"models/{slug}/de_excel/de_excel.manifest.json")
+            for slug in slugs
+        )
+        reports_inputs.append(result_root("de_excel/de_excel.manifest.json"))
     if enabled.get("cross_model"):
         reports_inputs.append(result_root("cross_model/cross_model.manifest.json"))
     report_ids = []
@@ -1154,6 +1213,8 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         report_ids.append("modern_de")
     if enabled.get("de_comparison"):
         report_ids.append("de_comparison")
+    if enabled.get("de_excel"):
+        report_ids.append("de_excel")
     if enabled.get("enrichplot_viz"):
         report_ids.append("enrichplot_viz")
     if enabled.get("cross_model"):
@@ -1187,8 +1248,8 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
             "summaries", "annotation_resources", "wikipathways_gmt", "qc",
             "annotation_coverage",
             "modern_de_design", "modern_de_de", "modern_de_genesets",
-            "modern_de_plots", "modern_de", "de_comparison", "enrichplot_viz",
-            "cross_model", "wgcna", "reports",
+            "modern_de_plots", "modern_de", "de_comparison", "de_excel",
+            "enrichplot_viz", "cross_model", "wgcna", "reports",
         ]
     )
     run_manifest_deps = [
@@ -1218,7 +1279,7 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         "summaries", "annotation_resources", "wikipathways_gmt",
         "qc", "annotation_coverage",
         "modern_de_design", "modern_de_de", "modern_de_genesets",
-        "modern_de_plots", "modern_de", "de_comparison",
+        "modern_de_plots", "modern_de", "de_comparison", "de_excel",
         "enrichplot_viz", "cross_model", "wgcna", "reports", "run_manifest",
     ]
     steps = {sid: step_defs[sid] for sid in step_order if sid in step_defs}
@@ -1231,6 +1292,8 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
             mp["modern"] = f"models/{slug}/modern/modern_de.manifest.json"
         if enabled.get("de_comparison"):
             mp["de_comparison"] = f"models/{slug}/de_comparison/de_comparison.manifest.json"
+        if enabled.get("de_excel"):
+            mp["de_excel"] = f"models/{slug}/de_excel/de_excel.manifest.json"
         if enabled.get("enrichplot_viz"):
             mp["enrichplot"] = f"models/{slug}/enrichplot/enrichplot.manifest.json"
         if enabled.get("de"):
@@ -1277,6 +1340,11 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         top_manifests.append({
             "label": "(qc)", "step": "qc",
             "path": "qc/qc.manifest.json",
+        })
+    if enabled.get("de_excel"):
+        top_manifests.append({
+            "label": "(de_excel)", "step": "de_excel",
+            "path": "de_excel/de_excel.manifest.json",
         })
     if enabled.get("cross_model"):
         top_manifests.append({
@@ -1356,6 +1424,7 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
                 "gene_sets": resolve_modern_gene_sets(cfg, profile),
             },
             "cross_model": copy.deepcopy(cfg.get("cross_model") or {}),
+            "de_excel": copy.deepcopy(cfg.get("de_excel") or {}),
         },
         "expected_outputs": {
             "model_manifests": model_manifests,

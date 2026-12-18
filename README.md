@@ -52,6 +52,8 @@ snakemake modern_de_design_all --cores 1    # стадия design/data: диза
 snakemake modern_de_de_all --cores 4        # стадия DE: DESeq2/limma/two-sample таблицы
 snakemake modern_de_genesets_all --cores 4  # стадия gene sets: fgsea/GSVA/ssGSEA
 snakemake modern_de_plots_all --cores 1     # стадия графиков (volcano/MA/log2fc)
+snakemake de_excel_all --cores 1            # Excel-книги DE/CPM: per-model + совместная (Python/xlsxwriter, issue #27)
+snakemake de_excel_joint_all --cores 1      # только совместная книга results/de_excel/ (Top-N, CPM/log2CPM, LogFC)
 snakemake enrichplot_all --cores 4          # современный слой ORA + enrichplot (dotplot/cnetplot/emapplot/heatplot, GSEA-графики)
 snakemake enrichment_all --cores 8          # legacy-обогащение (все БД и виды classic/trends; WikiPathways GMT скачивается автоматически)
 snakemake all --cores 8 --until reports_all               # всё до отчётов включительно
@@ -123,6 +125,14 @@ reports`).
   (по умолчанию `true`), `rscript_timeout_seconds` (60), `env_file`
   (`workflow/envs/rtrans.yaml`); неизвестные ключи отклоняются схемой и
   `config_validation.py`;
+- `de_excel` — необязательные опции современных Excel-книг DE/экспрессии
+  (issue #27; `steps.de_excel` по умолчанию `true`, требует `modern_de`):
+  `top_n` (по умолчанию `[5000, 1000, 100, 50]` — отдельные листы `Top_5000`,
+  `Top_1000`, `Top_100`, `Top_50` в совместной книге), `padj_threshold` (0.05),
+  `lfc_threshold` (1.0), `max_genes`/`max_models` (необязательные лимиты для
+  контроля размера файла, `null` = без лимита), `max_formatted_cells` (35000 —
+  лимит per-cell data bars). Фактические значения, ранжирование, обрезки и
+  provenance пишутся в `Summary` и `de_excel.manifest.json`;
 - `cross_model` — необязательные пороги/опции межмодельного шага:
   `padj_threshold` (0.05), `lfc_threshold` (1.0), `top_genes` (50),
   `max_intersections` (20), `min_common_genes` (10), `similarity_method`
@@ -569,6 +579,8 @@ results/
   models/<slug>/modern/stages/modern_de_*.manifest.json  # stage-манифесты (design/de/genesets/plots)
   .modern_de_stages/<slug>/{design,de,genesets,plots}.rds # скрытые stage-состояния (issue #9)
   models/<slug>/de_comparison/...                        # de_comparison (сравнение методов DE, HTML/UpSet)
+  models/<slug>/de_excel/de_excel.xlsx, de_excel.manifest.json  # Excel-книга модели (#27)
+  de_excel/de_excel.xlsx, de_excel.manifest.json         # совместная Excel-книга по моделям (#27)
   models/<slug>/enrichplot/ora_*.tsv, plots/...          # enrichplot_viz (ORA + графики)
   models/<slug>/report/model_report.html                 # Quarto-отчёт по модели
   reports/summary_report.html                            # сводный отчёт (UpSet, fgsea, cross_model)
@@ -883,6 +895,95 @@ DESeq2 (apeglm-shrunken или явный MLE-fallback), limma-voom и limma-tre
   новых образцов/экспериментов или ортогональных измерений. Это явно указано в
   HTML-отчёте, `de_comparison.manifest.json`, модели отчёта Quarto и разделе
   документации.
+### Excel-книги DE и профилей экспрессии (`de_excel`, цели `de_excel_all`/`de_excel_joint_all`, `steps.de_excel`)
+
+Шаг `de_excel` (issue #27; `workflow/scripts/step_de_excel.py` +
+`workflow/scripts/de_excel.py`, правило `workflow/rules/de_excel.smk`) строит
+современные Excel-книги на чистом Python/xlsxwriter (без R-зависимости) для
+всех организмов. Входы читаются только из активного
+`modern/modern_de.manifest.json` и объявленных в нём файлов (без сканирования
+устаревших каталогов); legacy-only модели без активного modern-манифеста не
+смешиваются с modern-результатами и явно помечаются `unavailable` в совместной
+книге (legacy Excel-отчёты `Analyze.GLM` не изменяются; для legacy-организмов
+поддержан явный fallback `results/CPMs.tsv`). Отсутствующие значения пишутся
+явным `NA`, без молчаливой подмены нулями. `steps.de_excel` включён по
+умолчанию, требует `modern_de` (иначе `missing_prerequisite`) и отключается
+`steps.de_excel: false`.
+
+- **Per-model книга** `results/models/<slug>/de_excel/de_excel.xlsx`:
+  - `Summary` — формула/дизайн, коэффициент/контраст, референсные уровни,
+    направление и знак коэффициента, пороги значимости, `counts_validation`,
+    `counts_cache`, `skipped_steps` из плана, fallback'и, provenance-пути,
+    статусы методов и выражения;
+  - `Methods` — все активные/отсутствующие/not_requested DE-методы с явным
+    статусом (DESeq2 apeglm или MLE fallback, limma-voom, limma-trend,
+    two-sample descriptive);
+  - `DE_<method>` — отдельный лист на активную таблицу (`DE_DESeq2_apeglm`,
+    `DE_DESeq2_MLE`, `DE_limma_voom`, `DE_limma_trend`,
+    `DE_two_sample_log2FC`); two-sample помечен `descriptive; no p-values`,
+    p-value/FDR-колонки у него явные `NA` и не форматируются как значимые;
+  - `Expression_CPM`/`Expression_log2CPM` — CPM и `log2(CPM)` по образцам
+    (CPM <= 0 или missing -> `NA`, без pseudocount/zero-fill); источник —
+    объявленный `cpm_matrix.tsv`, либо явный legacy-fallback
+    `results/CPMs.tsv` (только если `cpm_matrix.tsv` не объявлен и
+    `prepare.manifest.json` объявляет `CPMs.tsv`; fallback пишется в Summary и
+    манифест); при отсутствии источника листы содержат явный статус `NA: ...`;
+  - `Sample_metadata` — метаданные из `config/samples` с флагами
+    `used_in_model`/`in_cpm_matrix`.
+- **Совместная книга** `results/de_excel/de_excel.xlsx`: `Summary`, `Models`,
+  `Methods`, `TopN_status`, листы `Top_<N>` для каждого N из `de_excel.top_n`
+  (по умолчанию `Top_5000`, `Top_1000`, `Top_100`, `Top_50`), `Excluded_genes`,
+  `LogFC_inferential`, `Padj_inferential`, `LogFC_descriptive`,
+  `CPM_profiles`, `log2CPM_profiles`, `Sample_metadata`.
+  - **Значимость и ранжирование** определены явно:
+    `padj < padj_threshold` и `|log2FC| >= lfc_threshold` (только finite,
+    только инференциальные методы); ранжирование —
+    `n_models_significant` desc, `n_methods_significant` desc, `min_padj` asc,
+    `max_abs_log2FC` desc, `gene_id` asc (детерминированный tie-break). Гены
+    без валидных инференциальных p-value не попадают в Top-N молча — они
+    перечислены в `Excluded_genes` с причиной и счётчиками. Если значимых
+    генов меньше N, лист содержит все прошедшие гены, а статус/счётчик
+    (`n_passing`, `rows_written`, `truncated`, текст статуса) пишется в
+    `TopN_status`, `Summary` и манифест.
+  - **Описательные two-sample модели** не ранжируются как значимые; они явно
+    отмечены `descriptive; no p-values` в `Models`/`Summary` и вынесены в
+    отдельный лист `LogFC_descriptive` (без p-value/FDR и без смешивания с
+    `LogFC_inferential`/`Padj_inferential`). При отсутствии инференциальных
+    моделей Top-N листы остаются с заголовком и явным пустым статусом, а
+    `LogFC_descriptive`/CPM-профили заполняются по описательным генам.
+  - **Направления и единицы:** каждая колонка модель/метод подписана своим
+    направлением и единицами `log2FC`; при разных направлениях пишется
+    предупреждение `multiple_directions` в Summary/манифест.
+  - **Лимиты:** `max_models` ограничивает число моделей в совместной книге
+    (исключённые перечислены в `Models`/`Summary`/манифесте с
+    `excluded_by_max_models`), `max_genes` ограничивает строки data-листов и
+    эффективный размер Top-N; все обрезки пишутся в манифест/Summary.
+  - **CPM/log2CPM профили** строятся для выбранных топ-генов и моделей с
+    цветовой визуализацией; для описательных-only моделей выбор генов явно
+    помечается как `descriptive_only_top_abs_log2FC (not significance ranking)`.
+- **Форматирование как в legacy-отчётах:** закреплённые заголовки
+  (`freeze_panes`), автофильтры, direction-aware оранжевые/синие data bars для
+  log2FC (положительный — `#E26500`, отрицательный — `#1D88EA`), трёхцветные
+  шкалы для p/FDR (`#9ECE49`/`#FFE08D`/`#FFFFFF`), цветовые шкалы CPM и
+  data bars `#FFB910` для log2CPM, читаемые ширины колонок, явные статусы
+  `NA`/fallback/descriptive.
+- **Манифесты и проверки:** `de_excel.manifest.json` (`files`/`file_sizes`,
+  статусы, пороги, методы, fallbacks/warnings, provenance, лимиты) для каждой
+  модели и совместной книги; `bin/check_results.py --config` ожидает
+  `models/<slug>/de_excel/de_excel.manifest.json` и
+  `de_excel/de_excel.manifest.json` (плюс scan-режим проверяет
+  `results/de_excel/`), `run_manifest.py` подхватывает артефакты и
+  warnings/fallbacks `de_excel`, Quarto-отчёты показывают статус книг.
+- **Тесты:** `tests/test_de_excel.py` (openpyxl: листы/колонки, freeze/autofilter,
+  conditional formatting, direction-aware log2FC, descriptive separation,
+  Top-N ранжирование/tie-break/малое число генов/descriptive-only, `NA`/missing
+  methods, legacy CPM fallback, joint vs per-model consistency, лимиты,
+  манифесты, CLI/determinism) и `tests/test_de_excel_wiring.py`
+  (план/схема/валидация/конвертер/Snakefile/check_results/run_manifest/docs/CI).
+  Локально: `python -m unittest discover -s tests -p "test_*.py" -v`; на
+  сервере/CI — smoke на Atlant/human и проверка размеров книг/листов Top-N
+  (`xlsxwriter` добавлен в `python-tests` и `snakemake-dry-run` CI).
+
 ### Версионируемые запуски: `run_manifest`, провенанс и целостность артефактов
 
 Шаг `run_manifest` (правило `workflow/rules/run_manifest.smk`, цель
@@ -1329,6 +1430,9 @@ workflow/scripts/modern_de_shared.R, modern_de_{design,de,genesets,plots,manifes
 workflow/rules/modern_de.smk   правила стадий modern_de + финальный манифест (#9)
 workflow/scripts/step_de_comparison.R  CLI-шаг сравнения DE-методов
 workflow/rules/de_comparison.smk  правило per-model de_comparison
+workflow/scripts/de_excel.py   логика Excel-книг DE/CPM (xlsxwriter, issue #27)
+workflow/scripts/step_de_excel.py  CLI/rule-точка входа de_excel
+workflow/rules/de_excel.smk    правила per-model/joint de_excel (results/.../de_excel/*)
 workflow/scripts/cross_model.R  логика межмодельного анализа (#17)
 workflow/scripts/step_cross_model.R  CLI-шаг cross_model
 workflow/rules/cross_model.smk  правило cross_model (results/cross_model/*)

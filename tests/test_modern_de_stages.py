@@ -98,6 +98,7 @@ class ModernDeStagePlanTests(unittest.TestCase):
             {
                 "modern": "models/m1/modern/modern_de.manifest.json",
                 "de_comparison": "models/m1/de_comparison/de_comparison.manifest.json",
+                "de_excel": "models/m1/de_excel/de_excel.manifest.json",
                 "enrichplot": "models/m1/enrichplot/enrichplot.manifest.json",
             },
         )
