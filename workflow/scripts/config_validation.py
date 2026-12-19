@@ -639,6 +639,240 @@ def _validate_dashboard_config(config):
     return errors
 
 
+_CUSTOM_SET_RESERVED_IDS = {
+    "go_bp", "go_cc", "go_mf", "go", "kegg", "interpro", "mapman",
+    "wikipathways", "plant_reactome",
+}
+_CUSTOM_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]*$")
+_CUSTOM_SET_KEYS = {
+    "id", "label", "format", "path", "url", "filename", "namespace",
+    "id_map", "id_mapping", "timeout", "sep", "header", "gene_id_column",
+    "term_id_column", "term_name_column", "namespace_column", "filter_column",
+    "filter_values", "filter_mode", "use_description_as_name",
+}
+_ID_MAP_COMMON_KEYS = {"id", "method", "label", "timeout"}
+_ID_MAP_TABLE_KEYS = {
+    "path", "url", "filename", "sep", "from_column", "to_column",
+    "score_column", "evalue_column", "score_direction", "max_targets",
+    "max_evalue",
+}
+_ID_MAP_DIAMOND_KEYS = {
+    "query_fasta", "subject_fasta", "query_filename", "subject_filename",
+    "query_id_strip", "subject_id_strip", "executable", "evalue",
+    "max_targets", "threads", "mode", "extra_args",
+}
+_DIAMOND_MODES = {"fast", "mid-sensitive", "sensitive", "more-sensitive", "very-sensitive"}
+
+
+def _custom_is_url(value):
+    return isinstance(value, str) and re.match(r"^https?://", value.strip(), re.I) is not None
+
+
+def _custom_effective_organism(config, root):
+    org = config.get("organism")
+    if isinstance(org, dict):
+        if any(k in org for k in ("custom_gene_sets", "id_mappings", "id_mapping")):
+            return org
+        try:
+            from analysis_plan import resolve_organism_profile
+            resolved = resolve_organism_profile(config, root)
+            return resolved if isinstance(resolved, dict) else {}
+        except Exception:
+            return {}
+    if isinstance(org, str):
+        try:
+            from analysis_plan import resolve_organism_profile
+            resolved = resolve_organism_profile(config, root)
+            return resolved if isinstance(resolved, dict) else {}
+        except Exception:
+            return {}
+    return {}
+
+
+def _validate_custom_annotation_config(config, root):
+    """Validate declarative custom gene sets and ID/orthology mappings (#28)."""
+    errors = []
+    org = _custom_effective_organism(config, root)
+    if not isinstance(org, dict):
+        return errors
+
+    def _is_pos_number(v):
+        return (isinstance(v, (int, float)) and not isinstance(v, bool)
+                and math.isfinite(float(v)) and float(v) > 0)
+
+    def _is_pos_int(v):
+        return (isinstance(v, int) and not isinstance(v, bool) and v >= 1)
+
+    def _check_local(value, field, label):
+        if not isinstance(value, str) or not value.strip():
+            errors.append(f"{label}.{field}: must be a non-empty path or URL string")
+            return
+        if _custom_is_url(value):
+            return
+        p = Path(value.strip())
+        if not p.is_absolute():
+            p = Path(root) / p
+        if not p.exists() or not p.is_file():
+            errors.append(f"{label}.{field}: custom input file not found: {p}")
+
+    raw_maps = org["id_mappings"] if "id_mappings" in org else org.get("id_mapping")
+    map_ids = set()
+    if raw_maps is not None:
+        if isinstance(raw_maps, dict) and "id" in raw_maps:
+            raw_maps = [raw_maps]
+        if not isinstance(raw_maps, list):
+            errors.append("`organism.id_mappings` must be a list of mappings")
+            raw_maps = []
+        for idx, ent in enumerate(raw_maps):
+            label = f"organism.id_mappings[{idx}]"
+            if not isinstance(ent, dict):
+                errors.append(f"{label}: must be a mapping")
+                continue
+            mid = ent.get("id")
+            if not isinstance(mid, str) or not _CUSTOM_ID_RE.match(mid.strip()):
+                errors.append(f"{label}.id: required safe identifier (letters, digits, _.-); got {mid!r}")
+            else:
+                mid = mid.strip()
+                if mid in map_ids:
+                    errors.append(f"{label}.id: duplicate id mapping id {mid!r}")
+                map_ids.add(mid)
+            method = str(ent.get("method") or "table").strip().lower()
+            if method not in ("table", "diamond"):
+                errors.append(f"{label}.method: must be 'table' or 'diamond', got {method!r}")
+                method = "table"
+            allowed = _ID_MAP_COMMON_KEYS | (
+                _ID_MAP_TABLE_KEYS if method == "table" else _ID_MAP_DIAMOND_KEYS
+            )
+            for key in ent:
+                if key not in allowed:
+                    errors.append(f"{label}: unknown key {key!r} for method {method!r}")
+            if "timeout" in ent and (not _is_pos_number(ent["timeout"])):
+                errors.append(f"{label}.timeout: must be a positive number")
+            if "label" in ent and not isinstance(ent["label"], str):
+                errors.append(f"{label}.label: must be a string")
+            if method == "table":
+                has_path = ent.get("path") not in (None, "")
+                has_url = ent.get("url") not in (None, "")
+                if has_path == has_url:
+                    errors.append(f"{label}: exactly one of path or url is required")
+                if has_path:
+                    _check_local(ent.get("path"), "path", label)
+                if has_url and not _custom_is_url(ent.get("url")):
+                    errors.append(f"{label}.url: must be an http(s) URL or use path for local files")
+                for key in ("from_column", "to_column", "score_column", "evalue_column"):
+                    if key in ent and (not isinstance(ent[key], str) or not ent[key].strip()):
+                        errors.append(f"{label}.{key}: must be a non-empty string")
+                if "sep" in ent and (not isinstance(ent["sep"], str) or not ent["sep"]):
+                    errors.append(f"{label}.sep: must be a non-empty string")
+                if "score_direction" in ent and str(ent["score_direction"]).lower() not in ("min", "max"):
+                    errors.append(f"{label}.score_direction: must be 'min' or 'max'")
+                if "max_targets" in ent and not _is_pos_int(ent["max_targets"]):
+                    errors.append(f"{label}.max_targets: must be a positive integer")
+                if "max_evalue" in ent and not _is_pos_number(ent["max_evalue"]):
+                    errors.append(f"{label}.max_evalue: must be a positive number")
+            else:
+                for key in ("query_fasta", "subject_fasta"):
+                    if ent.get(key) in (None, ""):
+                        errors.append(f"{label}.{key}: required for method 'diamond'")
+                    else:
+                        _check_local(ent.get(key), key, label)
+                for key in ("query_filename", "subject_filename", "executable"):
+                    if key in ent and (not isinstance(ent[key], str) or not ent[key].strip()):
+                        errors.append(f"{label}.{key}: must be a non-empty string")
+                for key in ("query_id_strip", "subject_id_strip"):
+                    if key in ent and ent[key] not in (None, ""):
+                        if not isinstance(ent[key], str):
+                            errors.append(f"{label}.{key}: must be a regex string")
+                        else:
+                            try:
+                                re.compile(ent[key])
+                            except re.error as exc:
+                                errors.append(f"{label}.{key}: invalid regex ({exc})")
+                if "evalue" in ent and not _is_pos_number(ent["evalue"]):
+                    errors.append(f"{label}.evalue: must be a positive number")
+                if "max_targets" in ent and not _is_pos_int(ent["max_targets"]):
+                    errors.append(f"{label}.max_targets: must be a positive integer")
+                if "threads" in ent and not _is_pos_int(ent["threads"]):
+                    errors.append(f"{label}.threads: must be a positive integer")
+                if "mode" in ent and str(ent["mode"]).lower() not in _DIAMOND_MODES:
+                    errors.append(f"{label}.mode: must be one of {sorted(_DIAMOND_MODES)}")
+                if "extra_args" in ent:
+                    ea = ent["extra_args"]
+                    if not isinstance(ea, list) or any(not isinstance(x, str) or not x for x in ea):
+                        errors.append(f"{label}.extra_args: must be a list of non-empty strings")
+
+    raw_sets = org.get("custom_gene_sets")
+    set_ids = set()
+    if raw_sets is not None:
+        if isinstance(raw_sets, dict) and "id" in raw_sets:
+            raw_sets = [raw_sets]
+        if not isinstance(raw_sets, list):
+            errors.append("`organism.custom_gene_sets` must be a list of mappings")
+            raw_sets = []
+        for idx, ent in enumerate(raw_sets):
+            label = f"organism.custom_gene_sets[{idx}]"
+            if not isinstance(ent, dict):
+                errors.append(f"{label}: must be a mapping")
+                continue
+            for key in ent:
+                if key not in _CUSTOM_SET_KEYS:
+                    errors.append(f"{label}: unknown key {key!r}")
+            sid = ent.get("id")
+            if not isinstance(sid, str) or not _CUSTOM_ID_RE.match(sid.strip()):
+                errors.append(f"{label}.id: required safe identifier (letters, digits, _.-); got {sid!r}")
+            else:
+                sid = sid.strip()
+                if sid.lower() in _CUSTOM_SET_RESERVED_IDS:
+                    errors.append(f"{label}.id: {sid!r} collides with a built-in collection id")
+                if sid in set_ids:
+                    errors.append(f"{label}.id: duplicate custom gene set id {sid!r}")
+                set_ids.add(sid)
+            fmt = str(ent.get("format") or "term2gene").strip().lower()
+            if fmt not in ("gmt", "term2gene", "tsv"):
+                errors.append(f"{label}.format: must be 'gmt' or 'term2gene', got {fmt!r}")
+            has_path = ent.get("path") not in (None, "")
+            has_url = ent.get("url") not in (None, "")
+            if has_path == has_url:
+                errors.append(f"{label}: exactly one of path or url is required")
+            if has_path:
+                _check_local(ent.get("path"), "path", label)
+            if has_url and not _custom_is_url(ent.get("url")):
+                errors.append(f"{label}.url: must be an http(s) URL or use path for local files")
+            for key in ("filename", "namespace", "sep", "gene_id_column", "term_id_column",
+                        "term_name_column", "namespace_column", "filter_column"):
+                if key in ent and ent[key] is not None and (not isinstance(ent[key], str) or not ent[key].strip()):
+                    errors.append(f"{label}.{key}: must be a non-empty string")
+            if "header" in ent and not isinstance(ent["header"], bool):
+                errors.append(f"{label}.header: must be a boolean")
+            if "use_description_as_name" in ent and not isinstance(ent["use_description_as_name"], bool):
+                errors.append(f"{label}.use_description_as_name: must be a boolean")
+            if "timeout" in ent and not _is_pos_number(ent["timeout"]):
+                errors.append(f"{label}.timeout: must be a positive number")
+            if ent.get("filter_column") not in (None, "") and ent.get("filter_values") in (None, "", []):
+                errors.append(f"{label}.filter_values: required when filter_column is set")
+            if "filter_values" in ent and ent["filter_values"] is not None:
+                fv = ent["filter_values"]
+                if isinstance(fv, str):
+                    if not fv.strip():
+                        errors.append(f"{label}.filter_values: must not be empty")
+                elif isinstance(fv, list):
+                    if not fv or any(not isinstance(x, (str, int, float)) or isinstance(x, bool) or not str(x).strip() for x in fv):
+                        errors.append(f"{label}.filter_values: must be a non-empty list of scalar values")
+                else:
+                    errors.append(f"{label}.filter_values: must be a string or list")
+            if "filter_mode" in ent and str(ent["filter_mode"]).lower() not in ("include", "exclude"):
+                errors.append(f"{label}.filter_mode: must be 'include' or 'exclude'")
+            map_ref = ent.get("id_map") if ent.get("id_map") not in (None, "") else ent.get("id_mapping")
+            if ent.get("id_map") not in (None, "") and ent.get("id_mapping") not in (None, ""):
+                errors.append(f"{label}: use only one of id_map/id_mapping")
+            if map_ref not in (None, ""):
+                if not isinstance(map_ref, str) or not map_ref.strip():
+                    errors.append(f"{label}.id_map: must be a mapping id string")
+                elif map_ref.strip() not in map_ids:
+                    errors.append(f"{label}.id_map: unknown id mapping {map_ref!r} (define it in organism.id_mappings)")
+    return errors
+
+
 def _validate_survival_config(config, root):
     """Validate the opt-in `survival:` block and steps.survival (issue #24).
 
@@ -2240,6 +2474,12 @@ def validate_workflow_config(
     checks.append({
         "name": "dashboard_config",
         "status": "failed" if len(errors) > dash_before else "passed",
+    })
+    ca_before = len(errors)
+    errors.extend(_validate_custom_annotation_config(config, root))
+    checks.append({
+        "name": "custom_annotation_config",
+        "status": "failed" if len(errors) > ca_before else "passed",
     })
     warnings = []
     survival_errors, survival_checks, survival_warnings, _survival_summary = (

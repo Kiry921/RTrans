@@ -2506,3 +2506,82 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   статическую offline/escaping проверку R-скриптов. Локально без R выполнены
   Python-тесты, `py_compile`, `check_config.py`, `analysis_plan` CLI,
   `snakemake -n`; R-тест и реальный прогон требуют CI/сервера.
+
+## 31. P1 issue #28: декларативные кастомные наборы генов и ID/ортология (`custom_gene_sets`, `id_mappings`, DIAMOND)
+
+- **Проблема/цель.** Для `custom`-геномов (например, Linum usitatissimum cv.
+  Atlant с ID `Atlant.gene.*`) обогащение строилось только встроенными
+  источниками (`interpro` из `annotation_tsv`, GO/KEGG/…); кэш `linum`/`lus`
+  (YY5, Zenodo 4872894, ID `jg*`) не мог быть использован из-за другого
+  пространства ID. Нужны общий декларативный слой произвольных GMT/TERM2GENE
+  коллекций, слой сопоставления ID/ортологии (таблица + DIAMOND) и корректная
+  проводка входов/провенанса.
+- **Контракт конфигурации (override профиля `organism`):**
+  - `custom_gene_sets` — список `{id, label?, format: gmt|term2gene (tsv),
+    path|url, filename?, namespace?, id_map?, timeout?, sep?, header?,
+    gene_id_column?, term_id_column?, term_name_column?, namespace_column?,
+    filter_column?, filter_values?, filter_mode: include|exclude?,
+    use_description_as_name?}`. Зарезервированные встроенные id
+    (`go_bp/go_cc/go_mf/go/kegg/interpro/mapman/wikipathways/plant_reactome`)
+    запрещены; id уникальны и безопасны как имя файла.
+  - `id_mappings` (алиас `id_mapping`) — список `{id, method: table|diamond,
+    label?, timeout?, ...}`:
+    - `table`: `path|url`, `filename?`, `sep?`, `from_column` (default
+      `from_id`), `to_column` (`to_id`), `score_column?`, `evalue_column?`,
+      `score_direction: max|min`, `max_targets` (default 1), `max_evalue?`;
+    - `diamond`: `query_fasta` (протеом источника ID коллекций), `subject_fasta`
+      (протеом целевого организма), `query_filename?`, `subject_filename?`,
+      `executable` (default `diamond`), `evalue` (1e-5), `max_targets` (1),
+      `threads` (1), `mode` (`fast` по умолчанию; `mid-sensitive`, `sensitive`,
+      `more-sensitive`, `very-sensitive`), `query_id_strip?`,
+      `subject_id_strip?` (regex обрезки ID транскриптов), `extra_args?`
+      (список строк). Канонический маппинг: `from_id` = query/source gene →
+      `to_id` = subject/target gene.
+  - Локальные `path`, `query_fasta`, `subject_fasta` и файлы `custom_gene_sets`
+    валидируются (`_validate_custom_annotation_config`, check
+    `custom_annotation_config`), попадают в `analysis_plan.steps.annotation_resources.inputs`,
+    `resources.annotation.expected_profile_sources` и
+    `annotation_rule_inputs` (`custom_input_i`, а также `config_source_i` для
+    merged configfile), поэтому изменение файла/конфига перезапускает шаг.
+- **R-реализация (`workflow/scripts/annotation_resources.R`):**
+  - `cust_parse_gmt_rows` / `cust_parse_term2gene_rows` (gzip, выбор колонок,
+    фильтр include/exclude, namespace, явные ошибки/счётчики);
+  - `cust_build_id_mappings` → `id_mappings/<id>.tsv` (канонические
+    `from_id,to_id`) + `meta` (`status`, `source_sha256`, counts, tool_version,
+    params, signature/cache_hit); table-режим выбирает лучший hit по
+    evalue/score или первый по порядку с учётом `max_targets`; diamond-режим
+    запускает `diamond makedb` + `diamond blastp` в `_raw/diamond_<id>/`,
+    кэширует по SHA-256 query/subject/executable + параметрам, при отсутствии
+    executable даёт явный `skipped (diamond executable not found: ...)`,
+    ошибки/парсинг FASTA/hits не оставляют stale-файлов;
+  - `cust_build_custom_gene_sets` применяет `id_map` (many-to-many допустим при
+    `max_targets > 1`), затем `lookup_ids` к `annotation.tsv`, пишет
+    `sets/<id>.tsv.gz` через `write_sets_tsv()`, фиксирует
+    `source_file/source_sha256/source_type`, `n_source_genes`,
+    `n_mapped_source_genes`, `n_unmapped_source_genes`, `unmapped_examples`,
+    `mapping_fraction`, `n_terms/n_genes/n_pairs`; ошибки/пустые/0%-mapping
+    дают явные `failed (...)`/`skipped (...)` и удаляют старый set-файл;
+  - `annotation.manifest.json` получает `id_mappings` и статусы кастомных
+    коллекций; `load_gene_set_collection()` уже читает их для fgsea/GSVA/
+    ssGSEA/ORA/enrichplot; `annotation_coverage.R`
+    (`resource_versions.tsv`/collection specs) учитывает их;
+  - `annotation_coverage` теперь получает эффективный merged config через
+    `--config-b64` (`effective_config_b64()` в `annotation_coverage.smk`,
+    декодирование в `step_annotation_coverage.R`), поэтому counts override
+    (как у custom-прогонов) даёт правильный input universe.
+- **DIAMOND/окружение/доки:** `diamond` добавлен в
+  `workflow/envs/rtrans.yaml`; контракт и пример YAML описаны в
+  `workflow/organisms.yaml`, `README.md` и `docs/architecture.md`.
+- **Тесты:** `tests/test_custom_annotation.R` (без сети/реального DIAMOND):
+  GMT/term2gene+gzip/фильтр/ошибки колонок, table mapping (best hit,
+  max_targets=2, max_evalue, несматчившиеся source, malformed table),
+  DIAMOND через mock-executable (makedb/blastp/version, обрезка ID, cache
+  reuse без повторного вызова, missing executable status), сборка коллекций
+  через table mapping (mapped/unmapped counts/fraction, canonical set file),
+  reserved id/duplicate/stale cleanup, полная интеграция
+  `build_annotation_resources` → `annotation.manifest.json`. Python
+  `tests/test_custom_annotation_wiring.py`: валидатор (валидные/невалидные
+  структуры), `resolve_organism_profile`, `build_analysis_plan`
+  (inputs/expected_profile_sources/helper), проводка `common.smk`/
+  `annotation_coverage.smk`/`step_annotation_coverage.R`, env/CI/доки.
+  CI `r-tests` запускает `Rscript tests/test_custom_annotation.R`.

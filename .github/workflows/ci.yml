@@ -64,6 +64,8 @@ jobs:
         run: Rscript tests/test_enrichplot_inputs.R
       - name: R annotation coverage tests
         run: Rscript tests/test_annotation_coverage.R
+      - name: R custom gene sets and ID mapping tests
+        run: Rscript tests/test_custom_annotation.R
       - name: R QC diagnostics tests
         run: Rscript tests/test_qc.R
       - name: R DE method comparison tests

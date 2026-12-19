@@ -22,6 +22,7 @@ from analysis_plan import (
     PROFILE_DBS as PLAN_PROFILE_DBS,
     PUBLICATION_STEP_OUTPUTS,
     build_analysis_plan,
+    custom_annotation_local_inputs,
     resolve_modern_features as _plan_modern_features,
     resolve_modern_gene_sets as _plan_modern_gene_sets,
 )
@@ -641,9 +642,13 @@ def annotation_rule_inputs(wildcards=None):
         "scripts": script_list("step_annotation.R", "annotation.R", "annotation_resources.R",
                                "common.R", "analysis_plan.py"),
     }
+    for i, cfg_file in enumerate(CONFIG_SOURCES):
+        inputs[f"config_source_{i}"] = norm_smk_path(cfg_file)
     gs = [str(g) for g in (ORGANISM.get("gene_sets", []) or [])]
     if "wikipathways" in gs:
         inputs["wp_gmt"] = WIKIPATHWAYS_GMT
+    for i, p in enumerate(custom_annotation_local_inputs(ORGANISM, ROOT)):
+        inputs[f"custom_input_{i}"] = norm_smk_path(p)
     return inputs
 
 
@@ -669,6 +674,8 @@ def annotation_coverage_inputs(wildcards=None):
                 inputs["samples"] = ap
     except Exception:
         pass
+    for i, cfg_file in enumerate(CONFIG_SOURCES):
+        inputs[f"config_source_{i}"] = norm_smk_path(cfg_file)
     for i, p in enumerate(counts_inputs()):
         inputs[f"counts_{i}"] = p
     return inputs

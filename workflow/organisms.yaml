@@ -26,6 +26,15 @@
 #   plaza:          {species, base_url}
 #   wikipathways:   WikiPathways species file suffix or null
 #   gene_sets:      collections used for ORA and (if msigdb=false) fgsea/GSVA
+#   custom_gene_sets: declarative custom collections (issue #28):
+#       list of {id, format: gmt|term2gene, path|url, gene_id_column, ...,
+#                id_map: <mapping id>} -> cache sets/<id>.tsv.gz
+#   id_mappings:    source->target ID / orthology mappings (issue #28):
+#       list of {id, method: table|diamond, path|url, from_column/to_column |`
+#                query_fasta/subject_fasta, evalue, max_targets, ...}
+#       For diamond: query_fasta = source/reference proteome whose IDs are in
+#       custom collections, subject_fasta = target organism proteome; canonical
+#       mapping columns are from_id (query/source gene) -> to_id (subject/target gene).
 
 version: 1
 
@@ -37,7 +46,20 @@ profiles:
   #     code: myplant
   #     ensembl: {source: custom, local_path: /path/genome.gtf, strip_version: false}
   #     annotation_tsv: /path/biomaRt.table.tsv
-  #     gene_sets: [go_bp, kegg]   # only if matching public sets are available
+  #     gene_sets: [interpro, my_gmt]   # built-in and/or declared custom_gene_sets ids
+  #     custom_gene_sets:
+  #       - {id: my_gmt, namespace: custom, path: /path/sets.gmt, format: gmt}
+  #       - {id: proj_go, path: /path/ref_go.tsv, format: term2gene,
+  #          gene_id_column: gene, term_id_column: GO,
+  #          term_name_column: Description, id_map: ref_to_target}
+  #     id_mappings:
+  #       - {id: ref_to_target, method: table, path: /path/map.tsv,
+  #          from_column: from_id, to_column: to_id, score_column: bitscore,
+  #          score_direction: max, max_targets: 1}
+  #       - {id: dia_map, method: diamond,
+  #          query_fasta: /path/reference_proteins.faa,
+  #          subject_fasta: /path/target_proteins.faa,
+  #          query_id_strip: "\\.[tp][0-9]+$", evalue: 1e-5, max_targets: 1}
   custom:
     code: custom
     aliases: [custom, other, unknown, none, na]

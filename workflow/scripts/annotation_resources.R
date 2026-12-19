@@ -1322,6 +1322,810 @@ load_amaranth_functional_sources <- function(org, ann, lookup, raw_dir, sets_dir
 }
 
 # ---------------------------------------------------------------------------
+# Custom gene sets and ID mapping / orthology projection (issue #28)
+# ---------------------------------------------------------------------------
+CUSTOM_RESERVED_COLLECTIONS <- c(
+  "go_bp", "go_cc", "go_mf", "go", "kegg", "interpro", "mapman",
+  "wikipathways", "plant_reactome"
+)
+
+cust_chr <- function(x, default = NULL) {
+  if (is.null(x) || !length(x)) return(default)
+  v <- trimws(as.character(x)[1])
+  if (is.na(v) || !nzchar(v) || tolower(v) %in% c("null", "na", "none")) return(default)
+  v
+}
+
+cust_num <- function(x, default = NA_real_) {
+  v <- suppressWarnings(as.numeric(cust_chr(x, NA_character_)))
+  if (length(v) != 1L || is.na(v) || !is.finite(v)) return(default)
+  v
+}
+
+cust_list <- function(x) {
+  if (is.null(x) || !length(x)) return(list())
+  if (is.list(x) && !is.null(names(x)) && length(names(x)) && !is.null(x$id)) return(list(x))
+  if (!is.list(x)) return(list())
+  x
+}
+
+cust_sha256 <- function(path) {
+  tryCatch(
+    as.character(digest::digest(object = path, file = TRUE, algo = "sha256")),
+    error = function(e) NA_character_
+  )
+}
+
+cust_sha256_text <- function(text) {
+  tryCatch(
+    as.character(digest::digest(object = enc2utf8(as.character(text)),
+                                algo = "sha256", serialize = FALSE)),
+    error = function(e) NA_character_
+  )
+}
+
+cust_read_lines <- function(path) {
+  magic <- tryCatch(readBin(path, "raw", n = 2), error = function(e) raw())
+  is_gz <- length(magic) == 2 && identical(as.integer(magic), c(31L, 139L))
+  con <- if (is_gz) gzfile(path, "rt") else file(path, "rt")
+  on.exit(close(con), add = TRUE)
+  readLines(con, warn = FALSE, encoding = "UTF-8")
+}
+
+cust_clean_token <- function(x) {
+  v <- trimws(as.character(x))
+  v[is.na(v) | v %in% c("", "NA", "NA_character_", "NULL", "null")] <- NA_character_
+  v
+}
+
+cust_resolve_source <- function(root, raw_dir, s_path = NULL, s_url = NULL,
+                                filename = NULL, default_filename = "custom_input.tsv",
+                                min_bytes = 10, timeout = 1800) {
+  p <- cust_chr(s_path)
+  u <- cust_chr(s_url)
+  if (!is.null(p)) {
+    pp <- p
+    if (!grepl("^(/|[A-Za-z]:)", pp)) pp <- file.path(root, pp)
+    if (!file.exists(pp) || dir.exists(pp)) {
+      return(list(ok = FALSE, status = sprintf("missing source file: %s", p),
+                  path = NULL, source = p, source_type = "local_path",
+                  bytes = NA_real_, sha256 = NA_character_))
+    }
+    sz <- file.info(pp)$size
+    if (is.na(sz) || sz < min_bytes) {
+      return(list(ok = FALSE, status = sprintf("source file is empty/too small: %s", p),
+                  path = normalizePath(pp, winslash = "/", mustWork = FALSE),
+                  source = p, source_type = "local_path",
+                  bytes = as.numeric(sz), sha256 = cust_sha256(pp)))
+    }
+    return(list(ok = TRUE, status = "ok", path = normalizePath(pp, winslash = "/", mustWork = FALSE),
+                source = p, source_type = "local_path", bytes = as.numeric(sz),
+                sha256 = cust_sha256(pp)))
+  }
+  if (!is.null(u)) {
+    fname_in <- cust_chr(filename)
+    if (is.null(fname_in)) {
+      cache_base <- sub("\\.[A-Za-z0-9]+$", "", default_filename)
+      ub <- sanitize_filename(u, default_filename)
+      fname <- paste0(cache_base, "_", ub)
+    } else {
+      fname <- fname_in
+    }
+    dest <- file.path(raw_dir, fname)
+    fetched <- tryCatch(
+      download_cached(u, dest, min_bytes = min_bytes, timeout = as.integer(timeout)),
+      error = function(e) NULL
+    )
+    if (is.null(fetched) || !file.exists(fetched)) {
+      return(list(ok = FALSE, status = sprintf("download failed: %s", u),
+                  path = NULL, source = u, source_type = "url",
+                  bytes = NA_real_, sha256 = NA_character_))
+    }
+    sz <- file.info(fetched)$size
+    return(list(ok = TRUE, status = "ok",
+                path = normalizePath(fetched, winslash = "/", mustWork = FALSE),
+                source = u, source_type = "url", bytes = as.numeric(sz),
+                sha256 = cust_sha256(fetched), cache_file = fetched))
+  }
+  list(ok = FALSE, status = "no path or url configured", path = NULL, source = NULL,
+       source_type = NULL, bytes = NA_real_, sha256 = NA_character_)
+}
+
+cust_resolve_ref <- function(root, raw_dir, value, filename = NULL,
+                             default_filename = "custom_input.dat", min_bytes = 10,
+                             timeout = 1800) {
+  v <- cust_chr(value)
+  if (is.null(v)) {
+    return(list(ok = FALSE, status = "source reference is missing", path = NULL,
+                source = NULL, source_type = NULL, bytes = NA_real_, sha256 = NA_character_))
+  }
+  if (grepl("^https?://", v, ignore.case = TRUE)) {
+    fname <- cust_chr(filename, sanitize_filename(v, default_filename))
+    return(cust_resolve_source(root, raw_dir, NULL, v, fname, default_filename,
+                               min_bytes = min_bytes, timeout = timeout))
+  }
+  cust_resolve_source(root, raw_dir, v, NULL, filename, default_filename,
+                      min_bytes = min_bytes, timeout = timeout)
+}
+
+cust_parse_gmt_rows <- function(path, namespace, entry) {
+  lines <- cust_read_lines(path)
+  invalid <- 0L
+  term_ids <- character(); term_names <- character(); genes <- character()
+  for (line in lines) {
+    line <- sub("\r$", "", line)
+    if (!nzchar(trimws(line)) || startsWith(trimws(line), "#")) next
+    f <- strsplit(line, "\t", fixed = TRUE)[[1]]
+    if (length(f) < 3L) { invalid <- invalid + 1L; next }
+    tid <- cust_clean_token(f[1])
+    if (is.na(tid)) { invalid <- invalid + 1L; next }
+    tname <- tid
+    if (length(f) >= 2L) {
+      cand <- cust_clean_token(f[2])
+      if (!is.na(cand) && !identical(tolower(cand), "na") && identical(tolower(cust_chr(entry$use_description_as_name, "false")), "true")) {
+        tname <- cand
+      }
+    }
+    gl <- cust_clean_token(f[3:length(f)])
+    gl <- gl[!is.na(gl)]
+    if (!length(gl)) { invalid <- invalid + 1L; next }
+    term_ids <- c(term_ids, rep(tid, length(gl)))
+    term_names <- c(term_names, rep(tname, length(gl)))
+    genes <- c(genes, gl)
+  }
+  rows <- data.table::data.table(
+    term_id = term_ids, term_name = term_names,
+    namespace = rep(namespace, length(term_ids)), gene_raw = genes
+  )
+  if (nrow(rows)) rows <- unique(rows)
+  list(rows = rows, n_rows = length(term_ids), n_invalid = as.integer(invalid),
+       n_filter_dropped = 0L)
+}
+
+cust_parse_term2gene_rows <- function(path, namespace, entry, id) {
+  sep <- cust_chr(entry$sep, "\t")
+  if (sep %in% c("tab", "\\t")) sep <- "\t"
+  if (sep %in% c("comma", "\\,")) sep <- ","
+  header_val <- tolower(cust_chr(entry$header, "true"))
+  if (identical(header_val, "false")) stop("term2gene format requires header: true (column names are required)")
+  dt <- tryCatch(
+    data.table::fread(path, sep = sep, header = TRUE, data.table = TRUE,
+                      showProgress = FALSE, colClasses = "character",
+                      check.names = FALSE, fill = TRUE),
+    error = function(e) stop(sprintf("cannot read custom term2gene table: %s", conditionMessage(e)))
+  )
+  if (!nrow(dt)) {
+    return(list(rows = data.table::data.table(term_id = character(), term_name = character(),
+                                              namespace = character(), gene_raw = character()),
+                n_rows = 0L, n_invalid = 0L, n_filter_dropped = 0L))
+  }
+  nms <- names(dt)
+  gene_col <- cust_chr(entry$gene_id_column, "gene_id")
+  term_col <- cust_chr(entry$term_id_column, "term_id")
+  name_col <- cust_chr(entry$term_name_column)
+  ns_col <- cust_chr(entry$namespace_column)
+  if (!(gene_col %in% nms)) stop(sprintf("missing gene_id_column '%s' (available: %s)", gene_col, paste(nms, collapse = ", ")))
+  if (!(term_col %in% nms)) stop(sprintf("missing term_id_column '%s' (available: %s)", term_col, paste(nms, collapse = ", ")))
+  if (!is.null(name_col) && !(name_col %in% nms)) stop(sprintf("missing term_name_column '%s'", name_col))
+  if (!is.null(ns_col) && !(ns_col %in% nms)) stop(sprintf("missing namespace_column '%s'", ns_col))
+  n_raw <- nrow(dt)
+  n_filter_dropped <- 0L
+  fcol <- cust_chr(entry$filter_column)
+  if (!is.null(fcol)) {
+    if (!(fcol %in% nms)) stop(sprintf("missing filter_column '%s'", fcol))
+    fvals <- as.character(unlist(entry$filter_values))
+    fvals <- fvals[!is.na(fvals) & nzchar(fvals)]
+    if (!length(fvals)) stop("filter_column requires non-empty filter_values")
+    fval_chr <- trimws(as.character(dt[[fcol]]))
+    if (tolower(cust_chr(entry$filter_mode, "include")) == "exclude") {
+      keep <- !(fval_chr %in% fvals)
+    } else {
+      keep <- fval_chr %in% fvals
+    }
+    n_filter_dropped <- as.integer(sum(!keep))
+    dt <- dt[keep, , drop = FALSE]
+  }
+  if (!nrow(dt)) {
+    return(list(rows = data.table::data.table(term_id = character(), term_name = character(),
+                                              namespace = character(), gene_raw = character()),
+                n_rows = 0L, n_invalid = 0L, n_filter_dropped = n_filter_dropped))
+  }
+  gene <- cust_clean_token(dt[[gene_col]])
+  term <- cust_clean_token(dt[[term_col]])
+  term_name <- if (!is.null(name_col)) cust_clean_token(dt[[name_col]]) else term
+  ns <- if (!is.null(ns_col)) cust_clean_token(dt[[ns_col]]) else rep(namespace, nrow(dt))
+  miss_name <- is.na(term_name)
+  term_name[miss_name] <- term[miss_name]
+  miss_ns <- is.na(ns)
+  ns[miss_ns] <- namespace
+  ok <- !is.na(gene) & !is.na(term)
+  rows <- data.table::data.table(
+    term_id = term[ok], term_name = term_name[ok],
+    namespace = ns[ok], gene_raw = gene[ok]
+  )
+  if (nrow(rows)) rows <- unique(rows)
+  list(rows = rows, n_rows = n_raw, n_invalid = as.integer(sum(!ok)),
+       n_filter_dropped = n_filter_dropped)
+}
+
+cust_parse_custom_set_rows <- function(entry, path, id) {
+  format <- tolower(cust_chr(entry$format, "term2gene"))
+  namespace <- cust_chr(entry$namespace, id)
+  if (identical(format, "gmt")) {
+    return(cust_parse_gmt_rows(path, namespace, entry))
+  }
+  if (format %in% c("term2gene", "tsv")) {
+    return(cust_parse_term2gene_rows(path, namespace, entry, id))
+  }
+  stop(sprintf("unsupported custom gene set format '%s' (expected gmt or term2gene)", format))
+}
+
+cust_fasta_ids <- function(path, strip_pattern = NULL) {
+  lines <- cust_read_lines(path)
+  headers <- lines[startsWith(lines, ">")]
+  if (!length(headers)) stop(sprintf("no FASTA headers found in %s", path))
+  ids <- trimws(sub("^>", "", headers))
+  ids <- sub("[[:space:]].*$", "", ids)
+  if (!is.null(strip_pattern) && nzchar(strip_pattern)) {
+    ids <- tryCatch(sub(strip_pattern, "", ids), error = function(e) stop(sprintf("invalid id strip regex '%s': %s", strip_pattern, conditionMessage(e))))
+  }
+  ids <- trimws(ids)
+  ids <- ids[nzchar(ids) & !is.na(ids)]
+  unique(ids)
+}
+
+cust_tool_version <- function(cmd) {
+  res <- tryCatch(suppressWarnings(system2(cmd, args = "version", stdout = TRUE, stderr = TRUE)),
+                  error = function(e) character())
+  if (!length(res)) return("unknown")
+  v <- trimws(res[1])
+  if (!nzchar(v)) "unknown" else v
+}
+
+cust_log_tail <- function(path) {
+  if (is.null(path) || !file.exists(path)) return("")
+  lines <- tryCatch(readLines(path, warn = FALSE), error = function(e) character())
+  lines <- lines[nzchar(trimws(lines))]
+  if (!length(lines)) return("")
+  tail(lines, 1)
+}
+
+cust_write_mapping_file <- function(map_dt, map_file) {
+  tmp <- paste0(map_file, ".tmp")
+  data.table::fwrite(map_dt, tmp, sep = "\t")
+  if (!file.rename(tmp, map_file)) {
+    file.copy(tmp, map_file, overwrite = TRUE)
+    unlink(tmp)
+  }
+  invisible(map_file)
+}
+
+cust_mapping_empty <- function() {
+  data.table::data.table(from_id = character(), to_id = character())
+}
+
+cust_run_table_mapping <- function(ent, id, root, raw_dir, cache_dir, mapping_dir) {
+  map_file <- file.path(mapping_dir, paste0(id, ".tsv"))
+  file_rel <- file.path("id_mappings", paste0(id, ".tsv"))
+  meta <- list(id = id, method = "table", status = "failed (not run)", file = file_rel)
+  source <- cust_resolve_source(
+    root, raw_dir, ent$path, ent$url, ent$filename,
+    paste0("id_map_", id, ".tsv"), min_bytes = 5,
+    timeout = cust_num(ent$timeout, 1800)
+  )
+  meta$source_file <- source$source
+  meta$source_type <- source$source_type
+  meta$source_sha256 <- source$sha256
+  meta$source_bytes <- source$bytes
+  if (!isTRUE(source$ok)) {
+    meta$status <- paste0("failed (", source$status, ")")
+    if (file.exists(map_file)) unlink(map_file)
+    return(list(map = cust_mapping_empty(), meta = meta))
+  }
+  sep <- cust_chr(ent$sep, "\t")
+  if (sep %in% c("tab", "\\t")) sep <- "\t"
+  if (sep %in% c("comma", "\\,")) sep <- ","
+  dt <- tryCatch(
+    data.table::fread(source$path, sep = sep, header = TRUE, data.table = TRUE,
+                      colClasses = "character", showProgress = FALSE,
+                      check.names = FALSE, fill = TRUE, quote = ""),
+    error = function(e) stop(sprintf("cannot read mapping table: %s", conditionMessage(e)))
+  )
+  if (!nrow(dt)) {
+    meta$status <- "skipped (empty mapping table: 0 pairs)"
+    meta$n_raw_pairs <- 0L; meta$n_pairs <- 0L; meta$n_source_ids <- 0L
+    meta$n_mapped_source_ids <- 0L; meta$n_unmapped_source_ids <- 0L
+    if (file.exists(map_file)) unlink(map_file)
+    return(list(map = cust_mapping_empty(), meta = meta))
+  }
+  from_col <- cust_chr(ent$from_column, "from_id")
+  to_col <- cust_chr(ent$to_column, "to_id")
+  if (!(from_col %in% names(dt))) stop(sprintf("missing from_column '%s' (available: %s)", from_col, paste(names(dt), collapse = ", ")))
+  if (!(to_col %in% names(dt))) stop(sprintf("missing to_column '%s'", to_col))
+  score_col <- cust_chr(ent$score_column)
+  evalue_col <- cust_chr(ent$evalue_column)
+  if (!is.null(score_col) && !(score_col %in% names(dt))) stop(sprintf("missing score_column '%s'", score_col))
+  if (!is.null(evalue_col) && !(evalue_col %in% names(dt))) stop(sprintf("missing evalue_column '%s'", evalue_col))
+  max_targets <- suppressWarnings(as.integer(cust_num(ent$max_targets, 1)))
+  if (is.na(max_targets) || max_targets < 1L) stop("max_targets must be a positive integer")
+  max_evalue <- cust_num(ent$max_evalue, NA_real_)
+  score_dir <- tolower(cust_chr(ent$score_direction, if (!is.null(evalue_col)) "min" else "max"))
+  if (!(score_dir %in% c("min", "max"))) stop("score_direction must be 'min' or 'max'")
+  from <- cust_clean_token(dt[[from_col]])
+  to <- cust_clean_token(dt[[to_col]])
+  keep <- !is.na(from) & !is.na(to)
+  n_raw <- nrow(dt)
+  raw_from_ids <- unique(from[!is.na(from)])
+  base_idx <- which(keep)
+  map_dt <- data.table::data.table(
+    from_id = from[base_idx], to_id = to[base_idx], .orig = base_idx
+  )
+  if (nrow(map_dt) && !is.null(evalue_col)) {
+    map_dt[, .evalue := suppressWarnings(as.numeric(dt[[evalue_col]][base_idx]))]
+  }
+  if (nrow(map_dt) && !is.null(score_col)) {
+    map_dt[, .score := suppressWarnings(as.numeric(dt[[score_col]][base_idx]))]
+  }
+  if (nrow(map_dt) && !is.null(evalue_col) && !is.na(max_evalue)) {
+    ok_ev <- is.na(map_dt$.evalue) | map_dt$.evalue <= max_evalue
+    map_dt <- map_dt[ok_ev]
+  }
+  if (!nrow(map_dt)) {
+    meta$status <- "skipped (no valid mapping rows after filtering)"
+    meta$n_raw_pairs <- as.integer(n_raw); meta$n_pairs <- 0L
+    meta$n_source_ids <- as.integer(length(raw_from_ids))
+    meta$n_mapped_source_ids <- 0L
+    meta$n_unmapped_source_ids <- as.integer(length(raw_from_ids))
+    if (file.exists(map_file)) unlink(map_file)
+    return(list(map = cust_mapping_empty(), meta = meta))
+  }
+  if (!is.null(evalue_col)) {
+    data.table::setorderv(map_dt, c("from_id", ".evalue", ".orig"), c(1L, 1L, 1L), na.last = TRUE)
+  } else if (!is.null(score_col)) {
+    ord <- if (identical(score_dir, "min")) 1L else -1L
+    data.table::setorderv(map_dt, c("from_id", ".score", ".orig"), c(1L, ord, 1L), na.last = TRUE)
+  } else {
+    data.table::setorderv(map_dt, c("from_id", ".orig"), c(1L, 1L))
+  }
+  map_dt <- map_dt[!duplicated(map_dt[, c("from_id", "to_id"), with = FALSE])]
+  map_dt[, .rank := seq_len(.N), by = "from_id"]
+  map_dt <- map_dt[.rank <= max_targets]
+  out_dt <- unique(map_dt[, .(from_id, to_id)])
+  data.table::setorder(out_dt, from_id, to_id)
+  cust_write_mapping_file(out_dt, map_file)
+  meta$status <- sprintf("ok (table mapping; %d pairs)", nrow(out_dt))
+  meta$n_raw_pairs <- as.integer(n_raw)
+  meta$n_pairs <- as.integer(nrow(out_dt))
+  meta$n_source_ids <- as.integer(length(raw_from_ids))
+  meta$n_mapped_source_ids <- as.integer(length(unique(map_dt$from_id)))
+  meta$n_unmapped_source_ids <- as.integer(length(setdiff(raw_from_ids, unique(map_dt$from_id))))
+  meta$n_target_ids <- as.integer(length(unique(out_dt$to_id)))
+  meta$max_targets <- as.integer(max_targets)
+  meta$score_column <- score_col
+  meta$evalue_column <- evalue_col
+  meta$score_direction <- if (!is.null(evalue_col) || !is.null(score_col)) score_dir else NULL
+  meta$max_evalue <- if (is.na(max_evalue)) NULL else max_evalue
+  meta$mapping_sha256 <- cust_sha256(map_file)
+  list(map = out_dt, meta = meta)
+}
+
+cust_run_diamond_mapping <- function(ent, id, root, raw_dir, cache_dir, mapping_dir) {
+  map_file <- file.path(mapping_dir, paste0(id, ".tsv"))
+  meta_file <- file.path(mapping_dir, paste0(id, ".meta.json"))
+  file_rel <- file.path("id_mappings", paste0(id, ".tsv"))
+  meta <- list(id = id, method = "diamond", file = file_rel, status = "failed (not run)")
+  q_val <- cust_chr(ent$query_fasta)
+  s_val <- cust_chr(ent$subject_fasta)
+  if (is.null(q_val) || is.null(s_val)) {
+    meta$status <- "failed (query_fasta and subject_fasta are required)"
+    if (file.exists(map_file)) unlink(map_file)
+    if (file.exists(meta_file)) unlink(meta_file)
+    return(list(map = cust_mapping_empty(), meta = meta))
+  }
+  q_src <- cust_resolve_ref(root, raw_dir, q_val, ent$query_filename,
+                            paste0("diamond_", id, "_query.faa"), min_bytes = 20,
+                            timeout = cust_num(ent$timeout, 1800))
+  s_src <- cust_resolve_ref(root, raw_dir, s_val, ent$subject_filename,
+                            paste0("diamond_", id, "_subject.faa"), min_bytes = 20,
+                            timeout = cust_num(ent$timeout, 1800))
+  meta$query_fasta <- q_src$source
+  meta$query_sha256 <- q_src$sha256
+  meta$subject_fasta <- s_src$source
+  meta$subject_sha256 <- s_src$sha256
+  if (!isTRUE(q_src$ok) || !isTRUE(s_src$ok)) {
+    meta$status <- sprintf("failed (query: %s; subject: %s)", q_src$status, s_src$status)
+    if (file.exists(map_file)) unlink(map_file)
+    if (file.exists(meta_file)) unlink(meta_file)
+    return(list(map = cust_mapping_empty(), meta = meta))
+  }
+  cmd_name <- cust_chr(ent$executable, "diamond")
+  cmd_path <- if (grepl("^(/|[A-Za-z]:)", cmd_name) || grepl("[/\\\\]", cmd_name)) cmd_name else Sys.which(cmd_name)
+  if (is.null(cmd_path) || !nzchar(cmd_path) || !file.exists(cmd_path)) {
+    meta$status <- sprintf("skipped (diamond executable not found: %s)", cmd_name)
+    meta$tool <- cmd_name
+    meta$tool_version <- NA_character_
+    if (file.exists(map_file)) unlink(map_file)
+    if (file.exists(meta_file)) unlink(meta_file)
+    return(list(map = cust_mapping_empty(), meta = meta))
+  }
+  params <- list(
+    evalue = cust_num(ent$evalue, 1e-5),
+    max_targets = suppressWarnings(as.integer(cust_num(ent$max_targets, 1))),
+    threads = suppressWarnings(as.integer(cust_num(ent$threads, 1))),
+    mode = tolower(cust_chr(ent$mode, "fast")),
+    query_id_strip = cust_chr(ent$query_id_strip, ""),
+    subject_id_strip = cust_chr(ent$subject_id_strip, ""),
+    extra_args = if (is.null(ent$extra_args)) character() else as.character(unlist(ent$extra_args))
+  )
+  if (is.na(params$max_targets) || params$max_targets < 1L) stop("max_targets must be a positive integer")
+  if (is.na(params$threads) || params$threads < 1L) params$threads <- 1L
+  if (!(params$mode %in% c("fast", "mid-sensitive", "sensitive", "more-sensitive", "very-sensitive"))) {
+    stop(sprintf("unsupported diamond mode '%s'", params$mode))
+  }
+  tool_version <- NULL
+  cmd_sha <- cust_sha256(cmd_path)
+  sig_payload <- list(query_sha256 = q_src$sha256, subject_sha256 = s_src$sha256,
+                      executable_sha256 = cmd_sha, params = params)
+  signature <- cust_sha256_text(jsonlite::toJSON(sig_payload, auto_unbox = TRUE,
+                                                 null = "null", na = "null"))
+  meta$tool <- cmd_name
+  meta$signature <- signature
+  meta$params <- params
+  if (file.exists(map_file) && file.exists(meta_file)) {
+    cached_meta <- tryCatch(jsonlite::fromJSON(meta_file, simplifyVector = FALSE),
+                            error = function(e) NULL)
+    if (is.list(cached_meta) && identical(cached_meta$signature, signature) &&
+        identical(cached_meta$status, "ok (diamond)")) {
+      cached_map <- tryCatch(
+        data.table::fread(map_file, sep = "\t", header = TRUE, colClasses = "character",
+                          data.table = TRUE, showProgress = FALSE),
+        error = function(e) NULL
+      )
+      if (!is.null(cached_map) && all(c("from_id", "to_id") %in% names(cached_map))) {
+        cached_meta$file <- file_rel
+        cached_meta$cache_hit <- TRUE
+        cached_map <- unique(data.table::data.table(from_id = as.character(cached_map$from_id),
+                                                    to_id = as.character(cached_map$to_id)))
+        return(list(map = cached_map, meta = cached_meta))
+      }
+    }
+  }
+  tool_version <- cust_tool_version(cmd_path)
+  meta$tool_version <- tool_version
+  # Remove stale outputs before a fresh DIAMOND run.
+  if (file.exists(map_file)) unlink(map_file)
+  if (file.exists(meta_file)) unlink(meta_file)
+
+  query_ids <- tryCatch(cust_fasta_ids(q_src$path, params$query_id_strip),
+                        error = function(e) stop(sprintf("cannot parse query FASTA: %s", conditionMessage(e))))
+  work_dir <- file.path(raw_dir, paste0("diamond_", gsub("[^A-Za-z0-9_.-]+", "_", id)))
+  dir.create(work_dir, recursive = TRUE, showWarnings = FALSE)
+  db_prefix <- file.path(work_dir, "db")
+  raw_out <- file.path(work_dir, "hits.tsv")
+  makedb_log <- file.path(work_dir, "makedb.log")
+  blast_log <- file.path(work_dir, "blastp.log")
+  unlink(paste0(db_prefix, c(".dmnd", ".log", "")))
+  unlink(raw_out)
+
+  makedb_args <- c("makedb", "--in", shQuote(s_src$path), "-d", shQuote(db_prefix),
+                   "--threads", as.character(params$threads), "--quiet")
+  st <- suppressWarnings(system2(cmd_path, args = makedb_args, stdout = makedb_log, stderr = makedb_log))
+  db_ready <- file.exists(paste0(db_prefix, ".dmnd")) || file.exists(db_prefix)
+  if (!identical(as.integer(st), 0L) || !db_ready) {
+    tail_msg <- cust_log_tail(makedb_log)
+    meta$status <- sprintf("failed (diamond makedb exit %s%s)", as.character(st),
+                           if (nzchar(tail_msg)) paste0(": ", tail_msg) else "")
+    return(list(map = cust_mapping_empty(), meta = meta))
+  }
+  mode_flag <- switch(params$mode,
+                      "fast" = "--fast", "mid-sensitive" = "--mid-sensitive",
+                      "sensitive" = "--sensitive", "more-sensitive" = "--more-sensitive",
+                      "very-sensitive" = "--very-sensitive", "--fast")
+  blast_args <- c(
+    "blastp", "--query", shQuote(q_src$path), "--db", shQuote(db_prefix),
+    "--out", shQuote(raw_out), "--outfmt", "6", "qseqid", "sseqid", "pident",
+    "length", "mismatch", "gapopen", "qstart", "qend", "sstart", "send",
+    "evalue", "bitscore", "--evalue", format(params$evalue, scientific = FALSE),
+    "--max-target-seqs", as.character(params$max_targets),
+    "--threads", as.character(params$threads), "--quiet", mode_flag,
+    params$extra_args
+  )
+  st2 <- suppressWarnings(system2(cmd_path, args = blast_args, stdout = blast_log, stderr = blast_log))
+  if (!identical(as.integer(st2), 0L)) {
+    tail_msg <- cust_log_tail(blast_log)
+    meta$status <- sprintf("failed (diamond blastp exit %s%s)", as.character(st2),
+                           if (nzchar(tail_msg)) paste0(": ", tail_msg) else "")
+    return(list(map = cust_mapping_empty(), meta = meta))
+  }
+  if (!file.exists(raw_out)) writeLines(character(), raw_out)
+  hit_cols <- c("qseqid", "sseqid", "pident", "length", "mismatch", "gapopen",
+                "qstart", "qend", "sstart", "send", "evalue", "bitscore")
+  hits <- tryCatch(
+    data.table::fread(raw_out, sep = "\t", header = FALSE, col.names = hit_cols,
+                      colClasses = "character", data.table = TRUE,
+                      showProgress = FALSE, fill = TRUE),
+    error = function(e) stop(sprintf("cannot parse diamond hits: %s", conditionMessage(e)))
+  )
+  if (!nrow(hits)) {
+    out_dt <- cust_mapping_empty()
+  } else {
+    from_id <- trimws(as.character(hits$qseqid))
+    to_id <- trimws(as.character(hits$sseqid))
+    if (nzchar(params$query_id_strip)) {
+      from_id <- tryCatch(sub(params$query_id_strip, "", from_id),
+                          error = function(e) stop(sprintf("invalid query_id_strip regex: %s", conditionMessage(e))))
+    }
+    if (nzchar(params$subject_id_strip)) {
+      to_id <- tryCatch(sub(params$subject_id_strip, "", to_id),
+                        error = function(e) stop(sprintf("invalid subject_id_strip regex: %s", conditionMessage(e))))
+    }
+    hits[, from_id := from_id]
+    hits[, to_id := to_id]
+    hits[, .evalue := suppressWarnings(as.numeric(evalue))]
+    hits[, .bitscore := suppressWarnings(as.numeric(bitscore))]
+    hits[, .orig := seq_len(.N)]
+    keep <- nzchar(hits$from_id) & nzchar(hits$to_id)
+    hits <- hits[keep]
+    if (nrow(hits)) {
+      data.table::setorderv(hits, c("from_id", ".evalue", ".bitscore", ".orig"),
+                            c(1L, 1L, -1L, 1L), na.last = TRUE)
+      hits <- hits[!duplicated(hits[, c("from_id", "to_id"), with = FALSE])]
+      hits[, .rank := seq_len(.N), by = "from_id"]
+      hits <- hits[.rank <= params$max_targets]
+      out_dt <- unique(hits[, .(from_id, to_id)])
+      data.table::setorder(out_dt, from_id, to_id)
+    } else {
+      out_dt <- cust_mapping_empty()
+    }
+  }
+  cust_write_mapping_file(out_dt, map_file)
+  meta$status <- "ok (diamond)"
+  meta$file_sha256 <- cust_sha256(map_file)
+  meta$n_pairs <- as.integer(nrow(out_dt))
+  meta$n_query_genes <- as.integer(length(unique(query_ids)))
+  meta$n_source_ids <- as.integer(length(unique(out_dt$from_id)))
+  meta$n_mapped_query_genes <- as.integer(length(intersect(unique(query_ids), unique(out_dt$from_id))))
+  meta$n_unmapped_query_genes <- as.integer(length(setdiff(unique(query_ids), unique(out_dt$from_id))))
+  meta$n_target_ids <- as.integer(length(unique(out_dt$to_id)))
+  meta$max_targets <- as.integer(params$max_targets)
+  write_json_file(meta, meta_file)
+  list(map = out_dt, meta = meta)
+}
+
+cust_build_id_mappings <- function(root, org, raw_dir, cache_dir) {
+  entries <- cust_list(if (is.null(org$id_mappings)) org$id_mapping else org$id_mappings)
+  mapping_dir <- file.path(cache_dir, "id_mappings")
+  results <- list(); statuses <- list()
+  if (!length(entries)) return(list(results = results, statuses = statuses))
+  dir.create(mapping_dir, recursive = TRUE, showWarnings = FALSE)
+  seen <- character()
+  for (idx in seq_along(entries)) {
+    ent <- entries[[idx]]
+    if (!is.list(ent)) {
+      warning(sprintf("id_mappings[%d] is not a mapping; skipped", idx))
+      next
+    }
+    id <- cust_chr(ent$id)
+    if (is.null(id)) {
+      warning(sprintf("id_mappings[%d] has no id; skipped", idx))
+      next
+    }
+    if (id %in% seen) {
+      warning(sprintf("duplicate id mapping id '%s'; keeping first", id))
+      next
+    }
+    seen <- c(seen, id)
+    method <- tolower(cust_chr(ent$method, "table"))
+    file_rel <- file.path("id_mappings", paste0(id, ".tsv"))
+    res <- tryCatch({
+      if (identical(method, "table")) {
+        cust_run_table_mapping(ent, id, root, raw_dir, cache_dir, mapping_dir)
+      } else if (identical(method, "diamond")) {
+        cust_run_diamond_mapping(ent, id, root, raw_dir, cache_dir, mapping_dir)
+      } else {
+        if (file.exists(file.path(mapping_dir, paste0(id, ".tsv")))) {
+          unlink(file.path(mapping_dir, paste0(id, ".tsv")))
+        }
+        if (file.exists(file.path(mapping_dir, paste0(id, ".meta.json")))) {
+          unlink(file.path(mapping_dir, paste0(id, ".meta.json")))
+        }
+        list(map = cust_mapping_empty(),
+             meta = list(id = id, method = method, file = file_rel,
+                         status = sprintf("failed (unsupported id mapping method '%s')", method)))
+      }
+    }, error = function(e) {
+      if (file.exists(file.path(mapping_dir, paste0(id, ".tsv")))) {
+        unlink(file.path(mapping_dir, paste0(id, ".tsv")))
+      }
+      if (file.exists(file.path(mapping_dir, paste0(id, ".meta.json")))) {
+        unlink(file.path(mapping_dir, paste0(id, ".meta.json")))
+      }
+      list(map = cust_mapping_empty(),
+           meta = list(id = id, method = method, file = file_rel,
+                       status = sprintf("failed (%s)", conditionMessage(e))))
+    })
+    res$meta$id <- id
+    res$meta$method <- method
+    res$meta$file <- file_rel
+    results[[id]] <- res
+    statuses[[id]] <- res$meta
+    annotation_log(sprintf("ID mapping '%s' (%s): %s", id, method, res$meta$status))
+  }
+  list(results = results, statuses = statuses)
+}
+
+cust_build_custom_gene_sets <- function(root, org, lookup, raw_dir, cache_dir, id_map_results) {
+  entries <- cust_list(org$custom_gene_sets)
+  sets_dir <- file.path(cache_dir, "sets")
+  statuses <- list()
+  if (!length(entries)) return(list(statuses = statuses))
+  dir.create(sets_dir, recursive = TRUE, showWarnings = FALSE)
+  seen <- character()
+  for (idx in seq_along(entries)) {
+    ent <- entries[[idx]]
+    if (!is.list(ent)) {
+      warning(sprintf("custom_gene_sets[%d] is not a mapping; skipped", idx))
+      next
+    }
+    id <- cust_chr(ent$id)
+    if (is.null(id)) {
+      warning(sprintf("custom_gene_sets[%d] has no id; skipped", idx))
+      next
+    }
+    target_file <- file.path(sets_dir, paste0(id, ".tsv.gz"))
+    base_meta <- list(id = id, label = cust_chr(ent$label, id),
+                      format = tolower(cust_chr(ent$format, "term2gene")),
+                      namespace = cust_chr(ent$namespace, id))
+    if (id %in% seen) {
+      warning(sprintf("duplicate custom gene set id '%s'; keeping first", id))
+      next
+    }
+    seen <- c(seen, id)
+    if (id %in% CUSTOM_RESERVED_COLLECTIONS) {
+      statuses[[id]] <- c(base_meta, list(
+        status = sprintf("failed (custom gene set id '%s' collides with a built-in collection)", id),
+        n_terms = 0L, n_genes = 0L, n_pairs = 0L))
+      if (file.exists(target_file)) unlink(target_file)
+      annotation_log(sprintf("Custom gene set '%s': %s", id, statuses[[id]]$status))
+      next
+    }
+    source <- cust_resolve_source(
+      root, raw_dir, ent$path, ent$url, ent$filename,
+      paste0("custom_set_", id, ".tsv"), min_bytes = 10,
+      timeout = cust_num(ent$timeout, 1800)
+    )
+    meta <- c(base_meta, list(
+      source_file = source$source,
+      source_type = source$source_type,
+      source_url = if (identical(source$source_type, "url")) source$source else NULL,
+      source_sha256 = source$sha256,
+      source_bytes = source$bytes,
+      id_map = cust_chr(if (is.null(ent$id_map)) ent$id_mapping else ent$id_map),
+      status = "failed (not run)"
+    ))
+    if (!isTRUE(source$ok)) {
+      meta$status <- paste0("failed (", source$status, ")")
+      meta$n_terms <- 0L; meta$n_genes <- 0L; meta$n_pairs <- 0L
+      statuses[[id]] <- meta
+      if (file.exists(target_file)) unlink(target_file)
+      annotation_log(sprintf("Custom gene set '%s': %s", id, meta$status))
+      next
+    }
+    parsed <- tryCatch(
+      cust_parse_custom_set_rows(ent, source$path, id),
+      error = function(e) list(.error = conditionMessage(e))
+    )
+    if (!is.null(parsed$.error)) {
+      meta$status <- paste0("failed (", parsed$.error, ")")
+      meta$n_terms <- 0L; meta$n_genes <- 0L; meta$n_pairs <- 0L
+      statuses[[id]] <- meta
+      if (file.exists(target_file)) unlink(target_file)
+      annotation_log(sprintf("Custom gene set '%s': %s", id, meta$status))
+      next
+    }
+    if (!is.null(parsed$n_invalid)) meta$n_invalid_rows <- as.integer(parsed$n_invalid)
+    if (!is.null(parsed$n_filter_dropped)) meta$n_filter_dropped <- as.integer(parsed$n_filter_dropped)
+    if (!is.null(ent$filter_column)) meta$filter_column <- cust_chr(ent$filter_column)
+    rows <- parsed$rows
+    if (!nrow(rows)) {
+      # Check whether this is an empty source/filter result or parse-level failure.
+      if (!is.null(parsed$n_rows) && parsed$n_rows == 0L) {
+        meta$status <- "skipped (empty source table: 0 rows)"
+      } else if (!is.null(parsed$n_filter_dropped) && parsed$n_filter_dropped > 0L) {
+        meta$status <- sprintf("skipped (filter matched 0 rows: column=%s)", cust_chr(ent$filter_column, "?"))
+      } else {
+        meta$status <- "skipped (no valid term-gene rows)"
+      }
+      meta$n_terms <- 0L; meta$n_genes <- 0L; meta$n_pairs <- 0L
+      meta$n_source_genes <- 0L; meta$n_mapped_source_genes <- 0L
+      meta$n_unmapped_source_genes <- 0L
+      statuses[[id]] <- meta
+      if (file.exists(target_file)) unlink(target_file)
+      annotation_log(sprintf("Custom gene set '%s': %s", id, meta$status))
+      next
+    }
+    map_id <- meta$id_map
+    map_dt <- NULL
+    if (!is.null(map_id)) {
+      mr <- id_map_results[[map_id]]
+      if (is.null(mr) || !is.list(mr) || !startsWith(tolower(cust_chr(mr$meta$status, "")), "ok")) {
+        why <- if (is.null(mr)) "mapping not configured" else cust_chr(mr$meta$status, "not available")
+        meta$status <- sprintf("failed (id mapping '%s' unavailable: %s)", map_id, why)
+        meta$n_terms <- 0L; meta$n_genes <- 0L; meta$n_pairs <- 0L
+        statuses[[id]] <- meta
+        if (file.exists(target_file)) unlink(target_file)
+        annotation_log(sprintf("Custom gene set '%s': %s", id, meta$status))
+        next
+      }
+      map_dt <- mr$map
+      if (is.null(map_dt) || !nrow(map_dt)) {
+        meta$status <- sprintf("skipped (id mapping '%s' produced 0 pairs)", map_id)
+        meta$n_terms <- 0L; meta$n_genes <- 0L; meta$n_pairs <- 0L
+        statuses[[id]] <- meta
+        if (file.exists(target_file)) unlink(target_file)
+        annotation_log(sprintf("Custom gene set '%s': %s", id, meta$status))
+        next
+      }
+    }
+    source_genes <- unique(rows$gene_raw)
+    if (!is.null(map_dt)) {
+      map_use <- data.table::as.data.table(map_dt)[, .(from_id = as.character(from_id), to_id = as.character(to_id))]
+      joined <- merge(rows, map_use, by.x = "gene_raw", by.y = "from_id",
+                      all.x = FALSE, allow.cartesian = TRUE, sort = FALSE)
+      target_ids <- as.character(joined$to_id)
+    } else {
+      joined <- data.table::copy(rows)
+      joined[, to_id := gene_raw]
+      target_ids <- as.character(joined$gene_raw)
+    }
+    if (!nrow(joined)) {
+      meta$status <- if (!is.null(map_id)) sprintf("skipped (no source genes matched id mapping '%s')", map_id) else "skipped (no rows after mapping)"
+      meta$n_terms <- 0L; meta$n_genes <- 0L; meta$n_pairs <- 0L
+      meta$n_source_genes <- as.integer(length(source_genes))
+      meta$n_mapped_source_genes <- 0L
+      meta$n_unmapped_source_genes <- as.integer(length(source_genes))
+      meta$unmapped_examples <- as.list(utils::head(sort(source_genes), 10))
+      statuses[[id]] <- meta
+      if (file.exists(target_file)) unlink(target_file)
+      annotation_log(sprintf("Custom gene set '%s': %s", id, meta$status))
+      next
+    }
+    joined[, gene_id := lookup_ids(lookup, target_ids)]
+    mapped_source_genes <- unique(joined$gene_raw[!is.na(joined$gene_id) & nzchar(joined$gene_id)])
+    unmapped_source <- setdiff(source_genes, mapped_source_genes)
+    meta$n_source_genes <- as.integer(length(source_genes))
+    meta$n_mapped_source_genes <- as.integer(length(mapped_source_genes))
+    meta$n_unmapped_source_genes <- as.integer(length(unmapped_source))
+    meta$mapping_fraction <- if (length(source_genes)) length(mapped_source_genes) / length(source_genes) else NA_real_
+    if (length(unmapped_source)) meta$unmapped_examples <- as.list(utils::head(sort(unmapped_source), 10))
+    final <- joined[!is.na(gene_id) & nzchar(gene_id) & !is.na(term_id) & nzchar(term_id),
+                    .(term_id = as.character(term_id),
+                      term_name = as.character(term_name),
+                      namespace = as.character(namespace),
+                      gene_id = as.character(gene_id))]
+    if (!nrow(final)) {
+      meta$status <- if (!is.null(map_id)) sprintf("skipped (0 source genes matched annotation after id mapping '%s')", map_id) else "skipped (0 source genes matched annotation)"
+      meta$n_terms <- 0L; meta$n_genes <- 0L; meta$n_pairs <- 0L
+      statuses[[id]] <- meta
+      if (file.exists(target_file)) unlink(target_file)
+      annotation_log(sprintf("Custom gene set '%s': %s", id, meta$status))
+      next
+    }
+    st <- write_sets_tsv(as.data.frame(final), target_file)
+    meta$status <- if (!is.null(map_id)) sprintf("ok (custom %s; projected via %s)", meta$format, map_id) else sprintf("ok (custom %s)", meta$format)
+    meta$n_terms <- as.integer(st$n_terms)
+    meta$n_genes <- as.integer(st$n_genes)
+    meta$n_pairs <- as.integer(st$n_pairs)
+    meta$n_target_genes <- as.integer(length(unique(final$gene_id)))
+    statuses[[id]] <- meta
+    annotation_log(sprintf("Custom gene set '%s' (%s): %d terms, %d genes, %d pairs; source genes mapped %d/%d",
+                           id, meta$format, st$n_terms, st$n_genes, st$n_pairs,
+                           length(mapped_source_genes), length(source_genes)))
+  }
+  list(statuses = statuses)
+}
+
+# ---------------------------------------------------------------------------
 # Top-level builder
 # ---------------------------------------------------------------------------
 build_annotation_resources <- function(root, org, gmt_path = NULL, force = FALSE) {
@@ -1340,6 +2144,13 @@ build_annotation_resources <- function(root, org, gmt_path = NULL, force = FALSE
   lookup <- build_id_lookup(ann)
   gs <- as.character(unlist(org$gene_sets))
   collection_status <- list()
+  id_mapping_res <- tryCatch(
+    cust_build_id_mappings(root, org, raw_dir, cache_dir),
+    error = function(e) {
+      warning("ID mapping block failed: ", conditionMessage(e))
+      list(results = list(), statuses = list())
+    }
+  )
 
   func_res <- tryCatch(load_amaranth_functional_sources(org, ann, lookup, raw_dir, sets_dir),
                        error = function(e) {
@@ -1506,6 +2317,18 @@ build_annotation_resources <- function(root, org, gmt_path = NULL, force = FALSE
   if (is.null(st_wp)) st_wp <- list(status = "skipped (not applicable for organism)", n_terms = 0L, n_genes = 0L)
   collection_status$wikipathways <- st_wp
 
+  # ---- Custom declarative gene sets (issue #28) --------------------------------
+  custom_res <- tryCatch(
+    cust_build_custom_gene_sets(root, org, lookup, raw_dir, cache_dir, id_mapping_res$results),
+    error = function(e) {
+      warning("Custom gene sets block failed: ", conditionMessage(e))
+      list(statuses = list())
+    }
+  )
+  if (length(custom_res$statuses)) {
+    for (nm in names(custom_res$statuses)) collection_status[[nm]] <- custom_res$statuses[[nm]]
+  }
+
   # ---- manifest ----------------------------------------------------------------
   manifest <- list(
     step = "annotation_resources",
@@ -1520,7 +2343,8 @@ build_annotation_resources <- function(root, org, gmt_path = NULL, force = FALSE
     n_genes_with_symbol = sum(!is.na(ann$symbol) & nzchar(ann$symbol)),
     n_genes_with_entrez = sum(!is.na(ann$entrez) & nzchar(ann$entrez)),
     gene_sets = as.list(gs),
-    collections = collection_status
+    collections = collection_status,
+    id_mappings = id_mapping_res$statuses
   )
   write_json_file(manifest, file.path(cache_dir, "annotation.manifest.json"))
   annotation_log(sprintf("Done: %d genes; collections: %s", nrow(ann),

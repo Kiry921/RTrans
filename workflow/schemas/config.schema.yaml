@@ -23,6 +23,23 @@ properties:
           profile: {type: string}
           extends: {type: string}
           code: {type: string}
+          custom_gene_sets:
+            description: >-
+              Declarative custom TERM2GENE/GMT collections (issue #28): list of
+              {id, format: gmt|term2gene, path|url, ... columns ..., id_map?}.
+              Validated by the custom_annotation_config check; local files are
+              declared inputs of annotation_resources.
+            type: [array, object, "null"]
+          id_mappings:
+            description: >-
+              Declarative source->target ID/orthology mappings (issue #28):
+              list of {id, method: table|diamond, ...}. For diamond, query_fasta
+              is the source/reference proteome and subject_fasta the target
+              organism proteome.
+            type: [array, object, "null"]
+          id_mapping:
+            description: Alias for organism.id_mappings (single mapping or list).
+            type: [array, object, "null"]
         additionalProperties: true
       - type: "null"
   results_dir:

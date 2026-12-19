@@ -661,6 +661,25 @@ collect_resource_versions <- function(root, org, manifest, cache_dir, raw_dir = 
               "ok (cached set file)", fv$modified, fv$bytes)
     }
   }
+  if (is.list(manifest) && is.list(manifest$id_mappings) && length(manifest$id_mappings)) {
+    for (mid in names(manifest$id_mappings)) {
+      ent <- manifest$id_mappings[[mid]]
+      if (!is.list(ent)) next
+      rel <- cov_str(ent$file)
+      mp <- if (!is.na(rel)) file.path(cache_dir, rel) else NA_character_
+      if (!is.na(mp) && file.exists(mp)) {
+        fv <- file_version_fields(mp)
+        add_row(paste0("id_mappings/", mid), "id_mapping",
+                if (!is.null(ent$mapping_sha256)) ent$mapping_sha256 else if (!is.null(ent$file_sha256)) ent$file_sha256 else fv$version,
+                if (!is.null(ent$source_file)) ent$source_file else mp,
+                cov_str(ent$status), fv$modified, fv$bytes)
+      } else {
+        add_row(paste0("id_mappings/", mid), "id_mapping", NA_character_,
+                if (!is.null(ent$source_file)) ent$source_file else mp,
+                cov_str(ent$status))
+      }
+    }
+  }
 
   if (is.null(raw_dir)) raw_dir <- file.path(cache_dir, "..", "_raw")
   if (dir.exists(raw_dir)) raw_dir <- normalizePath(raw_dir, winslash = "/", mustWork = TRUE)

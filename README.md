@@ -567,6 +567,82 @@ organism:
 (`annotation_tsv`); `gene_sets` можно оставить пустым — тогда modern-стек
 выполнит DE/графики/отчёты, а обогащение будет помечено `skipped`.
 
+### Кастомные наборы генов и сопоставление ID/ортология (issue #28)
+
+Помимо встроенных источников (`go_bp`/`kegg`/`interpro`/…), для любого
+организма можно декларативно подключить свои коллекции обогащения (GMT или
+TERM2GENE TSV/CSV) и сопоставление ID/ортологию (таблица или DIAMOND):
+
+```yaml
+organism:
+  profile: custom
+  code: atlant
+  gene_sets: [interpro, lus_go_bp, lus_kegg, my_gmt]
+  id_mappings:
+    - id: lus_to_atlant
+      method: diamond            # table | diamond
+      query_fasta: /path/lus_proteins.faa       # источник ID коллекций (lus)
+      subject_fasta: /path/atlant_proteins.faa  # целевой организм (Atlant)
+      query_id_strip: "\\.[tp][0-9]+$"
+      evalue: 1e-5
+      max_targets: 1
+      threads: 4
+      mode: fast
+    - id: curated_map
+      method: table
+      path: /path/lus_to_atlant.tsv
+      from_column: from_id
+      to_column: to_id
+      score_column: bitscore
+      score_direction: max
+      max_targets: 1
+  custom_gene_sets:
+    - id: lus_go_bp
+      label: "GO BP projected from Linum YY5"
+      namespace: GO
+      path: /path/GOannotation.gene.tsv
+      format: term2gene
+      gene_id_column: gene
+      term_id_column: GO
+      term_name_column: Description
+      filter_column: level
+      filter_values: [biological_process]
+      id_map: lus_to_atlant
+    - id: lus_kegg
+      path: /path/KOannotation.gene.tsv
+      format: term2gene
+      gene_id_column: gene
+      term_id_column: pathway
+      term_name_column: description
+      namespace: kegg
+      id_map: lus_to_atlant
+    - id: my_gmt
+      path: /path/my_sets.gmt
+      format: gmt
+```
+
+- `custom_gene_sets` пишут `resources/annotation_cache/<code>/sets/<id>.tsv.gz`
+  (`term_id, term_name, namespace, gene_id`), которые автоматически
+  используются fgsea/GSVA/ssGSEA и ORA (enrichplot). Поддерживаются локальные
+  пути и URL, gzip, выбор колонок, namespace, фильтр по колонке; локальные
+  файлы объявлены входами `annotation_resources`/плана.
+- `id_mappings` задают `from_id` (ID исходной коллекции) → `to_id` (ID
+  целевого организма). Для `method: diamond` `query_fasta` — протеом
+  источника (например, lus), `subject_fasta` — протеом целевого организма
+  (например, Atlant); запускаются `diamond makedb` + `diamond blastp --fast`
+  (настраиваются `evalue`, `max_targets`, `threads`, `mode`, regex-обрезка
+  ID транскриптов); результат кэшируется по SHA-256 входов/параметров/бинаря.
+  Если `diamond` не установлен, статус явно `skipped (diamond executable not
+  found: ...)`; при отсутствии/ошибке маппинга коллекция не подменяется
+  старыми данными.
+- `annotation.manifest.json` фиксирует `id_mappings` и расширенные статусы
+  кастомных коллекций (`source_file/sha256`, `n_terms/n_genes/n_pairs`,
+  `n_source_genes/n_mapped_source_genes/n_unmapped_source_genes`,
+  `unmapped_examples`, `mapping_fraction`); `annotation_coverage` получает
+  эффективный merged config (включая counts override) для корректного input
+  universe. Если в `modern_de.gene_sets` задан явный список, добавьте туда
+  кастомные id (или уберите его, чтобы использовался список профиля).
+
 Медленные зеркала: при недоступности/низкой скорости источник пропускается со
 статусом `skipped (...)`; файл можно положить вручную в
 `resources/annotation_cache/_raw/` (например, `Ensembl2PlantReactome.txt`,

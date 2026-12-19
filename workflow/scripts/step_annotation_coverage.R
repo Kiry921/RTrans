@@ -5,6 +5,7 @@
 # Usage:
 #   Rscript workflow/scripts/step_annotation_coverage.R --root <root> \
 #       [--species human] [--organism-profile-b64 <json>] \
+#       [--config-b64 <base64-json>] \
 #       [--results-dir results] [--out-dir results/annotation_coverage] \
 #       [--config config/config.yaml] [--input-universe <tsv>] \
 #       [--input-universe-column gene_id] \
@@ -110,6 +111,10 @@ if (!is.null(universe_arg) && nzchar(as.character(universe_arg)) &&
   input_status <- "ok (explicit --input-universe)"
   input_source <- up
 } else {
+  cfg_b64 <- args[["config-b64"]]
+  cfg_effective <- if (!is.null(cfg_b64) && nzchar(as.character(cfg_b64))) {
+    tryCatch(decode_json_b64(as.character(cfg_b64)), error = function(e) NULL)
+  } else NULL
   cfg_path_arg <- args[["config"]]
   cfg_path <- if (!is.null(cfg_path_arg) && nzchar(as.character(cfg_path_arg))) {
     p <- as.character(cfg_path_arg)
@@ -118,7 +123,14 @@ if (!is.null(universe_arg) && nzchar(as.character(universe_arg)) &&
   } else {
     file.path(root, "config", "config.yaml")
   }
-  if (file.exists(cfg_path)) {
+  if (is.list(cfg_effective)) {
+    # Effective merged config passed from Snakemake (--configfile overrides
+    # such as replacement custom experiments must not fall back to base config).
+    iu <- read_input_universe_from_config(root, cfg_effective)
+    input_ids <- iu$ids
+    input_status <- iu$status
+    input_source <- iu$source
+  } else if (file.exists(cfg_path)) {
     cfg <- tryCatch(yaml::read_yaml(cfg_path), error = function(e) NULL)
     if (is.null(cfg)) {
       input_status <- paste0("not available (cannot parse config: ", cfg_path, ")")

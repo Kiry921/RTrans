@@ -32,6 +32,7 @@ import copy
 import hashlib
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -368,6 +369,50 @@ def _profile_source_info(root, resolved):
     return info
 
 
+def custom_annotation_local_inputs(profile, root):
+    """Local files declared by custom gene sets / id mappings (issue #28).
+
+    URLs are resolved/cached by the R step, but local paths must be real
+    declared Snakemake inputs so editing them triggers regeneration.  Returns
+    absolute Path objects in declaration order (deduplicated).
+    """
+    out = []
+    seen = set()
+    root = Path(root)
+
+    def _entries(value):
+        if isinstance(value, list):
+            return [x for x in value if isinstance(x, dict)]
+        if isinstance(value, dict):
+            return [value]
+        return []
+
+    def _add(value):
+        if not isinstance(value, str):
+            return
+        s = value.strip()
+        if not s or re.match(r"^https?://", s, re.I):
+            return
+        p = Path(s)
+        if not p.is_absolute():
+            p = root / p
+        key = str(p)
+        if key not in seen:
+            seen.add(key)
+            out.append(p)
+
+    if not isinstance(profile, dict):
+        return out
+    for ent in _entries(profile.get("custom_gene_sets")):
+        _add(ent.get("path"))
+    for ent in _entries(profile.get("id_mappings") or profile.get("id_mapping")):
+        _add(ent.get("path"))
+        if str(ent.get("method") or "").strip().lower() == "diamond":
+            _add(ent.get("query_fasta"))
+            _add(ent.get("subject_fasta"))
+    return out
+
+
 def _annotation_resource_info(cfg, root, profile):
     code = profile.get("code")
     rel = _join_posix("resources/annotation_cache", f"{code}/annotation.manifest.json") if code else None
@@ -389,7 +434,8 @@ def _annotation_resource_info(cfg, root, profile):
         "ensembl", "orgdb", "go_gaf", "go_tsv", "ko_tsv", "kegg",
         "plant_reactome", "plaza", "functional_source", "wikipathways",
         "gene_sets", "special_sets", "msigdb", "msigdb_species",
-        "taxid", "go_quickgo_taxid",
+        "taxid", "go_quickgo_taxid", "custom_gene_sets", "id_mappings",
+        "id_mapping",
     ]
     info["expected_profile_sources"] = {
         k: copy.deepcopy(profile[k]) for k in source_fields if k in profile
@@ -975,6 +1021,10 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
     ann_inputs = [profile_file_path, "config/config.yaml"]
     if "wikipathways" in gene_sets_profile:
         ann_inputs.append(wp_gmt_in)
+    for p in custom_annotation_local_inputs(profile, root):
+        dp = _display_path(p, root)
+        if dp not in ann_inputs:
+            ann_inputs.append(dp)
     add_step(
         "annotation_resources",
         kind="resource",

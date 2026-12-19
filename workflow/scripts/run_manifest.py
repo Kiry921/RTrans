@@ -607,6 +607,12 @@ def collect_input_snapshot(root, config: dict, plan: dict, config_files=None) ->
         add(_input_entry(root, "wikipathways_gmt", wp.get("gmt_file")))
     if wp.get("meta_file"):
         add(_input_entry(root, "wikipathways_meta", wp.get("meta_file")))
+    try:
+        from analysis_plan import custom_annotation_local_inputs
+        for cp in custom_annotation_local_inputs((plan or {}).get("organism") or {}, root):
+            add(_input_entry(root, "custom_annotation", _rel_path(cp, root)))
+    except Exception:
+        pass
 
     entries.sort(key=lambda e: (e["role"], e["path"]))
     return {
