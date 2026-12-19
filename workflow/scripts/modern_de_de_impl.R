@@ -114,8 +114,15 @@ modern_de_de_stage <- function(ctx, design_state) {
                   label = paste0(f_raw, ":", num, "_vs_", den), sign = 1))
     }
     if (!is.null(coef_col)) {
-      if (coef_col %in% rn_nonint) {
-        return(list(mode = "name", name = coef_col, label = coef_col, sign = 1))
+      # DESeq2 normalizes model.matrix coefficient names with make.names()
+      # (e.g. interaction "Time_h:Infectioninfected" becomes
+      # "Time_h.Infectioninfected"); accept the raw and normalized forms while
+      # keeping the user-facing label as the configured coefficient.
+      coef_candidates <- unique(c(coef_col, make.names(coef_col),
+                                  gsub(":", ".", coef_col, fixed = TRUE)))
+      hit <- coef_candidates[coef_candidates %in% rn_nonint]
+      if (length(hit)) {
+        return(list(mode = "name", name = hit[1], label = coef_col, sign = 1))
       }
       for (i in seq_along(predictors)) {
         p_raw <- predictors[i]
