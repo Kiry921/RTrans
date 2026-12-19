@@ -17,8 +17,10 @@ models.
 from __future__ import annotations
 
 import argparse
+import base64
 import copy
 import csv  # noqa: F401  (kept for readers; table parsing is line-based)
+import gzip
 import heapq
 import html
 import json
@@ -576,7 +578,7 @@ class DashboardBuilder:
         return table
 
     def _read_declared_tsv(self, manifest, base_dir, rel, table_id, label, group,
-                           gene_observer=None):
+                           gene_observer=None, max_rows=None):
         """Read a manifest-declared TSV after size-integrity check."""
         path = Path(base_dir) / rel
         size_problem = _declared_size_problem(manifest, base_dir, rel)
@@ -587,8 +589,10 @@ class DashboardBuilder:
                                  size_problem)
             table["columns"] = []
             return self.register_table(table, group)
+        row_cap = self.options["max_table_rows"] if max_rows is None else int(max_rows)
+        row_cap = max(1, min(int(self.options["max_table_rows"]), row_cap))
         table = read_table(
-            path, rel, table_id, label, group, self.options["max_table_rows"],
+            path, rel, table_id, label, group, row_cap,
             gene_observer=gene_observer,
         )
         if gene_observer is not None and table.get("status") in ("ok", "empty"):
@@ -946,8 +950,16 @@ class DashboardBuilder:
             key = f"{kind}_{collection_raw}"
             tid = f"models.{slug}.genesets.{key}"
             label = f"{slug} · {kind} {collection}"
+            # Gene-set matrices are genes x samples wide tables; embedding
+            # thousands of rows for every model would balloon the dashboard.
+            # Keep a bounded preview (same scale as the gene-set heatmap cap);
+            # the full matrix remains in the declared source TSV.
+            geneset_rows = max(
+                10, int(self.options.get("max_geneset_heatmap_rows", 40))
+            )
             table = self._read_declared_tsv(
-                manifest, manifest_dir, rel, tid, label, "genesets"
+                manifest, manifest_dir, rel, tid, label, "genesets",
+                max_rows=geneset_rows,
             )
             status_info = collection_status.get((kind, collection_raw)) or \
                 collection_status.get((kind, collection)) or {}
@@ -2041,11 +2053,18 @@ class DashboardBuilder:
                 "Table search/filter/sort operates on loaded rows only when a table "
                 "is capped; DATA.gene_search indexes every row of declared DE tables "
                 "(gene_id/symbol) and links genes to gene_lookup.html?gene=<id>.",
+                "Gene-set matrices (gsva/ssgsea/fgsea) are wide genes-by-sample tables; "
+                "the dashboard embeds a bounded preview (max_geneset_table_rows, "
+                "at least 10, scaled from max_geneset_heatmap_rows) and records "
+                "total_rows/shown_rows/truncated explicitly; full TSVs remain in results/.",
             ],
             "data_caps": {
                 "max_volcano_points": self.options["max_volcano_points"],
                 "max_heatmap_genes": self.options["max_heatmap_genes"],
                 "max_geneset_heatmap_rows": self.options["max_geneset_heatmap_rows"],
+                "max_geneset_table_rows": max(
+                    10, int(self.options.get("max_geneset_heatmap_rows", 40))
+                ),
                 "max_table_rows": self.options["max_table_rows"],
             },
         }
@@ -2469,6 +2488,54 @@ def _json_for_html_script(payload):
     )
 
 
+_HTML_TABLE_CHUNK_MIN_CHARS = 20000
+
+
+def _prepare_dashboard_html_payload(payload):
+    """Split large table row arrays into lazy gzip+base64 HTML chunks.
+
+    The structured ``dashboard_data.json`` is never changed; only the embedded
+    HTML payload is compacted so the main JSON stays below browser string-size
+    limits.  Chunk payloads are decoded on demand in the browser.
+    """
+    html_payload = dict(payload)
+    tables = {}
+    chunks = []
+    for tid, table in (payload.get("tables") or {}).items():
+        rows = table.get("rows") if isinstance(table, dict) else None
+        if isinstance(rows, list) and rows:
+            try:
+                row_text = json.dumps(
+                    rows, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+                )
+            except (TypeError, ValueError):
+                row_text = ""
+            if len(row_text) >= _HTML_TABLE_CHUNK_MIN_CHARS:
+                chunk_idx = len(chunks)
+                chunk_payload = {
+                    "format": "dashboard-table-chunk-v1",
+                    "table_id": tid,
+                    "rows": rows,
+                }
+                raw = json.dumps(
+                    chunk_payload, ensure_ascii=False, separators=(",", ":"),
+                    allow_nan=False,
+                ).encode("utf-8")
+                chunks.append(
+                    base64.b64encode(gzip.compress(raw, compresslevel=6)).decode("ascii")
+                )
+                tcopy = dict(table)
+                tcopy["rows"] = []
+                tcopy["_chunk"] = chunk_idx
+                tcopy["_rows_loaded"] = False
+                tcopy["_rows_count"] = len(rows)
+                tables[tid] = tcopy
+                continue
+        tables[tid] = table
+    html_payload["tables"] = tables
+    return html_payload, chunks
+
+
 def build_dashboard_payload(root, results_dir, plan, options=None, created=None):
     root = _default_root(root)
     results_path = Path(str(results_dir))
@@ -2519,6 +2586,13 @@ def write_dashboard(
     )
     template_text = template.read_text(encoding="utf-8")
     static_html = _render_static_fallback(payload)
+    html_payload, table_chunks = _prepare_dashboard_html_payload(payload)
+    table_chunk_scripts = "\n".join(
+        f'<script type="application/octet-stream" class="dashboard-table-chunk" '
+        f'id="dashboard-table-chunk-{idx}" data-table-chunk="{idx}" '
+        f'data-encoding="gzip+base64">{chunk_b64}</script>'
+        for idx, chunk_b64 in enumerate(table_chunks)
+    )
     values = {
         "TITLE": html.escape(
             f"{payload.get('title') or 'RTrans results dashboard'}"
@@ -2526,10 +2600,11 @@ def write_dashboard(
                if (payload.get("organism") or {}).get("code") else "")
         ),
         "STATIC_HTML": static_html,
-        "DATA_JSON": _json_for_html_script(payload),
+        "DATA_JSON": _json_for_html_script(html_payload),
+        "TABLE_CHUNKS": table_chunk_scripts,
     }
     html_text = re.sub(
-        r"__(TITLE|STATIC_HTML|DATA_JSON)__",
+        r"__(TITLE|STATIC_HTML|DATA_JSON|TABLE_CHUNKS)__",
         lambda m: values[m.group(1)],
         template_text,
     )

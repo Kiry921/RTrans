@@ -395,6 +395,7 @@ summary { cursor: pointer; font-weight: 600; }
 </main>
 __STATIC_HTML__
 <script type="application/json" id="rtrans-dashboard-data">__DATA_JSON__</script>
+__TABLE_CHUNKS__
 <script>
 (function () {
   "use strict";
@@ -407,6 +408,62 @@ __STATIC_HTML__
     return;
   }
   if (!DATA) { return; }
+
+  // Large tables are embedded as independent gzip+base64 chunks and decoded
+  // only when the table is opened. This keeps the main embedded JSON well
+  // below browser string-size limits for large studies.
+  var tableChunkEls = [];
+  Array.prototype.forEach.call(
+    document.querySelectorAll("script.dashboard-table-chunk"),
+    function (node) {
+      var ci = parseInt(node.getAttribute("data-table-chunk"), 10);
+      if (isFinite(ci)) { tableChunkEls[ci] = node; }
+    }
+  );
+  var tableChunkPromises = Object.create(null);
+  function decodeTableChunk(node) {
+    var text = String(node.textContent || "").trim();
+    var enc = String(node.getAttribute("data-encoding") || "json");
+    if (enc === "json") { return Promise.resolve(JSON.parse(text)); }
+    if (enc !== "gzip+base64") {
+      return Promise.reject(new Error("unsupported table chunk encoding: " + enc));
+    }
+    if (typeof atob !== "function" || typeof DecompressionStream !== "function") {
+      return Promise.reject(new Error("browser cannot decode gzip+base64 table chunk (DecompressionStream unavailable)"));
+    }
+    var bin = atob(text);
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) { bytes[i] = bin.charCodeAt(i); }
+    var stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+    return new Response(stream).text().then(function (jsonText) { return JSON.parse(jsonText); });
+  }
+  function ensureTableLoaded(tableId) {
+    var table = (DATA.tables || {})[tableId];
+    if (!table || table._chunk === undefined || table._rows_loaded) {
+      return Promise.resolve(table);
+    }
+    if (tableChunkPromises[tableId]) { return tableChunkPromises[tableId]; }
+    var node = tableChunkEls[table._chunk];
+    if (!node) {
+      table._rows_error = "embedded table chunk " + table._chunk + " is missing";
+      table._rows_loaded = true;
+      return Promise.resolve(table);
+    }
+    var p = decodeTableChunk(node).then(function (chunk) {
+      table.rows = (chunk && chunk.rows) || [];
+      table._rows_loaded = true;
+      delete table._rows_error;
+      delete tableChunkPromises[tableId];
+      return table;
+    }).catch(function (err) {
+      table._rows_error = String(err && err.message ? err.message : err);
+      table._rows_loaded = true;
+      delete tableChunkPromises[tableId];
+      return table;
+    });
+    tableChunkPromises[tableId] = p;
+    return p;
+  }
 
   function $(id) { return document.getElementById(id); }
   function clear(node) { if (!node) { return; } while (node.firstChild) { node.removeChild(node.firstChild); } }
@@ -593,6 +650,7 @@ __STATIC_HTML__
     this.sortCol = null;
     this.sortDir = 1;
     if (this.search) { this.search.value = ""; }
+    if (this.filterColumn) { this.filterColumn.value = ""; }
     if (this.filterValue) { this.filterValue.value = ""; }
     this.populateColumnFilter();
     this.render();
@@ -714,6 +772,32 @@ __STATIC_HTML__
     if (this.pageInfo) { this.pageInfo.textContent = ""; }
     if (this.prev) { this.prev.disabled = true; }
     if (this.next) { this.next.disabled = true; }
+    if (table && table._chunk !== undefined && !this.externalTable) {
+      if (table._rows_loaded && table._rows_error) {
+        this.setControlsEnabled(false);
+        var loadMsg = "Таблица не декодирована: " + table._rows_error;
+        if (this.status) { this.status.textContent = loadMsg; }
+        this.container.appendChild(el("p", { className: "na" }, loadMsg));
+        return;
+      }
+      if (!table._rows_loaded) {
+        var selfRender = this;
+        var loadingId = this.tableId;
+        var loadingTable = table;
+        ensureTableLoaded(loadingId).then(function () {
+          if (selfRender.tableId === loadingId && !selfRender.externalTable &&
+              selfRender.getTable() === loadingTable) {
+            selfRender.render();
+          }
+        });
+        this.setControlsEnabled(false);
+        if (this.status) {
+          this.status.textContent = "Загрузка таблицы (gzip+base64 chunk #" + table._chunk + ")…";
+        }
+        this.container.appendChild(el("p", { className: "na" }, "Декодирование данных таблицы…"));
+        return;
+      }
+    }
     if (!table) {
       this.setControlsEnabled(false);
       var msg = "Таблица не выбрана или недоступна для выбранной модели/метода.";

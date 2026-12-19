@@ -774,7 +774,38 @@ class GeneLookupGenerationTests(unittest.TestCase):
                 "https://www.ensembl.org/homo_sapiens/Gene/Summary?g=ENSG00000171862",
                 json.dumps(embedded, ensure_ascii=False),
             )
+            # Model-level detail is embedded in lazy compact chunks, not in the
+            # main payload (avoids >512 MiB browser JSON strings on large studies).
+            self.assertEqual(embedded["_embedded_model_data_format"],
+                             "chunked-compact-v1")
+            self.assertNotIn("model_data", embedded["genes"][0])
+            self.assertTrue(all(len(g.get("_de_mask") or "") == len(embedded["models"])
+                                for g in embedded["genes"]))
+            chunk_matches = re.findall(
+                r'<script type="application/octet-stream" class="gene-lookup-chunk" '
+                r'id="gene-lookup-chunk-(\d+)" data-gene-chunk="\d+" '
+                r'data-encoding="gzip\+base64">(.*?)</script>',
+                html_doc, re.S,
+            )
+            self.assertGreaterEqual(len(chunk_matches), 1)
+            pten_model_data = None
+            for _idx, chunk_b64 in chunk_matches:
+                chunk = json.loads(
+                    gzip.decompress(base64.b64decode(chunk_b64)).decode("utf-8")
+                )
+                self.assertEqual(chunk["format"], "gene-detail-chunk-v1")
+                if "inferential_a" in chunk["m"]:
+                    pten_model_data = pten_model_data or chunk["m"]["inferential_a"]
+            self.assertIsNotNone(pten_model_data)
+            self.assertIn("d", pten_model_data)
+            self.assertIn("e", pten_model_data)
             self.assertIn("DecompressionStream", html_doc)
+            for js_needle in (
+                "parseEmbeddedChunk", "inflateModelData", "ensureModelData",
+                "activeModels", "renderGeneFilteredOut", "_gene_chunk_size",
+                "renderGeneFilteredOut", "Loading gene detail data",
+            ):
+                self.assertIn(js_needle, html_doc)
             # Embedded data is gzip+base64; inline JS supports ?gene=/?q= deep
             # links and sortable/filterable sample-expression tables.
             self.assertIn('data-encoding="gzip+base64"', html_doc)

@@ -1598,6 +1598,229 @@ def _compressed_data_for_html(data):
     return base64.b64encode(gzip.compress(raw, compresslevel=6)).decode("ascii")
 
 
+# ---------------------------------------------------------------------------
+# Compact/lazy embedded payload for the offline HTML
+# ---------------------------------------------------------------------------
+# Large studies can produce >1 GB of gene_lookup_data.json (one DE record per
+# gene x model x method).  Embedding that as one JSON string cannot be decoded
+# in browsers: Chromium/V8 rejects strings above ~512 MiB, which surfaced as a
+# misleading "TypeError: Failed to fetch" from Response.text().  The offline
+# HTML therefore embeds:
+#   * a lightweight catalogue (annotation/search fields + per-gene DE model
+#     bitmask) as the main payload, and
+#   * compact, gzip+base64 gene-detail chunks (contiguous gene ranges) that
+#     are decoded on demand when a gene is opened.
+# Exact numeric values remain in gene_lookup_data.json and the TSV files; the
+# embedded HTML view keeps 6 significant digits (more than the UI displays).
+_EMBEDDED_CHUNK_GENES = 1500
+_EMBEDDED_SIG_DIGITS = 6
+
+
+def _round_sig(value, digits=_EMBEDDED_SIG_DIGITS):
+    if value is None or isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        f = float(value)
+        if not math.isfinite(f):
+            return None
+        if f == 0:
+            return 0
+        return round(f, digits - 1 - int(math.floor(math.log10(abs(f)))))
+    return value
+
+
+def _direction_from_lfc(lfc):
+    if lfc is None or isinstance(lfc, bool) or not isinstance(lfc, (int, float)):
+        return None
+    if not math.isfinite(float(lfc)):
+        return None
+    if lfc > 0:
+        return "up"
+    if lfc < 0:
+        return "down"
+    return "zero"
+
+
+def _compact_string_fields(rows, fields, sid):
+    """Encode string fields as constants or per-row arrays of string-table ids."""
+    const = {}
+    arrays = {}
+    for field in fields:
+        vals = [r.get(field) for r in rows]
+        if all(v == vals[0] for v in vals):
+            const[field] = None if vals[0] is None else sid(vals[0])
+        else:
+            arrays[field] = [None if v is None else sid(v) for v in vals]
+    return const, arrays
+
+
+def _compact_gene_chunks(data, chunk_size=_EMBEDDED_CHUNK_GENES):
+    """Build the lightweight catalogue and compact per-gene detail chunks."""
+    genes = data.get("genes") or []
+    models = data.get("models") or []
+    model_slugs = [m.get("slug") for m in models if m.get("slug")]
+    n_models = len(model_slugs)
+
+    main = {k: v for k, v in data.items() if k != "genes"}
+    main["_embedded_model_data_format"] = "chunked-compact-v1"
+    main["_gene_chunk_size"] = int(chunk_size)
+    main["_gene_chunk_count"] = (len(genes) + int(chunk_size) - 1) // int(chunk_size)
+    main["_embedded_numeric_significant_digits"] = _EMBEDDED_SIG_DIGITS
+    main["_gene_chunks_are_rounded"] = True
+    main["_exact_data_file"] = "gene_lookup_data.json"
+
+    catalog = []
+    chunks = []
+    for start in range(0, len(genes), int(chunk_size)):
+        chunk_genes = genes[start:start + int(chunk_size)]
+        strings = []
+        smap = {}
+
+        def sid(v):
+            if v is None:
+                return None
+            s = str(v)
+            idx = smap.get(s)
+            if idx is None:
+                idx = len(strings)
+                strings.append(s)
+                smap[s] = idx
+            return idx
+
+        models_out = {}
+        for slug in model_slugs:
+            de_groups = {}
+            expr_rows = []
+            dis_rows = {"g": [], "a": [], "b": [], "la": [], "lb": [], "f": []}
+            for li, gene in enumerate(chunk_genes):
+                md = (gene.get("model_data") or {}).get(slug)
+                if not md:
+                    continue
+                for rec in md.get("de") or []:
+                    mk = rec.get("method_key")
+                    if mk not in de_groups:
+                        de_groups[mk] = {"idx": [], "lfc": [], "padj": [], "recs": []}
+                    grp = de_groups[mk]
+                    grp["idx"].append(li)
+                    grp["lfc"].append(_round_sig(rec.get("log2fc")))
+                    grp["padj"].append(_round_sig(rec.get("padj")))
+                    grp["recs"].append(rec)
+                ex = md.get("expression")
+                if ex is not None:
+                    expr_rows.append((li, ex))
+                for dis in md.get("disagreements") or []:
+                    dis_rows["g"].append(li)
+                    dis_rows["a"].append(sid(dis.get("method_key_a")))
+                    dis_rows["b"].append(sid(dis.get("method_key_b")))
+                    dis_rows["la"].append(_round_sig(dis.get("lfc_a")))
+                    dis_rows["lb"].append(_round_sig(dis.get("lfc_b")))
+                    flags = 0
+                    if dis.get("exceeds_lfc_cutoff"):
+                        flags |= 1
+                    if dis.get("significant_a"):
+                        flags |= 2
+                    if dis.get("significant_b"):
+                        flags |= 4
+                    if dis.get("both_significant"):
+                        flags |= 8
+                    dis_rows["f"].append(flags)
+
+            model_out = {}
+            if de_groups:
+                de_out = {}
+                for mk, grp in de_groups.items():
+                    recs = grp["recs"]
+                    rec_out = {
+                        "g": grp["idx"],
+                        "l": grp["lfc"],
+                        "q": grp["padj"],
+                    }
+                    # Direction is deterministic from log2fc in gene_lookup;
+                    # keep explicit overrides only if a future source differs.
+                    overrides = {}
+                    for pos, rec in enumerate(recs):
+                        expected = _direction_from_lfc(rec.get("log2fc"))
+                        if rec.get("direction") != expected:
+                            overrides[str(pos)] = rec.get("direction")
+                    if overrides:
+                        rec_out["o"] = overrides
+                    const, arrays = _compact_string_fields(
+                        recs,
+                        ("model_class", "significance_status", "status", "reason"),
+                        sid,
+                    )
+                    rec_out["c"] = const
+                    if arrays:
+                        rec_out["v"] = arrays
+                    de_out[mk] = rec_out
+                model_out["d"] = de_out
+
+            if expr_rows:
+                ex_out = {
+                    "g": [li for li, _ex in expr_rows],
+                    "v": [
+                        [
+                            _ex.get("n_samples"),
+                            _ex.get("n_finite"),
+                            _round_sig(_ex.get("mean_cpm")),
+                            _round_sig(_ex.get("median_cpm")),
+                            _round_sig(_ex.get("min_cpm")),
+                            _round_sig(_ex.get("max_cpm")),
+                            _round_sig(_ex.get("mean_log2cpm")),
+                        ]
+                        for _li, _ex in expr_rows
+                    ],
+                }
+                const, arrays = _compact_string_fields(
+                    [ex for _li, ex in expr_rows], ("status", "reason"), sid
+                )
+                ex_out["c"] = const
+                if arrays:
+                    ex_out["v2"] = arrays
+                sl_vals = [bool(ex.get("sample_level_embedded")) for _li, ex in expr_rows]
+                if all(v == sl_vals[0] for v in sl_vals):
+                    ex_out["sl"] = sl_vals[0]
+                else:
+                    ex_out["sl"] = sl_vals
+                se = []
+                for pos, (_li, ex) in enumerate(expr_rows):
+                    sample_expr = ex.get("sample_expression")
+                    if isinstance(sample_expr, dict):
+                        cpm = [
+                            _round_sig(v) if v is not None else None
+                            for v in (sample_expr.get("cpm") or [])
+                        ]
+                        log2cpm = [
+                            _round_sig(v) if v is not None else None
+                            for v in (sample_expr.get("log2cpm") or [])
+                        ]
+                        se.append([pos, cpm, log2cpm])
+                if se:
+                    ex_out["se"] = se
+                model_out["e"] = ex_out
+
+            if dis_rows["g"]:
+                model_out["x"] = dis_rows
+
+            if model_out:
+                models_out[slug] = model_out
+
+        chunks.append({"format": "gene-detail-chunk-v1", "s": strings, "m": models_out})
+
+        for gene in chunk_genes:
+            md = gene.get("model_data") or {}
+            mask = "".join(
+                "1" if ((md.get(slug) or {}).get("de") or []) else "0"
+                for slug in model_slugs
+            )
+            item = {k: v for k, v in gene.items() if k != "model_data"}
+            item["_de_mask"] = mask
+            catalog.append(item)
+
+    main["genes"] = catalog
+    return main, chunks
+
+
 def render_gene_lookup_html(data, manifest, max_static_rows=DEFAULT_MAX_STATIC_TABLE_ROWS):
     """Render a self-contained offline HTML page (inline CSS/JS, no CDN)."""
     genes = data.get("genes") or []
@@ -1785,13 +2008,35 @@ h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
   }
   var genes = DATA.genes || [];
   var byId = Object.create(null);
-  genes.forEach(function (g) { byId[g.gene_id] = g; });
+  var geneIndexById = Object.create(null);
+  genes.forEach(function (g, idx) {
+    byId[g.gene_id] = g;
+    geneIndexById[g.gene_id] = idx;
+  });
   var modelBySlug = Object.create(null);
-  (DATA.models || []).forEach(function (m) { modelBySlug[m.slug] = m; });
+  var modelIndexBySlug = Object.create(null);
+  var modelSlugs = [];
+  (DATA.models || []).forEach(function (m, idx) {
+    modelBySlug[m.slug] = m;
+    modelIndexBySlug[m.slug] = idx;
+    modelSlugs.push(m.slug);
+  });
   var genesSortedIds = genes.map(function (g) { return g.gene_id; });
   var selectedGeneId = null;
   var activeResultIndex = -1;
   var currentCandidates = [];
+  var chunkEls = Object.create(null);
+  Array.prototype.forEach.call(
+    document.querySelectorAll("script.gene-lookup-chunk"),
+    function (el) {
+      var ci = parseInt(el.getAttribute("data-gene-chunk"), 10);
+      if (isFinite(ci)) { chunkEls[ci] = el; }
+    }
+  );
+  var chunkCache = Object.create(null);
+  var chunkPromises = Object.create(null);
+  var chunkLru = [];
+  var CHUNK_CACHE_LIMIT = 3;
 
   function normalizeText(v) {
     return String(v == null ? "" : v).trim().replace(/\s+/g, " ").toLowerCase();
@@ -1833,20 +2078,197 @@ h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
       onlyDe: onlyDe ? onlyDe.checked : false
     };
   }
+  function activeModels() {
+    var models = DATA.models || [];
+    var f = filterActive();
+    if (!f.model) { return models; }
+    return models.filter(function (m) { return m.slug === f.model; });
+  }
+  function modelHasDe(gene, slug) {
+    if (gene.model_data) {
+      var md = gene.model_data[slug];
+      return !!(md && (md.de || []).length);
+    }
+    var idx = modelIndexBySlug[slug];
+    if (idx === undefined) { return false; }
+    return String(gene._de_mask || "").charAt(idx) === "1";
+  }
   function geneHasDe(gene) {
-    var md = gene.model_data || {};
-    return Object.keys(md).some(function (slug) {
-      return (md[slug].de || []).length > 0;
-    });
+    if (gene.model_data) {
+      var md = gene.model_data;
+      return Object.keys(md).some(function (slug) {
+        return (md[slug].de || []).length > 0;
+      });
+    }
+    return String(gene._de_mask || "").indexOf("1") !== -1;
   }
   function passesFilter(gene) {
     var f = filterActive();
     if (f.onlyDe && !geneHasDe(gene)) { return false; }
-    if (f.model) {
-      var md = (gene.model_data || {})[f.model];
-      if (!md || !(md.de || []).length) { return false; }
-    }
+    if (f.model && !modelHasDe(gene, f.model)) { return false; }
     return true;
+  }
+  function lowerBound(arr, value) {
+    var lo = 0, hi = arr.length;
+    while (lo < hi) {
+      var mid = (lo + hi) >> 1;
+      if (arr[mid] < value) { lo = mid + 1; } else { hi = mid; }
+    }
+    return lo;
+  }
+  function parseEmbeddedChunk(cidx) {
+    if (chunkCache[cidx]) { return Promise.resolve(chunkCache[cidx]); }
+    if (chunkPromises[cidx]) { return chunkPromises[cidx]; }
+    var el = chunkEls[cidx];
+    if (!el) {
+      return Promise.reject(new Error("gene detail chunk " + cidx + " is missing from this HTML"));
+    }
+    var p = decodeEmbeddedData(el).then(function (chunk) {
+      chunkCache[cidx] = chunk;
+      chunkLru.push(cidx);
+      while (chunkLru.length > CHUNK_CACHE_LIMIT) {
+        var old = chunkLru.shift();
+        if (old !== cidx) { delete chunkCache[old]; }
+      }
+      return chunk;
+    });
+    chunkPromises[cidx] = p;
+    p.then(function () { delete chunkPromises[cidx]; }, function () { delete chunkPromises[cidx]; });
+    return p;
+  }
+  function inflateModelData(chunk, localIdx, models) {
+    var strings = chunk.s || [];
+    var byModel = chunk.m || {};
+    function strVal(x) {
+      return (x === null || x === undefined) ? null : strings[x];
+    }
+    function binaryFind(arr, value) {
+      if (!arr || !arr.length) { return -1; }
+      var p = lowerBound(arr, value);
+      return (p < arr.length && arr[p] === value) ? p : -1;
+    }
+    var model_data = {};
+    models.forEach(function (m) {
+      var slug = m.slug;
+      var cm = byModel[slug];
+      if (!cm) { return; }
+      var entry = {};
+      if (cm.d) {
+        var deOut = [];
+        Object.keys(cm.d).forEach(function (mk) {
+          var rec = cm.d[mk];
+          var pos = binaryFind(rec.g, localIdx);
+          if (pos < 0) { return; }
+          function field(name) {
+            if (rec.c && Object.prototype.hasOwnProperty.call(rec.c, name)) {
+              return strVal(rec.c[name]);
+            }
+            if (rec.v && rec.v[name]) { return strVal(rec.v[name][pos]); }
+            return null;
+          }
+          var lfc = rec.l[pos];
+          var dir = (rec.o && Object.prototype.hasOwnProperty.call(rec.o, String(pos)))
+            ? rec.o[String(pos)]
+            : (lfc === null || lfc === undefined ? null :
+              (lfc > 0 ? "up" : (lfc < 0 ? "down" : "zero")));
+          deOut.push({
+            method_key: mk,
+            model_class: field("model_class"),
+            log2fc: lfc,
+            padj: rec.q[pos],
+            direction: dir,
+            significance_status: field("significance_status"),
+            status: field("status"),
+            reason: field("reason")
+          });
+        });
+        if (deOut.length) { entry.de = deOut; }
+      }
+      if (cm.e) {
+        var e = cm.e;
+        var epos = binaryFind(e.g, localIdx);
+        if (epos >= 0) {
+          var ev = e.v[epos] || [];
+          function efield(name) {
+            if (e.c && Object.prototype.hasOwnProperty.call(e.c, name)) {
+              return strVal(e.c[name]);
+            }
+            if (e.v2 && e.v2[name]) { return strVal(e.v2[name][epos]); }
+            return null;
+          }
+          var sl = e.sl;
+          var expr = {
+            status: efield("status"),
+            n_samples: ev[0],
+            n_finite: ev[1],
+            mean_cpm: ev[2],
+            median_cpm: ev[3],
+            min_cpm: ev[4],
+            max_cpm: ev[5],
+            mean_log2cpm: ev[6],
+            sample_level_embedded: Array.isArray(sl) ? sl[epos] : sl,
+            reason: efield("reason")
+          };
+          if (e.se) {
+            for (var si = 0; si < e.se.length; si++) {
+              if (e.se[si][0] === epos) {
+                expr.sample_expression = { cpm: e.se[si][1] || [], log2cpm: e.se[si][2] || [] };
+                break;
+              }
+            }
+          }
+          entry.expression = expr;
+        }
+      }
+      if (cm.x && cm.x.g) {
+        var x = cm.x;
+        var dis = [];
+        var start = lowerBound(x.g, localIdx);
+        for (var xi = start; xi < x.g.length && x.g[xi] === localIdx; xi++) {
+          var a = strVal(x.a[xi]);
+          var b = strVal(x.b[xi]);
+          var la = x.la[xi];
+          var lb = x.lb[xi];
+          var fl = x.f[xi] || 0;
+          dis.push({
+            pair_id: a + "__" + b,
+            method_key_a: a,
+            method_key_b: b,
+            lfc_a: la,
+            lfc_b: lb,
+            abs_lfc_max: (la === null || la === undefined)
+              ? (lb === null || lb === undefined ? null : Math.abs(lb))
+              : (lb === null || lb === undefined ? Math.abs(la) : Math.max(Math.abs(la), Math.abs(lb))),
+            exceeds_lfc_cutoff: !!(fl & 1),
+            significant_a: !!(fl & 2),
+            significant_b: !!(fl & 4),
+            both_significant: !!(fl & 8)
+          });
+        }
+        if (dis.length) { entry.disagreements = dis; }
+      }
+      if (Object.keys(entry).length) { model_data[slug] = entry; }
+    });
+    return model_data;
+  }
+  function ensureModelData(gene) {
+    if (gene.model_data) { return Promise.resolve(gene.model_data); }
+    if (gene._modelDataPromise) { return gene._modelDataPromise; }
+    var gi = geneIndexById[gene.gene_id];
+    var chunkSize = parseInt(DATA._gene_chunk_size, 10) || 0;
+    if (gi === undefined || !chunkSize) {
+      gene.model_data = {};
+      return Promise.resolve(gene.model_data);
+    }
+    var cidx = Math.floor(gi / chunkSize);
+    var p = parseEmbeddedChunk(cidx).then(function (chunk) {
+      var md = inflateModelData(chunk, gi - cidx * chunkSize, DATA.models || []);
+      gene.model_data = md;
+      delete gene._modelDataPromise;
+      return md;
+    });
+    gene._modelDataPromise = p;
+    return p;
   }
   function candidateFor(gid, field, matchedValue, matchType, fields) {
     var g = byId[gid];
@@ -2034,11 +2456,49 @@ h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
     if (input) { input.setAttribute("aria-activedescendant", items[idx].id); }
     if (focusInput && input) { input.focus(); }
   }
+  function renderGeneFilteredOut(g) {
+    var detail = document.getElementById("gene-detail");
+    if (!detail) { return; }
+    var f = filterActive();
+    var why = f.model
+      ? ("model '" + f.model + "' has no DE estimates for this gene")
+      : "the current filter";
+    detail.innerHTML =
+      "<div class=\"card\"><h2 id=\"gene-detail-heading\" tabindex=\"-1\">Gene detail</h2>" +
+      "<p class=\"message error\">Gene " + escapeHtml(g ? g.gene_id : "") +
+      " is hidden by the current filter (" + escapeHtml(why) +
+      "). Choose \"All models\" or uncheck \"Only genes with DE estimates\" to view it.</p></div>";
+    var heading = document.getElementById("gene-detail-heading");
+    if (heading) { try { heading.focus(); } catch (e) {} }
+  }
   function selectGene(gid) {
     var g = byId[gid];
     if (!g) { return; }
     selectedGeneId = gid;
-    renderGene(g);
+    if (!passesFilter(g)) {
+      renderGeneFilteredOut(g);
+      return;
+    }
+    var detail = document.getElementById("gene-detail");
+    if (detail && !g.model_data) {
+      detail.innerHTML =
+        "<div class=\"card\"><h2 id=\"gene-detail-heading\" tabindex=\"-1\">" +
+        escapeHtml(g.symbol || g.gene_id) + " <code>" + escapeHtml(g.gene_id) +
+        "</code></h2><p class=\"hint\">Loading gene detail data…</p></div>";
+    }
+    ensureModelData(g).then(function () {
+      if (selectedGeneId !== gid) { return; }
+      renderGene(g);
+    }).catch(function (err) {
+      if (selectedGeneId !== gid) { return; }
+      var box = document.getElementById("gene-detail");
+      if (box) {
+        box.innerHTML =
+          "<div class=\"card\"><h2 id=\"gene-detail-heading\" tabindex=\"-1\">Gene detail</h2>" +
+          "<p class=\"message error\">Embedded gene data could not be decoded: " +
+          escapeHtml(err && err.message ? err.message : String(err)) + "</p></div>";
+      }
+    });
   }
   function linkList(links) {
     if (!links || !links.length) { return "<p class=\"hint\">No external links evaluated.</p>"; }
@@ -2085,7 +2545,7 @@ h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
       "</div>";
   }
   function renderExpression(g) {
-    var models = DATA.models || [];
+    var models = activeModels();
     var rows = models.map(function (m) {
       var em = m.expression || {};
       var rec = ((g.model_data || {})[m.slug] || {}).expression;
@@ -2171,7 +2631,7 @@ h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
     return rec.model_class || "NA";
   }
   function renderDe(g) {
-    var models = DATA.models || [];
+    var models = activeModels();
     var sections = models.map(function (m) {
       var md = ((g.model_data || {})[m.slug] || {});
       var geneDe = md.de || [];
@@ -2237,7 +2697,7 @@ h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
     return (x > 0 && y > 0) || (x < 0 && y < 0) ? "agree" : "disagree";
   }
   function renderAgreement(g) {
-    var models = DATA.models || [];
+    var models = activeModels();
     var blocks = models.map(function (m) {
       var comp = m.comparison || {};
       var md = ((g.model_data || {})[m.slug] || {});
@@ -2318,7 +2778,7 @@ h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
       "</div></section>";
   }
   function renderModelLinks(g) {
-    var rows = (DATA.models || []).map(function (m) {
+    var rows = activeModels().map(function (m) {
       var parts = [];
       if (m.report && m.report.exists && m.report.url) {
         parts.push("<a href=\"" + escapeHtml(m.report.url) + "\">model report HTML</a>");
@@ -2448,21 +2908,34 @@ h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
   function renderGene(g) {
     var detail = document.getElementById("gene-detail");
     if (!detail) { return; }
-    var idx = genesSortedIds.indexOf(g.gene_id);
-    var prevId = idx > 0 ? genesSortedIds[idx - 1] : null;
-    var nextId = idx >= 0 && idx < genesSortedIds.length - 1 ? genesSortedIds[idx + 1] : null;
+    var visibleIds = genesSortedIds.filter(function (id) { return passesFilter(byId[id]); });
+    var idx = visibleIds.indexOf(g.gene_id);
+    var prevId = idx > 0 ? visibleIds[idx - 1] : null;
+    var nextId = idx >= 0 && idx < visibleIds.length - 1 ? visibleIds[idx + 1] : null;
     var nav = "<div class=\"nav-buttons\">" +
       (prevId ? "<button type=\"button\" data-gene-link=\"" + escapeHtml(prevId) +
         "\" aria-label=\"Previous gene " + escapeHtml(prevId) + "\">← Previous gene</button>" : "") +
       (nextId ? "<button type=\"button\" data-gene-link=\"" + escapeHtml(nextId) +
         "\" aria-label=\"Next gene " + escapeHtml(nextId) + "\">Next gene →</button>" : "") +
       "</div>";
+    var f = filterActive();
+    var filterNote = "";
+    if (f.model || f.onlyDe) {
+      var bits = [];
+      if (f.model) { bits.push("model <code>" + escapeHtml(f.model) + "</code>"); }
+      if (f.onlyDe) { bits.push("only genes with DE estimates"); }
+      filterNote = "<div class=\"card\"><p class=\"hint\"><strong>Active filter:</strong> " +
+        bits.join(" + ") + " — showing " + visibleIds.length + " matching gene(s); " +
+        "DE, expression, agreement and source-model sections below are restricted to the filtered model. " +
+        "Choose <em>All models</em> and uncheck <em>Only genes with DE estimates</em> to see every model.</p></div>";
+    }
     detail.innerHTML =
       "<div class=\"card\"><h2 id=\"gene-detail-heading\" tabindex=\"-1\">" +
       escapeHtml(g.symbol || g.gene_id) + " <code>" + escapeHtml(g.gene_id) + "</code></h2>" +
       nav +
       "<p><strong>External links:</strong></p>" + linkList(g.links) +
       "</div>" +
+      filterNote +
       renderAnnotation(g) +
       renderExpression(g) +
       renderDe(g) +
@@ -2501,7 +2974,20 @@ h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
     var result = searchGenes(input ? input.value : "");
     renderSearchResults(result);
     if (result.status === "found" && result.selected_gene_id) {
-      selectGene(result.selected_gene_id);
+      var found = byId[result.selected_gene_id];
+      if (found && passesFilter(found)) {
+        selectGene(result.selected_gene_id);
+      } else {
+        selectedGeneId = result.selected_gene_id;
+        renderGeneFilteredOut(found);
+      }
+    } else if (selectedGeneId && byId[selectedGeneId]) {
+      var current = byId[selectedGeneId];
+      if (passesFilter(current)) {
+        selectGene(selectedGeneId);
+      } else {
+        renderGeneFilteredOut(current);
+      }
     }
     if (focusInput && input) { input.focus(); }
   }
@@ -2564,7 +3050,20 @@ h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
   }
   ["filter-model", "filter-only-de"].forEach(function (id) {
     var el = document.getElementById(id);
-    if (el) { el.addEventListener("change", function () { if (input && input.value.trim()) { runSearch(false); } }); }
+    if (el) {
+      el.addEventListener("change", function () {
+        if (input && input.value.trim()) {
+          runSearch(false);
+        } else if (selectedGeneId && byId[selectedGeneId]) {
+          var current = byId[selectedGeneId];
+          if (passesFilter(current)) {
+            selectGene(selectedGeneId);
+          } else {
+            renderGeneFilteredOut(current);
+          }
+        }
+      });
+    }
   });
   var exportCand = document.getElementById("export-candidates");
   if (exportCand) { exportCand.addEventListener("click", exportCandidatesTsv); }
@@ -2611,6 +3110,17 @@ h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
     head_links.append('<a href="gene_lookup.manifest.json">manifest</a>')
     head_links.append('<a href="gene_lookup_data.json">structured JSON</a>')
 
+    embedded_main, embedded_chunks = _compact_gene_chunks(data)
+    embedded_main_b64 = _compressed_data_for_html(embedded_main)
+    chunk_scripts = []
+    for chunk_idx, chunk in enumerate(embedded_chunks):
+        chunk_scripts.append(
+            f'<script type="application/octet-stream" class="gene-lookup-chunk" '
+            f'id="gene-lookup-chunk-{chunk_idx}" data-gene-chunk="{chunk_idx}" '
+            f'data-encoding="gzip+base64">{_compressed_data_for_html(chunk)}</script>'
+        )
+    embedded_chunks_html = "\n".join(chunk_scripts)
+
     html_doc = f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -2632,7 +3142,9 @@ Generated: <span class="mono">{_html_escape(manifest.get('created'))}</span>.</p
 <p class="hint">Offline self-contained view (no CDN/external scripts). Search by stable gene ID,
 symbol, alias, or Entrez ID. Ambiguous symbols/aliases show every candidate; unknown queries
 report an explicit “not found” result. Descriptive two-sample results never show padj as
-inferential statistics.</p>
+inferential statistics. Gene detail data are embedded in compact chunks and decoded on
+demand; displayed numeric values are rounded to {_EMBEDDED_SIG_DIGITS} significant digits
+(exact values: <a href="gene_lookup_data.json">gene_lookup_data.json</a> / TSV tables).</p>
 </header>
 <main id="main">
 <section aria-labelledby="search-heading">
@@ -2691,7 +3203,8 @@ detail cards are unavailable. The static gene table below and the TSV/JSON files
 {f'<h3>Warnings</h3><ul>{warning_rows}</ul>' if warning_rows else ''}
 </section>
 </main>
-<script type="application/octet-stream" id="gene-lookup-data" data-encoding="gzip+base64">{_compressed_data_for_html(data)}</script>
+<script type="application/octet-stream" id="gene-lookup-data" data-encoding="gzip+base64">{embedded_main_b64}</script>
+{embedded_chunks_html}
 <script>{js}</script>
 </body>
 </html>

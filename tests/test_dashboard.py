@@ -1,4 +1,6 @@
+import base64
 import copy
+import gzip
 import json
 import math
 import re
@@ -20,6 +22,7 @@ from analysis_plan import (  # noqa: E402
     resolve_organism_profile,
 )
 from config_validation import validate_workflow_config  # noqa: E402
+import dashboard as dashboard_module  # noqa: E402
 from dashboard import (  # noqa: E402
     DEFAULT_DASHBOARD_OPTIONS,
     normalize_dashboard_options,
@@ -923,13 +926,30 @@ assert(out2[0] === "Atlant.gene.101" && out2[1] === "Atlant.gene.1" && out2[2] =
         ):
             self.assertIn(js_needle, html)
 
-        # Embedded JSON equals dashboard_data.json and includes explicit statuses.
+        # Embedded main JSON + lazy table chunks reconstruct dashboard_data.json
+        # exactly; explicit statuses are preserved.
         m = re.search(
             r'<script type="application/json" id="rtrans-dashboard-data">(.*?)</script>',
             html, re.S,
         )
         self.assertIsNotNone(m)
         embedded = json.loads(m.group(1))
+        for cm in re.finditer(
+            r'<script type="application/octet-stream" class="dashboard-table-chunk" '
+            r'id="dashboard-table-chunk-(\d+)" data-table-chunk="\d+" '
+            r'data-encoding="gzip\+base64">(.*?)</script>',
+            html, re.S,
+        ):
+            chunk = json.loads(
+                gzip.decompress(base64.b64decode(cm.group(2))).decode("utf-8")
+            )
+            tid = chunk["table_id"]
+            table = embedded["tables"][tid]
+            self.assertEqual(table["_chunk"], int(cm.group(1)))
+            table["rows"] = chunk["rows"]
+            table.pop("_chunk", None)
+            table.pop("_rows_loaded", None)
+            table.pop("_rows_count", None)
         self.assertEqual(embedded, self.payload)
         self.assertEqual(
             json.loads(Path(self.result["data_path"]).read_text(encoding="utf-8")),
@@ -961,6 +981,41 @@ assert(out2[0] === "Atlant.gene.101" && out2[1] === "Atlant.gene.1" && out2[2] =
                     [node, "--check", str(js_path)], capture_output=True, text=True
                 )
                 self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_large_tables_embedded_as_lazy_chunks(self):
+        with tempfile.TemporaryDirectory() as td:
+            fx, cfg, plan = rich_fixture(Path(td))
+            old_threshold = dashboard_module._HTML_TABLE_CHUNK_MIN_CHARS
+            try:
+                dashboard_module._HTML_TABLE_CHUNK_MIN_CHARS = 1
+                result = write_dashboard(
+                    fx / "results" / "dashboard" / "dashboard.manifest.json",
+                    root=fx, results_dir="results", plan=plan,
+                    options=cfg["dashboard"], created="2026-01-01T00:00:00Z",
+                )
+            finally:
+                dashboard_module._HTML_TABLE_CHUNK_MIN_CHARS = old_threshold
+            html = Path(result["html_path"]).read_text(encoding="utf-8")
+            chunks = re.findall(
+                r'<script type="application/octet-stream" class="dashboard-table-chunk" '
+                r'id="dashboard-table-chunk-\d+" data-table-chunk="\d+" '
+                r'data-encoding="gzip\+base64">(.*?)</script>',
+                html, re.S,
+            )
+            self.assertGreater(len(chunks), 0)
+            main = json.loads(re.search(
+                r'<script type="application/json" id="rtrans-dashboard-data">(.*?)</script>',
+                html, re.S,
+            ).group(1))
+            chunked = [t for t in main["tables"].values() if "_chunk" in t]
+            self.assertGreater(len(chunked), 0)
+            self.assertTrue(all(t["rows"] == [] for t in chunked))
+            self.assertIn("ensureTableLoaded", html)
+            self.assertIn("decodeTableChunk", html)
+            # Structured data file remains complete (never chunk-stripped).
+            data = json.loads(Path(result["data_path"]).read_text(encoding="utf-8"))
+            self.assertFalse(any("_chunk" in t for t in data["tables"].values()))
+            self.assertTrue(any(t.get("rows") for t in data["tables"].values()))
 
     def test_static_fallback_bounded_and_local_links_relative(self):
         links = self.payload["links"]
