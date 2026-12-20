@@ -17,6 +17,7 @@ python bin/gen_config_reference.py --check
 | `organism` | no | `oneOf` |  |
 | `results_dir` | yes | `string` | `"results"` |
 | `log_dir` | no | `string` | `"logs"` |
+| `preset` | no | `string` \| `null` |  |
 | `parameters_file` | no | `string` |  |
 | `samples` | yes | `string` |  |
 | `annotations` | no | `string` \| `null` |  |
@@ -108,6 +109,13 @@ Root schema constraints:
 - **Type:** `string`
 - **Default:** `"logs"`
 - **Constraints:** minLength: `1`
+
+### `preset`
+
+- **Required:** no
+- **Type:** `string` | `null`
+- **Constraints:** enum: `"minimal"`, `"core"`, `"full"`, `null`
+- **Description:** Named step preset expanded from workflow/scripts/step_registry.py (issue #48): "minimal" (legacy prepare/de when applicable + modern_de), "core" (minimal + legacy heatmaps/indetails/kegg_viz/summaries + de_comparison/enrichplot_viz/qc/annotation_coverage/reports/run_manifest) or "full" (all non-opt-in steps, including de_excel/cross_model/ gene_lookup/dashboard/publication and all legacy enrichment/expression- profile flags). Explicit steps.* flags always override the preset; opt-in wgcna/survival/time_course steps are never enabled by a preset. Omit or null to keep historical registry defaults (a migration report then lists implicitly default-enabled steps).
 
 ### `parameters_file`
 
@@ -298,6 +306,7 @@ Root schema constraints:
 - **Required:** no
 - **Type:** `object`
 - **Constraints:** additionalProperties: not allowed
+- **Description:** Explicit per-step flags. Authoritative over `preset` and registry defaults; unspecified flags follow the selected `preset` (if any) or the canonical historical defaults from workflow/scripts/step_registry.py.
 
 #### `steps.prepare`
 

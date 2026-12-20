@@ -57,9 +57,7 @@ def valid_cfg(**extra):
 
 
 def load_check_results():
-    spec = importlib.util.spec_from_file_location(
-        "check_results_presets_mod", CHECK_RESULTS
-    )
+    spec = importlib.util.spec_from_file_location("check_results_presets_mod", CHECK_RESULTS)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
@@ -87,8 +85,7 @@ class StepRegistryPresetTests(unittest.TestCase):
         self.assertEqual(step_registry.PRESET_NAMES, ("minimal", "core", "full"))
         specs_by_id = {spec.id: spec for spec in step_registry.FLAG_SPECS}
         expanded = {
-            name: step_registry.preset_flag_values(name)
-            for name in step_registry.PRESET_NAMES
+            name: step_registry.preset_flag_values(name) for name in step_registry.PRESET_NAMES
         }
         all_flags = set(step_registry.FLAG_DEFAULTS)
         for name, values in expanded.items():
@@ -142,8 +139,9 @@ class StepRegistryPresetTests(unittest.TestCase):
         self.assertEqual(resolved["prepare"], ("prepare", True, "preset"))
         self.assertEqual(resolved["modern_de"], ("modern_de", True, "preset"))
         self.assertEqual(resolved["de_excel"], ("de_excel", False, "preset"))
-        self.assertEqual(resolved["enrichment_go_classic"],
-                         ("enrichment.go_classic", False, "preset"))
+        self.assertEqual(
+            resolved["enrichment_go_classic"], ("enrichment.go_classic", False, "preset")
+        )
 
         override_cfg = {
             "preset": "minimal",
@@ -170,51 +168,59 @@ class StepRegistryPresetTests(unittest.TestCase):
         self.assertFalse(
             step_registry.effective_flag_value(explicit_false, "enrichment.go_classic")
         )
-        self.assertTrue(
-            step_registry.effective_flag_value(explicit_false, "de_excel")
-        )
+        self.assertTrue(step_registry.effective_flag_value(explicit_false, "de_excel"))
         self.assertFalse(step_registry.effective_flag_value(preset_cfg, "de_excel"))
         self.assertTrue(
-            step_registry.effective_flag_value(preset_cfg, "de_excel", default=True)
-            is False
+            step_registry.effective_flag_value(preset_cfg, "de_excel", default=True) is False
         )
         # No preset keeps historical defaults; unknown paths use fallback.
         self.assertTrue(step_registry.effective_flag_value({}, "qc"))
         self.assertFalse(step_registry.effective_flag_value({}, "wgcna"))
-        self.assertFalse(
-            step_registry.effective_flag_value({}, "unknown.flag", default=False)
-        )
-        self.assertTrue(
-            step_registry.effective_flag_value({}, "unknown.flag", default=True)
-        )
+        self.assertFalse(step_registry.effective_flag_value({}, "unknown.flag", default=False))
+        self.assertTrue(step_registry.effective_flag_value({}, "unknown.flag", default=True))
 
 
 class PresetPlanTests(unittest.TestCase):
     def test_minimal_core_full_preset_expansion_in_plan(self):
-        minimal = build_analysis_plan(
-            base_cfg("human", "human", preset="minimal"), ROOT
-        )
+        minimal = build_analysis_plan(base_cfg("human", "human", preset="minimal"), ROOT)
         validate_analysis_plan(minimal)
         self.assertEqual(minimal["preset"]["name"], "minimal")
         self.assertNotIn("migration", minimal)
         expected_minimal = {
-            "prepare", "de", "annotation_resources",
-            "modern_de_design", "modern_de_de", "modern_de_genesets",
-            "modern_de_plots", "modern_de",
+            "prepare",
+            "de",
+            "annotation_resources",
+            "modern_de_design",
+            "modern_de_de",
+            "modern_de_genesets",
+            "modern_de_plots",
+            "modern_de",
         }
         self.assertEqual(set(minimal["enabled_steps"]), expected_minimal)
         for sid in (
-            "heatmaps", "indetails", "kegg_viz", "summaries", "de_comparison",
-            "de_excel", "enrichplot_viz", "cross_model", "gene_lookup", "qc",
-            "annotation_coverage", "reports", "dashboard", "run_manifest",
-            "publication", "wgcna", "survival", "time_course",
+            "heatmaps",
+            "indetails",
+            "kegg_viz",
+            "summaries",
+            "de_comparison",
+            "de_excel",
+            "enrichplot_viz",
+            "cross_model",
+            "gene_lookup",
+            "qc",
+            "annotation_coverage",
+            "reports",
+            "dashboard",
+            "run_manifest",
+            "publication",
+            "wgcna",
+            "survival",
+            "time_course",
         ):
             self.assertFalse(minimal["steps"][sid]["enabled"], sid)
         self.assertEqual(minimal["steps"]["modern_de"]["flag_source"], "preset")
         self.assertEqual(minimal["steps"]["de_excel"]["flag_source"], "preset")
-        self.assertEqual(
-            minimal["skip_reasons"]["de_excel"]["code"], "disabled_by_config"
-        )
+        self.assertEqual(minimal["skip_reasons"]["de_excel"]["code"], "disabled_by_config")
         self.assertEqual(
             minimal["skip_reasons"]["de_excel"]["detail"],
             "de_excel=false (preset)",
@@ -248,21 +254,36 @@ class PresetPlanTests(unittest.TestCase):
             {"modern": "models/m1/modern/modern_de.manifest.json"},
         )
 
-        core = build_analysis_plan(
-            base_cfg("human", "human", preset="core"), ROOT
-        )
+        core = build_analysis_plan(base_cfg("human", "human", preset="core"), ROOT)
         validate_analysis_plan(core)
         self.assertEqual(core["preset"]["name"], "core")
         for sid in (
-            "prepare", "de", "heatmaps", "indetails", "kegg_viz", "summaries",
-            "modern_de", "de_comparison", "enrichplot_viz", "reports",
-            "annotation_coverage", "qc", "run_manifest",
+            "prepare",
+            "de",
+            "heatmaps",
+            "indetails",
+            "kegg_viz",
+            "summaries",
+            "modern_de",
+            "de_comparison",
+            "enrichplot_viz",
+            "reports",
+            "annotation_coverage",
+            "qc",
+            "run_manifest",
         ):
             self.assertTrue(core["steps"][sid]["enabled"], sid)
             self.assertEqual(core["steps"][sid]["flag_source"], "preset", sid)
         for sid in (
-            "de_excel", "cross_model", "gene_lookup", "dashboard", "publication",
-            "wgcna", "survival", "time_course", "enrichment_go_classic",
+            "de_excel",
+            "cross_model",
+            "gene_lookup",
+            "dashboard",
+            "publication",
+            "wgcna",
+            "survival",
+            "time_course",
+            "enrichment_go_classic",
             "profile_kegg",
         ):
             self.assertFalse(core["steps"][sid]["enabled"], sid)
@@ -284,17 +305,31 @@ class PresetPlanTests(unittest.TestCase):
             ],
         )
 
-        full = build_analysis_plan(
-            base_cfg("human", "human", preset="full"), ROOT
-        )
+        full = build_analysis_plan(base_cfg("human", "human", preset="full"), ROOT)
         validate_analysis_plan(full)
         self.assertEqual(full["preset"]["name"], "full")
         for sid in (
-            "prepare", "de", "heatmaps", "indetails", "kegg_viz", "summaries",
-            "modern_de", "de_comparison", "de_excel", "enrichplot_viz",
-            "cross_model", "gene_lookup", "reports", "dashboard",
-            "annotation_coverage", "qc", "run_manifest", "publication",
-            "enrichment_go_classic", "enrichment_kegg_trends", "profile_kegg",
+            "prepare",
+            "de",
+            "heatmaps",
+            "indetails",
+            "kegg_viz",
+            "summaries",
+            "modern_de",
+            "de_comparison",
+            "de_excel",
+            "enrichplot_viz",
+            "cross_model",
+            "gene_lookup",
+            "reports",
+            "dashboard",
+            "annotation_coverage",
+            "qc",
+            "run_manifest",
+            "publication",
+            "enrichment_go_classic",
+            "enrichment_kegg_trends",
+            "profile_kegg",
             "profile_topgo_enriched",
         ):
             self.assertTrue(full["steps"][sid]["enabled"], sid)
@@ -326,9 +361,7 @@ class PresetPlanTests(unittest.TestCase):
             ["models/m1/report/model_report.html", "reports/summary_report.html"],
         )
         # Legacy flags in full remain not applicable for legacy=false organisms.
-        arab_full = build_analysis_plan(
-            base_cfg("arabidopsis", "arabidopsis", preset="full"), ROOT
-        )
+        arab_full = build_analysis_plan(base_cfg("arabidopsis", "arabidopsis", preset="full"), ROOT)
         self.assertEqual(
             arab_full["skip_reasons"]["enrichment_go_classic"]["code"],
             "not_applicable_for_organism",
@@ -387,9 +420,7 @@ class PresetPlanTests(unittest.TestCase):
             self.assertFalse(plan_off["steps"][sid]["enabled"], sid)
             self.assertFalse(plan_off["steps"][sid]["flag_value"], sid)
             self.assertEqual(plan_off["steps"][sid]["flag_source"], "config", sid)
-            self.assertEqual(
-                plan_off["skip_reasons"][sid]["code"], "disabled_by_config", sid
-            )
+            self.assertEqual(plan_off["skip_reasons"][sid]["code"], "disabled_by_config", sid)
         self.assertTrue(plan_off["steps"]["cross_model"]["enabled"])
         self.assertEqual(plan_off["steps"]["cross_model"]["flag_source"], "preset")
         mp_off = plan_off["expected_outputs"]["model_manifests"]["m1"]
@@ -414,35 +445,34 @@ class PresetPlanTests(unittest.TestCase):
 
     def test_disabled_combinations_and_prerequisites_with_presets(self):
         # minimal + explicit modern_de=false: no modern outputs, legacy base only.
-        cfg_no_modern = base_cfg(
-            "human", "human", preset="minimal", steps={"modern_de": False}
-        )
+        cfg_no_modern = base_cfg("human", "human", preset="minimal", steps={"modern_de": False})
         plan = build_analysis_plan(cfg_no_modern, ROOT)
         self.assertFalse(plan["steps"]["modern_de"]["enabled"])
         for sid in (
-            "modern_de_design", "modern_de_de", "modern_de_genesets",
-            "modern_de_plots", "de_comparison", "de_excel", "enrichplot_viz",
-            "cross_model", "gene_lookup",
+            "modern_de_design",
+            "modern_de_de",
+            "modern_de_genesets",
+            "modern_de_plots",
+            "de_comparison",
+            "de_excel",
+            "enrichplot_viz",
+            "cross_model",
+            "gene_lookup",
         ):
             self.assertFalse(plan["steps"][sid]["enabled"], sid)
-        self.assertEqual(
-            plan["skip_reasons"]["modern_de"]["code"], "disabled_by_config"
-        )
-        self.assertEqual(
-            plan["skip_reasons"]["de_excel"]["code"], "disabled_by_config"
-        )
-        self.assertNotIn(
-            "modern", plan["expected_outputs"]["model_manifests"]["m1"]
-        )
+        self.assertEqual(plan["skip_reasons"]["modern_de"]["code"], "disabled_by_config")
+        self.assertEqual(plan["skip_reasons"]["de_excel"]["code"], "disabled_by_config")
+        self.assertNotIn("modern", plan["expected_outputs"]["model_manifests"]["m1"])
         self.assertEqual(set(plan["enabled_steps"]), {"prepare", "de"})
 
         # full + modern_de=false: modern dependants become missing_prerequisite.
-        cfg_full_no_modern = base_cfg(
-            "human", "human", preset="full", steps={"modern_de": False}
-        )
+        cfg_full_no_modern = base_cfg("human", "human", preset="full", steps={"modern_de": False})
         plan2 = build_analysis_plan(cfg_full_no_modern, ROOT)
         for sid in (
-            "de_comparison", "de_excel", "enrichplot_viz", "cross_model",
+            "de_comparison",
+            "de_excel",
+            "enrichplot_viz",
+            "cross_model",
             "gene_lookup",
         ):
             self.assertFalse(plan2["steps"][sid]["enabled"], sid)
@@ -464,9 +494,7 @@ class PresetPlanTests(unittest.TestCase):
 
         # core + de=false: preset-enabled legacy dependants become
         # missing_prerequisite while modern stack still works.
-        cfg_no_legacy_de = base_cfg(
-            "human", "human", preset="core", steps={"de": False}
-        )
+        cfg_no_legacy_de = base_cfg("human", "human", preset="core", steps={"de": False})
         plan3 = build_analysis_plan(cfg_no_legacy_de, ROOT)
         for sid in ("heatmaps", "indetails", "kegg_viz", "summaries"):
             self.assertFalse(plan3["steps"][sid]["enabled"], sid)
@@ -478,26 +506,24 @@ class PresetPlanTests(unittest.TestCase):
         # core disables legacy enrichment/profile flags via preset.
         for sid in ("enrichment_go_classic", "profile_kegg"):
             self.assertFalse(plan3["steps"][sid]["enabled"], sid)
-            self.assertEqual(
-                plan3["skip_reasons"][sid]["code"], "disabled_by_config", sid
-            )
+            self.assertEqual(plan3["skip_reasons"][sid]["code"], "disabled_by_config", sid)
         self.assertTrue(plan3["steps"]["modern_de"]["enabled"])
         self.assertTrue(plan3["steps"]["de_comparison"]["enabled"])
         self.assertTrue(plan3["steps"]["enrichplot_viz"]["enabled"])
         self.assertNotIn("de", plan3["expected_outputs"]["model_manifests"]["m1"])
-        self.assertNotIn(
-            "heatmaps", plan3["expected_outputs"]["model_manifests"]["m1"]
-        )
+        self.assertNotIn("heatmaps", plan3["expected_outputs"]["model_manifests"]["m1"])
 
         # full + de=false: preset-enabled legacy enrichment/profile flags also
         # become missing_prerequisite.
-        cfg_full_no_de = base_cfg(
-            "human", "human", preset="full", steps={"de": False}
-        )
+        cfg_full_no_de = base_cfg("human", "human", preset="full", steps={"de": False})
         plan3b = build_analysis_plan(cfg_full_no_de, ROOT)
         for sid in (
-            "heatmaps", "indetails", "kegg_viz", "summaries",
-            "enrichment_go_classic", "profile_kegg",
+            "heatmaps",
+            "indetails",
+            "kegg_viz",
+            "summaries",
+            "enrichment_go_classic",
+            "profile_kegg",
         ):
             self.assertFalse(plan3b["steps"][sid]["enabled"], sid)
             self.assertEqual(
@@ -526,10 +552,24 @@ class PresetPlanTests(unittest.TestCase):
         self.assertNotIn("preset", plan)
         # Historical defaults keep old configs working unchanged.
         for sid in (
-            "prepare", "de", "heatmaps", "indetails", "kegg_viz", "summaries",
-            "modern_de", "de_comparison", "de_excel", "enrichplot_viz",
-            "cross_model", "gene_lookup", "reports", "dashboard",
-            "annotation_coverage", "qc", "run_manifest", "publication",
+            "prepare",
+            "de",
+            "heatmaps",
+            "indetails",
+            "kegg_viz",
+            "summaries",
+            "modern_de",
+            "de_comparison",
+            "de_excel",
+            "enrichplot_viz",
+            "cross_model",
+            "gene_lookup",
+            "reports",
+            "dashboard",
+            "annotation_coverage",
+            "qc",
+            "run_manifest",
+            "publication",
         ):
             self.assertTrue(plan["steps"][sid]["enabled"], sid)
             self.assertEqual(plan["steps"][sid]["flag_source"], "default", sid)
@@ -541,10 +581,23 @@ class PresetPlanTests(unittest.TestCase):
         self.assertEqual(
             set(migration["default_enabled_step_ids"]),
             {
-                "prepare", "de", "heatmaps", "indetails", "kegg_viz",
-                "summaries", "modern_de", "de_comparison", "de_excel",
-                "enrichplot_viz", "cross_model", "gene_lookup", "reports",
-                "dashboard", "annotation_coverage", "qc", "run_manifest",
+                "prepare",
+                "de",
+                "heatmaps",
+                "indetails",
+                "kegg_viz",
+                "summaries",
+                "modern_de",
+                "de_comparison",
+                "de_excel",
+                "enrichplot_viz",
+                "cross_model",
+                "gene_lookup",
+                "reports",
+                "dashboard",
+                "annotation_coverage",
+                "qc",
+                "run_manifest",
                 "publication",
             },
         )
@@ -566,21 +619,34 @@ class PresetPlanTests(unittest.TestCase):
         self.assertEqual(partial_plan["steps"]["qc"]["flag_source"], "config")
 
         # Explicitly configuring every default-enabled step removes migration.
-        full_explicit = base_cfg(steps={
-            "prepare": True, "de": True, "heatmaps": True, "indetails": True,
-            "kegg_viz": True, "summaries": True, "modern_de": True,
-            "de_comparison": True, "de_excel": True, "enrichplot_viz": True,
-            "cross_model": True, "gene_lookup": True, "reports": True,
-            "dashboard": True, "annotation_coverage": True, "qc": True,
-            "run_manifest": True, "publication": True, "wgcna": False,
-        })
+        full_explicit = base_cfg(
+            steps={
+                "prepare": True,
+                "de": True,
+                "heatmaps": True,
+                "indetails": True,
+                "kegg_viz": True,
+                "summaries": True,
+                "modern_de": True,
+                "de_comparison": True,
+                "de_excel": True,
+                "enrichplot_viz": True,
+                "cross_model": True,
+                "gene_lookup": True,
+                "reports": True,
+                "dashboard": True,
+                "annotation_coverage": True,
+                "qc": True,
+                "run_manifest": True,
+                "publication": True,
+                "wgcna": False,
+            }
+        )
         explicit_plan = build_analysis_plan(full_explicit, ROOT)
         self.assertNotIn("migration", explicit_plan)
 
         # Repo config (all relevant flags explicit) has no migration/preset.
-        repo_cfg = yaml.safe_load(
-            (ROOT / "config" / "config.yaml").read_text(encoding="utf-8")
-        )
+        repo_cfg = yaml.safe_load((ROOT / "config" / "config.yaml").read_text(encoding="utf-8"))
         repo_plan = build_analysis_plan(repo_cfg, ROOT)
         self.assertNotIn("preset", repo_plan)
         self.assertNotIn("migration", repo_plan)
@@ -590,9 +656,7 @@ class PresetValidationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.schema = yaml.safe_load(
-            (ROOT / "workflow" / "schemas" / "config.schema.yaml").read_text(
-                encoding="utf-8"
-            )
+            (ROOT / "workflow" / "schemas" / "config.schema.yaml").read_text(encoding="utf-8")
         )
 
     def test_schema_accepts_presets_and_rejects_invalid_values(self):
@@ -665,9 +729,7 @@ class PresetValidationTests(unittest.TestCase):
         self.assertIn("no preset selected", old_rendered)
 
         # Repo config has all flags explicit: no migration report.
-        repo_cfg = yaml.safe_load(
-            (ROOT / "config" / "config.yaml").read_text(encoding="utf-8")
-        )
+        repo_cfg = yaml.safe_load((ROOT / "config" / "config.yaml").read_text(encoding="utf-8"))
         repo_report = validate_workflow_config(repo_cfg, ROOT)
         self.assertEqual(repo_report["warnings"], [])
         self.assertFalse(repo_report["migration"]["migration_needed"])
@@ -730,9 +792,7 @@ class PresetValidationTests(unittest.TestCase):
             validate_analysis_plan(plan)
 
             # Preset config CLI shows preset selection and no migration warning.
-            preset_path = write_yaml(
-                tmp / "preset.yaml", valid_cfg(preset="core")
-            )
+            preset_path = write_yaml(tmp / "preset.yaml", valid_cfg(preset="core"))
             rp2 = subprocess.run(
                 [sys.executable, str(CHECK_CONFIG), str(preset_path)],
                 cwd=ROOT,
@@ -744,9 +804,7 @@ class PresetValidationTests(unittest.TestCase):
             self.assertNotIn("default_enabled_steps", rp2.stdout)
 
     def test_common_smk_step_enabled_uses_preset_precedence(self):
-        text = (ROOT / "workflow" / "rules" / "common.smk").read_text(
-            encoding="utf-8"
-        )
+        text = (ROOT / "workflow" / "rules" / "common.smk").read_text(encoding="utf-8")
         self.assertIn("effective_flag_value", text)
         start = text.index("def step_enabled(")
         end = text.index("def manifest_path(")
@@ -801,25 +859,15 @@ class PresetConverterTests(unittest.TestCase):
                     report = validate_workflow_config(cfg, ROOT)
                     self.assertEqual(report["preset"], preset)
                     self.assertFalse(report["migration"]["migration_needed"])
-                    plan = json.loads(
-                        (out / "analysis_plan.json").read_text(encoding="utf-8")
-                    )
+                    plan = json.loads((out / "analysis_plan.json").read_text(encoding="utf-8"))
                     validate_analysis_plan(plan)
                     self.assertEqual(plan["preset"]["name"], preset)
                     self.assertNotIn("migration", plan)
-                    self.assertEqual(
-                        plan["steps"]["modern_de"]["flag_source"], "preset"
-                    )
+                    self.assertEqual(plan["steps"]["modern_de"]["flag_source"], "preset")
                     self.assertTrue(plan["steps"]["modern_de"]["enabled"])
-                    self.assertEqual(
-                        plan["steps"]["qc"]["enabled"], preset in ("core", "full")
-                    )
-                    self.assertEqual(
-                        plan["steps"]["de_excel"]["enabled"], preset == "full"
-                    )
-                    self.assertEqual(
-                        plan["steps"]["publication"]["enabled"], preset == "full"
-                    )
+                    self.assertEqual(plan["steps"]["qc"]["enabled"], preset in ("core", "full"))
+                    self.assertEqual(plan["steps"]["de_excel"]["enabled"], preset == "full")
+                    self.assertEqual(plan["steps"]["publication"]["enabled"], preset == "full")
                     expected = step_registry.preset_flag_values(preset)
                     self.assertEqual(
                         plan["steps"]["de_excel"]["flag_value"],
@@ -839,9 +887,7 @@ class PresetConverterTests(unittest.TestCase):
             out_default = tmp / "config_default"
             res0 = run_converter(xlsx, out_default)
             self.assertEqual(res0.returncode, 0, res0.stdout + res0.stderr)
-            cfg0 = yaml.safe_load(
-                (out_default / "config.yaml").read_text(encoding="utf-8")
-            )
+            cfg0 = yaml.safe_load((out_default / "config.yaml").read_text(encoding="utf-8"))
             self.assertNotIn("preset", cfg0)
             self.assertTrue(cfg0["steps"]["qc"])
             self.assertTrue(cfg0["steps"]["modern_de"])
@@ -874,18 +920,12 @@ class PresetConverterTests(unittest.TestCase):
                 {"de": True, "heatmaps": False, "enrichment": {"go_classic": False}},
             )
             validate_workflow_config(cfg, ROOT)
-            plan = json.loads(
-                (out / "analysis_plan.json").read_text(encoding="utf-8")
-            )
+            plan = json.loads((out / "analysis_plan.json").read_text(encoding="utf-8"))
             validate_analysis_plan(plan)
             self.assertEqual(plan["steps"]["de"]["flag_source"], "config")
-            self.assertEqual(
-                plan["steps"]["heatmaps"]["flag_source"], "config"
-            )
+            self.assertEqual(plan["steps"]["heatmaps"]["flag_source"], "config")
             self.assertFalse(plan["steps"]["heatmaps"]["enabled"])
-            self.assertEqual(
-                plan["steps"]["enrichment_go_classic"]["flag_source"], "config"
-            )
+            self.assertEqual(plan["steps"]["enrichment_go_classic"]["flag_source"], "config")
             self.assertFalse(plan["steps"]["enrichment_go_classic"]["enabled"])
             # Other full preset steps remain enabled from the preset.
             self.assertTrue(plan["steps"]["de_excel"]["enabled"])

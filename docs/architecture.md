@@ -3158,6 +3158,34 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   на `eimb2`). `rtrans_core/cache.py` добавлен в mypy/format/coverage guard,
   `bin/rtrans-cache.py` — в format guard.
 
+## 45. P3 issue #44: перспективный анализ мощности и размера выборки
+
+- **Standalone-инструмент.** `bin/rtrans-power.py` + `workflow/scripts/power_analysis.py`
+  (чистый Python stdlib, PyYAML только для YAML-конфигов; не входит в default
+  DAG/схему/окружение). Детерминированная NB2 gamma-Poisson simulation с
+  точными Poisson/t p-value и seed, производным от
+  `sha256("rtrans-power:<version>:<seed>:<n>")`, для дизайнов `two_group`
+  (pooled OLS contrast на log2(count+1)), `paired` (общий gamma frailty
+  субъекта, paired t-тест разностей) и `multi_group` (group_means + zero-sum
+  contrast, OLS contrast t).
+- **Параметры/экспорт.** Явные dispersion/BCV или pilot counts (method-of-moments
+  оценка с фиксацией отрицательного raw-значения как `phi=0` + warning;
+  effect size из pilot не угадывается), baseline mean/group means, effect
+  (log2FC/contrast), alpha, alternative, simulations, seed, n_per_group или
+  sample_size поиск (n_grid/бисекция в bounds, явный статус
+  `target_unreachable_within_bounds`). `--out-dir` пишет детерминированные
+  `power_report.md`/`power_results.tsv` и `power_manifest.json` (resolved
+  parameters + источники, assumptions/limitations, версии, SHA-256 входов/
+  выходов, UTC timestamp); `--json` — сводка в stdout. Ошибки отсутствующих
+  effect/dispersion/baseline — exit 1/2 с явными сообщениями.
+- **Документация/тесты.** `docs/power_analysis.md`, пример
+  `examples/power_analysis/example_config.yaml`; `tests/test_power_analysis.py`
+  (35 тестов: критические значения t/p, моменты Poisson/NB2, pilot MoM,
+  normal-approximation power reference, golden fixtures, детерминизм,
+  монотонность, type-I калибровка, paired vs unpaired, alt ordering, contrast
+  scaling/order, degenerate, grid/bisection/unreachable, export/manifest/hash/
+  CLI/YAML/JSON/ошибки). R-код не менялся.
+
 ## 42. P3 issue #47: опциональный импорт featureCounts counts (вне DAG)
 
 - **Граница пайплайна.** RTrans стартует с raw counts и не обрабатывает

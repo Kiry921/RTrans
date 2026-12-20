@@ -221,9 +221,13 @@ rtrans cache info <cache_key> --json
 - отсутствующий каталог кэша для `list` — `exists: false`, пустой список,
   код `0`; отсутствующая запись/каталог для `info` и недопустимый ключ
   (`../...`) — код `1`;
-- **prune/TTL/LRU не реализованы** (отдельный issue #35); действия оформлены
-  как расширяемые подпарсеры, чтобы будущий `prune` добавлялся без изменения
-  `list`/`info`.
+- **prune/TTL/LRU** реализованы в lifecycle-инструменте issue #35
+  `python bin/rtrans-cache.py list|info|prune` (dry-run по умолчанию,
+  `--apply` — атомарное удаление, политики `--ttl-days`/`--max-bytes`/
+  `--max-mb`/`--max-entries`, учёт `.in-use-*` блокировок читателей,
+  `--json`); см. `docs/cache_management.md`. `rtrans cache list|info` остаётся
+  read-only обзором (тот же контракт, что и выше); `run_manifest.json`
+  записывает `cache_summary` (footprint и hit/miss savings).
 
 ### `compare`
 

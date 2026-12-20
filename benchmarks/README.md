@@ -449,4 +449,4 @@ Outputs in `--out-dir`: `offline_reports_benchmark.tsv`,
 `offline_reports_benchmark.manifest.json` (`files`/`file_sizes`/`status`/
 `settings`/`issues`).  Recommended caps and the optional split-file/export mode
 are documented in README (section «Масштабирование офлайн-отчётов») and
-`docs/architecture.md` section 38.  Regression: `tests/test_offline_reports_benchmark.py`.
+`docs/architecture.md` section 44.  Regression: `tests/test_offline_reports_benchmark.py`.

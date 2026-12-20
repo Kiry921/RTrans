@@ -243,7 +243,12 @@ subject IDs in all samples; never inferred from random metadata columns.
   subject covariates constant within subjects are non-estimable with subject
   fixed effects (flagged as confounding). Two-sample descriptive mode is
   disabled for paired models. Large subject counts increase design-matrix size
-  proportionally.
+  proportionally; QC emits `design_large_paired_fixed_effects` at >= 64
+  subjects / >= 65 coefficients (or >= 16384 matrix cells) and `modern_de`
+  logs/records the same practical threshold (not a hard failure). Scaling
+  benchmark results and the `limma::duplicateCorrelation` feasibility/decision
+  note are in `docs/validation/paired_design_scaling.md` and
+  `docs/validation/paired_random_effects_assessment.md`.
 
 ## Survival analysis
 
@@ -301,17 +306,29 @@ error. Time metadata is never inferred from column names or `paired:`.
   (fixed subject effects; explicit `not_applicable` without repeated subjects),
   and `timepoint_contrasts` (later timepoints vs the first ordered observed
   timepoint). Expression is `log2(CPM + 1)`; gene-wise OLS models use explicit
-  design matrices, partial t/F tests and BH FDR within each hypothesis family
-  (including gene × contrast pairs). Constant genes are
-  `skipped_constant_expression`; rank-deficient designs get explicit
-  `not_estimable_*` statuses and `NA` p-values.
+  design matrices, partial t/F tests and BH FDR with selectable scope
+  (`time_course.padj_scope: per_hypothesis` default, or `global` pooled across
+  all tested gene × hypothesis/contrast rows; recorded in manifest/methods/HTML).
+  Constant genes are `skipped_constant_expression`; rank-deficient designs get
+  explicit `not_estimable_*` statuses and `NA` p-values. Sensitivity
+  diagnostics (`time_course_sensitivity.tsv`, manifest/HTML) flag small/sparse/
+  unbalanced designs and mark inference as exploratory (`inferential_support:
+  exploratory_only`) when warning rows are present.
+- **Validation:** concordance against limma-trend on the reference fixture and
+  a deterministic 1500-gene × 36-sample synthetic dataset is reported in
+  `docs/time_course_validation.md` and `docs/validation/concordance_report.md`
+  (effects agree r=1.0; t-statistics r≈0.997–0.999; significant-set Jaccard
+  0.855–0.947; p/FDR differences reflect limma empirical-Bayes moderation).
 - **Limitations:** small/unbalanced samples, sparse and missing points are
   flagged, not imputed; fixed subject effects do not replace random/mixed
   models; between-subject covariates constant within subjects are collinear
   with subject fixed effects (`not_estimable_rank_deficient`); models assume
-  independent errors (no repeated-measures covariance); BH FDR controls only
-  within each hypothesis; irregular/extreme schedules require cautious
-  interpretation; results are associations, not causality.
+  independent errors (no repeated-measures covariance); BH FDR scope is either
+  within each hypothesis or global only when explicitly selected; linear/spline
+  OLS on log2(CPM+1) is not a count-aware empirical-Bayes method and flagged
+  small/sparse designs should be interpreted as exploratory; irregular/extreme
+  schedules require cautious interpretation; results are associations, not
+  causality.
 
 ## Run provenance, comparison and publication
 
