@@ -7,8 +7,11 @@
 #
 # `config_key` names the optional config/config.yaml `resources:` key that
 # overrides the fallback; `default` is the value used when the key is absent.
+# Issue #34 added representative-workload calibration evidence (see the
+# `calibration` block below and docs/validation/representative_workload_summary.md):
+# defaults remain conservative scheduling requests and were not lowered.
 schema_version: 1
-status: current_defaults_unmeasured
+status: measured_conservative
 
 defaults:
   analysis_plan:
@@ -181,3 +184,38 @@ defaults:
     rule: benchmark_summary
     threads: {default: 1}
     mem_mb: {default: 500}
+
+# Issue #34: representative workload calibration evidence. The defaults above
+# were NOT lowered: measured peak RSS on the 2000-gene/24-sample/3-model
+# synthetic fixture is >=15x below the configured request for every rule.
+calibration:
+  measured_on: '2026-12-20'
+  host: eimb2-internal
+  environment: workflow/envs/rtrans.yaml
+  cores: 4
+  profile: representative
+  workload: {samples: 24, models: 3, genes: 2000, features: [deseq2, limma_voom, limma_trend, plots]}
+  baseline: benchmarks/baselines/representative_measured_2026-12-20.yaml
+  report: docs/validation/representative_workload_summary.md
+  raw_summary: docs/validation/representative_workload/
+  summary_status: ok
+  job_count: 40
+  unattributable_job_count: 0
+  excluded_job_count: 0
+  elapsed_total_wall_s: 30.6
+  measured_peak_rss_mb_max: 908.04
+  measured_peak_rule: modern_de_de
+  min_default_headroom_x: 15.2
+  defaults_policy: retained_conservative_requests
+  rationale: >-
+    Representative synthetic fixture peak RSS is >=15x below the configured
+    scheduling request for every rule; real studies can have more genes,
+    samples, models and annotation/gene-set volume, so existing conservative
+    requests are retained (not lowered) and should only be revised with new
+    measurements (raise when real runs approach configured limits).
+  recommended_changes: none
+  notes: >-
+    Legacy global resources.mem_mb is deprecated and unused; new configs omit
+    it, old configs remain schema-valid with deprecated:true and emit a
+    config_validation warning (resources_mem_mb_deprecated). Use per-rule
+    resources.<step>_mem_mb keys instead.

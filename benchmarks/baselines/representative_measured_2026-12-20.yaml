@@ -1,0 +1,279 @@
+schema_version: 1
+status: measured
+profile: representative
+measured_on: '2026-12-20'
+host: eimb2-internal
+snakemake_version: 9.27.2
+r_version: 4.5.3
+python_version: 3.12.16
+environment: workflow/envs/rtrans.yaml
+cores: 4
+workload:
+  samples: 24
+  conditions: 12 control vs 12 treatment
+  models: 3
+  genes: 2000
+  features:
+  - deseq2
+  - limma_voom
+  - limma_trend
+  - plots
+  sets: 50
+  set_size: 20
+command: python benchmarks/run_fixture.py run --profile representative --out-dir /tmp/rtrans_issue34_bench
+  --cores 4 --target all --link-mode copy --force-generate
+summary_status: ok
+elapsed_total_wall_s: 30.6
+job_count: 40
+unattributable_job_count: 0
+excluded_job_count: 0
+issue_count: 0
+summary_artifacts: docs/validation/representative_workload/
+rules:
+  modern_de_de:
+    category: other
+    jobs: 3
+    model_count: 3
+    elapsed_s: 7.94
+    peak_rss_mb: 908.04
+    peak_uss_mb: 879.62
+    cpu_total_s: 22.15
+    default_mem_mb: 16000
+    config_key: resources.modern_de_mem_mb
+    peak_to_default_ratio: 0.0568
+    default_headroom_x: 17.6
+  enrichplot_viz:
+    category: enrichment
+    jobs: 3
+    model_count: 3
+    elapsed_s: 6.58
+    peak_rss_mb: 690.56
+    peak_uss_mb: 672.75
+    cpu_total_s: 18.12
+    default_mem_mb: 12000
+    config_key: resources.enrichplot_mem_mb
+    peak_to_default_ratio: 0.0575
+    default_headroom_x: 17.4
+  report:
+    category: reports
+    jobs: 3
+    model_count: 3
+    elapsed_s: 5.6
+    peak_rss_mb: 484.8
+    peak_uss_mb: 417.16
+    cpu_total_s: 15.25
+    default_mem_mb: 8000
+    config_key: resources.report_mem_mb
+    peak_to_default_ratio: 0.0606
+    default_headroom_x: 16.5
+  modern_de_plots:
+    category: other
+    jobs: 3
+    model_count: 3
+    elapsed_s: 3.36
+    peak_rss_mb: 227.91
+    peak_uss_mb: 195.39
+    cpu_total_s: 7.74
+    default_mem_mb: 4000
+    config_key: resources.modern_de_plots_mem_mb
+    peak_to_default_ratio: 0.057
+    default_headroom_x: 17.6
+  modern_de_design:
+    category: other
+    jobs: 3
+    model_count: 3
+    elapsed_s: 1.67
+    peak_rss_mb: 94.3
+    peak_uss_mb: 73.17
+    cpu_total_s: 3.33
+    default_mem_mb: 16000
+    config_key: resources.modern_de_mem_mb
+    peak_to_default_ratio: 0.0059
+    default_headroom_x: 169.7
+  summary_report:
+    category: reports
+    jobs: 1
+    model_count: 1
+    elapsed_s: 4.11
+    peak_rss_mb: 314.2
+    peak_uss_mb: 245.67
+    cpu_total_s: 4.17
+    default_mem_mb: 8000
+    config_key: resources.report_mem_mb
+    peak_to_default_ratio: 0.0393
+    default_headroom_x: 25.5
+  de_comparison:
+    category: de
+    jobs: 3
+    model_count: 3
+    elapsed_s: 1.96
+    peak_rss_mb: 131.74
+    peak_uss_mb: 110.53
+    cpu_total_s: 1.95
+    default_mem_mb: 4000
+    config_key: resources.de_comparison_mem_mb
+    peak_to_default_ratio: 0.0329
+    default_headroom_x: 30.4
+  de_excel:
+    category: other
+    jobs: 3
+    model_count: 3
+    elapsed_s: 1.18
+    peak_rss_mb: 71.09
+    peak_uss_mb: 56.88
+    cpu_total_s: 2.35
+    default_mem_mb: 4000
+    config_key: resources.de_excel_mem_mb
+    peak_to_default_ratio: 0.0178
+    default_headroom_x: 56.3
+  gene_lookup:
+    category: other
+    jobs: 1
+    model_count: 1
+    elapsed_s: 1.68
+    peak_rss_mb: 122.7
+    peak_uss_mb: 106.01
+    cpu_total_s: 1.34
+    default_mem_mb: null
+    config_key: null
+    peak_to_default_ratio: null
+    default_headroom_x: null
+  modern_de_genesets:
+    category: other
+    jobs: 3
+    model_count: 3
+    elapsed_s: 0.79
+    peak_rss_mb: 80.03
+    peak_uss_mb: 60.01
+    cpu_total_s: 0.3
+    default_mem_mb: 16000
+    config_key: resources.modern_de_mem_mb
+    peak_to_default_ratio: 0.005
+    default_headroom_x: 199.9
+  report_params:
+    category: reports
+    jobs: 3
+    model_count: 3
+    elapsed_s: 0.54
+    peak_rss_mb: null
+    peak_uss_mb: null
+    cpu_total_s: null
+    default_mem_mb: 200
+    config_key: null
+    peak_to_default_ratio: null
+    default_headroom_x: null
+  qc:
+    category: qc
+    jobs: 1
+    model_count: 1
+    elapsed_s: 1.27
+    peak_rss_mb: 97.06
+    peak_uss_mb: 75.43
+    cpu_total_s: 0.82
+    default_mem_mb: 4000
+    config_key: resources.qc_mem_mb
+    peak_to_default_ratio: 0.0243
+    default_headroom_x: 41.2
+  cross_model:
+    category: cross_model
+    jobs: 1
+    model_count: 1
+    elapsed_s: 1.15
+    peak_rss_mb: 80.7
+    peak_uss_mb: 60.23
+    cpu_total_s: 0.77
+    default_mem_mb: 8000
+    config_key: resources.cross_model_mem_mb
+    peak_to_default_ratio: 0.0101
+    default_headroom_x: 99.1
+  modern_de:
+    category: de
+    jobs: 3
+    model_count: 3
+    elapsed_s: 0.32
+    peak_rss_mb: 80.14
+    peak_uss_mb: 60.08
+    cpu_total_s: 0.51
+    default_mem_mb: 2000
+    config_key: resources.modern_de_manifest_mem_mb
+    peak_to_default_ratio: 0.0401
+    default_headroom_x: 25.0
+  dashboard:
+    category: reports
+    jobs: 1
+    model_count: 1
+    elapsed_s: 0.59
+    peak_rss_mb: 56.5
+    peak_uss_mb: 42.79
+    cpu_total_s: 0.4
+    default_mem_mb: 2000
+    config_key: resources.dashboard_mem_mb
+    peak_to_default_ratio: 0.0283
+    default_headroom_x: 35.4
+  de_excel_joint:
+    category: other
+    jobs: 1
+    model_count: 1
+    elapsed_s: 0.56
+    peak_rss_mb: 48.05
+    peak_uss_mb: 34.02
+    cpu_total_s: 0.2
+    default_mem_mb: 8000
+    config_key: resources.de_excel_joint_mem_mb
+    peak_to_default_ratio: 0.006
+    default_headroom_x: 166.5
+  summary_report_params:
+    category: reports
+    jobs: 1
+    model_count: 1
+    elapsed_s: 0.53
+    peak_rss_mb: null
+    peak_uss_mb: null
+    cpu_total_s: null
+    default_mem_mb: 200
+    config_key: null
+    peak_to_default_ratio: null
+    default_headroom_x: null
+  run_manifest:
+    category: provenance
+    jobs: 1
+    model_count: 1
+    elapsed_s: 0.47
+    peak_rss_mb: 32.89
+    peak_uss_mb: 19.25
+    cpu_total_s: 0.07
+    default_mem_mb: 500
+    config_key: resources.run_manifest_mem_mb
+    peak_to_default_ratio: 0.0658
+    default_headroom_x: 15.2
+  analysis_plan:
+    category: plan
+    jobs: 1
+    model_count: 1
+    elapsed_s: 0.18
+    peak_rss_mb: null
+    peak_uss_mb: null
+    cpu_total_s: null
+    default_mem_mb: 200
+    config_key: null
+    peak_to_default_ratio: null
+    default_headroom_x: null
+  publication:
+    category: other
+    jobs: 1
+    model_count: 1
+    elapsed_s: 0.15
+    peak_rss_mb: 38.14
+    peak_uss_mb: 21.02
+    cpu_total_s: 0.08
+    default_mem_mb: 2000
+    config_key: resources.publication_mem_mb
+    peak_to_default_ratio: 0.0191
+    default_headroom_x: 52.4
+notes: 'Representative synthetic offline fixture (issue #34): 24 samples, 3 balanced
+  models, 2000 genes, DESeq2 + limma-voom/trend + plots; all rules ran as external
+  processes with attributable benchmarks (0 unattributable, 0 issues). Peak RSS is
+  the per-rule maximum observed in the fixture; it is not an upper bound for larger
+  real studies (more genes, samples, models or annotation size). Existing scheduling
+  defaults were retained as conservative requests; see benchmarks/resource_defaults.yaml
+  calibration and docs/validation/representative_workload_summary.md.'

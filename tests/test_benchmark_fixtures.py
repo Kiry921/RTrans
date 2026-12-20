@@ -56,6 +56,18 @@ class BenchmarkFixtureTests(unittest.TestCase):
             self.assertEqual(first_level_count, 4, m["name"])
             self.assertEqual(vals.count(vals[0]), 4, m["name"])
 
+        # issue #34: representative workload profile
+        representative, _ = rf.load_profile("representative")
+        self.assertEqual(representative["name"], "representative")
+        self.assertEqual(len(representative["samples"]), 24)
+        self.assertEqual(len(representative["models"]), 3)
+        self.assertEqual(representative["n_genes"], 2000)
+        self.assertEqual(representative["features"],
+                         ["deseq2", "limma_voom", "limma_trend", "plots"])
+        self.assertTrue({
+            "deseq2", "limma_voom", "limma_trend"
+        }.issubset(set(representative["features"])))
+
         for prof in (desc, rep, many):
             self.assertIn("deseq2", prof["features"])
             self.assertIn("limma_voom", prof["features"])
@@ -285,7 +297,7 @@ class BenchmarkFixtureTests(unittest.TestCase):
         )
         self.assertEqual(template["status"], "unmeasured")
         self.assertIsNone(template["measured_on"])
-        for prof in ("descriptive", "replicated", "many_model"):
+        for prof in ("descriptive", "replicated", "many_model", "representative"):
             self.assertIsNone(template["profiles"][prof])
 
 

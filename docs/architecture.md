@@ -3078,3 +3078,45 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   (128 образцов): full rank (65 колонок), estimable contrast, manifest/state и
   warning; `tests/test_paired_designs.py` — wiring/наличие benchmark и
   validation docs. R-тесты и benchmark выполнены на `eimb2`.
+
+## 40. P2 issue #34: репрезентативные бенчмарки и калибровка ресурсов
+
+- **Профиль.** Добавлен `benchmarks/profiles/representative.yaml`: 24 образца
+  (12 control vs 12 treatment), 3 сбалансированные модели (`Condition`,
+  `Batch`, `Group`), 2000 синтетических генов, 50 наборов по 20 генов,
+  features `deseq2`, `limma_voom`, `limma_trend`, `plots`; `run_fixture.py`
+  поддерживает его без изменений кода (docstring/README обновлены).
+- **Серверный замер.** На `eimb2-internal` (production env, Snakemake 9.27.2,
+  R 4.5.3, Python 3.12.16, `--cores 4`) прогон `representative` завершил
+  41/41 шагов за 30.6 с; summary status `ok`, 40 benchmark jobs, 0 issues,
+  0 unattributable/excluded; максимальный per-rule peak RSS 908.04 МБ
+  (`modern_de_de`), по каждому правилу с настраиваемым `mem_mb` запас
+  >=15x относительно запрошенного значения. Сырые сводки скопированы в
+  `docs/validation/representative_workload/` (`benchmark_by_rule.tsv`,
+  `benchmark_summary.tsv`, `benchmark_summary.manifest.json`,
+  `benchmark_jobs.tsv`, `benchmark_summary.html`), снимок —
+  `benchmarks/baselines/representative_measured_2026-12-20.yaml`, отчёт с
+  калибровочной таблицей и ограничениями —
+  `docs/validation/representative_workload_summary.md`.
+- **Калибровка/дефолты.** `benchmarks/resource_defaults.yaml` переведён в
+  `status: measured_conservative` с блоком `calibration` (baseline/report/
+  raw_summary, measured peak, min headroom, политика
+  `retained_conservative_requests`, `recommended_changes: none`). Дефолты не
+  снижались: реальные исследования могут иметь больше генов/образцов/моделей
+  и большие объёмы аннотаций; значения остаются консервативными запросами,
+  пересматриваются только по новым измерениям. `measured_baseline.yaml`/шаблон
+  дополнены ссылкой на representative (отдельный датированный baseline).
+- **Deprecate `resources.mem_mb`.** Ключ не читался ни одним правилом:
+  удалён из converter output (`bin/rtrans-params-to-yaml.py`) и
+  `config/config.yaml`; в JSON-схеме остаётся с `deprecated: true` и
+  пояснением для обратной совместимости; `config_validation.py` при наличии
+  ключа добавляет warning `resources_mem_mb_deprecated` (exit code не
+  меняется). `docs/configuration_reference.md` перегенерирован.
+- **Тесты/доки.** `tests/test_benchmark_calibration.py` проверяет
+  согласованность calibration/baseline/сырых метрик, профиль representative
+  (24 образца/3 модели/2000 генов), deprecated-схему и warning для старого
+  конфига, отсутствие `mem_mb` в новом config/converter; обновлены
+  `tests/test_benchmarks_wiring.py` (status/calibration), 
+  `tests/test_benchmark_fixtures.py` (representative), `benchmarks/README.md`,
+  `docs/user_guide.md`, `docs/ru/user_guide.md`, `docs/validation/README.md`;
+  `bin/check_docs.py` и `bin/gen_config_reference.py --check` проходят.

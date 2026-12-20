@@ -164,7 +164,15 @@ class BenchmarksWiringTests(unittest.TestCase):
     def test_resource_defaults_snapshot_matches_rule_fallbacks(self):
         data = yaml.safe_load((ROOT / "benchmarks" / "resource_defaults.yaml").read_text(encoding="utf-8"))
         self.assertEqual(data["schema_version"], 1)
-        self.assertEqual(data["status"], "current_defaults_unmeasured")
+        self.assertEqual(data["status"], "measured_conservative")
+        calibration = data["calibration"]
+        self.assertEqual(calibration["profile"], "representative")
+        self.assertEqual(calibration["defaults_policy"], "retained_conservative_requests")
+        self.assertEqual(calibration["recommended_changes"], "none")
+        self.assertGreaterEqual(float(calibration["min_default_headroom_x"]), 1.0)
+        self.assertTrue((ROOT / calibration["baseline"]).is_file(), calibration["baseline"])
+        self.assertTrue((ROOT / calibration["report"]).is_file(), calibration["report"])
+        self.assertTrue((ROOT / calibration["raw_summary"]).is_dir(), calibration["raw_summary"])
         defaults = data["defaults"]
         for rule, spec in defaults.items():
             rule_file = ROOT / spec["rule_file"]

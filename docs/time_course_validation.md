@@ -63,7 +63,7 @@ in `docs/validation/concordance_{report.md,metrics.tsv,summary.json}`.
 
 Results from the 2026-12-20 `eimb2` run (seed 20261220):
 
-- Fixture `tests/fixtures/time_course/reference` (6 genes × 12 samples, 4
+- Fixture `tests/fixtures/time_course/` reference set (6 genes × 12 samples, 4
   hypotheses, 9 contrast/pooled rows): effect Pearson r = 1.0 (all rows),
   t-statistic r >= 0.99999, direction agreement 1.0; signature Jaccard
   0.667–1.0 (tiny 4-gene comparisons).

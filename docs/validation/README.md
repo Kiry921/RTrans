@@ -13,6 +13,10 @@ This directory stores reproducible validation/benchmark reports produced on the
   `Rscript benchmarks/paired_design_scaling.R --root . --out-dir <dir>`.
 - `paired_random_effects_assessment.md` — decision note on fixed vs
   random/correlated-block subject effects and inference scope (issue #41).
+- `representative_workload_summary.md` and `representative_workload/` —
+  representative 24-sample/3-model/2000-gene workload benchmark and resource
+  calibration evidence (issue #34); snapshot in
+  `benchmarks/baselines/representative_measured_2026-12-20.yaml`.
 
 These are reproducible benchmark artifacts, not analytical fixtures used by the
 pipeline; pipeline tests remain deterministic and lightweight.

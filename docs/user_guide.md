@@ -405,11 +405,15 @@ python workflow/scripts/summarize_benchmarks.py \
 
 The summary writes normalized/aggregated TSVs, a self-contained HTML report and
 `benchmark_summary.manifest.json` with explicit `ok`/`partial`/`failed`/`empty`
-statuses and `unattributable` job accounting. Reproducible fixture profiles
-(`descriptive`, `replicated`, `many_model`, plus `ci_smoke`) live in
-`benchmarks/`; see `benchmarks/README.md`. Requested resource defaults and
-measured baselines are documented there and in the developer architecture
-guide; measured values are observations, not default guarantees.
+statuses and `unattributable` job accounting. Reproducible fixture profiles (`descriptive`, `replicated`, `many_model`,
+`representative`, plus `ci_smoke`) live in `benchmarks/`; see
+`benchmarks/README.md`. Requested resource defaults, the issue #34
+representative-workload calibration and measured baselines are documented there,
+in `docs/validation/representative_workload_summary.md` and in the developer
+architecture guide; measured values are observations, not default guarantees.
+The legacy global `resources.mem_mb` key is deprecated and unused (removed from
+generated configs; accepted for backward compatibility with a validation
+warning); use per-step `resources.<step>_mem_mb` keys.
 
 ## 6. Outputs and step notes
 

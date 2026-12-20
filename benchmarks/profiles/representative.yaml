@@ -1,0 +1,44 @@
+# Runnable benchmark fixture profile: representative workload (issue #34).
+# 24 samples (12 control / 12 treatment), 3 balanced inferential models
+# (Condition, Batch, Group), 2000 synthetic genes; DESeq2 + limma-voom/trend
+# and plots (gene-set features are omitted to keep the representative runtime
+# practical while still exercising the multi-model inferential core).
+schema_version: 1
+name: representative
+description: >-
+  Representative inferential workload: 24 samples (12v12), 3 balanced models
+  (Condition, Batch, Group), 2000 synthetic genes, DESeq2 and limma-voom/trend.
+seed: 20261219
+n_genes: 2000
+n_sets: 50
+set_size: 20
+samples:
+  - {sample: ctrl_01, Condition: control, Batch: B1, Group: G1}
+  - {sample: ctrl_02, Condition: control, Batch: B1, Group: G2}
+  - {sample: ctrl_03, Condition: control, Batch: B2, Group: G1}
+  - {sample: ctrl_04, Condition: control, Batch: B2, Group: G2}
+  - {sample: ctrl_05, Condition: control, Batch: B1, Group: G1}
+  - {sample: ctrl_06, Condition: control, Batch: B1, Group: G2}
+  - {sample: ctrl_07, Condition: control, Batch: B2, Group: G1}
+  - {sample: ctrl_08, Condition: control, Batch: B2, Group: G2}
+  - {sample: ctrl_09, Condition: control, Batch: B1, Group: G1}
+  - {sample: ctrl_10, Condition: control, Batch: B1, Group: G2}
+  - {sample: ctrl_11, Condition: control, Batch: B2, Group: G1}
+  - {sample: ctrl_12, Condition: control, Batch: B2, Group: G2}
+  - {sample: treat_01, Condition: treatment, Batch: B1, Group: G1}
+  - {sample: treat_02, Condition: treatment, Batch: B1, Group: G2}
+  - {sample: treat_03, Condition: treatment, Batch: B2, Group: G1}
+  - {sample: treat_04, Condition: treatment, Batch: B2, Group: G2}
+  - {sample: treat_05, Condition: treatment, Batch: B1, Group: G1}
+  - {sample: treat_06, Condition: treatment, Batch: B1, Group: G2}
+  - {sample: treat_07, Condition: treatment, Batch: B2, Group: G1}
+  - {sample: treat_08, Condition: treatment, Batch: B2, Group: G2}
+  - {sample: treat_09, Condition: treatment, Batch: B1, Group: G1}
+  - {sample: treat_10, Condition: treatment, Batch: B1, Group: G2}
+  - {sample: treat_11, Condition: treatment, Batch: B2, Group: G1}
+  - {sample: treat_12, Condition: treatment, Batch: B2, Group: G2}
+models:
+  - {name: Condition, slug: condition}
+  - {name: Batch, slug: batch}
+  - {name: Group, slug: group}
+features: [deseq2, limma_voom, limma_trend, plots]

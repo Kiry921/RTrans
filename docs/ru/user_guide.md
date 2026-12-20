@@ -1770,6 +1770,7 @@ python workflow/scripts/summarize_benchmarks.py \
 | `descriptive` | 2 (1 vs 1) | 2 (`Condition`, `Contrast2`) | two-sample log2FC-only, 120 синтетических генов |
 | `replicated` | 8 (4 vs 4) | 2 (`Condition`, сбалансированный `Batch`) | DESeq2/limma-voom/limma-trend, fgsea/GSVA/ssGSEA |
 | `many_model` | 8 (4 vs 4) | 9 сбалансированных предикторов | тот же инференциальный стек на каждую модель (масштабирование) |
+| `representative` | 24 (12 vs 12) | 3 (`Condition`, `Batch`, `Group`) | репрезентативный масштаб (issue #34): 2000 синтетических генов, DESeq2 + limma-voom/limma-trend + plots |
 
 `benchmarks/run_fixture.py` создаёт временный проект (линкует/копирует
 реальные `Snakefile`, `workflow/`, `reports/`), детерминированно генерирует
@@ -1779,7 +1780,7 @@ counts/samples и офлайн-кэш синтетической аннотац�
 
 ```bash
 export PATH=/local/klimovKA/envs/rtrans/bin:$PATH
-for p in descriptive replicated many_model; do
+for p in descriptive replicated many_model representative; do
   python benchmarks/run_fixture.py generate --profile "$p" --out-dir "/tmp/rtrans_bench/$p" --force
   python benchmarks/run_fixture.py run --profile "$p" --out-dir "/tmp/rtrans_bench/$p" --cores 4 --target all
 done
@@ -1787,6 +1788,7 @@ python benchmarks/compare_fixtures.py \
   --project descriptive=/tmp/rtrans_bench/descriptive \
   --project replicated=/tmp/rtrans_bench/replicated \
   --project many_model=/tmp/rtrans_bench/many_model \
+  --project representative=/tmp/rtrans_bench/representative \
   --out-dir /tmp/rtrans_bench/comparison
 ```
 
@@ -1805,6 +1807,23 @@ per-rule метрики сохранены в `benchmarks/baselines/measured_bas
 заменены. Шаблон для будущих замеров остаётся
 `benchmarks/baselines/measured_baseline.template.yaml` (`status: unmeasured`);
 дефолты `resources:` не изменялись до ревью измерений на реальных данных.
+
+Репрезентативный профиль `representative` (issue #34: 24 образца, 3 модели,
+2000 генов, DESeq2 + limma-voom/limma-trend + plots) прогнан на
+`eimb2-internal` 2026-12-20 (`--cores 4`): 41/41 шагов, 40 benchmark jobs,
+status `ok`, wall elapsed 30.6 с, максимальный peak RSS 908.04 МБ
+(`modern_de_de`). Существующие дефолты `resources:` как минимум в 15 раз выше
+наблюдавшегося peak RSS и оставлены консервативными запросами (реальные
+исследования могут быть крупнее); снимок —
+`benchmarks/baselines/representative_measured_2026-12-20.yaml`, сырые сводки —
+`docs/validation/representative_workload/`, калибровочная таблица и
+обоснование — `docs/validation/representative_workload_summary.md`,
+`benchmarks/resource_defaults.yaml` (`status: measured_conservative`,
+блок `calibration`). Глобальный `resources.mem_mb` объявлен deprecated и
+не используется: удалён из новых конфигов (`bin/rtrans-params-to-yaml.py`,
+`config/config.yaml`), в JSON-схеме остаётся `deprecated: true` для обратной
+совместимости, а валидация выдаёт предупреждение `resources_mem_mb_deprecated`;
+используйте ключи `resources.<step>_mem_mb`.
 
 **Бенчмарк кэша counts (issue #10):** `benchmarks/counts_cache_benchmark.py`
 генерирует детерминированные overlapping (общие образцы/файлы у нескольких
@@ -1858,11 +1877,13 @@ python benchmarks/counts_cache_benchmark.py run \
 | `report_params`, `summary_report_params`, `analysis_plan` | 1 | 200 |
 | `benchmark_summary` | 1 | 500 |
 
-`resources.mem_mb` в `config/config.yaml` сейчас не читается ни одним
-правилом (используйте специфичные ключи выше). Снимок дефолтов и тест на
-соответствие правилам — `benchmarks/resource_defaults.yaml`,
-`tests/test_benchmarks_wiring.py`. Дефолты не изменялись до получения
-замеров.
+`resources.mem_mb` объявлен deprecated и не читается ни одним правилом
+(issue #34; удалён из новых конфигов, старые конфиги валидны с предупреждением
+`resources_mem_mb_deprecated`). Используйте специфичные ключи выше. Снимок
+дефолтов, калибровка и тесты на соответствие правилам —
+`benchmarks/resource_defaults.yaml`, `docs/validation/representative_workload_summary.md`,
+`tests/test_benchmarks_wiring.py`. Дефолты сохранены консервативными по
+результатам репрезентативного бенчмарка (issue #34).
 
 **Потоки и пользовательские overrides:** `threads:` правила — верхний
 предел на job; фактический параллелизм задаёт `--cores N` (например,

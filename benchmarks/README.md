@@ -5,11 +5,14 @@ Snakemake stages: fixture profiles, a fixture generator/runner, a comparison
 helper, a machine-readable snapshot of **currently requested** scheduling
 defaults, and a template for recording server measurements.
 
-Nothing in this directory changes scheduling defaults.  The current rule
-fallbacks were implemented before issue #11; they are recorded as
-`current_defaults_unmeasured` in `resource_defaults.yaml` and must only be
-changed after real measurements on the server (`eimb2-internal`, environment
-`/local/klimovKA/envs/rtrans`).
+Nothing in this directory changes scheduling defaults without measurements.
+The current rule fallbacks were implemented before issue #11 and are recorded as
+`measured_conservative` in `resource_defaults.yaml` after the issue #34
+representative-workload calibration (24 samples, 3 models, 2000 genes:
+measured peak RSS <= 908 MB, >= 15x below configured requests; defaults were
+retained as conservative scheduling requests). Any change still requires fresh
+server measurements (`eimb2-internal`, environment
+`/local/klimovKA/envs/rtrans`) and updated calibration evidence.
 
 ## What is measured
 
@@ -111,7 +114,7 @@ workflow targets, `analysis_plan.json` or `check_results.py` contracts.
 
 ## Fixture profiles
 
-`benchmarks/profiles/*.yaml` define three deterministic, offline benchmark
+`benchmarks/profiles/*.yaml` define four deterministic, offline benchmark
 workloads plus the tiny end-to-end CI smoke fixture:
 
 | Profile | Samples | Models | Workload |
@@ -119,6 +122,7 @@ workloads plus the tiny end-to-end CI smoke fixture:
 | `descriptive` | 2 (1 vs 1) | 2 (`Condition`, `Contrast2`) | two-sample log2FC-only, 120 synthetic genes |
 | `replicated` | 8 (4 vs 4) | 2 (`Condition`, balanced `Batch`) | inferential DESeq2/limma-voom/limma-trend, fgsea/GSVA/ssGSEA, gene sets |
 | `many_model` | 8 (4 vs 4) | 9 balanced predictors | same inferential stack per model, scaling with model count |
+| `representative` | 24 (12 vs 12) | 3 (`Condition`, `Batch`, `Group`) | representative scale (issue #34): 2000 synthetic genes, DESeq2 + limma-voom/limma-trend + plots |
 | `ci_smoke` | 2 (1 vs 1) | 2 (`Condition`, `Batch`) | offline CI smoke fixture: 80 genes, features `[plots]`, legacy-disabled custom organism |
 
 `run_fixture.py` generates a temporary project directory by linking (or
@@ -135,7 +139,7 @@ export PATH=/local/klimovKA/envs/rtrans/bin:$PATH
 cd /path/to/RTrans-worktree
 
 # 1) Generate and run each profile independently in /tmp (or another scratch dir).
-for p in descriptive replicated many_model; do
+for p in descriptive replicated many_model representative; do
   python benchmarks/run_fixture.py generate \
     --profile "$p" --out-dir "/tmp/rtrans_bench/$p" --force
   python benchmarks/run_fixture.py run \
@@ -154,6 +158,7 @@ python benchmarks/compare_fixtures.py \
   --project descriptive=/tmp/rtrans_bench/descriptive \
   --project replicated=/tmp/rtrans_bench/replicated \
   --project many_model=/tmp/rtrans_bench/many_model \
+  --project representative=/tmp/rtrans_bench/representative \
   --out-dir /tmp/rtrans_bench/comparison
 ```
 
@@ -233,6 +238,28 @@ Short jobs that finished before Snakemake could sample CPU/memory are explicit
 observations for relative scaling, not real-study resource requirements;
 requested `resources:` defaults were kept unchanged.  The empty template
 `measured_baseline.template.yaml` remains for future runs.
+
+### Representative workload calibration (2026-12-20, issue #34)
+
+The larger `representative` profile (24 samples = 12v12, 3 balanced models,
+2000 genes, DESeq2 + limma-voom/limma-trend + plots) was run on
+`eimb2-internal` with `--cores 4`: 41/41 steps, 40 benchmark jobs, summary
+status `ok` (0 issues, 0 unattributable), wall elapsed 30.6 s, maximum per-rule
+peak RSS 908.04 MB (`modern_de_de`).  Existing scheduling defaults are at least
+15x above the observed representative peak RSS and were retained as
+conservative requests (real studies may be larger); the machine snapshot is
+`benchmarks/baselines/representative_measured_2026-12-20.yaml`, raw summaries
+are under `docs/validation/representative_workload/`, and the full calibration
+table/rationale is in `docs/validation/representative_workload_summary.md`.
+`resource_defaults.yaml` status is `measured_conservative` with a `calibration`
+block.
+
+The legacy global `resources.mem_mb` key is deprecated and unused (issue #34):
+it was removed from generated configs (`bin/rtrans-params-to-yaml.py`,
+`config/config.yaml`), remains accepted by the JSON schema with
+`deprecated: true` for old configs, and validation emits an explicit
+`resources_mem_mb_deprecated` warning.  Use per-rule
+`resources.<step>_mem_mb` keys instead.
 
 ## Counts cache benchmark: overlapping vs disjoint models (issue #10)
 
@@ -347,10 +374,15 @@ in `benchmarks/resource_defaults.yaml`.  Summary of rule defaults:
 | `wikipathways_gmt` | 1 | 2000 |
 | `benchmark_summary` | 1 | 500 |
 
-`config/config.yaml` also contains `resources.mem_mb: 8000`; no current rule
-consumes that key (rules read the specific keys above), so it is retained for
-backward compatibility and does not constrain scheduling.  Use the specific
-keys instead of `mem_mb`.
+`resources.mem_mb` is deprecated and unused (issue #34): new
+`config/config.yaml` / converter output omit it; old configs that still set it
+remain schema-valid with `deprecated: true` and emit the
+`resources_mem_mb_deprecated` validation warning. No current rule consumes that
+key (rules read the specific keys above), so it does not constrain scheduling.
+Use the specific keys instead of `mem_mb`; calibration evidence for retaining
+these conservative defaults is in
+`docs/validation/representative_workload_summary.md` and
+`benchmarks/resource_defaults.yaml` (`calibration` block).
 
 ### Thread limits and user overrides
 

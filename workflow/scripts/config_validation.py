@@ -2510,6 +2510,18 @@ def validate_workflow_config(
     errors.extend(time_course_errors)
     checks.extend(time_course_checks)
     warnings.extend(time_course_warnings)
+    resources_cfg = config.get("resources")
+    if isinstance(resources_cfg, dict) and "mem_mb" in resources_cfg:
+        warnings.append({
+            "code": "resources_mem_mb_deprecated",
+            "component": "resources",
+            "message": (
+                "`resources.mem_mb` is deprecated and ignored by all rules "
+                "(issue #34); use per-rule `resources.<step>_mem_mb` keys "
+                "instead (see benchmarks/resource_defaults.yaml and "
+                "docs/configuration_reference.md)."
+            ),
+        })
     structure_before = len(errors)
     errors.extend(_validate_models_and_samples(config, root))
     checks.append({

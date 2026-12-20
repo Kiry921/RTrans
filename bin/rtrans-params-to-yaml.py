@@ -866,7 +866,6 @@ def main():
             "de_threads": 1,
             "enrichment_threads": 1,
             "wgcna_threads": 4,
-            "mem_mb": 8000,
         },
         "consistency": consistency,
     }

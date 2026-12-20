@@ -513,6 +513,12 @@ Root schema constraints:
 - **Type:** `object`
 - **Constraints:** additionalProperties: allowed
 
+#### `resources.mem_mb`
+
+- **Type:** `integer`
+- **Constraints:** minimum: `1`
+- **Description:** DEPRECATED and unused (issue #34): ignored by all rules and retained only for backward-compatible validation of old configs; a validation warning is emitted. Use per-step keys such as `resources.modern_de_mem_mb`, `resources.de_mem_mb`, etc. (see benchmarks/resource_defaults.yaml).
+
 ### `wgcna`
 
 - **Required:** no
@@ -1014,6 +1020,14 @@ Root schema constraints:
 - **Type:** `string`
 - **Default:** `"BH"`
 - **Constraints:** enum: `"BH"`
+
+#### `time_course.padj_scope`
+
+- **Required:** no
+- **Type:** `string`
+- **Default:** `"per_hypothesis"`
+- **Constraints:** enum: `"per_hypothesis"`, `"global"`
+- **Description:** Multiple-testing family: per_hypothesis runs BH separately within each hypothesis family (default, backwards compatible); global pools all tested gene x hypothesis/contrast rows before BH. The selected scope is recorded in manifest/methods/HTML/report.
 
 #### `time_course.min_samples`
 

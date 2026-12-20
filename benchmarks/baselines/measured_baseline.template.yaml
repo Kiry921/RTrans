@@ -17,6 +17,7 @@ profiles:
   descriptive: null         # observed timings/memory per rule after server run
   replicated: null
   many_model: null
+  representative: null  # issue #34 larger workload; separate dated baseline may be used
 notes: >-
   Fixture profiles are synthetic and offline; they compare relative scaling
   across descriptive, replicated and many-model workloads, not absolute values
