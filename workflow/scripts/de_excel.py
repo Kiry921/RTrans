@@ -37,7 +37,6 @@ import csv
 import json
 import math
 import os
-import re
 import shutil
 import sys
 from datetime import datetime
@@ -604,7 +603,6 @@ def parse_cpm_matrix(path, *, legacy=False):
     ]
     if not data_rows:
         raise ValueError(f"CPM matrix has no data rows: {path}")
-    header_fields = header_raw
     # Determine layout (modern: header includes gene_id; legacy may omit the
     # first column header or include it).
     ncols = len(header_raw)
@@ -2588,7 +2586,6 @@ def write_joint_workbook(models, options, samples_path, results_dir, out_dir, *,
         profile_limit = min(profile_limit, options["max_genes"])
     selected_ranked = ranked[:profile_limit] if profile_limit else []
     inferential_instances = inferential
-    inf_keys = [f"{inst['slug']}:{inst['method_key']}" for inst in inferential_instances]
 
     logfc_ws = wb.add_worksheet("LogFC_inferential")
     logfc_headers = ["gene_id", "symbol"]

@@ -447,7 +447,7 @@ class GeneLookupSearchTests(unittest.TestCase):
                "ensembl": {"source": "ensembl", "dir": "homo_sapiens"}}
         gene = {"gene_id": "ENSG00000171862", "symbol": "PTEN",
                 "entrez": "5728", "uniprot": "P60484"}
-        links = {l["resource"]: l for l in gl.compute_external_links(gene, org)}
+        links = {link["resource"]: link for link in gl.compute_external_links(gene, org)}
         self.assertEqual(links["ensembl"]["status"], "available")
         self.assertIn("https://www.ensembl.org/homo_sapiens/Gene/Summary?g=ENSG00000171862",
                       links["ensembl"]["url"])
@@ -459,7 +459,7 @@ class GeneLookupSearchTests(unittest.TestCase):
         # Missing Entrez/UniProt/symbol: explicit unavailable reasons.
         bare = {"gene_id": "ENSG00000200001", "symbol": None,
                 "entrez": None, "uniprot": None}
-        links = {l["resource"]: l for l in gl.compute_external_links(bare, org)}
+        links = {link["resource"]: link for link in gl.compute_external_links(bare, org)}
         for key in ("ncbi_gene", "uniprot", "interpro"):
             self.assertEqual(links[key]["status"], "unavailable")
             self.assertIsNone(links[key]["url"])
@@ -469,7 +469,7 @@ class GeneLookupSearchTests(unittest.TestCase):
         # UniProt search link when symbol+taxid but no accession.
         sym_only = {"gene_id": "ENSG00000171862", "symbol": "PTEN",
                     "entrez": "5728", "uniprot": None}
-        links = {l["resource"]: l for l in gl.compute_external_links(sym_only, org)}
+        links = {link["resource"]: link for link in gl.compute_external_links(sym_only, org)}
         self.assertEqual(links["uniprot"]["status"], "available")
         self.assertIn("gene%3APTen".replace("Ten", "TEN"), links["uniprot"]["url"])
         self.assertEqual(links["interpro"]["status"], "unavailable")
@@ -477,13 +477,13 @@ class GeneLookupSearchTests(unittest.TestCase):
         # Custom organism without Ensembl site/taxid: explicit unavailable.
         custom = {"code": "custom", "ensembl": {"source": "none"},
                   "taxid": None}
-        links = {l["resource"]: l for l in gl.compute_external_links(gene, custom)}
+        links = {link["resource"]: link for link in gl.compute_external_links(gene, custom)}
         self.assertEqual(links["ensembl"]["status"], "unavailable")
         self.assertIn("no public Ensembl site", links["ensembl"]["reason"])
         self.assertEqual(links["uniprot"]["status"], "available")  # has accession
         custom2 = {"code": "custom", "ensembl": {"source": "none"}, "taxid": None}
         no_acc = dict(gene, uniprot=None)
-        links = {l["resource"]: l for l in gl.compute_external_links(no_acc, custom2)}
+        links = {link["resource"]: link for link in gl.compute_external_links(no_acc, custom2)}
         self.assertEqual(links["uniprot"]["status"], "unavailable")
         self.assertIn("taxid", links["uniprot"]["reason"])
 
@@ -856,7 +856,7 @@ class GeneLookupGenerationTests(unittest.TestCase):
             data_json = json.loads((out / "gene_lookup_data.json").read_text(encoding="utf-8"))
             pten = {g["gene_id"]: g for g in data_json["genes"]}["ENSG00000171862"]
             self.assertIsNone(pten["wgcna"])
-            links = {l["resource"]: l for l in pten["links"]}
+            links = {link["resource"]: link for link in pten["links"]}
             self.assertEqual(links["ensembl"]["status"], "available")
 
         with tempfile.TemporaryDirectory() as td:
@@ -872,14 +872,14 @@ class GeneLookupGenerationTests(unittest.TestCase):
             )
             data_json = json.loads((out / "gene_lookup_data.json").read_text(encoding="utf-8"))
             pten = {g["gene_id"]: g for g in data_json["genes"]}["ENSG00000171862"]
-            links = {l["resource"]: l for l in pten["links"]}
+            links = {link["resource"]: link for link in pten["links"]}
             self.assertEqual(links["ensembl"]["status"], "unavailable")
             self.assertIn("no public Ensembl site", links["ensembl"]["reason"])
             self.assertEqual(links["uniprot"]["status"], "available")  # accession exists
             self.assertEqual(links["ncbi_gene"]["status"], "available")
             # no accession + no taxid -> unavailable
             bare = {g["gene_id"]: g for g in data_json["genes"]}["ENSG00000200001"]
-            bare_links = {l["resource"]: l for l in bare["links"]}
+            bare_links = {link["resource"]: link for link in bare["links"]}
             self.assertEqual(bare_links["uniprot"]["status"], "unavailable")
             self.assertIn("taxid", bare_links["uniprot"]["reason"])
 

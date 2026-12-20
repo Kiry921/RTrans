@@ -1,7 +1,6 @@
 import csv
 import gzip
 import json
-import shutil
 import sys
 import tempfile
 import unittest

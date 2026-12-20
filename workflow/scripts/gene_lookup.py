@@ -1659,7 +1659,6 @@ def _compact_gene_chunks(data, chunk_size=_EMBEDDED_CHUNK_GENES):
     genes = data.get("genes") or []
     models = data.get("models") or []
     model_slugs = [m.get("slug") for m in models if m.get("slug")]
-    n_models = len(model_slugs)
 
     main = {k: v for k, v in data.items() if k != "genes"}
     main["_embedded_model_data_format"] = "chunked-compact-v1"
@@ -1857,7 +1856,7 @@ def render_gene_lookup_html(data, manifest, max_static_rows=DEFAULT_MAX_STATIC_T
         manifest_bit = (
             f'<a href="{_html_escape(m["manifest"]["url"])}">manifest</a>'
             if m.get("manifest", {}).get("exists")
-            else f'<span class="status na">manifest missing</span>'
+            else '<span class="status na">manifest missing</span>'
         )
         model_rows.append(
             "<li>"
@@ -3821,7 +3820,7 @@ def generate_gene_lookup(
             w_label = None
             w_kme = None
         links = gene.get("links") or []
-        n_links_avail = sum(1 for l in links if l.get("status") == "available")
+        n_links_avail = sum(1 for link in links if link.get("status") == "available")
         gene_index_rows.append({
             "gene_id": gid,
             "symbol": gene.get("symbol"),

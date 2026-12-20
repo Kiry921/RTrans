@@ -243,7 +243,6 @@ def read_docx_text(path) -> str:
     with zipfile.ZipFile(path, "r") as zf:
         xml = zf.read("word/document.xml")
     root = ET.fromstring(xml)
-    ns = {"w": _NS_W}
     chunks = []
     for node in root.iter():
         if node.tag == f"{{{_NS_W}}}t" and node.text:

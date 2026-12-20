@@ -6,6 +6,7 @@ Executed through Snakemake's ``script:`` directive in a dedicated subprocess so
 long-lived Snakemake controller process (issue #33).  The rule params select
 per-model (``mode = "model"``) or joint (``mode = "joint"``) processing.
 """
+
 import base64 as _base64
 import json as _json
 import os as _os

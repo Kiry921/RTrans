@@ -5,6 +5,7 @@ Executed through Snakemake's ``script:`` directive in a dedicated subprocess so
 ``benchmark:`` CPU/memory measurements belong to this job rather than to the
 long-lived Snakemake controller process (issue #33).
 """
+
 from report_params import write_summary_report_params
 
 write_summary_report_params(

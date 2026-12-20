@@ -19,7 +19,6 @@ from analysis_plan import build_analysis_plan, PUBLICATION_STEP_OUTPUTS  # noqa:
 from config_validation import validate_workflow_config  # noqa: E402
 from publication import (  # noqa: E402
     PUBLICATION_OUTPUTS,
-    collect_facts,
     write_publication_outputs,
 )
 from publication_docx import read_docx_text  # noqa: E402
@@ -497,7 +496,6 @@ class PublicationFullStackTests(unittest.TestCase):
             self.assertIn("skipped", methods.lower())
             # Skipped/fallback section explicitly records the descriptive model,
             # fallback reasons and annotation collection status.
-            skipped_part = methods.split("## Skipped or not performed analyses")[1]
             self.assertIn("deseq2_shrinkage_mle", methods)
             self.assertIn("counts_cache_fallback", methods)
             self.assertIn("annotation_fallback", methods)
@@ -526,7 +524,6 @@ class PublicationFullStackTests(unittest.TestCase):
 
             # Software versions use recorded run_manifest values.
             sw_rows = read_tsv(pub / "software_versions.tsv")
-            by_comp = {(r["component"], r["role"]): r for r in sw_rows}
             comp = {r["component"]: r for r in sw_rows}
             self.assertEqual(comp["Python"]["version"], "3.12.1")
             self.assertEqual(comp["Python"]["status"], "available")
@@ -666,7 +663,7 @@ class PublicationFullStackTests(unittest.TestCase):
                     "collections": [],
                 },
             )
-            manifest = write_publication_outputs(root, config=cfg, results_dir="results")
+            write_publication_outputs(root, config=cfg, results_dir="results")
             pub = res / "publication"
             methods = (pub / "methods.md").read_text(encoding="utf-8")
             performed = methods.split("## Skipped or not performed analyses")[0]

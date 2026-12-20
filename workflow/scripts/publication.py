@@ -30,7 +30,6 @@ import base64
 import csv
 import hashlib
 import json
-import math
 import os
 import re
 import sys
@@ -808,7 +807,6 @@ def collect_facts(root, config, results_dir=None, plan=None):
             facts["thresholds"][key] = dict(val)
 
     # ---- annotation resources manifest ---------------------------------
-    ann_cfg = config.get("organism")
     organism = facts["organism"] or {}
     ann_path = None
     ann_from_plan = (((plan.get("resources") or {}).get("annotation") or {}).get("path"))

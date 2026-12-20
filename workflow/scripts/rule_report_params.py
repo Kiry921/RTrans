@@ -7,6 +7,7 @@ long-lived Snakemake controller process.  Complex manifest maps and the
 analysis-plan summary are passed through Snakemake's pickled script context
 (not the OS command line), so large studies remain supported.
 """
+
 from report_params import write_model_report_params
 
 write_model_report_params(

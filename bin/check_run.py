@@ -34,7 +34,6 @@ if str(_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_DIR))
 
 from run_manifest import (  # noqa: E402
-    RUN_MANIFEST_FILENAME,
     RUNS_DIRNAME,
     export_rocrate,
     load_run_manifest,

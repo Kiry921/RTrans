@@ -2820,3 +2820,51 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   lock (`micromamba list -p <env> --explicit > workflow/envs/rtrans.lock.linux-64.txt`),
   затем запустить `python bin/check_env_lock.py` и закоммитить оба файла;
   менять lock вручную не следует.
+
+## 35. P2 issue #31: статический анализ, типизация и покрытие
+
+- **Python lint.** `pyproject.toml` настраивает Ruff (`target-version = py312`,
+  `select = ["E4", "E7", "E9", "F"]`, полный репозиторий): синтаксические
+  ошибки, неопределённые имена, неиспользуемые импорты/переменные, дубли
+  ключей словаря, `lambda`-assignment и т.п. Для Snakemake `script:`-обёрток
+  `workflow/scripts/rule_*.py` точечно игнорируется только `F821` для
+  инъектируемого объекта `snakemake`. Все 81 исходное замечание исправлены
+  (включая реальные баги: `NameError` в сообщении `config_validation.py`,
+  `NameError` `declared` в `dashboard._fill_global_summary` для `summaries`,
+  дублирующийся ключ `changed` в `compare_runs._diff_input_entries`, ставший
+  `changed` (список) + `has_changes` (bool), неиспользуемые импорты/переменные).
+  Политика подавлений: только точные `# noqa: <код>`/`per-file-ignores` с
+  причиной; глобальные отключения запрещены.
+- **Формат.** `ruff format --check` применяется к новым/небольшим
+  guarded-модулям (`workflow/scripts/env_lock.py`, `rule_*.py`,
+  `bin/check_env_lock.py`, `bin/check_static.py`, `tests/test_env_lock.py`,
+  `tests/test_static_analysis.py`); большие legacy-модули остаются в
+  advisory-режиме до рефакторинга #30. Список расширяется при изменении
+  модулей.
+- **Инкрементальная типизация.** `mypy` (`ignore_missing_imports`,
+  `follow_imports = "silent"`, `warn_unused_ignores`) проверяет явный
+  allow-list в `pyproject.toml`: `workflow/scripts/env_lock.py`,
+  `bin/check_env_lock.py`; новые аннотированные модули добавляются в список
+  (ratchet).
+- **YAML/schema.** `bin/check_static.py` парсит все YAML-файлы workflow,
+  config, examples, схемы и `.github/workflows` с загрузчиком, запрещающим
+  дубли ключей, проверяет метасхему `workflow/schemas/config.schema.yaml`,
+  валидирует `config/config.yaml` и `examples/metadata/*/config.yaml` по
+  реальной схеме; `--json` даёт машинный отчёт.
+- **R syntax/lint + coverage.** `Rscript bin/check_r_syntax.R` парсит все
+  `workflow/scripts`, `tests`, `reports` `*.R` (шаг `r-tests`); при наличии
+  `covr` (CI r-tests) `Rscript bin/check_r_coverage.R` измеряет line coverage
+  core-модулей `cross_model.R` и `annotation_coverage.R` с порогом 20%
+  (ratchet; без `covr` — явный SKIP). В CI-джобе `r-tests` также
+  устанавливается `any::covr`.
+- **Python coverage.** `python-tests` запускает
+  `coverage run -m unittest discover ...` и `coverage report --include=...`
+  по core-модулям (`env_lock.py`, `analysis_plan.py`,
+  `config_validation.py`, `run_manifest.py`, `dashboard.py`,
+  `gene_lookup.py`) с branch-coverage и порогом `--fail-under=70` (фактический
+  уровень ~76%; порог повышается по мере роста покрытия и не снижается без
+  обоснования).
+- **CI.** Отдельный быстрый джоб `static-analysis` устанавливает ruff, mypy,
+  pyyaml, jsonschema и выполняет lint/format/mypy/`check_static.py`. Джобы
+  `python-tests`/`r-tests` дополнены coverage и R syntax/coverage шагами;
+  проводка и политика проверяются `tests/test_static_analysis.py`.

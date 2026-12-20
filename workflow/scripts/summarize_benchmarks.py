@@ -483,10 +483,11 @@ def parse_benchmark_file(path, rel_path=None):
         return jobs, issues, detail
 
     header_line = lines[0]
-    if "\t" in header_line:
-        split_line = lambda line: line.split("\t")
-    else:
-        split_line = lambda line: line.split()
+    split_sep = "\t" if "\t" in header_line else None
+
+    def split_line(line):
+        return line.split(split_sep)
+
     header = [h.strip() for h in split_line(header_line)]
     header_map = _header_map(header)
     if not header_map:

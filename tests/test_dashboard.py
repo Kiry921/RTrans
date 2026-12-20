@@ -14,7 +14,7 @@ from pathlib import Path
 
 import yaml
 
-from helpers import ROOT, load_repo_plan_fixture, make_workbook, write_minimal_run_manifest
+from helpers import ROOT, load_repo_plan_fixture, make_workbook
 
 sys.path.insert(0, str(ROOT / "workflow" / "scripts"))
 from analysis_plan import (  # noqa: E402

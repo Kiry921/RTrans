@@ -13,12 +13,8 @@ from helpers import ROOT
 
 sys.path.insert(0, str(ROOT / "workflow" / "scripts"))
 from de_excel import (  # noqa: E402
-    analyze_model,
-    normalize_options,
     run_joint_step,
     run_model_step,
-    write_joint_workbook,
-    write_model_workbook,
 )
 
 STEP = ROOT / "workflow" / "scripts" / "step_de_excel.py"

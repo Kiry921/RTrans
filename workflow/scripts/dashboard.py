@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import argparse
 import base64
-import copy
 import csv  # noqa: F401  (kept for readers; table parsing is line-based)
 import gzip
 import heapq
@@ -1704,12 +1703,12 @@ class DashboardBuilder:
                 if key in manifest:
                     summary[key] = _json_safe(manifest.get(key))
         elif section_id == "summaries":
-            summary["n_files"] = len(declared)
-            summary["files_preview"] = declared[:50]
+            summary_files = _manifest_file_list(manifest)
+            summary["n_files"] = len(summary_files)
+            summary["files_preview"] = summary_files[:50]
         section["summary"] = summary
 
     def _build_cross_model_heatmaps(self, cross_section, top_paths):
-        result = {}
         default_heatmaps = {
             "gene_effect_inferential": {
                 "id": "gene_effect_inferential",

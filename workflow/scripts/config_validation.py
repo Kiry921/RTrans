@@ -1640,7 +1640,7 @@ def _validate_models_and_samples(config, root) -> list:
                 if len(contrast) != 3 or not all(isinstance(x, str) and x.strip() for x in contrast):
                     errors.append(f"{where}: `contrast` list must contain 3 non-empty strings [factor, numerator, denominator]")
             else:
-                errors.append(f"{where}: `contrast` must be a mapping {factor, numerator, denominator} or a 3-item list")
+                errors.append(f"{where}: `contrast` must be a mapping {{factor, numerator, denominator}} or a 3-item list")
         ref = m.get("reference_levels")
         if ref is not None:
             if not isinstance(ref, dict):

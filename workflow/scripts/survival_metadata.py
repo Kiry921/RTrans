@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import csv
 import math
-import os
 import re
 
 SURVIVAL_TIME_UNITS = ("days", "weeks", "months", "years")

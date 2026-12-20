@@ -243,7 +243,6 @@ def check_manifest_files(manifest_path: Path, base_dir: Path, allow_empty: bool,
             problems.append(f"{len(extras)} files not listed in manifest (stale/foreign): e.g. {extras[0]!r}")
     if manifest.get("step") == "modern_de":
         problems.extend(check_modern_stage_manifests(base_dir, manifest))
-    n_listed_existing = sum(1 for rel in listed if (base_dir / rel).exists() and not (base_dir / rel).is_dir())
     if not real_files:
         status = str(manifest.get("status", ""))
         if not (allow_empty and status in ("skipped", "skipped (not applicable)", "empty")):

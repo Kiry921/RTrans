@@ -11,8 +11,8 @@ from helpers import ROOT
 
 sys.path.insert(0, str(ROOT / "workflow" / "scripts"))
 from config_validation import (  # noqa: E402
+    _validate_models_and_samples,
     check_consistency,
-    model_list_signature,
     validate_workflow_config,
 )
 
@@ -59,8 +59,18 @@ class ConfigValidationTests(unittest.TestCase):
     def test_invalid_contrast_mapping_rejected(self):
         cfg = copy.deepcopy(self.base_cfg)
         cfg["models"][0]["contrast"] = {"factor": "Condition", "numerator": "treatment"}
-        with self.assertRaises(ValueError):
+        with self.assertRaises(ValueError) as ctx:
             validate_workflow_config(cfg, ROOT)
+        self.assertIn("is not valid", str(ctx.exception))
+
+    def test_invalid_contrast_type_message_uses_literal_braces(self):
+        cfg = copy.deepcopy(self.base_cfg)
+        cfg["models"][0]["contrast"] = "invalid"
+        errors = _validate_models_and_samples(cfg, ROOT)
+        self.assertTrue(
+            any("{factor, numerator, denominator}" in e for e in errors),
+            errors,
+        )
 
     def test_tsv_drift_detected(self):
         with tempfile.TemporaryDirectory() as td:

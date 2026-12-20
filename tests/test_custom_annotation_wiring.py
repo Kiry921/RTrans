@@ -1,5 +1,4 @@
 import copy
-import json
 import sys
 import tempfile
 import unittest
@@ -26,13 +25,16 @@ from run_manifest import collect_input_snapshot  # noqa: E402
 class CustomAnnotationValidationTests(unittest.TestCase):
     def _files(self, tmp: Path):
         tmp.mkdir(parents=True, exist_ok=True)
-        gmt = tmp / "sets.gmt"; gmt.write_text("P1\tdesc\tG1\tG2\n", encoding="utf-8")
+        gmt = tmp / "sets.gmt"
+        gmt.write_text("P1\tdesc\tG1\tG2\n", encoding="utf-8")
         table = tmp / "terms.tsv"
         table.write_text("gene\tterm_id\tterm_name\nS1\tT1\tOne\n", encoding="utf-8")
         map_file = tmp / "map.tsv"
         map_file.write_text("from_id\tto_id\nS1\tG1\n", encoding="utf-8")
-        q = tmp / "query.faa"; q.write_text(">SRC1\nMAAA\n", encoding="utf-8")
-        s = tmp / "subject.faa"; s.write_text(">G1\nMBBB\n", encoding="utf-8")
+        q = tmp / "query.faa"
+        q.write_text(">SRC1\nMAAA\n", encoding="utf-8")
+        s = tmp / "subject.faa"
+        s.write_text(">G1\nMBBB\n", encoding="utf-8")
         return gmt, table, map_file, q, s
 
     def _valid_org(self, tmp: Path):

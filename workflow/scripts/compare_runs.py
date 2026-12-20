@@ -58,7 +58,6 @@ import sys
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
 
 _SCRIPT_DIR = Path(__file__).resolve().parent
 if str(_SCRIPT_DIR) not in sys.path:
@@ -599,10 +598,10 @@ def _diff_input_entries(entries_a: list, entries_b: list) -> dict:
                     "changed_fields": fields,
                 })
     return {
-        "changed": bool(added or removed or changed),
+        "changed": changed,
+        "has_changes": bool(added or removed or changed),
         "added": added,
         "removed": removed,
-        "changed": changed,
         "count_a": len(entries_a),
         "count_b": len(entries_b),
     }
@@ -3069,7 +3068,7 @@ def run_comparison(run_a: str, run_b: str, *, results=None, results_a=None,
     semantic_sections = {
         "config": config["changed"],
         "samples": samples["changed"],
-        "inputs": inputs["changed"],
+        "inputs": inputs.get("has_changes", bool(inputs["changed"])),
         "design": design["changed"],
         "software": software["changed"],
         "resources": resources["changed"],
@@ -3730,7 +3729,6 @@ ul { margin: 4px 0 10px 20px; }
                  "and manifest consistency failures.</p>")
 
     parts.append("<h2 id=\"incompatibilities\">Incompatibilities, unavailable comparisons and blocking issues</h2>")
-    blocking = r["summary"]["blocking"]
     if r["incompatibilities"]:
         parts.append('<div class="incompat"><h3>Incompatible comparisons</h3><ul>')
         for item in r["incompatibilities"]:

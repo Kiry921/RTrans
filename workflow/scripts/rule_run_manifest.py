@@ -5,6 +5,7 @@ Executed through Snakemake's ``script:`` directive in a dedicated subprocess so
 ``benchmark:`` CPU/memory measurements belong to this job rather than to the
 long-lived Snakemake controller process.
 """
+
 import os
 
 from run_manifest import write_run_manifest

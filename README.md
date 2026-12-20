@@ -2051,11 +2051,19 @@ python bin/check_run.py --results /tmp/rtrans_e2e_ci/results
 python bin/check_e2e_fixture.py --project /tmp/rtrans_e2e_ci --profile ci_smoke
 ```
 
-CI-job `python-tests` устанавливает `pyyaml openpyxl pandas jsonschema` и
-запускает проверку конфига + все Python-тесты; `snakemake-dry-run` ставит
-Snakemake 9 и проверяет DAG; `r-tests` ставит R-пакеты
-`data.table`, `ggplot2`, `ggrepel`, `jsonlite`, `yaml`, `base64enc`,
-`R.utils`, `digest` и запускает `tests/test_count_io.R`,
+CI-job `python-tests` устанавливает `pyyaml openpyxl pandas jsonschema xlsxwriter coverage`
+и запускает проверку конфига + все Python-тесты с branch-coverage по
+core-модулям (`env_lock`, `analysis_plan`, `config_validation`, `run_manifest`,
+`dashboard`, `gene_lookup`) и ratchet-порогом `--fail-under=70` (фактически
+~76%); `static-analysis` выполняет `ruff check .`, `ruff format --check` для
+guarded-модулей, `mypy` по allow-list и `bin/check_static.py` (YAML без дублей
+ключей + JSON-схема `config.yaml` и metadata-шаблонов);
+`snakemake-dry-run` ставит Snakemake 9 и проверяет DAG; `r-tests` ставит
+R-пакеты `data.table`, `ggplot2`, `ggrepel`, `jsonlite`, `yaml`, `base64enc`,
+`R.utils`, `digest`, `survival`, `covr`, запускает `Rscript bin/check_r_syntax.R`
+(парсинг всех R-исходников), `Rscript bin/check_r_coverage.R` (ratchet line
+coverage core-модулей `cross_model.R`/`annotation_coverage.R`, порог 20%) и
+`tests/test_count_io.R`,
 `tests/test_count_cache.R`, `tests/test_modern_de.R`, `tests/test_modern_de_stages.R`,
 `tests/test_enrichplot_inputs.R`,
 `tests/test_annotation_coverage.R`, `tests/test_qc.R`,
@@ -2081,6 +2089,40 @@ micromamba-окружение, чинит раскладку Quarto, запус�
 `bin/check_e2e_fixture.py`, а `e2e-fixture-work/{snakemake.log,config,logs,results}`
 архивирует `actions/upload-artifact` с `if: always()`.
 
+### Статический анализ, типизация и покрытие (issue #31)
+
+Политика и локальные команды (Linux/Windows, Python 3.12):
+
+```bash
+python -m ruff check .                     # блокирующий lint всего репозитория
+python -m ruff format --check workflow/scripts/env_lock.py workflow/scripts/rule_*.py \
+  bin/check_env_lock.py bin/check_static.py tests/test_env_lock.py tests/test_static_analysis.py
+python -m mypy                             # инкрементальный allow-list из pyproject.toml
+python bin/check_static.py                 # YAML без дублей ключей + JSON-схема config/examples
+Rscript bin/check_r_syntax.R               # синтаксис всех *.R (шаг r-tests)
+Rscript bin/check_r_coverage.R             # covr line coverage core R-модулей (порог 20%, ratchet)
+coverage run -m unittest discover -s tests -p "test_*.py"
+coverage report --include="workflow/scripts/env_lock.py,workflow/scripts/analysis_plan.py,workflow/scripts/config_validation.py,workflow/scripts/run_manifest.py,workflow/scripts/dashboard.py,workflow/scripts/gene_lookup.py" --fail-under=70
+```
+
+- Ruff: `E4/E7/E9/F` по всему репо; единственное исключение — `F821` для
+  `workflow/scripts/rule_*.py` (объект `snakemake` инъектируется рантаймом).
+  Подавлять замечания можно только точечным `# noqa: <код>` с причиной или
+  `per-file-ignores`; глобальные отключения запрещены.
+- Mypy: allow-list в `pyproject.toml` (`workflow/scripts/env_lock.py`,
+  `bin/check_env_lock.py`); новые аннотированные модули добавляются в список,
+  старые проверяются по мере рефакторинга #30.
+- Формат: guarded-список новых/небольших модулей; большие legacy-модули пока
+  вне `ruff format` (advisory), чтобы не создавать шумный diff до #30.
+- Покрытие: Python branch coverage по core-модулям с порогом 70% (фактически
+  ~76%); R line coverage через `covr` для `cross_model.R` и
+  `annotation_coverage.R` с порогом 20%. Пороги можно только повышать
+  (ratchet); при падении — добавить тесты, а не снижать порог.
+- YAML/schema: `bin/check_static.py` ловит дубли ключей и проверяет
+  `config/config.yaml` + `examples/metadata/*/config.yaml` по JSON-схеме.
+- CI: джоб `static-analysis` (ruff/mypy/check_static), coverage-шаги в
+  `python-tests`, R syntax/coverage — в `r-tests`.
+
 ## Структура репозитория
 
 ```
@@ -2090,6 +2132,10 @@ workflow/scripts/              CLI-скрипты шагов и общие R-х�
 workflow/envs/rtrans.yaml      закреплённое окружение
 workflow/envs/rtrans.lock.linux-64.txt  explicit lockfile точных сборок (issue #36)
 bin/check_env_lock.py          проверка соответствия rtrans.yaml и lockfile (issue #36)
+bin/check_static.py            YAML duplicate-key + JSON-schema проверка (issue #31)
+bin/check_r_syntax.R           синтаксическая проверка всех R-исходников (issue #31)
+bin/check_r_coverage.R         covr-порог покрытия core R-модулей (issue #31)
+pyproject.toml                 конфигурация ruff/mypy/coverage (issue #31)
 workflow/envs/rtrans-bioc-ci.yaml  pinned-окружение CI для Bioconductor/Quarto (issue #8)
 workflow/envs/rtrans-e2e-ci.yaml   минимальное pinned-окружение CI для офлайн e2e-фикстуры (issue #32)
 workflow/schemas/              JSON-схема config.yaml
