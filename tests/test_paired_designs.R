@@ -772,4 +772,64 @@ assert_true(grepl("Subject", as_chr1(m_derived$design_formula), fixed = TRUE) &&
               isTRUE(m_derived$paired$effect_estimable),
             "derived paired formula includes subject fixed effect")
 
+# ===========================================================================
+# 7. Large-subject fixed-effect fixture (issue #41 scaling warning/threshold)
+# ===========================================================================
+large_n <- 64L
+samples_large <- data.frame(
+  "Sample names" = sprintf("L%03d", seq_len(2L * large_n)),
+  Subject = rep(sprintf("Subj%02d", seq_len(large_n)), each = 2L),
+  Condition = rep(c("control", "treatment"), times = large_n),
+  check.names = FALSE, stringsAsFactors = FALSE
+)
+samples_large_file <- file.path(work, "samples_large.tsv")
+write_tsv(samples_large, samples_large_file)
+counts_large <- write_counts(work, "large", samples_large[["Sample names"]], n_genes = 8L)
+
+qc_large <- run_qc(work, "large", samples_large_file, counts_large,
+                   models = qc_model_spec(), paired_cfg = paired_cfg_paired)
+assert_true(qc_large$status == 0, paste("large-subject QC failed:", qc_large$log))
+design_large <- read_tsv(file.path(qc_large$qc, "design_rank.tsv"))
+row_large <- design_large[design_large$slug == "condition", , drop = FALSE]
+assert_true(nrow(row_large) == 1L &&
+              isTRUE(as.logical(row_large$paired[1])) &&
+              as.integer(row_large$n_subjects[1]) == large_n &&
+              as.integer(row_large$design_rows[1]) == 2L * large_n &&
+              as.integer(row_large$design_columns[1]) == large_n + 1L &&
+              as.integer(row_large$residual_df[1]) == large_n - 1L &&
+              !isTRUE(as.logical(row_large$rank_deficient[1])) &&
+              identical(as.character(row_large$effect_status[1]), "ok"),
+            "large paired design dimensions, full rank and estimable contrast")
+warn_large <- read_tsv(file.path(qc_large$qc, "warning_summary.tsv"))
+assert_true(has_warn(warn_large, "design_large_paired_fixed_effects", "condition"),
+            "large paired fixed-effect design warning emitted in QC")
+manifest_large <- read_json(file.path(qc_large$qc, "qc.manifest.json"))
+assert_true(as.integer(manifest_large$thresholds$paired_fixed_effect_warn_subjects) == 64L &&
+              as.integer(manifest_large$thresholds$paired_fixed_effect_warn_columns) == 65L,
+            "QC manifest records paired fixed-effect warning thresholds")
+
+md_large <- run_modern(work, "large", "Condition", samples_large_file,
+                       counts_large, model_spec = paired_spec,
+                       paired_cfg = paired_cfg_paired)
+assert_true(md_large$status == 0, paste("large-subject modern_de failed:", md_large$log))
+m_large <- read_json(md_large$manifest_path)
+assert_true(isTRUE(m_large$paired$paired_model) &&
+              isTRUE(m_large$paired$effect_estimable) &&
+              isTRUE(m_large$paired$large_fixed_effect_design) &&
+              as.integer(m_large$paired$n_subjects) == large_n &&
+              length(as.character(unlist(m_large$design_columns))) == large_n + 1L,
+            "large paired modern_de manifest records estimability and scaling")
+assert_true(grepl("Large paired fixed-effect design", md_large$log, fixed = TRUE) &&
+              grepl("duplicateCorrelation", md_large$log, fixed = TRUE),
+            "large paired modern_de logs scaling warning")
+state_large <- readRDS(md_large$design_state_path)
+assert_true(identical(dim(state_large$design), c(2L * large_n, large_n + 1L)) &&
+              isTRUE(state_large$design_scaling$large_design) &&
+              abs(state_large$contrast_vec[["Conditiontreatment"]] - 1) < 1e-12 &&
+              all(abs(state_large$contrast_vec[setdiff(names(state_large$contrast_vec),
+                                                       "Conditiontreatment")]) < 1e-12),
+            "large paired design state keeps full matrix and within-subject contrast")
+assert_true(isTRUE(state_large$effect_estimable),
+            "large paired contrast remains estimable")
+
 cat("OK: R paired/repeated-measures design tests passed\n")

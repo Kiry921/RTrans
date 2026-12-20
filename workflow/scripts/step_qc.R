@@ -1584,6 +1584,24 @@ for (mi in seq_along(models)) {
        "Models without an intercept can change interpretation; include '~ ...' with an intercept unless intentional.",
        metric = "design_columns", value = paste(colnames(design), collapse = ","), threshold = "intercept expected")
   }
+  paired_scaling <- if (isTRUE(paired_model)) {
+    paired_design_scaling(design, row$n_subjects)
+  } else {
+    NULL
+  }
+  if (isTRUE(paired_scaling$large_design)) {
+    mw("design_large_paired_fixed_effects",
+       sprintf("Model '%s': %s", name, paired_scaling$message),
+       paste0("Fixed subject-effect dummies add one coefficient per subject: the design matrix ",
+              "grows linearly and can become slow/large for cohorts above the documented practical ",
+              "threshold. Fixed effects target within-subject (conditional) effects, not ",
+              "population-level variance; see docs/validation/paired_design_scaling.md and ",
+              "docs/validation/paired_random_effects_assessment.md."),
+       metric = "n_subjects", value = row$n_subjects,
+       threshold = sprintf(">= %d subjects or >= %d coefficients (or >= %d matrix cells)",
+                           paired_scaling$warn_subjects, paired_scaling$warn_columns,
+                           paired_scaling$warn_cells))
+  }
   non_int_cols <- setdiff(colnames(design), "(Intercept)")
   effect_status <- "ok"; effect_desc <- ""; effect_vec <- NULL
   if (!is.null(contrast_raw) && !is.null(contrast_factor) && contrast_factor %in% predictors) {
@@ -2013,7 +2031,9 @@ thresholds_list <- list(
   confounding_threshold = qc$confounding_threshold,
   outlier_z = qc$outlier_z,
   min_samples = qc$min_samples,
-  pairing_columns = as.list(qc$pairing_columns)
+  pairing_columns = as.list(qc$pairing_columns),
+  paired_fixed_effect_warn_subjects = PAIRED_FIXED_EFFECT_WARN_SUBJECTS,
+  paired_fixed_effect_warn_columns = PAIRED_FIXED_EFFECT_WARN_COLUMNS
 )
 write_manifest(
   file.path(out_dir, "qc.manifest.json"),

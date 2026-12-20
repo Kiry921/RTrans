@@ -212,6 +212,42 @@ assert_equal(info0$residual_df, 4L, "zero-column residual df")
 assert_true(!isTRUE(info0$full_rank), "zero-column design not full rank")
 assert_true(is.na(design_matrix_info(NULL)$design_rank), "non-matrix design info NA")
 
+# ---- paired fixed-effect scaling diagnostics (issue #41) -------------------
+small_meta <- data.frame(
+  Subject = factor(sprintf("S%02d", rep(seq_len(4L), each = 2L))),
+  Condition = factor(rep(c("control", "treatment"), times = 4L),
+                     levels = c("control", "treatment"))
+)
+small_paired_design <- stats::model.matrix(~ Subject + Condition, data = small_meta)
+scale_small <- paired_design_scaling(small_paired_design, 4L)
+assert_true(!isTRUE(scale_small$large_design), "small paired design below threshold")
+assert_equal(scale_small$design_rows, 8L, "small paired design rows")
+assert_equal(scale_small$design_columns, 5L, "small paired design columns")
+assert_equal(scale_small$design_cells, 40, "small paired design cells")
+edge_meta <- data.frame(
+  Subject = factor(sprintf("S%03d", rep(seq_len(63L), each = 2L))),
+  Condition = factor(rep(c("control", "treatment"), times = 63L),
+                     levels = c("control", "treatment"))
+)
+edge_design <- stats::model.matrix(~ Subject + Condition, data = edge_meta)
+scale_edge <- paired_design_scaling(edge_design, 63L)
+assert_true(!isTRUE(scale_edge$large_design), "63 subjects below practical threshold")
+assert_equal(scale_edge$design_columns, 64L, "63-subject design columns")
+large_meta <- data.frame(
+  Subject = factor(sprintf("S%03d", rep(seq_len(64L), each = 2L))),
+  Condition = factor(rep(c("control", "treatment"), times = 64L),
+                     levels = c("control", "treatment"))
+)
+large_design <- stats::model.matrix(~ Subject + Condition, data = large_meta)
+scale_large <- paired_design_scaling(large_design, 64L)
+assert_true(isTRUE(scale_large$large_design), "64-subject paired design flagged large")
+assert_equal(scale_large$design_columns, 65L, "64-subject design columns")
+assert_equal(scale_large$design_cells, 128 * 65, "64-subject design cells")
+assert_true(grepl("Large paired fixed-effect design", scale_large$message, fixed = TRUE),
+            "large paired design warning message")
+assert_true(grepl("duplicateCorrelation", scale_large$message, fixed = TRUE),
+            "large paired design mentions duplicateCorrelation assessment")
+
 # ---- estimability / effect vectors ------------------------------------------
 assert_true(design_effect_estimable(X, c(0, 1, 0)), "unit contrast estimable in full rank")
 assert_true(design_effect_estimable(X, c(0, 0, 1)), "second unit contrast estimable")

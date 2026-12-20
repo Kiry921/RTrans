@@ -311,6 +311,15 @@ modern_de_design_stage <- function(ctx) {
     stop(sprintf("Design matrix is rank-deficient for model '%s' (rank %d < %d columns: %s).%s",
                  model, design_rank, design_info$design_columns, paste(colnames(design), collapse = ", "), extra_msg))
   }
+  paired_scaling <- if (isTRUE(paired_model)) {
+    subject_values <- unique(as.character(meta2[[predictor_safe[[paired_subject_column]]]]))
+    paired_design_scaling(design, length(subject_values))
+  } else {
+    NULL
+  }
+  if (isTRUE(paired_scaling$large_design)) {
+    log_msg("modern_de", sprintf("Warning: %s", paired_scaling$message))
+  }
   non_int_cols <- setdiff(colnames(design), "(Intercept)")
 
   if (isTRUE(paired_model) && nrow(meta2) < 3L) {
@@ -478,6 +487,10 @@ modern_de_design_stage <- function(ctx) {
     subject_included = isTRUE(paired_model),
     subject_omitted = isTRUE(paired_subject_omitted),
     effect_estimable = isTRUE(effect_estimable),
+    large_fixed_effect_design = isTRUE(paired_scaling$large_design),
+    design_columns = if (!is.null(paired_scaling)) as.integer(paired_scaling$design_columns) else NA_integer_,
+    design_matrix_bytes = if (!is.null(paired_scaling)) as.numeric(paired_scaling$design_bytes) else NA_real_,
+    design_scaling_warning = if (isTRUE(paired_scaling$large_design)) paired_scaling$message else "",
     two_sample_supported = FALSE,
     status = if (!is.null(diag_summary_row)) {
       as.character(diag_summary_row$status)
@@ -652,6 +665,7 @@ modern_de_design_stage <- function(ctx) {
     effect_description = effect_description,
     effect_estimable = effect_estimable,
     paired_info = paired_info,
+    design_scaling = paired_scaling,
     two_sample_mode = two_sample_mode,
     counts_mat = counts_mat,
     counts_nz = counts_nz,
@@ -701,6 +715,7 @@ modern_de_design_stage <- function(ctx) {
       effect_description = effect_description,
       effect_estimable = isTRUE(effect_estimable),
       paired = paired_info,
+      design_scaling = paired_scaling,
       counts_validation = counts_validation,
       counts_cache = counts_cache,
       legacy_cpm_alignment = if (!is.null(legacy_cpm_alignment)) legacy_cpm_alignment else NA_character_,

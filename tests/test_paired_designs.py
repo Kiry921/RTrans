@@ -433,17 +433,36 @@ class PairedWiringTests(unittest.TestCase):
                        "paired_confounding.tsv", "paired_missing_pair",
                        "paired_duplicate_observation",
                        "paired_subject_condition_confounded",
-                       "design_effect_estimable", "paired_config_normalize"):
+                       "design_effect_estimable", "paired_config_normalize",
+                       "design_large_paired_fixed_effects", "paired_design_scaling"):
             self.assertIn(needle, qc_r, needle)
         self.assertIn("paired-b64", shared_r)
         for needle in ("paired_info", "subject_fixed_effect",
                        "design_effect_estimable", "design_resolve_paired",
-                       "paired_subject_omitted", "subject_column"):
+                       "paired_subject_omitted", "subject_column",
+                       "paired_design_scaling", "large_fixed_effect_design"):
             self.assertIn(needle, design_r, needle)
         for needle in ("paired_config_normalize", "paired_diagnose_values",
                        "paired_effect_estimable", "design_effect_estimable",
                        "repeated_measures"):
             self.assertIn(needle, common_r, needle)
+        design_spec_r = (ROOT / "workflow" / "scripts" / "design_spec.R").read_text(
+            encoding="utf-8"
+        )
+        for needle in ("paired_design_scaling", "PAIRED_FIXED_EFFECT_WARN_SUBJECTS",
+                       "PAIRED_FIXED_EFFECT_WARN_COLUMNS",
+                       "large_design", "design_effect_estimable"):
+            self.assertIn(needle, design_spec_r, needle)
+        self.assertTrue(
+            (ROOT / "benchmarks" / "paired_design_scaling.R").exists()
+        )
+        for rel in (
+            "docs/validation/paired_design_scaling.md",
+            "docs/validation/paired_design_scaling.json",
+            "docs/validation/paired_design_scaling.tsv",
+            "docs/validation/paired_random_effects_assessment.md",
+        ):
+            self.assertTrue((ROOT / rel).exists(), rel)
 
     def test_common_helper_returns_base64_json(self):
         text = (ROOT / "workflow" / "rules" / "common.smk").read_text(encoding="utf-8")

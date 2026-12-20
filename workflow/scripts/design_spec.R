@@ -318,6 +318,54 @@ design_contrast_vector <- function(design, design_formula, meta, factor_safe,
   )
 }
 
+# Practical fixed-subject-effect thresholds documented by the scaling benchmark
+# (issue #41): design columns grow ~ (#subjects + predictors); beyond these
+# limits the per-subject dummy parameterization becomes unwieldy and
+# random-effects/correlated-block alternatives should be considered.
+PAIRED_FIXED_EFFECT_WARN_SUBJECTS <- 64L
+PAIRED_FIXED_EFFECT_WARN_COLUMNS <- 65L
+PAIRED_FIXED_EFFECT_WARN_CELLS <- 16384
+
+# Scaling diagnostics for paired fixed-effect designs (issue #41).
+paired_design_scaling <- function(design, n_subjects = NA_integer_) {
+  info <- design_matrix_info(design)
+  rows <- info$design_rows
+  cols <- info$design_columns
+  cells <- if (!is.na(rows) && !is.na(cols)) as.numeric(rows) * as.numeric(cols) else NA_real_
+  bytes <- if (!is.na(cells)) cells * 8 else NA_real_
+  subj <- suppressWarnings(as.integer(n_subjects))
+  subject_flag <- !is.na(subj) && subj >= PAIRED_FIXED_EFFECT_WARN_SUBJECTS
+  column_flag <- !is.na(cols) && cols >= PAIRED_FIXED_EFFECT_WARN_COLUMNS
+  cell_flag <- !is.na(cells) && cells >= PAIRED_FIXED_EFFECT_WARN_CELLS
+  large <- subject_flag || column_flag || cell_flag
+  message <- ""
+  if (large) {
+    message <- sprintf(
+      paste0("Large paired fixed-effect design: %s subject(s), %s coefficient column(s), ",
+             "%s x %s design matrix (~%.1f KB); per-subject dummy fixed effects grow ",
+             "linearly with subject count. Consider a random-effects / correlated-block ",
+             "approach (limma duplicateCorrelation assessment) for large cohorts; fixed ",
+             "subject effects estimate within-subject effects, not population-level variance."),
+      if (is.na(subj)) "NA" else as.character(subj),
+      if (is.na(cols)) "NA" else as.character(cols),
+      if (is.na(rows)) "NA" else as.character(rows),
+      if (is.na(cols)) "NA" else as.character(cols),
+      if (is.na(bytes)) NA_real_ else bytes / 1024
+    )
+  }
+  list(
+    design_rows = rows, design_columns = cols,
+    design_cells = cells, design_bytes = bytes,
+    n_subjects = subj,
+    warn_subjects = PAIRED_FIXED_EFFECT_WARN_SUBJECTS,
+    warn_columns = PAIRED_FIXED_EFFECT_WARN_COLUMNS,
+    warn_cells = PAIRED_FIXED_EFFECT_WARN_CELLS,
+    large_design = isTRUE(large),
+    trigger = if (subject_flag) "n_subjects" else if (column_flag) "design_columns" else if (cell_flag) "design_cells" else "",
+    message = message
+  )
+}
+
 # Unit effect vector for one non-intercept design coefficient (NULL if absent).
 design_coefficient_vector <- function(design, coefficient) {
   if (is.null(design) || is.null(coefficient)) return(NULL)
