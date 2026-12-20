@@ -154,6 +154,14 @@ assert_true(grepl("Conditiontreatment", m$effect_description, fixed = TRUE), "ef
 assert_true(length(m$file_sizes) >= 1, "file_sizes recorded")
 assert_true(!is.null(m$counts_cache) && m$counts_cache$status %in% c("hit", "miss", "fallback"),
             "counts_cache status recorded in modern_de manifest")
+assert_true(is.character(m$gene_universe_hash) && nzchar(m$gene_universe_hash),
+            "tested-gene universe hash recorded in modern_de manifest")
+hash_algo <- as.character(m$gene_universe_hash_algorithm)
+assert_true(hash_algo %in% c("sha256", "md5"), "gene universe hash algorithm recorded")
+assert_true(nchar(m$gene_universe_hash) == if (identical(hash_algo, "sha256")) 64L else 32L,
+            "gene universe hash length matches recorded algorithm")
+assert_true(identical(as.integer(m$gene_universe_size), as.integer(m$n_genes_tested)),
+            "gene universe size matches n_genes_tested")
 assert_true(file.exists(file.path(run$modern, "cpm_matrix.tsv")), "cpm_matrix.tsv produced")
 
 writeLines("stale", file.path(run$modern, "stale_old.tsv"))

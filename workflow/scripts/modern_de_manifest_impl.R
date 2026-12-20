@@ -60,6 +60,16 @@ modern_de_manifest_stage <- function(ctx, design_state, de_state, genesets_state
   two_sample_groups <- de_state$two_sample_groups
   deseq2_shrinkage <- de_state$deseq2_shrinkage
 
+  # Tested-gene universe is the set of genes in the filtered count matrix that
+  # all DE methods test (rows of counts_nz == rows of every DE table).  Record
+  # its deterministic hash so cross-model comparisons can verify membership
+  # instead of relying on counts alone (issue #39).
+  if (is.null(design_state$counts_nz) || is.null(rownames(design_state$counts_nz))) {
+    stop("modern_de manifest: design state has no counts_nz gene universe; rerun the design stage",
+         call. = FALSE)
+  }
+  universe_info <- modern_de_gene_universe_info(rownames(design_state$counts_nz))
+
   write_manifest(
     file.path(out_dir, "modern_de.manifest.json"),
     step = "modern_de",
@@ -101,6 +111,10 @@ modern_de_manifest_stage <- function(ctx, design_state, de_state, genesets_state
       counts_source = counts_source,
       n_genes_input = n_genes_input,
       n_genes_tested = n_genes_tested,
+      gene_universe_hash = universe_info$gene_universe_hash,
+      gene_universe_hash_algorithm = universe_info$gene_universe_hash_algorithm,
+      gene_universe_size = universe_info$gene_universe_size,
+      gene_universe_definition = universe_info$gene_universe_definition,
       collections = collections,
       created_files = as.list(produced),
       stages = stage_meta

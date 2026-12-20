@@ -531,6 +531,12 @@ if (file.exists(cm_manifest_path)) {
         check.names = FALSE)))
       show_table(wdf, caption = "Предупреждения и ограничения cross-model анализа")
     }
+    if (!is.null(cm$comparability$fingerprint_schema)) {
+      cat(sprintf("\nФингерпринт сопоставимости: `%s` (алгоритм `%s`); политика пар: **%s**. Полные компоненты и флаги пар — в `cross_model/model_summary.tsv`, `similarity_*.tsv`, `pairwise_overlap.tsv` и `cross_model/cross_model.html`.\n",
+                  as.character(cm$comparability$fingerprint_schema),
+                  if (!is.null(cm$comparability$fingerprint_algorithm)) as.character(cm$comparability$fingerprint_algorithm) else "?",
+                  if (!is.null(cm$comparability$pair_policy)) as.character(cm$comparability$pair_policy) else "?"))
+    }
     if (!is.null(cm$geneset_status)) {
       cat(sprintf("\nГенные наборы: %s.\n", as.character(cm$geneset_status)))
     }

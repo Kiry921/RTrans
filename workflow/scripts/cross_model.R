@@ -12,6 +12,12 @@
 #     separate matrices, heatmaps, similarity/clusters and no intersections of
 #     "significant" genes for descriptive comparisons.
 #   * Missing genes/values stay NA; no zero-fill/imputation.
+#   * Each available model gets a deterministic comparability fingerprint
+#     covering design formula/coefficients, covariates (predictor set),
+#     sample-set membership and tested-gene universe hash (issue #39).  Pairs
+#     with differing components or incomplete fingerprints are flagged and
+#     warned about, but retained (warn-and-retain policy); no pair is silently
+#     dropped from matrices/similarity/intersections.
 
 cm_default_config <- function() {
   list(
@@ -32,6 +38,56 @@ cm_scalar <- function(x) {
   if (is.null(v) || !length(v)) return(NULL)
   s <- trimws(as.character(v[1]))
   if (is.na(s) || !nzchar(s)) NULL else s
+}
+
+cm_num_scalar <- function(x) {
+  if (is.null(x) || !length(x)) return(NA_real_)
+  v <- suppressWarnings(as.numeric(unlist(x, use.names = FALSE)[1]))
+  if (!length(v) || !is.finite(v)) NA_real_ else v
+}
+
+# ---- canonical hashing helpers (comparability fingerprints, issue #39) -----
+cm_hash_default_algorithm <- function() {
+  if (requireNamespace("digest", quietly = TRUE)) "sha256" else "md5"
+}
+
+cm_hash_text <- function(text, algorithm = cm_hash_default_algorithm()) {
+  text <- enc2utf8(paste(as.character(text), collapse = ""))
+  if (identical(algorithm, "sha256")) {
+    if (!requireNamespace("digest", quietly = TRUE)) {
+      stop("Package digest is required for sha256 comparability hashes")
+    }
+    return(as.character(digest::digest(object = text, algo = "sha256",
+                                      serialize = FALSE)))
+  }
+  if (identical(algorithm, "md5")) {
+    tf <- tempfile("rtrans_cm_hash_")
+    on.exit(unlink(tf, force = TRUE), add = TRUE)
+    con <- file(tf, open = "wb")
+    writeBin(charToRaw(text), con)
+    close(con)
+    return(unname(as.character(tools::md5sum(tf))))
+  }
+  stop("Unsupported comparability hash algorithm: ", algorithm)
+}
+
+cm_canonical_ids <- function(x) {
+  ids <- as.character(unlist(x, use.names = FALSE))
+  if (!length(ids)) return(character())
+  ids <- enc2utf8(ids)
+  ids <- ids[!is.na(ids) & nzchar(ids)]
+  sort(unique(ids), method = "radix")
+}
+
+cm_ids_hash <- function(ids, algorithm = cm_hash_default_algorithm()) {
+  ids <- cm_canonical_ids(ids)
+  cm_hash_text(paste(ids, collapse = "\n"), algorithm = algorithm)
+}
+
+cm_canonical_formula <- function(x) {
+  if (is.null(x)) return(NA_character_)
+  s <- gsub("[[:space:]]+", "", enc2utf8(as.character(x)[1]))
+  if (is.na(s) || !nzchar(s)) NA_character_ else s
 }
 
 cm_merge_config <- function(raw) {
@@ -168,8 +224,253 @@ cm_empty_summary <- function(name, slug) {
     contrast_reversed_of = "", comparability_status = "",
     significance_status = "", geneset_collection = "", geneset_file = "",
     geneset_status = "", n_genes = 0L, n_genes_finite_effect = 0L,
-    reason = "", stringsAsFactors = FALSE
+    reason = "",
+    # ---- comparability fingerprint contract (issue #39) ---------------------
+    design_formula = NA_character_, design_formula_used = NA_character_,
+    design_formula_source = "", design_coefficients = NA_character_,
+    covariates = NA_character_, design_status = "",
+    samples_used = NA_character_, n_samples_used = NA_integer_,
+    sample_set_hash = NA_character_, sample_set_status = "",
+    gene_universe_size = NA_integer_, gene_universe_hash = NA_character_,
+    gene_universe_source = "", gene_universe_status = "",
+    comparability_fingerprint = NA_character_, fingerprint_algorithm = "",
+    fingerprint_status = "", fingerprint_missing = "",
+    stringsAsFactors = FALSE
   )
+}
+
+# Extract comparability components from the active manifest + validated DE
+# table and compute a deterministic fingerprint.  Missing/inconsistent legacy
+# fields never fabricate a fingerprint: the fingerprint stays NA with explicit
+# per-component and fingerprint_status entries.
+cm_extract_comparability <- function(manifest, s, de_df) {
+  algorithm <- cm_hash_default_algorithm()
+  warnings <- list()
+  add_w <- function(code, severity, message) {
+    warnings[[length(warnings) + 1L]] <<- data.frame(
+      warning_code = code, severity = severity, target = s$slug,
+      message = message, stringsAsFactors = FALSE)
+  }
+  s$fingerprint_algorithm <- algorithm
+
+  # ---- design formula, coefficient columns and covariates/predictors ------
+  raw_formula <- cm_scalar(manifest$design_formula)
+  used_formula <- cm_scalar(manifest$design_formula_used)
+  s$design_formula <- if (is.null(raw_formula)) NA_character_ else raw_formula
+  s$design_formula_used <- if (is.null(used_formula)) NA_character_ else used_formula
+  canonical_formula <- NA_character_
+  formula_source <- "missing"
+  if (!is.null(used_formula)) {
+    canonical_formula <- cm_canonical_formula(used_formula)
+    if (!is.na(canonical_formula)) formula_source <- "design_formula_used"
+  }
+  if (is.na(canonical_formula) && !is.null(raw_formula)) {
+    canonical_formula <- cm_canonical_formula(raw_formula)
+    if (!is.na(canonical_formula)) formula_source <- "design_formula"
+  }
+  s$design_formula_source <- formula_source
+
+  design_cols_raw <- if (is.null(manifest$design_columns)) character() else
+    as.character(unlist(manifest$design_columns, use.names = FALSE))
+  design_cols_raw <- design_cols_raw[!is.na(design_cols_raw) &
+                                       nzchar(trimws(design_cols_raw))]
+  design_cols <- sort(unique(enc2utf8(design_cols_raw)), method = "radix")
+  s$design_coefficients <- if (length(design_cols)) paste(design_cols, collapse = ";") else NA_character_
+
+  preds_raw <- if (is.null(manifest$predictors)) character() else
+    as.character(unlist(manifest$predictors, use.names = FALSE))
+  preds_raw <- preds_raw[!is.na(preds_raw) & nzchar(trimws(preds_raw))]
+  preds <- sort(unique(enc2utf8(preds_raw)), method = "radix")
+  s$covariates <- if (length(preds)) paste(preds, collapse = ";") else NA_character_
+
+  missing_design <- character()
+  if (is.na(canonical_formula)) missing_design <- c(missing_design, "design_formula")
+  if (!length(design_cols)) missing_design <- c(missing_design, "design_coefficients")
+  if (!length(preds)) missing_design <- c(missing_design, "covariates")
+  s$design_status <- if (!length(missing_design)) "ok" else
+    paste0("missing: ", paste(missing_design, collapse = ", "))
+
+  # ---- sample-set membership ----------------------------------------------
+  samples_raw <- NULL
+  if (!is.null(manifest$samples_used)) {
+    samples_raw <- if (is.list(manifest$samples_used)) {
+      if (length(manifest$samples_used)) {
+        as.character(unlist(manifest$samples_used, use.names = FALSE))
+      } else character()
+    } else as.character(manifest$samples_used)
+  }
+  sample_missing <- is.null(samples_raw) || !length(samples_raw)
+  sample_invalid <- character()
+  samples_canon <- character()
+  sample_hash <- NA_character_
+  n_samples_manifest <- cm_num_scalar(manifest$n_samples_used)
+  if (!sample_missing) {
+    samples_raw_utf8 <- enc2utf8(samples_raw)
+    if (any(is.na(samples_raw_utf8)) || any(!nzchar(trimws(samples_raw_utf8)))) {
+      sample_invalid <- c(sample_invalid, "empty or NA sample IDs in samples_used")
+    }
+    if (anyDuplicated(samples_raw_utf8)) {
+      sample_invalid <- c(sample_invalid, "duplicate sample IDs in samples_used")
+    }
+    if (is.finite(n_samples_manifest) && n_samples_manifest != length(samples_raw_utf8)) {
+      sample_invalid <- c(sample_invalid, sprintf(
+        "n_samples_used=%s does not match length(samples_used)=%d",
+        format(n_samples_manifest, trim = TRUE), length(samples_raw_utf8)))
+      add_w("manifest_sample_count_mismatch", "warning",
+            sprintf("model '%s': manifest n_samples_used=%s differs from samples_used length %d; sample-set membership marked invalid and fingerprint incomplete",
+                    s$model, format(n_samples_manifest, trim = TRUE),
+                    length(samples_raw_utf8)))
+    }
+    valid_samples <- samples_raw_utf8[!is.na(samples_raw_utf8) &
+                                       nzchar(trimws(samples_raw_utf8))]
+    if (length(valid_samples)) {
+      s$samples_used <- paste(sort(unique(valid_samples), method = "radix"), collapse = ";")
+    }
+    s$n_samples_used <- as.integer(length(samples_raw_utf8))
+    if (!length(sample_invalid)) {
+      samples_canon <- sort(unique(samples_raw_utf8), method = "radix")
+      sample_hash <- cm_ids_hash(samples_canon, algorithm)
+    }
+  } else {
+    s$n_samples_used <- if (is.finite(n_samples_manifest)) as.integer(n_samples_manifest) else NA_integer_
+  }
+  s$sample_set_hash <- sample_hash
+  s$sample_set_status <- if (sample_missing) {
+    "missing: samples_used"
+  } else if (length(sample_invalid)) {
+    paste0("invalid: ", paste(unique(sample_invalid), collapse = "; "))
+  } else "ok"
+
+  # ---- tested-gene universe (declared DE table + manifest verification) ----
+  de_ids <- cm_canonical_ids(de_df$gene_id)
+  n_de <- length(de_ids)
+  s$gene_universe_size <- as.integer(n_de)
+  invalid_universe <- character()
+  manifest_sizes <- list(
+    n_genes_tested = cm_num_scalar(manifest$n_genes_tested),
+    gene_universe_size = cm_num_scalar(manifest$gene_universe_size)
+  )
+  for (nm in names(manifest_sizes)) {
+    val <- manifest_sizes[[nm]]
+    if (is.finite(val) && val != n_de) {
+      invalid_universe <- c(invalid_universe, sprintf(
+        "%s=%s does not match declared DE table rows=%d",
+        nm, format(val, trim = TRUE), n_de))
+      add_w("manifest_gene_universe_mismatch", "warning",
+            sprintf("model '%s': manifest %s=%s differs from declared DE table '%s' rows=%d; tested-gene universe marked invalid and fingerprint incomplete",
+                    s$model, nm, format(val, trim = TRUE), s$de_file, n_de))
+    }
+  }
+  m_hash <- cm_scalar(manifest$gene_universe_hash)
+  m_algo <- cm_scalar(manifest$gene_universe_hash_algorithm)
+  universe_source <- "declared DE table (manifest gene_universe_hash absent)"
+  manifest_hash_verified <- FALSE
+  if (!length(de_ids)) {
+    invalid_universe <- c(invalid_universe, "declared DE table has no gene_id rows")
+  }
+  if (!is.null(m_hash)) {
+    if (is.null(m_algo)) {
+      invalid_universe <- c(invalid_universe,
+                            "gene_universe_hash present without gene_universe_hash_algorithm")
+      add_w("manifest_gene_universe_metadata_invalid", "warning",
+            sprintf("model '%s': manifest declares gene_universe_hash without gene_universe_hash_algorithm; universe cannot be verified",
+                    s$model))
+    } else {
+      m_algo_l <- tolower(m_algo)
+      if (!(m_algo_l %in% c("sha256", "md5"))) {
+        invalid_universe <- c(invalid_universe, sprintf(
+          "unsupported gene_universe_hash_algorithm '%s'", m_algo))
+        add_w("manifest_gene_universe_metadata_invalid", "warning",
+              sprintf("model '%s': unsupported gene_universe_hash_algorithm '%s'",
+                      s$model, m_algo))
+      } else if (length(de_ids)) {
+        expected_hash <- tryCatch(cm_ids_hash(de_ids, m_algo_l),
+                                  error = function(e) NULL)
+        if (is.null(expected_hash)) {
+          invalid_universe <- c(invalid_universe, sprintf(
+            "cannot recompute gene_universe_hash with algorithm '%s'", m_algo_l))
+          add_w("manifest_gene_universe_hash_unverifiable", "warning",
+                sprintf("model '%s': cannot recompute manifest gene_universe_hash with algorithm '%s'",
+                        s$model, m_algo_l))
+        } else if (!identical(tolower(m_hash), tolower(expected_hash))) {
+          invalid_universe <- c(invalid_universe, sprintf(
+            "manifest gene_universe_hash does not match declared DE table gene_ids (%s)",
+            m_algo_l))
+          add_w("manifest_gene_universe_hash_mismatch", "warning",
+                sprintf("model '%s': manifest gene_universe_hash does not match gene_id values in declared DE table '%s' (%s); tested-gene universe marked invalid and fingerprint incomplete",
+                        s$model, s$de_file, m_algo_l))
+        } else {
+          manifest_hash_verified <- TRUE
+          universe_source <- "manifest gene_universe_hash verified against declared DE table"
+        }
+      }
+    }
+  }
+  if (length(invalid_universe)) {
+    s$gene_universe_hash <- NA_character_
+    s$gene_universe_status <- paste0("invalid: ",
+                                     paste(unique(invalid_universe), collapse = "; "))
+    s$gene_universe_source <- "invalid manifest/universe declaration"
+  } else {
+    s$gene_universe_hash <- cm_ids_hash(de_ids, algorithm)
+    s$gene_universe_status <- if (is.null(m_hash)) {
+      "ok (derived from declared DE table; manifest gene_universe_hash absent)"
+    } else "ok (manifest gene_universe_hash verified)"
+    s$gene_universe_source <- universe_source
+  }
+
+  # ---- comparability fingerprint --------------------------------------------
+  missing_components <- character()
+  if (is.na(canonical_formula)) missing_components <- c(missing_components, "design_formula")
+  if (!length(design_cols)) missing_components <- c(missing_components, "design_coefficients")
+  if (!length(preds)) missing_components <- c(missing_components, "covariates")
+  if (sample_missing || !is.na(s$sample_set_status) && !startsWith(s$sample_set_status, "ok") ||
+      is.na(sample_hash)) {
+    missing_components <- c(missing_components, "samples_used")
+  }
+  if (length(invalid_universe) || is.na(s$gene_universe_hash)) {
+    missing_components <- c(missing_components, "gene_universe")
+  }
+  if (!length(missing_components)) {
+    payload <- list(
+      schema = "rtrans_cross_model_comparability_v1",
+      design_formula = canonical_formula,
+      design_coefficients = as.list(design_cols),
+      covariates = as.list(preds),
+      sample_set_hash = sample_hash,
+      sample_set_size = length(samples_canon),
+      gene_universe_hash = s$gene_universe_hash,
+      gene_universe_size = n_de
+    )
+    payload_text <- tryCatch(
+      as.character(jsonlite::toJSON(payload, auto_unbox = TRUE, null = "null",
+                                    na = "null", digits = NA)),
+      error = function(e) NULL)
+    fp <- if (is.null(payload_text)) NULL else
+      tryCatch(cm_hash_text(payload_text, algorithm), error = function(e) NULL)
+    if (is.null(fp)) {
+      s$comparability_fingerprint <- NA_character_
+      s$fingerprint_status <- "incomplete (fingerprint computation failed)"
+      s$fingerprint_missing <- "fingerprint"
+      add_w("comparability_fingerprint_incomplete", "warning",
+            sprintf("model '%s': comparability fingerprint could not be computed; pairwise comparability involving this model is flagged unknown",
+                    s$model))
+    } else {
+      s$comparability_fingerprint <- fp
+      s$fingerprint_status <- "ok"
+      s$fingerprint_missing <- ""
+    }
+  } else {
+    s$comparability_fingerprint <- NA_character_
+    s$fingerprint_status <- paste0("incomplete (", paste(missing_components, collapse = ", "), ")")
+    s$fingerprint_missing <- paste(missing_components, collapse = ",")
+    add_w("comparability_fingerprint_incomplete", "warning",
+          sprintf("model '%s': comparability fingerprint unavailable (missing/invalid components: %s); pairwise comparability involving this model is flagged unknown",
+                  s$model, paste(missing_components, collapse = ", ")))
+  }
+
+  list(summary = s,
+       warnings = if (length(warnings)) do.call(rbind, warnings) else NULL)
 }
 
 # Analyse one configured model from its active modern_de manifest. Returns
@@ -202,6 +503,11 @@ cm_analyze_model <- function(entry, results_dir, expected_organism = NULL) {
     s$comparability_status <<- paste0("excluded: ", reason)
     s$significance_status <<- "excluded"
     s$geneset_status <<- "not available (model unavailable)"
+    s$fingerprint_algorithm <<- cm_hash_default_algorithm()
+    s$design_status <<- "not available (model unavailable)"
+    s$sample_set_status <<- "not available (model unavailable)"
+    s$gene_universe_status <<- "not available (model unavailable)"
+    s$fingerprint_status <<- "not available (model unavailable)"
     add_w(code, "warning", slug, sprintf("model '%s' unavailable: %s", name, reason))
     list(summary = s, de = NULL, geneset = NULL,
          warnings = if (length(warnings)) do.call(rbind, warnings) else NULL,
@@ -292,6 +598,13 @@ cm_analyze_model <- function(entry, results_dir, expected_organism = NULL) {
     )
     s$n_genes <- nrow(out_df)
     s$n_genes_finite_effect <- sum(is.finite(out_df$effect))
+    comp <- cm_extract_comparability(manifest, s, out_df)
+    s <- comp$summary
+    if (!is.null(comp$warnings) && nrow(comp$warnings)) {
+      for (i in seq_len(nrow(comp$warnings))) {
+        warnings[[length(warnings) + 1L]] <- comp$warnings[i, , drop = FALSE]
+      }
+    }
     if (!s$direction_verified) {
       s$comparability_status <- "descriptive_only_separate; direction not recorded (explicit flag)"
       add_w("direction_unverified", "warning", slug,
@@ -389,6 +702,13 @@ cm_analyze_model <- function(entry, results_dir, expected_organism = NULL) {
   )
   s$n_genes <- nrow(out_df)
   s$n_genes_finite_effect <- sum(is.finite(out_df$effect))
+  comp <- cm_extract_comparability(manifest, s, out_df)
+  s <- comp$summary
+  if (!is.null(comp$warnings) && nrow(comp$warnings)) {
+    for (i in seq_len(nrow(comp$warnings))) {
+      warnings[[length(warnings) + 1L]] <- comp$warnings[i, , drop = FALSE]
+    }
+  }
   if (!s$direction_verified) {
     s$comparability_status <- "included (inferential; direction unverified; explicit flag)"
     add_w("direction_unverified", "warning", slug,
@@ -537,7 +857,169 @@ cm_build_geneset_matrices <- function(gs_tables, slugs) {
        padj_df = cm_matrix_to_wide_df(padj, "gene_set"))
 }
 
-cm_pairwise_similarity <- function(tables, slugs, names_map, method, min_common_genes) {
+# Compare two model comparability summaries (one summary row per slug).
+# Returns comparable = TRUE/FALSE/NA plus component flags and explicit reasons.
+cm_pair_comparability_row <- function(summary_df, slug_a, slug_b) {
+  get_chr <- function(sl, col) {
+    if (is.null(summary_df) || !nrow(summary_df) || !(col %in% names(summary_df))) {
+      return(NA_character_)
+    }
+    idx <- match(sl, summary_df$slug)
+    if (is.na(idx)) return(NA_character_)
+    v <- summary_df[[col]][idx]
+    if (!length(v) || is.na(v)) NA_character_ else as.character(v)
+  }
+  get_num <- function(sl, col) {
+    if (is.null(summary_df) || !nrow(summary_df) || !(col %in% names(summary_df))) {
+      return(NA_real_)
+    }
+    idx <- match(sl, summary_df$slug)
+    if (is.na(idx)) return(NA_real_)
+    v <- suppressWarnings(as.numeric(summary_df[[col]][idx]))
+    if (!length(v) || !is.finite(v)) NA_real_ else v
+  }
+  formula_canonical <- function(sl) {
+    src <- get_chr(sl, "design_formula_source")
+    if (is.na(src)) return(NA_character_)
+    raw <- if (identical(src, "design_formula_used")) {
+      get_chr(sl, "design_formula_used")
+    } else get_chr(sl, "design_formula")
+    if (is.na(raw)) return(NA_character_)
+    cm_canonical_formula(raw)
+  }
+  short_hash <- function(h) if (is.na(h)) "<missing>" else substr(h, 1L, 12L)
+  num_text <- function(x) if (is.na(x)) "<missing>" else format(x, trim = TRUE)
+
+  # sample-set membership hash
+  sh_a <- get_chr(slug_a, "sample_set_hash")
+  sh_b <- get_chr(slug_b, "sample_set_hash")
+  samples_match <- if (!is.na(sh_a) && !is.na(sh_b)) {
+    identical(tolower(sh_a), tolower(sh_b))
+  } else NA
+
+  # design formula + coefficient columns
+  fa <- formula_canonical(slug_a); fb <- formula_canonical(slug_b)
+  ca <- get_chr(slug_a, "design_coefficients"); cb <- get_chr(slug_b, "design_coefficients")
+  design_match <- if (!is.na(fa) && !is.na(fb) && !is.na(ca) && !is.na(cb)) {
+    identical(fa, fb) && identical(ca, cb)
+  } else NA
+
+  # covariate / adjustment set (manifest predictors)
+  va <- get_chr(slug_a, "covariates"); vb <- get_chr(slug_b, "covariates")
+  covariates_match <- if (!is.na(va) && !is.na(vb)) identical(va, vb) else NA
+
+  # tested-gene universe hash
+  uh_a <- get_chr(slug_a, "gene_universe_hash")
+  uh_b <- get_chr(slug_b, "gene_universe_hash")
+  universe_match <- if (!is.na(uh_a) && !is.na(uh_b)) {
+    identical(tolower(uh_a), tolower(uh_b))
+  } else NA
+
+  flags <- c(samples_match = samples_match, design_match = design_match,
+             covariates_match = covariates_match, universe_match = universe_match)
+  comparable <- if (any(flags %in% FALSE)) {
+    FALSE
+  } else if (all(flags %in% TRUE)) {
+    TRUE
+  } else NA
+
+  diff_reasons <- character()
+  unknown_reasons <- character()
+  if (identical(samples_match, FALSE)) {
+    diff_reasons <- c(diff_reasons, sprintf(
+      "samples differ (n_samples_used %s vs %s; sample_set_hash %s vs %s)",
+      num_text(get_num(slug_a, "n_samples_used")),
+      num_text(get_num(slug_b, "n_samples_used")),
+      short_hash(sh_a), short_hash(sh_b)))
+  } else if (is.na(samples_match)) {
+    unknown_reasons <- c(unknown_reasons, "sample-set membership unavailable/invalid")
+  }
+  if (identical(design_match, FALSE)) {
+    diff_reasons <- c(diff_reasons, sprintf(
+      "design formula/coefficients differ ('%s' [%s] vs '%s' [%s])",
+      if (is.na(fa)) "<missing>" else fa, if (is.na(ca)) "<missing>" else ca,
+      if (is.na(fb)) "<missing>" else fb, if (is.na(cb)) "<missing>" else cb))
+  } else if (is.na(design_match)) {
+    unknown_reasons <- c(unknown_reasons, "design formula/coefficients unavailable/invalid")
+  }
+  if (identical(covariates_match, FALSE)) {
+    diff_reasons <- c(diff_reasons, sprintf(
+      "covariate/adjustment sets differ (%s vs %s)",
+      if (is.na(va)) "<missing>" else va, if (is.na(vb)) "<missing>" else vb))
+  } else if (is.na(covariates_match)) {
+    unknown_reasons <- c(unknown_reasons, "covariate/adjustment set unavailable/invalid")
+  }
+  if (identical(universe_match, FALSE)) {
+    diff_reasons <- c(diff_reasons, sprintf(
+      "tested gene universes differ (n_genes %s vs %s; hash %s vs %s)",
+      num_text(get_num(slug_a, "gene_universe_size")),
+      num_text(get_num(slug_b, "gene_universe_size")),
+      short_hash(uh_a), short_hash(uh_b)))
+  } else if (is.na(universe_match)) {
+    unknown_reasons <- c(unknown_reasons, "tested-gene universe unavailable/invalid")
+  }
+
+  if (isTRUE(comparable)) {
+    status <- "comparable"; details <- ""
+  } else if (identical(comparable, FALSE)) {
+    status <- "incomparable"
+    details <- paste(c(diff_reasons,
+                       if (length(unknown_reasons)) {
+                         paste0("unknown components: ", paste(unknown_reasons, collapse = "; "))
+                       } else character()),
+                     collapse = "; ")
+  } else {
+    status <- "unknown"
+    details <- paste0("incomplete comparability fingerprint: ",
+                      paste(unknown_reasons, collapse = "; "))
+  }
+  data.frame(
+    comparable = comparable,
+    comparability_status = status,
+    comparability_details = details,
+    samples_match = samples_match,
+    design_match = design_match,
+    covariates_match = covariates_match,
+    universe_match = universe_match,
+    stringsAsFactors = FALSE
+  )
+}
+
+cm_pair_comparability_table <- function(pairs_df, summary_df,
+                                        a_col = "model_a_slug",
+                                        b_col = "model_b_slug") {
+  empty_cols <- data.frame(
+    comparable = logical(), comparability_status = character(),
+    comparability_details = character(), samples_match = logical(),
+    design_match = logical(), covariates_match = logical(),
+    universe_match = logical(), stringsAsFactors = FALSE)
+  if (is.null(pairs_df)) {
+    return(empty_cols)
+  }
+  if (!nrow(pairs_df)) {
+    for (nm in names(empty_cols)) pairs_df[[nm]] <- empty_cols[[nm]]
+    return(pairs_df)
+  }
+  rows <- lapply(seq_len(nrow(pairs_df)), function(i) {
+    if (is.null(summary_df)) {
+      return(data.frame(
+        comparable = NA, comparability_status = "unknown",
+        comparability_details = "comparability summary was not provided",
+        samples_match = NA, design_match = NA, covariates_match = NA,
+        universe_match = NA, stringsAsFactors = FALSE))
+    }
+    cm_pair_comparability_row(summary_df,
+                              as.character(pairs_df[[a_col]][i]),
+                              as.character(pairs_df[[b_col]][i]))
+  })
+  cmp <- do.call(rbind, rows)
+  rownames(cmp) <- NULL
+  rownames(pairs_df) <- NULL
+  cbind(pairs_df, cmp)
+}
+
+cm_pairwise_similarity <- function(tables, slugs, names_map, method, min_common_genes,
+                                   summary_df = NULL) {
   n <- length(slugs)
   empty <- data.frame(
     model_a_slug = character(), model_b_slug = character(),
@@ -547,7 +1029,8 @@ cm_pairwise_similarity <- function(tables, slugs, names_map, method, min_common_
   if (n < 2L) {
     mat <- matrix(NA_real_, nrow = n, ncol = n, dimnames = list(slugs, slugs))
     if (n == 1L) mat[1, 1] <- 1
-    return(list(long = empty, matrix = mat, n_models = n))
+    return(list(long = cm_pair_comparability_table(empty, summary_df),
+                matrix = mat, n_models = n))
   }
   rows <- list()
   mat <- matrix(NA_real_, nrow = n, ncol = n, dimnames = list(slugs, slugs))
@@ -584,7 +1067,8 @@ cm_pairwise_similarity <- function(tables, slugs, names_map, method, min_common_
         method = method, status = status, stringsAsFactors = FALSE)
     }
   }
-  list(long = do.call(rbind, rows), matrix = mat, n_models = n)
+  list(long = cm_pair_comparability_table(do.call(rbind, rows), summary_df),
+       matrix = mat, n_models = n)
 }
 
 cm_cluster_models <- function(cor_mat, names_map, threshold) {
@@ -706,7 +1190,7 @@ cm_significant_genes <- function(inferential_tables, inferential_slugs, summary_
   do.call(rbind, rows)
 }
 
-cm_intersections <- function(sig_df, inferential_slugs, names_map) {
+cm_intersections <- function(sig_df, inferential_slugs, names_map, summary_df = NULL) {
   empty_sum <- data.frame(
     pattern = character(), n_models = integer(), n_genes = integer(),
     model_slugs = character(), model_names = character(), genes = character(),
@@ -717,7 +1201,8 @@ cm_intersections <- function(sig_df, inferential_slugs, names_map) {
     n_sig_a = integer(), n_sig_b = integer(), overlap = integer(),
     union = integer(), jaccard = numeric(), stringsAsFactors = FALSE)
   if (!nrow(sig_df) || !length(inferential_slugs)) {
-    return(list(summary = empty_sum, pairwise = empty_pair,
+    return(list(summary = empty_sum,
+                pairwise = cm_pair_comparability_table(empty_pair, summary_df),
                 status = "skipped (no significant inferential genes at configured thresholds)"))
   }
   all_genes <- sort(unique(as.character(sig_df$gene_id)))
@@ -768,6 +1253,7 @@ cm_intersections <- function(sig_df, inferential_slugs, names_map) {
     }
   }
   pw <- if (length(pairs)) do.call(rbind, pairs) else empty_pair
+  pw <- cm_pair_comparability_table(pw, summary_df)
   list(summary = sm, pairwise = pw,
        status = sprintf("ok (%d gene(s) in %d intersection pattern(s); %d inferential model(s))",
                         length(all_genes), nrow(sm), sum(vapply(sig_sets, length, integer(1)) > 0)))
@@ -848,7 +1334,9 @@ cm_render_report <- function(report, out_dir) {
     "<title>RTrans cross-model analysis</title>",
     paste0("<style>", style, "</style></head><body>"),
     "<h1>RTrans cross-model analysis</h1>", status_line, th_line,
-    "<div class=\"note\"><strong>Separation rule:</strong> descriptive two-sample comparisons (<code>two_sample_log2fc_only</code>, no p-values) are never mixed with inferential DESeq2/limma models in matrices, heatmaps, similarity/clusters or significant-gene intersections. Descriptive results are shown in a separate section and have no significance/intersection rows.</div>"
+    "<div class=\"note\"><strong>Separation rule:</strong> descriptive two-sample comparisons (<code>two_sample_log2fc_only</code>, no p-values) are never mixed with inferential DESeq2/limma models in matrices, heatmaps, similarity/clusters or significant-gene intersections. Descriptive results are shown in a separate section and have no significance/intersection rows.</div>",
+    sprintf("<div class=\"note\"><strong>Comparability fingerprint and pair policy:</strong> %s</div>",
+            cm_html_escape(report$comparability_note))
   )
   if (nrow(report$warnings_df)) {
     lines <- c(lines, "<h2>Warnings and explicit statuses</h2>",
@@ -856,6 +1344,14 @@ cm_render_report <- function(report, out_dir) {
   }
   lines <- c(lines, "<h2>Models and comparability</h2>",
              cm_df_to_html(report$summary_df, "Per-model method, effect units, contrast direction and status", max_rows = 200L))
+  lines <- c(lines, "<h2>Comparability fingerprints and pairwise flags</h2>",
+             sprintf("<p>%s</p>", cm_html_escape(report$comparability_counts_text)),
+             cm_df_to_html(report$comparability_df,
+                          "Per-model design, covariates, sample-set membership, tested-gene universe and fingerprint (NA/status when incomplete)",
+                          max_rows = 200L),
+             cm_df_to_html(report$pair_comparability_preview,
+                          "Pairwise comparability flags for non-comparable or unknown pairs (comparable pairs omitted; full tables in similarity_*.tsv and pairwise_overlap.tsv)",
+                          max_rows = 100L))
 
   lines <- c(lines, "<h2>Gene-by-model analysis (inferential)</h2>",
              sprintf("<p>Matrix: %d gene(s) &times; %d inferential model(s). Heatmap shows top %d genes by mean |log2FC|; NA cells are grey (missing gene/value, never zero-filled). %s</p>",

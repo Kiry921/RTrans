@@ -1005,6 +1005,50 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   инференциальных: раздельные матрицы/heatmaps/similarity/кластеры, нет
   пересечений «значимых» генов; в `gene_effect_long.tsv` есть колонка
   `model_class`; `descriptive_separated: true` в манифесте.
+- **Фингерпринт сопоставимости (issue #39)**: активный
+  `modern_de.manifest.json` дополнен детерминированным хешем проверяемой
+  генной вселенной (`gene_universe_hash`, `gene_universe_hash_algorithm`,
+  `gene_universe_size`, `gene_universe_definition`; SHA-256 через `digest`,
+  явный MD5-fallback с записью алгоритма). `cross_model` извлекает из
+  манифеста формулу/коэффициенты дизайна (`design_formula`,
+  `design_formula_used`, `design_columns`), ковариаты/множество предикторов
+  (`predictors`), членство образцов (`samples_used`, `n_samples_used`) и
+  проверяемую вселенную генов; хеши считаются по отсортированным UTF-8 ID
+  (C/radix-порядок, разделитель `\n` без завершающего перевода строки).
+  `model_summary.tsv` дополнена колонками `design_formula*`,
+  `design_coefficients`, `covariates`, `samples_used`, `n_samples_used`,
+  `sample_set_hash`, `gene_universe_size/hash/source/status`,
+  `design_status`, `sample_set_status`, `comparability_fingerprint`,
+  `fingerprint_algorithm`, `fingerprint_status`, `fingerprint_missing`.
+  Отпечаток (`rtrans_cross_model_comparability_v1`) — хеш канонического JSON
+  из нормализованной формулы (`design_formula_used`, иначе
+  `design_formula`, без пробелов), отсортированных `design_columns`,
+  отсортированных предикторов, хеша множества образцов и хеша вселенной
+  генов. При наличии `gene_universe_hash` в манифесте он сверяется с
+  `gene_id` объявленной DE-таблицы; несовпадение размеров/хеша даёт явный
+  `invalid`-статус, предупреждение `manifest_gene_universe_hash_mismatch`
+  (или `manifest_gene_universe_mismatch`) и `NA`-отпечаток без подмены.
+  Legacy/неполные манифесты без дизайна/образцов оставляют отпечаток `NA` и
+  `fingerprint_status = incomplete (...)`; вселенная может быть выведена из
+  объявленной DE-таблицы с явным `gene_universe_source` (не «выдуманный»
+  fingerprint). Политика пар — **warn-and-retain**: пары с различающимися
+  образцами, дизайном/коэффициентами, ковариатами (adjustment set) или
+  вселенной генов, а также пары с неполными отпечатками помечаются в
+  `similarity_{inferential,descriptive}.tsv` и `pairwise_overlap.tsv`
+  (`comparable`, `comparability_status`, `comparability_details`,
+  `samples_match`, `design_match`, `covariates_match`, `universe_match`) и
+  предупреждениями `incomparable_model_pair`/`comparability_unknown_pairs`;
+  ни одна пара не исключается молча из матриц, корреляций, кластеров или
+  пересечений (для прямых сравнений можно фильтровать `comparable == TRUE`).
+  `warnings.tsv`, `cross_model.html` (отдельный раздел с отпечатками,
+  флагами пар, политикой и ограничениями интерпретации) и
+  `cross_model.manifest.json` (`comparability.fingerprint_schema`,
+  `fingerprint_algorithm`, `pair_policy = warn_and_retain`, `counts`,
+  `models`, `interpretation_limits`) фиксируют контракт. Интерпретация:
+  совпадение отпечатка подтверждает только совпадение записанных
+  дизайна/коэффициентов, ковариат, состава образцов и проверяемой вселенной
+  генов, но не направление эффекта (проверяется отдельно), метод/оценщик/
+  shrinkage, мощность/значимость или отсутствие незаписанных конфаундеров.
 - **Выходы (`results/cross_model/`)**: `model_summary.tsv`,
   `gene_effect_long.tsv`, `gene_effect_matrix_inferential.tsv`,
   `gene_effect_matrix_descriptive.tsv`, `geneset_nes_matrix.tsv`,
@@ -1038,7 +1082,10 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
 - **Тесты**: `tests/test_cross_model.R` (R-интеграция: смешанные модели
   DESeq2/limma-voom/limma-trend + two-sample + missing manifest/DE + без fgsea,
   `NA`/отсутствующие гены, раздельные матрицы/пересечения, обратное
-  направление, одна модель, пустой набор, 30 моделей);
+  направление, одна модель, пустой набор, 30 моделей; синтетические
+  comparable/incomparable модели #39: одинаковые/различающиеся дизайн,
+  ковариаты, образцы, генная вселенная, legacy/неполный и несогласованный
+  манифесты, `NA`-отпечатки, детерминизм, флаги пар и предупреждения);
   `tests/test_cross_model_wiring.py` (Snakefile/цель/правило/помощники/план/
   контракт скрипта); обновлены `tests/test_analysis_plan.py`,
   `tests/test_check_results.py` (ожидание и scan-режим cross_model, stale/HTML),

@@ -401,8 +401,10 @@ Condition   ~ Condition + Age   Conditiontreatment  (пусто)          (пу�
   intercept, полный ранг матрицы дизайна (алиасинг/коллинеарность).
 - Фактический дизайн (`design_formula`, `design_columns`, `effect_description`,
   `coefficient`, `deseq2_coefficient`, `contrast`, `reference_levels`,
-  `predictor_info`, `samples_used`) записывается в
-  `modern_de.manifest.json` и выводится в отчёте модели (таблица «Дизайн
+  `predictor_info`, `samples_used`) и хеш проверяемой генной вселенной
+  (`gene_universe_hash`, `gene_universe_hash_algorithm`,
+  `gene_universe_size`, `gene_universe_definition`; issue #39) записываются в
+  `modern_de.manifest.json` и выводятся в отчёте модели (таблица «Дизайн
   модели и проверяемый эффект»).
 - DESeq2 LFC shrinkage: если проверяемый эффект (включая явный `contrast`)
   отображается на именованный коэффициент DESeq2, применяется `apeglm`
@@ -1512,6 +1514,46 @@ shebang, CLI `bin/rtrans.py`, логика в `workflow/scripts/compare_runs.py`
   метод, отсутствующий/необъявленный файл, изменение размера, нечисловые
   значения или дубликаты `gene_id` дают явный статус `unavailable`/`excluded`
   (с предупреждением в `warnings.tsv` и манифесте), а не тихое смешение.
+- **Фингерпринт сопоставимости (issue #39):** для каждой доступной модели в
+  `model_summary.tsv` дополнительно пишутся формула/коэффициенты дизайна
+  (`design_formula`, `design_formula_used`, `design_formula_source`,
+  `design_coefficients`, `design_status`), ковариаты/набор предикторов
+  (`covariates`), членство образцов (`samples_used`, `n_samples_used`,
+  `sample_set_hash`, `sample_set_status`), проверяемая генная вселенная
+  (`gene_universe_size`, `gene_universe_hash`, `gene_universe_source`,
+  `gene_universe_status`) и детерминированный
+  `comparability_fingerprint` (`rtrans_cross_model_comparability_v1`,
+  `fingerprint_algorithm`, `fingerprint_status`, `fingerprint_missing`).
+  Отпечаток — хеш канонического JSON из нормализованной формулы
+  (`design_formula_used`, иначе `design_formula`, без пробелов),
+  отсортированных `design_columns`, отсортированных предикторов, хеша
+  множества образцов и хеша вселенной генов; ID сортируются в UTF-8
+  C/radix-порядке и соединяются `\n` без завершающего перевода строки,
+  используется SHA-256 (`digest`) с явным MD5-fallback (алгоритм
+  записывается). `gene_universe_hash` из `modern_de.manifest.json` сверяется
+  с `gene_id` объявленной DE-таблицы; несовпадение даёт явный `invalid`,
+  предупреждение и `NA`-отпечаток. Legacy/неполные манифесты без дизайна или
+  `samples_used` оставляют отпечаток `NA` и
+  `fingerprint_status = incomplete (...)` (вселенная может быть выведена из
+  объявленной DE-таблицы с явным источником).
+  **Политика пар — warn-and-retain:** пары с различающимися образцами,
+  дизайном/коэффициентами, ковариатами (adjustment set) или вселенной генов,
+  а также пары с неполными отпечатками, помечаются в
+  `similarity_{inferential,descriptive}.tsv` и `pairwise_overlap.tsv`
+  (`comparable`, `comparability_status`, `comparability_details`,
+  `samples_match`, `design_match`, `covariates_match`, `universe_match`) и
+  предупреждениями `incomparable_model_pair` / `comparability_unknown_pairs`;
+  пары не исключаются молча из матриц/корреляций/кластеров/пересечений (для
+  прямых сравнений фильтруйте `comparable == TRUE`). `cross_model.html`
+  содержит раздел «Comparability fingerprints and pairwise flags» с политикой
+  и ограничениями интерпретации; `cross_model.manifest.json` —
+  `comparability.fingerprint_schema`, `fingerprint_algorithm`,
+  `pair_policy = warn_and_retain`, счётчики пар и per-model записи.
+  Ограничения: совпадение отпечатка подтверждает только совпадение
+  записанных дизайна/коэффициентов, ковариат, состава образцов и проверяемой
+  вселенной генов, но не направление эффекта (проверяется отдельно),
+  метод/оценщик/shrinkage, мощность/значимость или отсутствие незаписанных
+  конфаундеров.
 - **Разделение descriptive/inferential:** описательные two-sample сравнения
   никогда не смешиваются с инференциальными моделями: для классов строятся
   отдельные матрицы, heatmaps, similarity-графики/матрицы, кластеры моделей;
@@ -1911,7 +1953,10 @@ never credited», missing/partial манифестов и версий, план
   (DESeq2/limma-voom/limma-trend)/descriptive two-sample/недоступные модели,
   `NA`/отсутствующие гены и генсеты, раздельные матрицы и пересечения,
   обратное направление контраста, одна модель, пустой набор моделей и набор из
-  30 моделей;
+  30 моделей; сравнимость (issue #39): одинаковые/различающиеся формула
+  дизайна, ковариаты, образцы и генная вселенная, legacy/неполные и
+  несогласованные манифесты, `NA`-отпечатки, детерминизм, флаги пар и
+  предупреждения;
 - **Bioconductor-интеграция и численная регрессия** (`tests/test_bioc_integration.R`,
   `tests/bioc/README.md`): на маленьком детерминированном фикстуре
   `tests/fixtures/bioc/` (80 генов × 8 образцов) реально запускаются

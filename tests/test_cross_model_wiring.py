@@ -93,6 +93,17 @@ class CrossModelWiringTests(unittest.TestCase):
             self.assertIn(needle, helper + step)
         for needle in ("clean_output_dir", "write_manifest"):
             self.assertIn(needle, step)
+        # issue #39: comparability fingerprint contract and warn-and-retain policy
+        for needle in ("comparability_fingerprint", "fingerprint_status",
+                       "sample_set_hash", "gene_universe_hash",
+                       "cm_extract_comparability", "cm_pair_comparability_row",
+                       "comparability_fingerprint_incomplete",
+                       "incomparable_model_pair", "comparability_unknown_pairs",
+                       "warn_and_retain"):
+            self.assertIn(needle, helper + step)
+        self.assertIn("fingerprint_schema", step)
+        self.assertIn("rtrans_cross_model_comparability_v1", helper + step)
+        self.assertIn("interpretation_limits", step)
 
 
 if __name__ == "__main__":

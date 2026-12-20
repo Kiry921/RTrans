@@ -118,7 +118,9 @@ assert_manifest_parity <- function(m1, m2, label) {
     "predictors", "predictor_map", "coefficient", "limma_effect",
     "deseq2_coefficient", "deseq2_contrast", "deseq2_output_file",
     "contrast", "two_sample_groups", "effect_description", "samples_used",
-    "counts_source", "n_genes_input", "n_genes_tested"
+    "counts_source", "n_genes_input", "n_genes_tested",
+    "gene_universe_hash", "gene_universe_hash_algorithm",
+    "gene_universe_size", "gene_universe_definition"
   )
   for (k in keys) {
     if (!identical(m1[[k]], m2[[k]])) {
@@ -218,6 +220,18 @@ assert_true(is.list(sm_design$counts_cache) &&
 assert_true(is.list(m_stage$counts_cache) &&
               as.character(m_stage$counts_cache$status) %in% c("hit", "miss", "fallback"),
             "final modern_de manifest records counts_cache status")
+assert_true(is.character(m_stage$gene_universe_hash) &&
+              nzchar(m_stage$gene_universe_hash),
+            "final manifest records tested-gene universe hash (issue #39)")
+assert_true(as.character(m_stage$gene_universe_hash_algorithm) %in%
+              c("sha256", "md5"),
+            "gene universe hash algorithm recorded explicitly")
+assert_true(identical(as.integer(m_stage$gene_universe_size),
+                      as.integer(m_stage$n_genes_tested)),
+            "gene universe size matches n_genes_tested")
+assert_true(grepl("sorted unique", as.character(m_stage$gene_universe_definition),
+                  fixed = TRUE),
+            "gene universe definition documented in manifest")
 assert_true(identical(sm_de$step, "modern_de_de"), "de stage step name")
 assert_true(grepl("skipped", sm_de$status, fixed = TRUE), "de stage recorded skipped when no DE features")
 assert_true(identical(sm_genesets$step, "modern_de_genesets"), "genesets stage step name")
@@ -269,6 +283,11 @@ assert_true(identical(m_stage_two$two_sample_groups$numerator, "treatment"),
             "staged two-sample numerator recorded")
 assert_true(identical(m_stage_two$two_sample_groups$denominator, "control"),
             "staged two-sample denominator recorded")
+assert_true(is.character(m_stage_two$gene_universe_hash) &&
+              nzchar(m_stage_two$gene_universe_hash) &&
+              identical(as.integer(m_stage_two$gene_universe_size),
+                        as.integer(m_stage_two$n_genes_tested)),
+            "two-sample manifest records tested-gene universe hash/size")
 assert_true(file.exists(file.path(staged_two$results_dir, "models", "test", "modern",
                                   "de_log2fc_only.tsv")),
             "staged two-sample DE table produced")

@@ -18,6 +18,11 @@
 #   cluster_models_{inferential,descriptive}.tsv, cluster_genes_inferential.tsv,
 #   warnings.tsv, plots/*.png, cross_model.html,
 #   cross_model.manifest.json (files + file_sizes + explicit statuses).
+# Every available model also gets comparability fields and a deterministic
+# comparability fingerprint (design formula/coefficients, covariates,
+# sample-set membership hash, tested-gene universe hash; issue #39). Pairwise
+# mismatches in those components are flagged in similarity/pairwise tables and
+# warned about (warn-and-retain policy; no pairs silently dropped).
 
 .argv <- commandArgs(trailingOnly = TRUE)
 .root_idx <- which(.argv == "--root")
@@ -136,6 +141,11 @@ for (entry in models) {
       s$comparability_status <- paste0("excluded: ", conditionMessage(e))
       s$significance_status <- "excluded"
       s$geneset_status <- "not available (model unavailable)"
+      s$fingerprint_algorithm <- cm_hash_default_algorithm()
+      s$design_status <- "not available (analysis error)"
+      s$sample_set_status <- "not available (analysis error)"
+      s$gene_universe_status <- "not available (analysis error)"
+      s$fingerprint_status <- "not available (analysis error)"
       list(summary = s, de = NULL, geneset = NULL,
            warnings = data.frame(
              warning_code = "analysis_error", severity = "warning", target = slug,
@@ -272,7 +282,7 @@ if (n_inferential > 0L && !length(gs_mat$slugs)) {
 sig_df <- cm_significant_genes(inf_tables, inf_slugs, summary_df,
                                cfg$padj_threshold, cfg$lfc_threshold)
 write_tsv_out(sig_df, "significant_genes.tsv")
-intres <- cm_intersections(sig_df, inf_slugs, names_map)
+intres <- cm_intersections(sig_df, inf_slugs, names_map, summary_df = summary_df)
 write_tsv_out(intres$summary, "intersection_summary.tsv")
 write_tsv_out(intres$pairwise, "pairwise_overlap.tsv")
 
@@ -280,7 +290,31 @@ write_tsv_out(intres$pairwise, "pairwise_overlap.tsv")
 class_analysis <- function(slugs, tables, class_label) {
   n <- length(slugs)
   sim <- cm_pairwise_similarity(tables, slugs, names_map, cfg$similarity_method,
-                                cfg$min_common_genes)
+                                cfg$min_common_genes, summary_df = summary_df)
+  cmp_counts <- list(
+    total = nrow(sim$long),
+    comparable = if (nrow(sim$long)) sum(sim$long$comparability_status == "comparable", na.rm = TRUE) else 0L,
+    incomparable = if (nrow(sim$long)) sum(sim$long$comparability_status == "incomparable", na.rm = TRUE) else 0L,
+    unknown = if (nrow(sim$long)) sum(sim$long$comparability_status == "unknown", na.rm = TRUE) else 0L
+  )
+  if (nrow(sim$long)) {
+    for (i in seq_len(nrow(sim$long))) {
+      if (identical(sim$long$comparability_status[i], "incomparable")) {
+        add_warning(
+          "incomparable_model_pair", "warning",
+          paste(sim$long$model_a_slug[i], sim$long$model_b_slug[i], sep = ";"),
+          sprintf("models '%s' and '%s' are flagged as not directly comparable: %s; pair is retained in matrices/similarity/intersections with explicit comparability columns (warn-and-retain policy)",
+                  sim$long$model_a[i], sim$long$model_b[i],
+                  sim$long$comparability_details[i]))
+      }
+    }
+    if (cmp_counts$unknown > 0L) {
+      add_warning(
+        "comparability_unknown_pairs", "warning", class_label,
+        sprintf("%d %s model pair(s) have unknown comparability because one or both comparability fingerprints are incomplete; pairs are retained with comparability_status='unknown' and details in similarity_%s.tsv",
+                cmp_counts$unknown, class_label, class_label))
+    }
+  }
   if (n >= 2L) {
     sim_long <- sim$long
     sim_wide <- cm_matrix_to_wide_df(sim$matrix, "model")
@@ -322,7 +356,9 @@ class_analysis <- function(slugs, tables, class_label) {
   list(long = sim_long, matrix = sim$matrix, matrix_wide = sim_wide,
        similarity_status = sim_status,
        cluster = cl, cluster_status = cl$status,
-       cluster_df = cl$cluster_df, hc = cl$hc)
+       cluster_df = cl$cluster_df, hc = cl$hc,
+       comparability_counts = cmp_counts,
+       pair_comparability = sim$long)
 }
 
 ci <- class_analysis(inf_slugs, inf_tables, "inferential")
@@ -455,6 +491,51 @@ int_preview <- if (nrow(intres$summary)) {
 } else intres$summary
 pair_preview <- if (nrow(intres$pairwise)) utils::head(intres$pairwise, 30L) else intres$pairwise
 
+# ---- comparability summary/report fields (issue #39) -----------------------
+fp_algorithm <- cm_hash_default_algorithm()
+non_unavail <- summary_df$model_class != "unavailable"
+n_fp_ok <- sum(non_unavail & !is.na(summary_df$fingerprint_status) &
+                 summary_df$fingerprint_status == "ok", na.rm = TRUE)
+n_fp_incomplete <- sum(non_unavail & (is.na(summary_df$fingerprint_status) |
+                                        summary_df$fingerprint_status != "ok"), na.rm = TRUE)
+comparability_cols <- c(
+  "model", "slug", "model_class", "design_formula", "design_formula_used",
+  "design_formula_source", "design_coefficients", "covariates", "design_status",
+  "samples_used", "n_samples_used", "sample_set_hash", "sample_set_status",
+  "gene_universe_size", "gene_universe_hash", "gene_universe_source",
+  "gene_universe_status", "comparability_fingerprint", "fingerprint_algorithm",
+  "fingerprint_status", "fingerprint_missing")
+comparability_df <- summary_df[, intersect(comparability_cols, names(summary_df)), drop = FALSE]
+pair_cmp_preview <- function(x, class_label) {
+  long <- x$pair_comparability
+  if (is.null(long) || !nrow(long)) return(NULL)
+  long <- long[long$comparability_status != "comparable", , drop = FALSE]
+  if (!nrow(long)) return(NULL)
+  data.frame(
+    model_class = class_label, model_a = long$model_a, model_b = long$model_b,
+    model_a_slug = long$model_a_slug, model_b_slug = long$model_b_slug,
+    comparability_status = long$comparability_status,
+    comparability_details = long$comparability_details,
+    samples_match = long$samples_match, design_match = long$design_match,
+    covariates_match = long$covariates_match, universe_match = long$universe_match,
+    stringsAsFactors = FALSE)
+}
+pc_all <- rbind(pair_cmp_preview(ci, "inferential"),
+                pair_cmp_preview(cd, "descriptive"))
+pair_comparability_preview <- if (is.null(pc_all)) data.frame() else utils::head(pc_all, 100L)
+comparability_counts_text <- sprintf(
+  "Models with complete comparability fingerprint: %d; incomplete: %d. Inferential pairs: %d total (%d comparable, %d incomparable, %d unknown). Descriptive pairs: %d total (%d comparable, %d incomparable, %d unknown).",
+  n_fp_ok, n_fp_incomplete,
+  ci$comparability_counts$total, ci$comparability_counts$comparable,
+  ci$comparability_counts$incomparable, ci$comparability_counts$unknown,
+  cd$comparability_counts$total, cd$comparability_counts$comparable,
+  cd$comparability_counts$incomparable, cd$comparability_counts$unknown)
+comparability_note <- paste(
+  "Fingerprint schema rtrans_cross_model_comparability_v1 (algorithm recorded per model; SHA-256 via digest, explicit MD5 fallback): hash of canonical JSON over whitespace-stripped design_formula_used (fallback design_formula), sorted design_columns (design_coefficients), sorted predictors/covariates, sample-set membership hash (sorted samples_used IDs), and tested-gene universe hash (sorted tested gene_id values from the declared DE table, verified against manifest gene_universe_hash when present; sizes recorded).",
+  "Policy (warn-and-retain): pairs with differing samples, design formula/coefficients, covariates/adjustment sets or tested-gene universes, or with incomplete fingerprints, are flagged in model_summary.tsv, similarity_*.tsv and pairwise_overlap.tsv (comparable, comparability_status, comparability_details, samples_match, design_match, covariates_match, universe_match) and reported as warnings; no pair is silently excluded from matrices, correlations, clusters or intersections. Downstream users can filter comparable == TRUE for direct comparisons.",
+  "Interpretation limits: a matching fingerprint means the recorded design/coefficients, covariates, sample membership and tested universe match; it does not prove identical effect direction (checked separately), equal estimator/method/shrinkage, equal significance/power, or absence of unrecorded confounding. Incomplete/legacy manifests keep fingerprint and missing components as NA with explicit statuses; pairs involving them are marked unknown."
+)
+
 report <- list(
   status = overall_status,
   thresholds = cfg,
@@ -464,6 +545,10 @@ report <- list(
   n_unavailable = n_unavailable,
   warnings_df = warnings_df,
   summary_df = summary_df,
+  comparability_df = comparability_df,
+  comparability_note = comparability_note,
+  comparability_counts_text = comparability_counts_text,
+  pair_comparability_preview = pair_comparability_preview,
   n_genes_inferential = nrow(mat_inf),
   n_models_inferential = ncol(mat_inf),
   gene_heatmap_note = gene_heatmap_note,
@@ -515,7 +600,48 @@ manifest_extra <- list(
     effect_units = "log2FC",
     supported_inferential_methods = as.list(c("deseq2_apeglm", "deseq2_mle", "limma_voom", "limma_trend")),
     supported_descriptive_methods = as.list("two_sample_log2fc_only"),
-    rule = "inferential and descriptive models are analysed in separate matrices, heatmaps, clusters, similarity plots and intersections; missing values remain NA"
+    rule = "inferential and descriptive models are analysed in separate matrices, heatmaps, clusters, similarity plots and intersections; missing values remain NA",
+    fingerprint_schema = "rtrans_cross_model_comparability_v1",
+    fingerprint_algorithm = fp_algorithm,
+    fingerprint_components = as.list(c(
+      "design_formula (canonical whitespace-stripped design_formula_used, fallback design_formula)",
+      "design_coefficients (sorted unique manifest design_columns)",
+      "covariates (sorted unique manifest predictors; adjustment set)",
+      "sample_set_hash (sorted unique manifest samples_used IDs)",
+      "gene_universe_hash (sorted unique tested gene_id values from the declared DE table, verified against manifest gene_universe_hash when present)"
+    )),
+    fingerprint_hash_definition = "IDs sorted in C/radix order as UTF-8, joined by '\\n' without trailing newline; hash algorithm SHA-256 via digest with explicit MD5 fallback recorded in gene_universe_hash_algorithm/fingerprint_algorithm; comparability_fingerprint = hash of canonical JSON {schema, design_formula, design_coefficients[], covariates[], sample_set_hash, sample_set_size, gene_universe_hash, gene_universe_size}",
+    pair_policy = "warn_and_retain",
+    pair_policy_details = "Pairs with differing samples, design formula/coefficients, covariates/adjustment sets or tested-gene universes are flagged in model_summary.tsv, similarity_*.tsv and pairwise_overlap.tsv (comparable, comparability_status, comparability_details, samples_match, design_match, covariates_match, universe_match) and emitted as warnings; they are never silently excluded from matrices, correlations, clusters or intersections. Filter on comparable == TRUE for direct comparisons.",
+    interpretation_limits = "A matching fingerprint certifies matching recorded design/coefficients, covariates, sample membership and tested-gene universe only; it does not establish identical effect direction, method/estimator/shrinkage, power/significance, or absence of unrecorded confounding. Incomplete/legacy manifests leave fingerprint fields NA with explicit statuses and make affected pairs unknown.",
+    counts = list(
+      models_fingerprint_ok = as.integer(n_fp_ok),
+      models_fingerprint_incomplete = as.integer(n_fp_incomplete),
+      pairs_inferential = ci$comparability_counts,
+      pairs_descriptive = cd$comparability_counts
+    ),
+    models = lapply(seq_len(nrow(summary_df)), function(i) list(
+      slug = summary_df$slug[i], model = summary_df$model[i],
+      model_class = summary_df$model_class[i],
+      design_formula = summary_df$design_formula[i],
+      design_formula_used = summary_df$design_formula_used[i],
+      design_formula_source = summary_df$design_formula_source[i],
+      design_coefficients = summary_df$design_coefficients[i],
+      covariates = summary_df$covariates[i],
+      design_status = summary_df$design_status[i],
+      samples_used = summary_df$samples_used[i],
+      n_samples_used = summary_df$n_samples_used[i],
+      sample_set_hash = summary_df$sample_set_hash[i],
+      sample_set_status = summary_df$sample_set_status[i],
+      gene_universe_size = summary_df$gene_universe_size[i],
+      gene_universe_hash = summary_df$gene_universe_hash[i],
+      gene_universe_source = summary_df$gene_universe_source[i],
+      gene_universe_status = summary_df$gene_universe_status[i],
+      comparability_fingerprint = summary_df$comparability_fingerprint[i],
+      fingerprint_algorithm = summary_df$fingerprint_algorithm[i],
+      fingerprint_status = summary_df$fingerprint_status[i],
+      fingerprint_missing = summary_df$fingerprint_missing[i]
+    ))
   ),
   matrix_sizes = list(
     gene_inferential = list(n_genes = nrow(mat_inf), n_models = ncol(mat_inf)),

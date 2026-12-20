@@ -7,7 +7,9 @@
 # similarity/cluster tables, base-R PNG plots, a standalone HTML report and
 # cross_model.manifest.json. Descriptive two-sample log2FC-only models are
 # kept separate from inferential DESeq2/limma models in every matrix, plot,
-# cluster and intersection.
+# cluster and intersection. Comparability fingerprints (design, covariates,
+# sample-set membership, tested-gene universe) and pairwise mismatch flags
+# are computed from active modern_de manifests (issue #39, warn-and-retain).
 
 rule cross_model:
     input:

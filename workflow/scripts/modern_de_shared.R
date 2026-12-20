@@ -161,6 +161,51 @@ modern_de_manifest_sizes <- function(out_dir, files_chr) {
   sizes
 }
 
+# Deterministic hash helpers for the comparability contract (issue #39).
+# Canonical inputs: UTF-8 character IDs sorted in C/radix order. SHA-256 is
+# used when the `digest` package is installed; otherwise MD5 is used and the
+# algorithm is recorded explicitly in the manifest.
+modern_de_hash_algorithm <- function() {
+  if (requireNamespace("digest", quietly = TRUE)) "sha256" else "md5"
+}
+
+modern_de_hash_text <- function(text, algorithm = modern_de_hash_algorithm()) {
+  text <- enc2utf8(paste(as.character(text), collapse = ""))
+  if (identical(algorithm, "sha256")) {
+    if (!requireNamespace("digest", quietly = TRUE)) {
+      stop("Package digest is required for sha256 gene universe hashes", call. = FALSE)
+    }
+    return(as.character(digest::digest(object = text, algo = "sha256",
+                                      serialize = FALSE)))
+  }
+  if (identical(algorithm, "md5")) {
+    tf <- tempfile("rtrans_modern_de_hash_")
+    on.exit(unlink(tf, force = TRUE), add = TRUE)
+    con <- file(tf, open = "wb")
+    writeBin(charToRaw(text), con)
+    close(con)
+    return(unname(as.character(tools::md5sum(tf))))
+  }
+  stop("Unsupported gene universe hash algorithm: ", algorithm, call. = FALSE)
+}
+
+modern_de_gene_universe_info <- function(genes,
+                                         algorithm = modern_de_hash_algorithm()) {
+  ids <- as.character(unlist(genes, use.names = FALSE))
+  ids <- enc2utf8(ids[!is.na(ids) & nzchar(ids)])
+  ids <- sort(unique(ids), method = "radix")
+  list(
+    gene_universe_hash = modern_de_hash_text(paste(ids, collapse = "\n"),
+                                             algorithm = algorithm),
+    gene_universe_hash_algorithm = algorithm,
+    gene_universe_size = as.integer(length(ids)),
+    gene_universe_definition = paste0(
+      "sorted unique tested gene_id values (C/radix order, UTF-8) joined by ",
+      "'\\n' without trailing newline; SHA-256 via digest with explicit MD5 ",
+      "fallback when digest is unavailable (algorithm recorded)")
+  )
+}
+
 modern_de_write_stage_manifest <- function(out_dir, stage, model, slug,
                                            files = character(), status = "ok",
                                            extra = list()) {

@@ -241,6 +241,9 @@ assert_true(grepl("not applicable", ms$significance_status[match("m_c", ms$slug)
 assert_true(grepl("skipped", ms$geneset_status[match("m_f", ms$slug)]),
             "m_f geneset skipped")
 assert_true(grepl("missing", ms$reason[match("m_e", ms$slug)]), "m_e missing DE reason")
+assert_true(is.na(ms$comparability_fingerprint[match("m_a", ms$slug)]) &&
+              startsWith(ms$fingerprint_status[match("m_a", ms$slug)], "incomplete"),
+            "legacy manifest lacking comparability fields keeps fingerprint NA with explicit incomplete status")
 
 gi <- utils::read.delim(file.path(out, "gene_effect_matrix_inferential.tsv"),
                         check.names = FALSE, stringsAsFactors = FALSE, na.strings = "NA")
@@ -382,4 +385,313 @@ big_matrix <- utils::read.delim(file.path(r_big$out, "gene_effect_matrix_inferen
                                 check.names = FALSE, stringsAsFactors = FALSE)
 assert_true(ncol(big_matrix) == 31L && nrow(big_matrix) == n_genes_big,
             "30-model aligned matrix shape")
+
+# ---- 6. comparability fingerprints: comparable vs incomparable models -------
+# (issue #39) Different design formula/coefficients, covariates, sample-set
+# membership and tested-gene universe must produce different fingerprints and
+# explicit pairwise flags/warnings; legacy/partial or inconsistent manifests
+# must keep NA fingerprints with statuses, never a fabricated fingerprint.
+res_cmp <- file.path(work, "results_cmp")
+genes_cmp <- c("G1", "G2", "G3", "G4", "G5")
+genes_cmp_alt <- c("G1", "G2", "G3", "G5", "G6")
+cmp_effect <- c(1.5, -1.2, 0.3, 0.9, -0.7)
+cmp_de <- function(genes) data.frame(
+  gene_id = genes, logFC = cmp_effect, padj = c(0.01, 0.02, 0.4, 0.03, 0.5),
+  stringsAsFactors = FALSE)
+cmp_hash_algo <- cm_hash_default_algorithm()
+cmp_extra <- function(genes, design_formula = "~ Condition + Batch",
+                      design_used = "~Condition + Batch",
+                      columns = c("(Intercept)", "Conditiontreatment", "BatchB2"),
+                      predictors = c("Condition", "Batch"),
+                      samples = c("s1", "s2", "s3", "s4"),
+                      with_universe_hash = TRUE) {
+  x <- list(
+    contrast = list(factor = "Condition", numerator = "treatment",
+                    denominator = "control"),
+    design_formula = design_formula,
+    design_formula_used = design_used,
+    design_columns = as.list(columns),
+    predictors = as.list(predictors),
+    reference_levels = list(Condition = "control"),
+    samples_used = as.list(samples),
+    n_samples_used = length(samples),
+    n_genes_tested = length(genes)
+  )
+  if (isTRUE(with_universe_hash)) {
+    x$gene_universe_hash <- cm_ids_hash(genes, cmp_hash_algo)
+    x$gene_universe_hash_algorithm <- cmp_hash_algo
+    x$gene_universe_size <- length(genes)
+  }
+  x
+}
+add_model(res_cmp, "cmp_base", "CMP base", "deseq2/limma",
+          cmp_de(genes_cmp), "de_limma_trend.tsv",
+          extra = cmp_extra(genes_cmp))
+add_model(res_cmp, "cmp_same", "CMP same", "deseq2/limma",
+          cmp_de(genes_cmp), "de_limma_trend.tsv",
+          extra = cmp_extra(genes_cmp))
+add_model(res_cmp, "cmp_samples", "CMP samples differ", "deseq2/limma",
+          cmp_de(genes_cmp), "de_limma_trend.tsv",
+          extra = cmp_extra(genes_cmp, samples = c("s1", "s2", "s3", "s5")))
+add_model(res_cmp, "cmp_covariates", "CMP covariates differ", "deseq2/limma",
+          cmp_de(genes_cmp), "de_limma_trend.tsv",
+          extra = cmp_extra(genes_cmp, design_formula = "~ Condition",
+                            design_used = "~Condition",
+                            columns = c("(Intercept)", "Conditiontreatment"),
+                            predictors = "Condition"))
+add_model(res_cmp, "cmp_design", "CMP design differs", "deseq2/limma",
+          cmp_de(genes_cmp), "de_limma_trend.tsv",
+          extra = cmp_extra(genes_cmp, design_formula = "~ Condition * Batch",
+                            design_used = "~Condition * Batch",
+                            columns = c("(Intercept)", "Conditiontreatment",
+                                        "BatchB2", "Conditiontreatment:BatchB2"),
+                            predictors = c("Condition", "Batch")))
+add_model(res_cmp, "cmp_universe", "CMP universe differs", "deseq2/limma",
+          cmp_de(genes_cmp_alt), "de_limma_trend.tsv",
+          extra = cmp_extra(genes_cmp_alt))
+# legacy/partial manifest: validated DE table exists, but design/sample fields
+# are absent -> universe may be derived with explicit provenance, fingerprint NA.
+add_model(res_cmp, "cmp_legacy", "CMP legacy", "deseq2/limma",
+          cmp_de(genes_cmp), "de_limma_trend.tsv",
+          extra = list(contrast = list(factor = "Condition", numerator = "treatment",
+                                       denominator = "control")))
+# inconsistent manifest universe hash -> invalid status, NA hash/fingerprint.
+bad_univ <- cmp_extra(genes_cmp)
+bad_univ$gene_universe_hash <- cm_ids_hash(c("WRONG_UNIVERSE"), cmp_hash_algo)
+add_model(res_cmp, "cmp_bad_universe", "CMP bad universe", "deseq2/limma",
+          cmp_de(genes_cmp), "de_limma_trend.tsv", extra = bad_univ)
+models_cmp <- list(
+  list(name = "CMP base", slug = "cmp_base"),
+  list(name = "CMP same", slug = "cmp_same"),
+  list(name = "CMP samples differ", slug = "cmp_samples"),
+  list(name = "CMP covariates differ", slug = "cmp_covariates"),
+  list(name = "CMP design differs", slug = "cmp_design"),
+  list(name = "CMP universe differs", slug = "cmp_universe"),
+  list(name = "CMP legacy", slug = "cmp_legacy"),
+  list(name = "CMP bad universe", slug = "cmp_bad_universe")
+)
+r_cmp <- run_cross(work, res_cmp, models_cmp, cfg_test)
+assert_true(r_cmp$status == 0L, paste("comparability run status:", r_cmp$status, "\n", r_cmp$log))
+out_cmp <- r_cmp$out
+cmp_man <- read_out_manifest(out_cmp)
+assert_true(identical(cmp_man$comparability$fingerprint_schema,
+                      "rtrans_cross_model_comparability_v1"),
+            "manifest records comparability fingerprint schema")
+assert_true(identical(cmp_man$comparability$pair_policy, "warn_and_retain"),
+            "manifest records warn-and-retain pair policy")
+cmp_counts_inf <- cmp_man$comparability$counts$pairs_inferential
+assert_true(cmp_counts_inf$total == 28L &&
+              cmp_counts_inf$comparable == 1L &&
+              cmp_counts_inf$incomparable == 18L &&
+              cmp_counts_inf$unknown == 9L,
+            sprintf("pair comparability counts exact (got total=%s comparable=%s incomparable=%s unknown=%s)",
+                    cmp_counts_inf$total, cmp_counts_inf$comparable,
+                    cmp_counts_inf$incomparable, cmp_counts_inf$unknown))
+assert_true(cmp_man$comparability$counts$models_fingerprint_ok == 6L &&
+              cmp_man$comparability$counts$models_fingerprint_incomplete == 2L,
+            sprintf("model fingerprint completeness counts exact (ok=%s incomplete=%s)",
+                    cmp_man$comparability$counts$models_fingerprint_ok,
+                    cmp_man$comparability$counts$models_fingerprint_incomplete))
+assert_true(length(cmp_man$comparability$models) == 8L,
+            "manifest embeds per-model comparability records")
+
+cms <- utils::read.delim(file.path(out_cmp, "model_summary.tsv"),
+                        check.names = FALSE, stringsAsFactors = FALSE,
+                        na.strings = "NA")
+for (col in c("design_formula", "design_formula_used", "design_formula_source",
+              "design_coefficients", "covariates", "design_status", "samples_used",
+              "n_samples_used", "sample_set_hash", "sample_set_status",
+              "gene_universe_size", "gene_universe_hash", "gene_universe_source",
+              "gene_universe_status", "comparability_fingerprint",
+              "fingerprint_algorithm", "fingerprint_status", "fingerprint_missing")) {
+  assert_true(col %in% names(cms), paste("model_summary missing column:", col))
+}
+row_slug <- function(sl) cms[match(sl, cms$slug), , drop = FALSE]
+base_row <- row_slug("cmp_base")
+same_row <- row_slug("cmp_same")
+assert_true(identical(base_row$fingerprint_status, "ok") &&
+              identical(base_row$design_formula, "~ Condition + Batch") &&
+              identical(base_row$design_formula_used, "~Condition + Batch") &&
+              identical(base_row$design_coefficients,
+                        "(Intercept);BatchB2;Conditiontreatment") &&
+              identical(base_row$covariates, "Batch;Condition") &&
+              identical(base_row$samples_used, "s1;s2;s3;s4") &&
+              base_row$n_samples_used == 4L &&
+              identical(base_row$gene_universe_size, 5L) &&
+              identical(base_row$gene_universe_source,
+                        "manifest gene_universe_hash verified against declared DE table"),
+            "base model comparability fields extracted/verified")
+assert_true(!is.na(base_row$sample_set_hash) &&
+              identical(base_row$sample_set_hash, cm_ids_hash(c("s1", "s2", "s3", "s4"), cmp_hash_algo)),
+            "sample-set membership hash deterministic")
+assert_true(!is.na(base_row$gene_universe_hash) &&
+              identical(base_row$gene_universe_hash, cm_ids_hash(genes_cmp, cmp_hash_algo)),
+            "tested-gene universe hash deterministic")
+fp_len <- if (identical(cmp_hash_algo, "sha256")) 64L else 32L
+assert_true(!is.na(base_row$comparability_fingerprint) &&
+              nchar(base_row$comparability_fingerprint) == fp_len,
+            "comparability fingerprint computed with recorded algorithm")
+assert_true(identical(base_row$comparability_fingerprint,
+                      same_row$comparability_fingerprint) &&
+              identical(same_row$fingerprint_status, "ok"),
+            "identical design/covariates/samples/universe produce identical fingerprint")
+for (sl in c("cmp_samples", "cmp_covariates", "cmp_design", "cmp_universe")) {
+  other <- row_slug(sl)
+  assert_true(identical(other$fingerprint_status, "ok") &&
+                !is.na(other$comparability_fingerprint) &&
+                !identical(other$comparability_fingerprint,
+                           base_row$comparability_fingerprint),
+              paste("fingerprint differs for", sl))
+}
+assert_true(identical(row_slug("cmp_samples")$sample_set_hash,
+                      cm_ids_hash(c("s1", "s2", "s3", "s5"), cmp_hash_algo)) &&
+              identical(row_slug("cmp_samples")$covariates, base_row$covariates),
+            "sample-differ model changes sample hash but not covariates")
+assert_true(!identical(row_slug("cmp_covariates")$covariates, base_row$covariates) &&
+              identical(row_slug("cmp_covariates")$samples_used, base_row$samples_used),
+            "covariate-differ model changes covariates only")
+assert_true(identical(row_slug("cmp_design")$covariates, base_row$covariates) &&
+              identical(row_slug("cmp_design")$design_formula_used,
+                        "~Condition * Batch"),
+            "design-differ model keeps covariates but changes formula")
+assert_true(!identical(row_slug("cmp_universe")$gene_universe_hash,
+                       base_row$gene_universe_hash) &&
+              identical(row_slug("cmp_universe")$covariates, base_row$covariates),
+            "universe-differ model changes universe hash only")
+legacy_row <- row_slug("cmp_legacy")
+assert_true(is.na(legacy_row$comparability_fingerprint) &&
+              startsWith(legacy_row$fingerprint_status, "incomplete") &&
+              grepl("design_formula", legacy_row$fingerprint_missing, fixed = TRUE) &&
+              grepl("samples_used", legacy_row$fingerprint_missing, fixed = TRUE) &&
+              startsWith(legacy_row$gene_universe_status, "ok (derived from declared DE table"),
+            "legacy/partial manifest keeps fingerprint NA with explicit statuses")
+bad_row <- row_slug("cmp_bad_universe")
+assert_true(startsWith(bad_row$gene_universe_status, "invalid") &&
+              is.na(bad_row$gene_universe_hash) &&
+              is.na(bad_row$comparability_fingerprint) &&
+              startsWith(bad_row$fingerprint_status, "incomplete"),
+            "inconsistent manifest universe hash is explicit invalid, no fingerprint")
+
+sim_cmp <- utils::read.delim(file.path(out_cmp, "similarity_inferential.tsv"),
+                             check.names = FALSE, stringsAsFactors = FALSE,
+                             na.strings = "NA")
+for (col in c("comparable", "comparability_status", "comparability_details",
+              "samples_match", "design_match", "covariates_match",
+              "universe_match")) {
+  assert_true(col %in% names(sim_cmp), paste("similarity table missing column:", col))
+}
+pair_row <- function(a, b) {
+  sim_cmp[(sim_cmp$model_a_slug == a & sim_cmp$model_b_slug == b) |
+            (sim_cmp$model_a_slug == b & sim_cmp$model_b_slug == a), , drop = FALSE]
+}
+p_same <- pair_row("cmp_base", "cmp_same")
+assert_true(nrow(p_same) == 1L && isTRUE(p_same$comparable) &&
+              identical(p_same$comparability_status, "comparable") &&
+              isTRUE(p_same$samples_match) && isTRUE(p_same$design_match) &&
+              isTRUE(p_same$covariates_match) && isTRUE(p_same$universe_match),
+            "identical models pair is comparable on all components")
+p_samples <- pair_row("cmp_base", "cmp_samples")
+assert_true(nrow(p_samples) == 1L && identical(p_samples$comparable, FALSE) &&
+              identical(p_samples$comparability_status, "incomparable") &&
+              identical(p_samples$samples_match, FALSE) &&
+              isTRUE(p_samples$design_match) && isTRUE(p_samples$covariates_match) &&
+              isTRUE(p_samples$universe_match) &&
+              grepl("samples differ", p_samples$comparability_details, fixed = TRUE),
+            "differing samples flagged pair")
+p_cov <- pair_row("cmp_base", "cmp_covariates")
+assert_true(identical(p_cov$comparable, FALSE) &&
+              identical(p_cov$covariates_match, FALSE) &&
+              grepl("covariate/adjustment sets differ", p_cov$comparability_details,
+                    fixed = TRUE),
+            "differing adjustment set flagged pair")
+p_design <- pair_row("cmp_base", "cmp_design")
+assert_true(identical(p_design$comparable, FALSE) &&
+              identical(p_design$design_match, FALSE) &&
+              isTRUE(p_design$covariates_match) &&
+              grepl("design formula/coefficients differ",
+                    p_design$comparability_details, fixed = TRUE),
+            "differing design formula/coefficients flagged pair")
+p_univ <- pair_row("cmp_base", "cmp_universe")
+assert_true(identical(p_univ$comparable, FALSE) &&
+              identical(p_univ$universe_match, FALSE) &&
+              isTRUE(p_univ$design_match) && isTRUE(p_univ$covariates_match) &&
+              isTRUE(p_univ$samples_match) &&
+              grepl("tested gene universes differ", p_univ$comparability_details,
+                    fixed = TRUE),
+            "differing tested-gene universe flagged pair")
+p_legacy <- pair_row("cmp_base", "cmp_legacy")
+assert_true(nrow(p_legacy) == 1L && is.na(p_legacy$comparable) &&
+              identical(p_legacy$comparability_status, "unknown") &&
+              is.na(p_legacy$design_match) && is.na(p_legacy$samples_match),
+            "legacy model pair is unknown with NA component flags")
+p_bad <- pair_row("cmp_base", "cmp_bad_universe")
+assert_true(nrow(p_bad) == 1L && is.na(p_bad$comparable) &&
+              identical(p_bad$comparability_status, "unknown") &&
+              is.na(p_bad$universe_match),
+            "inconsistent universe model pair is unknown")
+
+pwo <- utils::read.delim(file.path(out_cmp, "pairwise_overlap.tsv"),
+                        check.names = FALSE, stringsAsFactors = FALSE,
+                        na.strings = "NA")
+for (col in c("comparable", "comparability_status", "samples_match",
+              "design_match", "covariates_match", "universe_match")) {
+  assert_true(col %in% names(pwo), paste("pairwise_overlap missing column:", col))
+}
+pwo_samples <- pwo[(pwo$model_a_slug == "cmp_base" & pwo$model_b_slug == "cmp_samples") |
+                     (pwo$model_a_slug == "cmp_samples" & pwo$model_b_slug == "cmp_base"), , drop = FALSE]
+assert_true(nrow(pwo_samples) == 1L && identical(pwo_samples$comparable, FALSE) &&
+              identical(pwo_samples$samples_match, FALSE),
+            "pairwise_overlap carries comparability flags")
+
+cmp_w <- cmp_man$warnings
+cmp_codes <- vapply(cmp_w, function(w) as.character(w$warning_code), character(1))
+cmp_targets <- vapply(cmp_w, function(w) as.character(w$target), character(1))
+cmp_msgs <- vapply(cmp_w, function(w) as.character(w$message), character(1))
+assert_true(sum(cmp_codes == "incomparable_model_pair") == 18L,
+            "18 incomparable model pairs warned (known component difference overrides unknown components)")
+assert_true("comparability_unknown_pairs" %in% cmp_codes,
+            "unknown comparability pairs warned")
+assert_true(sum(cmp_codes == "comparability_fingerprint_incomplete") == 2L,
+            "incomplete fingerprints warned per model")
+assert_true(any(cmp_codes == "manifest_gene_universe_hash_mismatch" &
+                  cmp_targets == "cmp_bad_universe"),
+            "manifest universe hash mismatch explicitly warned")
+assert_true(any(cmp_codes == "incomparable_model_pair" &
+                  cmp_targets == "cmp_base;cmp_samples" &
+                  grepl("samples differ", cmp_msgs, fixed = TRUE)),
+            "warning for differing samples")
+assert_true(any(cmp_codes == "incomparable_model_pair" &
+                  cmp_targets == "cmp_base;cmp_covariates" &
+                  grepl("covariate/adjustment sets differ", cmp_msgs, fixed = TRUE)),
+            "warning for differing adjustment sets")
+assert_true(any(cmp_codes == "incomparable_model_pair" &
+                  cmp_targets == "cmp_base;cmp_design" &
+                  grepl("design formula/coefficients differ", cmp_msgs, fixed = TRUE)),
+            "warning for differing design formula/coefficients")
+assert_true(any(cmp_codes == "incomparable_model_pair" &
+                  cmp_targets == "cmp_base;cmp_universe" &
+                  grepl("tested gene universes differ", cmp_msgs, fixed = TRUE)),
+            "warning for differing tested-gene universe")
+html_cmp <- paste(readLines(file.path(out_cmp, "cross_model.html"), warn = FALSE),
+                  collapse = "\n")
+assert_true(grepl("Comparability fingerprint", html_cmp, fixed = TRUE) &&
+              grepl("warn-and-retain", html_cmp, fixed = TRUE) &&
+              grepl("Comparability fingerprints and pairwise flags", html_cmp,
+                    fixed = TRUE) &&
+              grepl("Interpretation limits", html_cmp, fixed = TRUE),
+            "HTML report documents comparability fingerprint, policy and limits")
+assert_true(grepl("cmp_legacy", html_cmp, fixed = TRUE),
+            "HTML report includes comparability rows for legacy model")
+
+# deterministic fingerprints across repeated runs
+fp_first <- cms$comparability_fingerprint
+r_cmp2 <- run_cross(work, res_cmp, models_cmp, cfg_test)
+assert_true(r_cmp2$status == 0L, paste("comparability rerun failed:", r_cmp2$log))
+cms2 <- utils::read.delim(file.path(r_cmp2$out, "model_summary.tsv"),
+                         check.names = FALSE, stringsAsFactors = FALSE,
+                         na.strings = "NA")
+assert_true(identical(is.na(fp_first), is.na(cms2$comparability_fingerprint)) &&
+              identical(fp_first[!is.na(fp_first)],
+                        cms2$comparability_fingerprint[!is.na(fp_first)]),
+            "comparability fingerprints deterministic across runs")
 cat(sprintf("test_cross_model.R: all checks passed (30-model run %.2f s)\n", elapsed))
