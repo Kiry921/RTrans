@@ -1069,6 +1069,7 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         "time_course/time_course_timepoints.tsv",
         "time_course/time_course_design.tsv",
         "time_course/time_course_issues.tsv",
+        "time_course/time_course_sensitivity.tsv",
         "time_course/time_course_methods.tsv",
     ]
     time_course_inputs = [samples_in, "config/config.yaml", *counts_inputs]

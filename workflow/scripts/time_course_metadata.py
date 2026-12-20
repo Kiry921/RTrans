@@ -37,6 +37,7 @@ from rtrans_core.metadata import (
 TIME_COURSE_TIME_UNITS = ("hours", "days", "weeks", "months", "years")
 TIME_COURSE_TREND_MODELS = ("linear", "spline")
 TIME_COURSE_PADJ_METHODS = ("BH",)
+TIME_COURSE_PADJ_SCOPES = ("per_hypothesis", "global")
 TIME_COURSE_SUBJECT_EFFECTS = ("fixed",)
 TIME_COURSE_HYPOTHESES = (
     "time_effect",
@@ -59,6 +60,7 @@ TIME_COURSE_ALLOWED_KEYS = set(TIME_COURSE_REQUIRED_KEYS) | {
     "lfc_threshold",
     "ci_level",
     "padj_method",
+    "padj_scope",
     "min_samples",
     "min_samples_per_timepoint",
     "min_replicates",
@@ -81,6 +83,7 @@ TIME_COURSE_DEFAULTS = {
     "lfc_threshold": 1.0,
     "ci_level": 0.95,
     "padj_method": "BH",
+    "padj_scope": "per_hypothesis",
     "min_samples": 4,
     "min_samples_per_timepoint": 2,
     "min_replicates": 2,
@@ -247,6 +250,18 @@ def resolve_time_course_config(raw, paired=None):
         )
     else:
         cfg["padj_method"] = pm
+
+    scope = raw.get("padj_scope", "per_hypothesis")
+    if scope is None:
+        scope = "per_hypothesis"
+    if scope not in TIME_COURSE_PADJ_SCOPES:
+        errors.append(
+            "`time_course.padj_scope` must be one of "
+            f"{list(TIME_COURSE_PADJ_SCOPES)} (per_hypothesis or global across "
+            "all tested gene x hypothesis/contrast rows)"
+        )
+    else:
+        cfg["padj_scope"] = scope
 
     # covariates / reference_levels
     covariates = raw.get("covariates", [])

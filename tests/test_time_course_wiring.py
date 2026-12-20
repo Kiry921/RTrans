@@ -101,6 +101,7 @@ class TimeCourseMetadataTests(unittest.TestCase):
         self.assertEqual(cfg["subject_effect"], "fixed")
         self.assertEqual(cfg["trend_model"], "linear")
         self.assertEqual(cfg["padj_method"], "BH")
+        self.assertEqual(cfg["padj_scope"], "per_hypothesis")
         self.assertEqual(cfg["hypotheses"], [
             "time_effect", "group_by_time",
             "within_subject_time_effect", "timepoint_contrasts",
@@ -133,6 +134,11 @@ class TimeCourseMetadataTests(unittest.TestCase):
         self.assertIsNone(cfg4["subject_column"])
         self.assertIsNone(cfg4["subject_column_source"])
         self.assertEqual(cfg4["paired_subject_column"], "subject_id")
+
+        # Explicit global multiplicity scope is accepted and retained.
+        cfg5, errs5 = resolve_time_course_config(time_course_base(padj_scope="global"))
+        self.assertEqual(errs5, [])
+        self.assertEqual(cfg5["padj_scope"], "global")
 
     def test_reference_fixture_clean_and_repeated_subjects(self):
         header, rows = parse_samples_tsv(REF_SAMPLES)
@@ -343,6 +349,9 @@ class TimeCourseConfigValidationTests(unittest.TestCase):
             ("padj_method_bad",
              minimal_cfg(time_course=time_course_base(padj_method="bonferroni")),
              "time_course.padj_method"),
+            ("padj_scope_bad",
+             minimal_cfg(time_course=time_course_base(padj_scope="family")),
+             "time_course.padj_scope"),
             ("hypotheses_invalid",
              minimal_cfg(time_course=time_course_base(hypotheses=["time_effect", "nope"])),
              "hypotheses"),
@@ -509,6 +518,7 @@ class TimeCourseAnalysisPlanTests(unittest.TestCase):
             "time_course/time_course_timepoints.tsv",
             "time_course/time_course_design.tsv",
             "time_course/time_course_issues.tsv",
+            "time_course/time_course_sensitivity.tsv",
             "time_course/time_course_methods.tsv",
         ):
             self.assertIn(rel, rels)
@@ -790,6 +800,7 @@ class TimeCourseEnvironmentWiringTests(unittest.TestCase):
             "timepoint_order", "subject_column", "group_column", "covariates",
             "reference_levels", "hypotheses", "trend_model", "spline_df",
             "padj_threshold", "lfc_threshold", "ci_level", "padj_method",
+            "padj_scope",
             "min_samples", "min_samples_per_timepoint", "min_replicates",
             "min_timepoints", "top_genes", "subject_effect",
         ):
@@ -817,6 +828,28 @@ class TimeCourseEnvironmentWiringTests(unittest.TestCase):
         cleaned = r_script.replace("http://www.w3.org/2000/svg", "")
         self.assertNotIn("http://", cleaned)
         self.assertIn("<svg xmlns=", r_script)
+
+    def test_time_course_validation_report_and_benchmarks_wired(self):
+        self.assertTrue((ROOT / "benchmarks" / "time_course_limma_concordance.R").exists())
+        for rel in (
+            "docs/time_course_validation.md",
+            "docs/validation/README.md",
+            "docs/validation/concordance_report.md",
+            "docs/validation/concordance_metrics.tsv",
+            "docs/validation/concordance_summary.json",
+        ):
+            self.assertTrue((ROOT / rel).exists(), rel)
+        r_script = (ROOT / "workflow" / "scripts" / "time_course.R").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("padj_scope", r_script)
+        self.assertIn("tc_sensitivity_diagnostics", r_script)
+        step_script = (ROOT / "workflow" / "scripts" / "step_time_course.R").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("time_course_sensitivity.tsv", step_script)
+        self.assertIn("multiplicity", step_script)
+        self.assertIn("sensitivity", step_script)
 
 
 if __name__ == "__main__":

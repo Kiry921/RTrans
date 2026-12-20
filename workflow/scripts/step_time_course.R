@@ -20,7 +20,8 @@
 # Outputs (results/time_course/):
 #   time_course_issues.tsv, time_course_timepoints.tsv, time_course_design.tsv,
 #   time_course_genes.tsv, time_course_trajectories.tsv,
-#   time_course_methods.tsv, time_course_trajectories.html, time_course.html,
+#   time_course_sensitivity.tsv, time_course_methods.tsv,
+#   time_course_trajectories.html, time_course.html,
 #   time_course.manifest.json.
 
 .argv <- commandArgs(trailingOnly = TRUE)
@@ -314,6 +315,10 @@ genes_df <- fit$table
 design_df <- fit$design
 hyp_summary <- tc_hypothesis_summary(design_df, genes_df, cfg)
 methods_df <- tc_methods_table(cfg, summary, design_df)
+sensitivity_df <- tc_sensitivity_diagnostics(
+  summary, design_df, genes_df, cfg, timepoints_df, trajectories
+)
+n_sensitivity_warnings <- sum(sensitivity_df$severity == "warning")
 
 # ---- warnings / manifest metadata ------------------------------------------
 warn_list <- list()
@@ -347,6 +352,15 @@ if (n_tested_genes == 0L) {
     "time_course tested zero gene-contrast rows (all genes/designs skipped or not estimable); see time_course_genes.tsv"
   )
 }
+if (n_sensitivity_warnings > 0L) {
+  for (i in which(sensitivity_df$severity == "warning")) {
+    add_warn(
+      paste0("time_course_sensitivity_", sensitivity_df$code[[i]]), "warning",
+      sprintf("time_course sensitivity diagnostic '%s': %s",
+              sensitivity_df$code[[i]], sensitivity_df$detail[[i]])
+    )
+  }
+}
 analysis_status <- if (length(warn_list)) "ok_with_warnings" else "ok"
 
 # ---- write outputs ----------------------------------------------------------
@@ -360,6 +374,7 @@ write_out(timepoints_df, "time_course_timepoints.tsv")
 write_out(design_df, "time_course_design.tsv")
 write_out(genes_df, "time_course_genes.tsv")
 write_out(trajectories, "time_course_trajectories.tsv")
+write_out(sensitivity_df, "time_course_sensitivity.tsv")
 write_out(methods_df, "time_course_methods.tsv")
 
 html_files_preview <- c(
@@ -367,7 +382,7 @@ html_files_preview <- c(
 )
 html <- tc_render_html(
   cfg, summary, timepoints_df, design_df, genes_df, trajectories, issues,
-  methods_df, html_files_preview, analysis_status
+  methods_df, html_files_preview, analysis_status, sensitivity_df
 )
 writeLines(html, file.path(out_dir, "time_course_trajectories.html"), useBytes = TRUE)
 writeLines(html, file.path(out_dir, "time_course.html"), useBytes = TRUE)
@@ -379,11 +394,25 @@ manifest_extra <- list(
   thresholds = list(
     padj_threshold = cfg$padj_threshold, lfc_threshold = cfg$lfc_threshold,
     ci_level = cfg$ci_level, padj_method = cfg$padj_method,
+    padj_scope = cfg$padj_scope,
     min_samples = cfg$min_samples,
     min_samples_per_timepoint = cfg$min_samples_per_timepoint,
     min_replicates = cfg$min_replicates,
     min_timepoints = cfg$min_timepoints,
     top_genes = cfg$top_genes
+  ),
+  multiplicity = list(
+    method = cfg$padj_method, scope = cfg$padj_scope,
+    threshold = cfg$padj_threshold, lfc_threshold = cfg$lfc_threshold
+  ),
+  sensitivity = list(
+    file = "time_course_sensitivity.tsv",
+    n_diagnostics = nrow(sensitivity_df),
+    n_warnings = as.integer(n_sensitivity_warnings),
+    inferential_support = if (n_sensitivity_warnings > 0L) "exploratory_only" else "standard_caution",
+    diagnostics = lapply(seq_len(nrow(sensitivity_df)), function(i) {
+      as.list(sensitivity_df[i, , drop = FALSE])
+    })
   ),
   expression_scale = TC_EXPRESSION_SCALE,
   time_unit = cfg$time_unit,
@@ -402,6 +431,7 @@ manifest_extra <- list(
   counts_validation = counts_validation,
   methods_file = "time_course_methods.tsv",
   design_file = "time_course_design.tsv",
+  sensitivity_file = "time_course_sensitivity.tsv",
   provenance = list(
     samples = basename(samples_path),
     counts_dir = counts_dir,
@@ -417,12 +447,13 @@ write_manifest(manifest_path, step = "time_course", model = NULL,
                files = written, extra = manifest_extra)
 
 log_msg("time_course", sprintf(
-  "Done: %d/%d model-valid samples (base=%d), %d timepoints observed/%d ordered, %d issues (%d errors, %d warnings), %d gene rows tested, %d significant (BH FDR <= %s); time_unit=%s; trend=%s; out=%s",
+  "Done: %d/%d model-valid samples (base=%d), %d timepoints observed/%d ordered, %d issues (%d errors, %d warnings), %d gene rows tested, %d significant (BH FDR %s <= %s), sensitivity warnings=%d; time_unit=%s; trend=%s; out=%s",
   summary$n_model_valid, summary$n_rows, summary$n_base_valid,
   summary$n_observed_timepoints, summary$n_ordered_timepoints,
   summary$n_issues, summary$n_error_issues, summary$n_warning_issues,
   n_tested_genes, sum(genes_df$significant %in% TRUE),
-  format(cfg$padj_threshold), cfg$time_unit, cfg$trend_model, out_dir
+  cfg$padj_scope, format(cfg$padj_threshold),
+  as.integer(n_sensitivity_warnings), cfg$time_unit, cfg$trend_model, out_dir
 ))
 log_msg("time_course", sprintf("Manifest: %s | HTML: %s",
                                manifest_path,

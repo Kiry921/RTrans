@@ -24,20 +24,26 @@
 #                                effects (only when repeated observations exist);
 #     timepoint_contrasts        later timepoints vs the first ordered observed
 #                                timepoint (factor model).
-#   Multiplicity: Benjamini-Hochberg FDR within each hypothesis family
-#   (including gene x contrast pairs); explicit NA/status rows for constant or
-#   non-estimable genes/designs (no silent omissions and no p-values for
-#   descriptive-only summaries).
+#   Multiplicity: Benjamini-Hochberg FDR, either within each hypothesis family
+#   (padj_scope=per_hypothesis, default) or pooled across all tested
+#   gene x hypothesis/contrast rows (padj_scope=global); explicit NA/status rows
+#   for constant or non-estimable genes/designs (no silent omissions and no
+#   p-values for descriptive-only summaries).
 # * Trajectories: per gene x timepoint x group mean/median, n, t-based SE and
 #   CI (t_{1-alpha/2, n-1}); sparse/missing timepoints and group x timepoint
 #   cells are flagged explicitly, never imputed. Irregular schedules are
 #   modelled with the actual numeric time values (no equal-spacing assumption).
+# * Sensitivity diagnostics for small/sparse/unbalanced designs (residual df,
+#   sample size, timepoint coverage, sparse/missing cells) are written to
+#   time_course_sensitivity.tsv, methods table, HTML and manifest; flagged
+#   designs are explicitly marked exploratory rather than confirmatory.
 # * Assumptions/limitations are written to time_course_methods.tsv, the
 #   standalone offline HTML report and the manifest.
 
 TC_TIME_UNITS <- c("hours", "days", "weeks", "months", "years")
 TC_TREND_MODELS <- c("linear", "spline")
 TC_PADJ_METHODS <- c("BH")
+TC_PADJ_SCOPES <- c("per_hypothesis", "global")
 TC_SUBJECT_EFFECTS <- c("fixed")
 TC_HYPOTHESES <- c(
   "time_effect", "group_by_time", "within_subject_time_effect",
@@ -59,6 +65,7 @@ TC_DEFAULTS <- list(
   lfc_threshold = 1.0,
   ci_level = 0.95,
   padj_method = "BH",
+  padj_scope = "per_hypothesis",
   min_samples = 4L,
   min_samples_per_timepoint = 2L,
   min_replicates = 2L,
@@ -241,6 +248,13 @@ tc_merge_config <- function(raw, paired = NULL) {
     stop("`time_course.padj_method` must be one of: ", paste(TC_PADJ_METHODS, collapse = ", "))
   }
   cfg$padj_method <- pm
+
+  pscope <- if (is.null(raw[["padj_scope"]])) "per_hypothesis" else raw[["padj_scope"]]
+  if (!is.character(pscope) || length(pscope) != 1L || !(pscope %in% TC_PADJ_SCOPES)) {
+    stop("`time_course.padj_scope` must be one of: ", paste(TC_PADJ_SCOPES, collapse = ", "),
+         " (per_hypothesis or global across all tested gene x hypothesis/contrast rows)")
+  }
+  cfg$padj_scope <- pscope
 
   # covariates
   covs <- tc_as_vec(raw[["covariates"]])
@@ -1478,10 +1492,17 @@ tc_fit_gene_models <- function(expr_mat, model_records, cfg) {
   }
   tab <- if (length(rows)) do.call(rbind, rows) else tc_empty_genes()
   if (nrow(tab)) {
-    for (hyp in unique(tab$hypothesis)) {
-      idx <- which(tab$hypothesis == hyp & tab$status == "ok" & is.finite(tab$p_value))
+    if (identical(cfg$padj_scope, "global")) {
+      idx <- which(tab$status == "ok" & is.finite(tab$p_value))
       if (length(idx)) {
         tab$padj[idx] <- stats::p.adjust(tab$p_value[idx], method = cfg$padj_method)
+      }
+    } else {
+      for (hyp in unique(tab$hypothesis)) {
+        idx <- which(tab$hypothesis == hyp & tab$status == "ok" & is.finite(tab$p_value))
+        if (length(idx)) {
+          tab$padj[idx] <- stats::p.adjust(tab$p_value[idx], method = cfg$padj_method)
+        }
       }
     }
     tab$significant <- ifelse(is.na(tab$padj), NA, tab$padj <= cfg$padj_threshold)
@@ -1521,6 +1542,142 @@ tc_hypothesis_summary <- function(design, genes, cfg) {
   out
 }
 
+tc_sensitivity_diagnostics <- function(summary, design, genes, cfg,
+                                       timepoints = NULL, trajectories = NULL) {
+  rows <- list()
+  add <- function(code, severity, scope, metric, value, threshold, detail, recommendation) {
+    rows[[length(rows) + 1L]] <<- data.frame(
+      code = as.character(code), severity = as.character(severity),
+      scope = as.character(scope), metric = as.character(metric),
+      value = as.character(value), threshold = as.character(threshold),
+      detail = as.character(detail), recommendation = as.character(recommendation),
+      stringsAsFactors = FALSE
+    )
+  }
+  emit <- function(code, condition, scope, metric, value, threshold,
+                   ok_detail, warn_detail, recommendation) {
+    sev <- if (isTRUE(condition)) "warning" else "info"
+    add(code, sev, scope, metric, value, threshold,
+        if (isTRUE(condition)) warn_detail else ok_detail, recommendation)
+  }
+
+  ok_design <- if (is.data.frame(design) && nrow(design)) {
+    design[design$status == "ok" & is.finite(design$residual_df), , drop = FALSE]
+  } else {
+    design[0, , drop = FALSE]
+  }
+  min_df <- if (is.data.frame(ok_design) && nrow(ok_design)) {
+    min(as.integer(ok_design$residual_df))
+  } else {
+    NA_integer_
+  }
+  emit(
+    "low_residual_df", is.na(min_df) || min_df < 3L, "design",
+    "min_residual_df", if (is.na(min_df)) "NA" else as.character(min_df),
+    "< 3 residual df",
+    sprintf("minimum residual df across estimable models is %d", min_df),
+    sprintf("minimum residual df across estimable models is %d (< 3): t/F tests and p-values are unstable", min_df),
+    "add biological replicates or simplify the model; treat p-values as exploratory"
+  )
+
+  n_tp <- if (!is.null(summary$n_model_timepoints)) {
+    as.integer(summary$n_model_timepoints)
+  } else {
+    length(summary$model_timepoints)
+  }
+  min_tp <- as.integer(cfg$min_timepoints)
+  emit(
+    "minimal_timepoint_coverage", n_tp <= min_tp, "design",
+    "n_model_timepoints", as.character(n_tp),
+    sprintf("> min_timepoints=%d", min_tp),
+    sprintf("%d model-valid timepoints (> min_timepoints=%d)", n_tp, min_tp),
+    sprintf("%d model-valid timepoints (<= min_timepoints=%d): trend shape cannot be checked and tests have limited support", n_tp, min_tp),
+    "add timepoints or keep trends descriptive"
+  )
+
+  n_sparse_tp <- as.integer(if (!is.null(summary$n_sparse_timepoints)) summary$n_sparse_timepoints else 0L)
+  n_missing_tp <- as.integer(if (!is.null(summary$n_missing_timepoints)) summary$n_missing_timepoints else 0L)
+  emit(
+    "sparse_or_missing_timepoints", (n_sparse_tp + n_missing_tp) > 0L,
+    "metadata", "sparse_timepoints;missing_timepoints",
+    sprintf("%d;%d", n_sparse_tp, n_missing_tp), "0;0",
+    sprintf("no sparse or missing requested timepoints (sparse=%d, missing=%d)", n_sparse_tp, n_missing_tp),
+    sprintf("%d sparse and %d missing requested timepoint(s): trajectories/cells remain flagged and are not imputed", n_sparse_tp, n_missing_tp),
+    "increase replication at sparse timepoints or restrict inference to observed timepoints"
+  )
+
+  code_count <- function(nm) {
+    x <- summary$issues_by_code[[nm]]
+    if (is.null(x) || !length(x)) 0L else as.integer(x[[1]])
+  }
+  n_cell_sparse <- code_count("sparse_timepoint_group")
+  n_cell_missing <- code_count("missing_timepoint_group")
+  emit(
+    "sparse_or_missing_group_cells", (n_cell_sparse + n_cell_missing) > 0L,
+    "metadata", "sparse_group_cells;missing_group_cells",
+    sprintf("%d;%d", n_cell_sparse, n_cell_missing), "0;0",
+    sprintf("no sparse or missing group x timepoint cells (sparse=%d, missing=%d)", n_cell_sparse, n_cell_missing),
+    sprintf("%d sparse and %d missing group x timepoint cell(s): group-specific trends rely on unequal support", n_cell_sparse, n_cell_missing),
+    "add samples to empty/sparse group x timepoint cells or avoid group-by-time contrasts"
+  )
+
+  min_tp_n <- NA_integer_
+  if (!is.null(timepoints) && is.data.frame(timepoints) && nrow(timepoints)) {
+    observed_n <- timepoints$n_samples[!is.na(timepoints$observed) & timepoints$observed & is.finite(timepoints$n_samples)]
+    if (length(observed_n)) min_tp_n <- as.integer(min(observed_n))
+  }
+  emit(
+    "small_timepoint_sample_size", is.na(min_tp_n) || min_tp_n < 3L,
+    "metadata", "min_observed_timepoint_samples",
+    if (is.na(min_tp_n)) "NA" else as.character(min_tp_n),
+    "< 3 samples",
+    sprintf("minimum observed samples per timepoint is %d (>= 3)", min_tp_n),
+    sprintf("minimum observed samples per timepoint is %d (< 3): means/variances at that timepoint are unstable", min_tp_n),
+    "add samples at thinly sampled timepoints or avoid contrasts involving them"
+  )
+
+  n_valid <- as.integer(summary$n_model_valid)
+  sample_threshold <- max(as.integer(cfg$min_samples), 6L)
+  emit(
+    "small_sample_size", n_valid < sample_threshold, "design",
+    "n_model_valid", as.character(n_valid),
+    sprintf("< max(min_samples=%d, 6)", as.integer(cfg$min_samples)),
+    sprintf("%d model-valid samples (>= %d)", n_valid, sample_threshold),
+    sprintf("%d model-valid samples (< %d): low power and unstable variance estimates", n_valid, sample_threshold),
+    "add biological replicates; report small-study results as exploratory"
+  )
+
+  n_gene_rows_ok <- if (is.data.frame(genes) && nrow(genes)) sum(genes$status == "ok") else 0L
+  n_genes_total <- if (is.data.frame(genes) && nrow(genes)) length(unique(genes$gene_id)) else 0L
+  n_genes_tested <- if (is.data.frame(genes) && nrow(genes)) length(unique(genes$gene_id[genes$status == "ok"])) else 0L
+  emit(
+    "few_tested_genes", n_genes_total == 0L || n_genes_tested == 0L,
+    "data", "genes_tested",
+    sprintf("%d/%d", n_genes_tested, n_genes_total), ">= 1 tested gene",
+    sprintf("%d/%d genes contributed at least one estimable test (%d ok gene-contrast rows)", n_genes_tested, n_genes_total, n_gene_rows_ok),
+    sprintf("only %d/%d genes contributed an estimable test: results cover limited data", n_genes_tested, n_genes_total),
+    "review expression filtering/constant genes or metadata completeness"
+  )
+
+  if (nrow(do.call(rbind, rows))) {
+    base_warn <- sum(vapply(rows, function(r) identical(r$severity[[1]], "warning"), logical(1)))
+  } else {
+    base_warn <- 0L
+  }
+  add(
+    "inferential_interpretation",
+    if (base_warn > 0L) "warning" else "info", "overall",
+    "sensitivity_warnings", as.character(base_warn), "0 warnings",
+    if (base_warn > 0L) {
+      sprintf("%d sensitivity check(s) flagged small/sparse/unbalanced design: p-values/FDR are exploratory decision support, not confirmatory inference; descriptive trajectories remain available with explicit flags", base_warn)
+    } else {
+      "design passes minimum sensitivity checks; inferential results remain associational (OLS on log2(CPM+1), fixed subject effects, independent errors) and require biological validation"
+    },
+    if (base_warn > 0L) "do not over-interpret nominal significance; increase n/replicates/timepoints or report results as exploratory" else "report assumptions and limitations alongside results"
+  )
+  do.call(rbind, rows)
+}
+
 # ---------------------------------------------------------------------------
 # Methods and HTML report helpers
 # ---------------------------------------------------------------------------
@@ -1531,6 +1688,11 @@ tc_methods_table <- function(cfg, summary, design) {
     if (!nrow(d)) return("not_configured")
     if (all(d$status == "ok")) "ok" else paste(sort(unique(d$status)), collapse = ";")
   }, character(1))
+  scope_text <- if (identical(cfg$padj_scope, "global")) {
+    "across all tested gene x hypothesis/contrast rows (all hypotheses pooled); skipped/non-estimable genes are not tested"
+  } else {
+    "within each hypothesis family across all tested genes (including gene x contrast pairs); skipped/non-estimable genes are not tested"
+  }
   data.frame(
     key = c(
       "module", "time_column", "time_unit", "timepoint_order", "trend_model",
@@ -1541,9 +1703,9 @@ tc_methods_table <- function(cfg, summary, design) {
       "irregular_schedule_policy", "descriptive_only_policy",
       "expression_scale",
       "model_implementation", "uncertainty", "multiplicity_method",
-      "multiplicity_scope", "multiplicity_threshold", "lfc_threshold",
+      "padj_scope", "multiplicity_scope", "multiplicity_threshold", "lfc_threshold",
       "min_samples", "min_samples_per_timepoint", "min_replicates",
-      "min_timepoints", "top_genes", "limitations"
+      "min_timepoints", "top_genes", "sensitivity_policy", "limitations"
     ),
     value = c(
       "time_course (explicit longitudinal/time-course analysis)",
@@ -1568,12 +1730,14 @@ tc_methods_table <- function(cfg, summary, design) {
       "base R OLS with explicit design matrices (qr/xtx inversion), partial t tests (1 df) and partial F tests (>1 df); no limma/DESeq2 mixed effects",
       sprintf("t-based standard error and CI at level %s for trajectory means (n>=2); coefficients: t/F tests with residual df", format(cfg$ci_level)),
       cfg$padj_method,
-      "within each hypothesis family across all tested genes (including gene x contrast pairs); skipped/non-estimable genes are not tested",
+      cfg$padj_scope,
+      scope_text,
       format(cfg$padj_threshold), format(cfg$lfc_threshold),
       as.character(cfg$min_samples), as.character(cfg$min_samples_per_timepoint),
       as.character(cfg$min_replicates), as.character(cfg$min_timepoints),
       as.character(cfg$top_genes),
-      "small n/unbalanced designs, sparse/missing timepoints flagged not imputed, fixed subject effects only (between-subject covariates constant within subject can be confounded with subject fixed effects), irregular schedules use actual numeric times, multiple testing controlled per hypothesis via BH FDR, models assume independent errors (no repeated-measures covariance structure), results are associations not causality"
+      "time_course_sensitivity.tsv records residual-df, sample-size, timepoint-coverage and sparse/missing-cell diagnostics; any warning marks p-values/FDR as exploratory decision support rather than confirmatory inference",
+      sprintf("small n/unbalanced designs, sparse/missing timepoints flagged not imputed, fixed subject effects only (between-subject covariates constant within subject can be confounded with subject fixed effects), irregular schedules use actual numeric times, multiple testing controlled via BH FDR (%s scope: %s), models assume independent errors (no repeated-measures covariance structure), results are associations not causality", cfg$padj_method, cfg$padj_scope)
     ),
     stringsAsFactors = FALSE
   )
@@ -1722,7 +1886,8 @@ tc_svg_trajectory <- function(gene_id, traj_gene, cfg, time_meta) {
 }
 
 tc_render_html <- function(cfg, summary, timepoints, design, genes, traj, issues,
-                           methods_df, files_list, manifest_status) {
+                           methods_df, files_list, manifest_status,
+                           sensitivity = NULL) {
   tested <- genes[genes$status == "ok" & is.finite(genes$padj), , drop = FALSE]
   selected_genes <- character()
   if (nrow(tested)) {
@@ -1767,7 +1932,7 @@ tc_render_html <- function(cfg, summary, timepoints, design, genes, traj, issues
         "time_column", "time_unit", "timepoint_order", "trend_model", "spline_df",
         "subject_column", "subject_column_source", "subject_effect",
         "group_column", "covariates", "reference_levels", "hypotheses",
-        "padj_threshold", "lfc_threshold", "ci_level", "padj_method",
+        "padj_threshold", "lfc_threshold", "ci_level", "padj_method", "padj_scope",
         "min_samples", "min_samples_per_timepoint", "min_replicates",
         "min_timepoints", "top_genes"
       ),
@@ -1783,7 +1948,7 @@ tc_render_html <- function(cfg, summary, timepoints, design, genes, traj, issues
         if (length(cfg$reference_levels)) paste(names(cfg$reference_levels), unlist(cfg$reference_levels, use.names = FALSE), sep = "=", collapse = "; ") else "none",
         paste(cfg$hypotheses, collapse = ", "),
         as.character(cfg$padj_threshold), as.character(cfg$lfc_threshold),
-        as.character(cfg$ci_level), tc_chr1(cfg$padj_method),
+        as.character(cfg$ci_level), tc_chr1(cfg$padj_method), tc_chr1(cfg$padj_scope),
         as.character(cfg$min_samples), as.character(cfg$min_samples_per_timepoint),
         as.character(cfg$min_replicates), as.character(cfg$min_timepoints),
         as.character(cfg$top_genes)
@@ -1797,7 +1962,8 @@ tc_render_html <- function(cfg, summary, timepoints, design, genes, traj, issues
     "<li>Repeated observations: subject fixed effects only (no random/mixed models); within-subject hypothesis requires repeated subjects and is reported not_applicable otherwise.</li>",
     "<li>Records with missing/invalid time, duplicate sample, duplicate subject x timepoint, missing group/subject/covariate or out-of-order timepoint are excluded explicitly; no imputation.</li>",
     "<li>Sparse and requested-missing timepoints/cells are flagged and shown with n=0 and NA statistics; they are never interpolated.</li>",
-    "<li>Gene tests are OLS models on log2(CPM+1): partial t (1 df) or partial F (&gt;1 df) tests, BH FDR within each hypothesis family; constant/non-estimable genes keep explicit statuses and NA p-values.</li>",
+    "<li>Gene tests are OLS models on log2(CPM+1): partial t (1 df) or partial F (&gt;1 df) tests, BH FDR with the configured scope (per_hypothesis or global across all hypotheses); constant/non-estimable genes keep explicit statuses and NA p-values.</li>",
+    "<li>Sensitivity diagnostics (residual df, sample size, timepoint coverage, sparse/missing cells) are reported in time_course_sensitivity.tsv; warning rows mean p-values/FDR are exploratory decision support, not confirmatory inference.</li>",
     "<li>Trajectory medians/means are descriptive without p-values; uncertainty is t-based SE/CI at the configured level (n &gt;= 2).</li>",
     "</ul>",
     "<h2>Metadata and schedule summary</h2>",
@@ -1826,15 +1992,22 @@ tc_render_html <- function(cfg, summary, timepoints, design, genes, traj, issues
     "<p>Hypotheses: <code>time_effect</code> (overall trend/spline), <code>group_by_time</code> (group-specific trend differences vs explicit reference), <code>within_subject_time_effect</code> (time trend with subject fixed effects), <code>timepoint_contrasts</code> (later timepoints vs first ordered observed timepoint). Non-applicable or non-estimable designs are explicit statuses without silent fallback.</p>",
     tc_html_table(design, "time_course_design.tsv (model formulas, rank, residual df, contrasts and statuses)", max_rows = 100L),
     "<h2>Gene-level hypothesis tests</h2>",
-    sprintf("<p>Expression scale: <code>%s</code>. Tested rows with status ok: %d. Significant by BH FDR &le; %s: %d. Full table: <code>time_course_genes.tsv</code> (constant/skipped genes have explicit status and NA p-values). Multiplicity uses BH FDR within each hypothesis family.</p>",
+    sprintf("<p>Expression scale: <code>%s</code>. Tested rows with status ok: %d. Significant by BH FDR &le; %s: %d. Full table: <code>time_course_genes.tsv</code> (constant/skipped genes have explicit status and NA p-values). Multiplicity uses BH FDR %s.</p>",
             tc_html_escape(TC_EXPRESSION_SCALE),
             sum(genes$status == "ok"), tc_html_escape(as.character(cfg$padj_threshold)),
-            sum(genes$significant %in% TRUE)),
+            sum(genes$significant %in% TRUE),
+            if (identical(cfg$padj_scope, "global")) "across all hypotheses pooled (global)" else "within each hypothesis family"),
     tc_html_table(top_table, "Top gene results per hypothesis (decision support only; full TSV is not truncated)", max_rows = 100L),
     "<h2>Trajectories with uncertainty (top genes)</h2>",
     sprintf("<p>Showing up to top_genes=%d gene(s) selected by smallest BH-adjusted p-value (or first trajectory genes if no inferential results). Points show group mean; bars/band show t-based CI at level %s; hollow points mark sparse cells; dashed vertical lines mark requested missing timepoints. Descriptive means/medians carry no p-values.</p>",
             cfg$top_genes, tc_html_escape(as.character(cfg$ci_level))),
     if (length(svgs)) paste0("<div>", paste0("<div class='traj'>", svgs, "</div>", collapse = "\n"), "</div>") else "<p><em>No trajectories available.</em></p>",
+    "<h2>Sensitivity diagnostics (small/sparse designs)</h2>",
+    if (is.data.frame(sensitivity) && nrow(sensitivity)) {
+      tc_html_table(sensitivity, "time_course_sensitivity.tsv (warning rows mark exploratory-only inference)", max_rows = 100L)
+    } else {
+      "<p><em>No sensitivity diagnostics available.</em></p>"
+    },
     "<h2>Methods, assumptions and diagnostics</h2>",
     tc_html_table(methods_df, "time_course_methods.tsv", max_rows = 100L),
     "<h2>Files</h2>",

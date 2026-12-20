@@ -713,6 +713,15 @@ properties:
         type: string
         enum: [BH]
         default: BH
+      padj_scope:
+        type: string
+        enum: [per_hypothesis, global]
+        default: per_hypothesis
+        description: >-
+          Multiple-testing family: per_hypothesis runs BH separately within each
+          hypothesis family (default, backwards compatible); global pools all
+          tested gene x hypothesis/contrast rows before BH. The selected scope
+          is recorded in manifest/methods/HTML/report.
       min_samples:
         type: integer
         minimum: 2

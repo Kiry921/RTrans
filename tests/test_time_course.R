@@ -97,6 +97,7 @@ base_raw <- list(
 cfg_ref <- tc_merge_config(base_raw)
 assert_true(cfg_ref$time_unit == "days" && cfg_ref$trend_model == "linear" &&
               cfg_ref$subject_effect == "fixed" && cfg_ref$padj_method == "BH" &&
+              cfg_ref$padj_scope == "per_hypothesis" &&
               cfg_ref$padj_threshold == 0.05 && cfg_ref$ci_level == 0.95 &&
               cfg_ref$spline_df == 3L && cfg_ref$min_samples == 4L,
             "documented defaults")
@@ -141,6 +142,10 @@ assert_error(tc_merge_config(modifyList(base_raw, list(subject_effect = "random"
              "subject_effect", "random subject effect rejected")
 assert_error(tc_merge_config(modifyList(base_raw, list(padj_method = "bonferroni"))),
              "padj_method", "unsupported padj method rejected")
+assert_error(tc_merge_config(modifyList(base_raw, list(padj_scope = "family"))),
+             "padj_scope", "unsupported padj scope rejected")
+cfg_global_scope <- tc_merge_config(modifyList(base_raw, list(padj_scope = "global")))
+assert_true(cfg_global_scope$padj_scope == "global", "global padj_scope accepted")
 assert_error(tc_merge_config(modifyList(base_raw, list(padj_threshold = 0))),
              "padj_threshold", "padj_threshold must be > 0")
 assert_error(tc_merge_config(modifyList(base_raw, list(min_timepoints = 1L))),
@@ -415,6 +420,20 @@ exp_padj <- stats::p.adjust(fam$p_value, method = "BH")
 assert_true(isTRUE(all.equal(fam$padj, exp_padj, tolerance = 1e-10)),
             "BH FDR computed across tested genes within hypothesis")
 
+# Global FDR: explicit padj_scope=global pools all tested gene x hypothesis/contrast rows
+cfg_global_fit <- cfg_ref
+cfg_global_fit$padj_scope <- "global"
+fit_global <- tc_fit_gene_models(expr_model, model_records, cfg_global_fit)
+g_global <- fit_global$table
+ok_glob <- g_global$status == "ok" & is.finite(g_global$p_value)
+exp_global <- stats::p.adjust(g_global$p_value[ok_glob], method = "BH")
+assert_true(isTRUE(all.equal(g_global$padj[ok_glob], exp_global, tolerance = 1e-10)),
+            "global padj equals BH across all pooled tested rows")
+assert_true(any(abs(g_global$padj[ok_glob] - gtab$padj[ok_glob]) > 1e-12),
+            "global scope differs from per-hypothesis family adjustment")
+assert_true(all(g_global$padj[ok_glob] >= g_global$p_value[ok_glob] - 1e-12),
+            "pooled BH adjusted p-values are never below raw p-values")
+
 # group_by_time: independent lm(y ~ time * group) interaction
 ref_group <- summary(stats::lm(y_gxt ~ model_times * factor(model_groups, levels = c("A", "B"))))$coefficients
 int_names <- grep("^model_times:factor", rownames(ref_group), value = TRUE)
@@ -564,16 +583,74 @@ assert_true(hyp_sub$time_effect$status == "ok" &&
             "hypothesis summary statuses")
 
 # ---------------------------------------------------------------------------
-# 5. Methods, HTML escaping/offline contract
+# 5. Methods, sensitivity diagnostics, HTML escaping/offline contract
 # ---------------------------------------------------------------------------
 methods_df <- tc_methods_table(cfg_ref, meta_ref$summary, fit_ref$design)
 for (key in c("limitations", "multiplicity_method", "multiplicity_scope",
+              "padj_scope", "sensitivity_policy",
               "uncertainty", "repeated_measures_policy", "irregular_schedule_policy",
               "expression_scale", "hypothesis_status")) {
   assert_true(key %in% methods_df$key, paste("methods key present:", key))
 }
+assert_true(identical(
+  methods_df$value[methods_df$key == "padj_scope"], "per_hypothesis"
+), "methods record default padj_scope")
+assert_true(grepl("within each hypothesis family",
+                  methods_df$value[methods_df$key == "multiplicity_scope"],
+                  fixed = TRUE),
+            "methods record per-hypothesis multiplicity scope")
+methods_global <- tc_methods_table(cfg_global_fit, meta_ref$summary, fit_global$design)
+assert_true(identical(
+  methods_global$value[methods_global$key == "padj_scope"], "global"
+), "methods record global padj_scope")
+assert_true(grepl("across all tested gene x hypothesis/contrast rows",
+                  methods_global$value[methods_global$key == "multiplicity_scope"],
+                  fixed = TRUE),
+            "methods record global multiplicity scope text")
 assert_true(any(grepl("log2", methods_df$value[methods_df$key == "expression_scale"], fixed = TRUE)),
             "expression scale documented")
+
+sens_ref <- tc_sensitivity_diagnostics(
+  meta_ref$summary, fit_ref$design, fit_ref$table, cfg_ref,
+  meta_ref$timepoints, traj_ref
+)
+for (col in c("code", "severity", "scope", "metric", "value", "threshold",
+              "detail", "recommendation")) {
+  assert_true(col %in% colnames(sens_ref), paste("sensitivity column present:", col))
+}
+assert_true(nrow(sens_ref) >= 7L, "sensitivity diagnostics rows present")
+assert_true(all(sens_ref$severity == "info"),
+            "clean reference has no sensitivity warnings")
+assert_true(any(sens_ref$code == "inferential_interpretation"),
+            "inferential interpretation row present")
+assert_true(grepl("associational",
+                  sens_ref$detail[sens_ref$code == "inferential_interpretation"],
+                  fixed = TRUE),
+            "clean reference interpretation notes associational scope")
+
+sparse_model_records <- Filter(function(r) isTRUE(r$included_model), meta_sparse$records)
+sparse_model_samples <- vapply(sparse_model_records, function(r) r$sample, character(1))
+expr_sparse_model <- expr_sparse[, match(sparse_model_samples, colnames(expr_sparse)),
+                                 drop = FALSE]
+fit_sparse <- tc_fit_gene_models(expr_sparse_model, sparse_model_records, cfg_sparse)
+sens_sparse <- tc_sensitivity_diagnostics(
+  meta_sparse$summary, fit_sparse$design, fit_sparse$table, cfg_sparse,
+  meta_sparse$timepoints, traj_sparse
+)
+assert_true(any(sens_sparse$severity == "warning"),
+            "sparse design sensitivity diagnostics warn")
+sparse_sens_codes <- sens_sparse$code[sens_sparse$severity == "warning"]
+assert_true(any(c("sparse_or_missing_timepoints",
+                  "sparse_or_missing_group_cells",
+                  "small_timepoint_sample_size") %in% sparse_sens_codes),
+            "sparse design flags expected sensitivity codes")
+assert_true(grepl("exploratory",
+                  sens_sparse$detail[sens_sparse$code == "inferential_interpretation"],
+                  fixed = TRUE),
+            "sparse design marks inference exploratory")
+assert_true(identical(
+  sens_sparse$severity[sens_sparse$code == "inferential_interpretation"], "warning"
+), "sparse interpretation row is warning severity")
 assert_true(identical(tc_html_escape("<g>&\"'"), "&lt;g&gt;&amp;&quot;&#39;"),
             "HTML escaping of special characters")
 assert_true(identical(tc_html_escape(NA_character_), ""), "HTML escape NA")
@@ -632,8 +709,18 @@ assert_true(identical(man$step, "time_course"), "manifest step")
 assert_true(identical(man$status, "ok"), "manifest status ok for clean reference")
 assert_true(identical(man$time_unit, "days") &&
               identical(man$config$time_column, "time_days") &&
+              identical(man$config$padj_scope, "per_hypothesis") &&
               identical(man$trend_model, "linear"),
-            "manifest explicit time metadata")
+            "manifest explicit time metadata and default padj_scope")
+assert_true(identical(man$multiplicity$method, "BH") &&
+              identical(man$multiplicity$scope, "per_hypothesis") &&
+              identical(man$thresholds$padj_scope, "per_hypothesis"),
+            "manifest records multiplicity method and default scope")
+assert_true(man$sensitivity$n_warnings == 0L &&
+              identical(man$sensitivity$inferential_support, "standard_caution") &&
+              identical(man$sensitivity$file, "time_course_sensitivity.tsv") &&
+              man$sensitivity$n_diagnostics >= 7L,
+            "manifest records clean sensitivity diagnostics")
 assert_true(identical(man$subject_column_source, "time_course.subject_column"),
             "manifest subject source")
 assert_true(man$metadata_summary$n_rows == 12L &&
@@ -651,7 +738,8 @@ expected_files <- c(
   "time_course.html", "time_course_trajectories.html",
   "time_course_genes.tsv", "time_course_trajectories.tsv",
   "time_course_timepoints.tsv", "time_course_design.tsv",
-  "time_course_issues.tsv", "time_course_methods.tsv"
+  "time_course_issues.tsv", "time_course_sensitivity.tsv",
+  "time_course_methods.tsv"
 )
 listed_files <- as.character(unlist(man$files))
 assert_true(all(expected_files %in% listed_files), "manifest lists all canonical outputs")
@@ -682,6 +770,16 @@ cli_issues <- utils::read.delim(file.path(out_ref, "time_course_issues.tsv"),
                                 sep = "\t", header = TRUE, check.names = FALSE,
                                 stringsAsFactors = FALSE)
 assert_true(nrow(cli_issues) == 0L, "reference dataset has zero issues")
+cli_sens <- utils::read.delim(file.path(out_ref, "time_course_sensitivity.tsv"),
+                              sep = "\t", header = TRUE, check.names = FALSE,
+                              stringsAsFactors = FALSE)
+assert_true(nrow(cli_sens) >= 7L && all(cli_sens$severity == "info"),
+            "CLI sensitivity table clean for reference")
+assert_true(any(cli_sens$code == "inferential_interpretation"),
+            "CLI sensitivity table has interpretation row")
+assert_true(grepl("Sensitivity diagnostics", html_text, fixed = TRUE) &&
+              grepl("time_course_sensitivity.tsv", html_text, fixed = TRUE),
+            "HTML embeds sensitivity diagnostics table")
 cli_design <- utils::read.delim(file.path(out_ref, "time_course_design.tsv"),
                                 sep = "\t", header = TRUE, check.names = FALSE,
                                 stringsAsFactors = FALSE)
@@ -692,8 +790,46 @@ cli_methods <- utils::read.delim(file.path(out_ref, "time_course_methods.tsv"),
                                  sep = "\t", header = TRUE, check.names = FALSE,
                                  stringsAsFactors = FALSE)
 assert_true(any(grepl("limitation", cli_methods$key)) &&
-              any(grepl("multiplicity", cli_methods$key)),
+              any(grepl("multiplicity", cli_methods$key)) &&
+              identical(cli_methods$value[cli_methods$key == "padj_scope"],
+                        "per_hypothesis"),
             "methods/assumptions/limitations documented")
+
+# Global FDR CLI run: explicit padj_scope=global pools all hypotheses
+out_global <- file.path(work, "results_global", "time_course")
+raw_global <- modifyList(raw_gl, list(padj_scope = "global"))
+run_global <- run_cli(out_global, ref_samples_path, ref_counts_path, raw_global,
+                      file.path(work, "time_course_global.log"))
+assert_true(run_global$status == 0,
+            paste("global time_course CLI exit status:", run_global$status, "\n", run_global$log))
+man_global <- jsonlite::fromJSON(file.path(out_global, "time_course.manifest.json"),
+                                 simplifyVector = FALSE)
+assert_true(identical(man_global$config$padj_scope, "global") &&
+              identical(man_global$multiplicity$scope, "global") &&
+              identical(man_global$thresholds$padj_scope, "global") &&
+              identical(man_global$status, "ok"),
+            "global scope recorded in manifest")
+genes_global <- utils::read.delim(file.path(out_global, "time_course_genes.tsv"),
+                                  sep = "\t", header = TRUE, check.names = FALSE,
+                                  stringsAsFactors = FALSE)
+ok_g <- genes_global$status == "ok" & is.finite(genes_global$p_value)
+assert_true(isTRUE(all.equal(genes_global$padj[ok_g],
+                             stats::p.adjust(genes_global$p_value[ok_g], method = "BH"),
+                             tolerance = 1e-10)),
+            "CLI global padj equals pooled BH across hypotheses")
+assert_true(any(abs(genes_global$padj[ok_g] - cli_genes$padj[ok_g]) > 1e-12),
+            "CLI global scope differs from per-hypothesis scope")
+methods_global_cli <- utils::read.delim(file.path(out_global, "time_course_methods.tsv"),
+                                        sep = "\t", header = TRUE, check.names = FALSE,
+                                        stringsAsFactors = FALSE)
+assert_true(identical(
+  methods_global_cli$value[methods_global_cli$key == "padj_scope"], "global"
+), "CLI methods record global scope")
+html_global <- paste(readLines(file.path(out_global, "time_course_trajectories.html"),
+                               warn = FALSE), collapse = "\n")
+assert_true(grepl("global", html_global, fixed = TRUE) &&
+              grepl("across all hypotheses pooled", html_global, fixed = TRUE),
+            "global scope rendered in HTML report")
 
 # Sparse + missing timepoint CLI run: explicit warning status and flags
 out_sparse <- file.path(work, "results_sparse", "time_course")
@@ -721,6 +857,11 @@ for (expected in c("time_course_missing_timepoint", "time_course_sparse_timepoin
                    "time_course_sparse_timepoint_group")) {
   assert_true(expected %in% warn_codes, paste("manifest warning present:", expected))
 }
+assert_true(any(grepl("^time_course_sensitivity_", warn_codes)),
+            "sparse design emits sensitivity warning code")
+assert_true(man_sparse$sensitivity$n_warnings > 0L &&
+              identical(man_sparse$sensitivity$inferential_support, "exploratory_only"),
+            "sparse manifest marks inference exploratory")
 sp_issues <- utils::read.delim(file.path(out_sparse, "time_course_issues.tsv"),
                                sep = "\t", header = TRUE, check.names = FALSE,
                                stringsAsFactors = FALSE)
