@@ -1598,7 +1598,7 @@ shebang, CLI `bin/rtrans.py`, логика в `workflow/scripts/compare_runs.py`
 Шаг `workflow/scripts/dashboard.py` (шаблон `workflow/scripts/dashboard_template.html`,
 правило `workflow/rules/dashboard.smk`) делает большие отчёты доступными для поиска
 **без запущенного R/Quarto-сервера и без сети/CDN** (issue #18). Правило запускается
-обычным Python из `run:`-блока, поэтому R-пакеты не требуются; цель `dashboard_all`
+обычным Python из внешнего `script:`-wrapper'а (`workflow/scripts/rule_dashboard.py`), поэтому R-пакеты не требуются; цель `dashboard_all`
 включена в `all`, флаг `steps.dashboard` по умолчанию `true`, параметры `dashboard:`
 описаны в схеме и `config/config.yaml`:
 
@@ -1997,9 +1997,10 @@ never credited», missing/partial манифестов и версий, план
   `organism.profile: custom`, `legacy: false`), выполняет реальный DAG
   `snakemake all --cores 2`, затем проверяет результаты
   `bin/check_results.py --config`, `bin/check_run.py` и
-  `bin/check_e2e_fixture.py` (ключевые манифесты/отчёты, выводы правил с
-  `run:`, включая `analysis_plan`/`report_params`/`summary_report_params`/
-  `dashboard`/`run_manifest`, и legacy-disabled путь для не-legacy организма).
+  `bin/check_e2e_fixture.py` (ключевые манифесты/отчёты, выводы Python-правил
+  через внешние `script:`-обёртки, включая
+  `analysis_plan`/`report_params`/`summary_report_params`/`dashboard`/
+  `run_manifest`, и legacy-disabled путь для не-legacy организма).
   Статическая проводка профиля/окружения/CI проверяется
   `tests/test_e2e_ci.py`;
 - **dry-run** Snakemake (`snakemake -n --cores 1`) на конфигурации примера.
@@ -2081,7 +2082,7 @@ bin/rtrans-params-to-yaml.py   конвертер Excel → config/
 bin/check_config.py            проверка config.yaml (схема, модели, consistency; --configfile/--json)
 bin/check_results.py           проверка манифестов/файлов/отчётов (--config, включая run_manifest)
 bin/check_run.py               проверка целостности run_manifest (SHA-256, same-size) и RO-Crate экспорт
-bin/check_e2e_fixture.py       проверка ключевых артефактов/run:-правил офлайн e2e-фикстуры (issue #32)
+bin/check_e2e_fixture.py       проверка ключевых артефактов/script:-правил офлайн e2e-фикстуры (issue #32)
 bin/rtrans                     исполняемый POSIX-лаунчер CLI (rtrans compare, issue #20)
 bin/rtrans.py                  CLI rtrans: подкоманда compare (issue #20)
 workflow/scripts/compare_runs.py  сравнение двух запусков: metadata/design/effects/корреляции/HTML (issue #20)

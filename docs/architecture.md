@@ -1931,7 +1931,8 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   интерактивные volcano-графики и zoomable heatmap с аннотациями, при этом
   сохраняются строгие контракты манифестов, разделение descriptive two-sample и
   inferential моделей, явное отображение `NA`/missing/skipped и fallback'и без JS.
-- **Правило/шаг.** `workflow/rules/dashboard.smk` (Python `run:`-блок без R/Quarto,
+- **Правило/шаг.** `workflow/rules/dashboard.smk` (Python через внешний
+  `script:`-wrapper `workflow/scripts/rule_dashboard.py`, без R/Quarto,
   `threads: 1`, `resources.dashboard_mem_mb` = 2000, benchmark
   `logs/benchmarks/dashboard.tsv`, log `logs/dashboard.log`);
   `workflow/scripts/dashboard.py` — генератор, `workflow/scripts/dashboard_template.html`
@@ -2743,8 +2744,10 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   `bin/check_e2e_fixture.py` дополнительно проверяет отсутствие legacy
   артефактов (`results/prepare.manifest.json`, `CPMs.tsv`,
   `results/models/*/de/de.manifest.json` и т. п.).
-- **Проверка `run:`-правил:** verifier требует наличия валидных результатов
-  правил, реализованных через Snakemake `run:` (а не `shell:`):
+- **Проверка Python script-правил:** verifier требует наличия валидных
+  результатов правил, реализованных через внешние `script:`-обёртки (бывшие
+  in-process `run:`-правила, переведённые в issue #33 для корректной
+  benchmark-атрибуции):
   `analysis_plan` (`results/analysis_plan.json`), `report_params`
   (`report_params.json`), `summary_report_params`
   (`summary_report_params.json`), `dashboard` (`dashboard.manifest.json` +
@@ -2770,6 +2773,6 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   `python bin/check_e2e_fixture.py --project ... --profile ci_smoke`.
 - **Тесты проводки:** `tests/test_e2e_ci.py` проверяет job/окружение/шаги/
   артефакты CI, профиль `ci_smoke` (генерация, legacy-disabled план,
-  валидность конфигурации), наличие `run:`-блоков у проверяемых правил,
-  документацию и fail-fast verifier; `tests/test_benchmark_fixtures.py`
+  валидность конфигурации), наличие внешних `script:`-wrapper'ов у проверяемых
+  правил, документацию и fail-fast verifier; `tests/test_benchmark_fixtures.py`
   продолжает покрывать три измерительных профиля.

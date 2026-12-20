@@ -200,12 +200,11 @@ python bin/check_e2e_fixture.py --project /tmp/rtrans_e2e_ci --profile ci_smoke
 
 `bin/check_e2e_fixture.py` verifies the key manifests/reports, explicit
 `skipped` statuses for descriptive-only steps, the legacy-disabled skip reasons
-(`not_applicable_for_organism`) and outputs of Snakemake `run:` rules
-(`analysis_plan`, `report_params`, `summary_report_params`, `dashboard`,
-`run_manifest`). CI archives `snakemake.log`, `config/`, `logs/` and `results/`
-with `if: always()`.
-
-### Recorded server measurement (2026-12-18)
+(`not_applicable_for_organism`) and outputs of the Python rules executed as
+external `script:` wrappers (`analysis_plan`, `report_params`,
+`summary_report_params`, `dashboard`, `run_manifest`; formerly in-process
+`run:` rules, moved in issue #33 for valid benchmark attribution). CI archives
+`snakemake.log`, `config/`, `logs/` and `results/` with `if: always()`.
 
 ### Recorded server measurement (2026-12-20, issue #33 attribution fix)
 

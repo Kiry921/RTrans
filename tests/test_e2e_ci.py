@@ -163,23 +163,29 @@ class E2eFixtureProfileTests(unittest.TestCase):
             self.assertTrue((cache / "sets" / "bench_sets.tsv.gz").is_file())
             self.assertTrue((out / "benchmark_fixture.json").is_file())
 
-    def test_verifier_has_run_rule_and_checker_cli_fail_fast(self):
+    def test_verifier_has_external_python_rules_and_checker_cli_fail_fast(self):
         snakefile = (ROOT / "Snakefile").read_text(encoding="utf-8")
         self.assertIn("rule analysis_plan:", snakefile)
-        self.assertIn("run:\n        from analysis_plan import write_analysis_plan",
-                      snakefile)
-        for rel, rule_block_needle in (
-            ("workflow/rules/reports.smk", "rule report_params:"),
-            ("workflow/rules/reports.smk", "rule summary_report_params:"),
-            ("workflow/rules/dashboard.smk", "rule dashboard:"),
-            ("workflow/rules/run_manifest.smk", "rule run_manifest:"),
+        self.assertIn("rule_analysis_plan.py", snakefile)
+        # Issue #33 moved benchmarked Python rules from in-process `run:` blocks
+        # to external wrapper scripts so Snakemake can attribute CPU/memory.
+        for rel, rule_block_needle, wrapper in (
+            ("Snakefile", "rule analysis_plan:", "rule_analysis_plan.py"),
+            ("workflow/rules/reports.smk", "rule report_params:", "rule_report_params.py"),
+            ("workflow/rules/reports.smk", "rule summary_report_params:",
+             "rule_summary_report_params.py"),
+            ("workflow/rules/dashboard.smk", "rule dashboard:", "rule_dashboard.py"),
+            ("workflow/rules/run_manifest.smk", "rule run_manifest:", "rule_run_manifest.py"),
+            ("workflow/rules/de_excel.smk", "rule de_excel:", "rule_de_excel.py"),
         ):
             text = (ROOT / rel).read_text(encoding="utf-8")
             start = text.find(rule_block_needle)
             self.assertGreaterEqual(start, 0, f"{rule_block_needle} not found in {rel}")
             next_rule = text.find("\nrule ", start + 1)
             block = text[start:] if next_rule < 0 else text[start:next_rule]
-            self.assertIn("\n    run:\n", block, f"{rule_block_needle} has no run: block")
+            self.assertIn("\n    script:\n", block, f"{rule_block_needle} has no script: wrapper")
+            self.assertIn(wrapper, block, f"{rule_block_needle} does not reference {wrapper}")
+            self.assertTrue((ROOT / "workflow" / "scripts" / wrapper).is_file(), wrapper)
 
         with tempfile.TemporaryDirectory() as td:
             proc = subprocess.run(
