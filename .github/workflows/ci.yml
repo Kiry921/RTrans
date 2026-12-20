@@ -20,7 +20,7 @@ jobs:
         run: |
           coverage run -m unittest discover -s tests -p "test_*.py" -v
           coverage report \
-            --include="workflow/scripts/env_lock.py,workflow/scripts/analysis_plan.py,workflow/scripts/config_validation.py,workflow/scripts/run_manifest.py,workflow/scripts/dashboard.py,workflow/scripts/gene_lookup.py" \
+            --include="workflow/scripts/env_lock.py,workflow/scripts/analysis_plan.py,workflow/scripts/config_validation.py,workflow/scripts/run_manifest.py,workflow/scripts/dashboard.py,workflow/scripts/gene_lookup.py,workflow/scripts/step_registry.py,workflow/scripts/rtrans_core/*.py" \
             --fail-under=70
 
   static-analysis:
@@ -39,6 +39,18 @@ jobs:
         run: >-
           python -m ruff format --check
           workflow/scripts/env_lock.py
+          workflow/scripts/step_registry.py
+          workflow/scripts/rtrans_core/__init__.py
+          workflow/scripts/rtrans_core/env_lock.py
+          workflow/scripts/rtrans_core/hashing.py
+          workflow/scripts/rtrans_core/io.py
+          workflow/scripts/rtrans_core/lock_parse.py
+          workflow/scripts/rtrans_core/metadata.py
+          workflow/scripts/rtrans_core/numbers.py
+          workflow/scripts/rtrans_core/paths.py
+          workflow/scripts/rtrans_core/tables.py
+          workflow/scripts/rtrans_core/text.py
+          workflow/scripts/rtrans_core/time.py
           workflow/scripts/rule_analysis_plan.py
           workflow/scripts/rule_dashboard.py
           workflow/scripts/rule_de_excel.py
@@ -47,6 +59,7 @@ jobs:
           workflow/scripts/rule_summary_report_params.py
           bin/check_env_lock.py
           bin/check_static.py
+          tests/test_core_refactor.py
           tests/test_env_lock.py
           tests/test_static_analysis.py
       - name: MyPy incremental type-check allowlist
@@ -103,6 +116,8 @@ jobs:
         run: Rscript bin/check_r_syntax.R
       - name: R coverage ratchet on core modules
         run: Rscript bin/check_r_coverage.R
+      - name: R design-spec core unit tests
+        run: Rscript tests/test_design_spec.R
       - name: R count_io unit tests
         run: Rscript tests/test_count_io.R
       - name: R counts cache unit/integration tests

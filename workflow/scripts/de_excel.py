@@ -36,7 +36,6 @@ import base64
 import csv
 import json
 import math
-import os
 import shutil
 import sys
 from datetime import datetime
@@ -49,6 +48,9 @@ except ImportError as exc:  # pragma: no cover - dependency error path
     _XLSXWRITER_IMPORT_ERROR = exc
 else:
     _XLSXWRITER_IMPORT_ERROR = None
+
+from rtrans_core.io import atomic_write_json as _atomic_write_json_core
+from rtrans_core.text import first_scalar_string
 
 SCHEMA_VERSION = 1
 WORKBOOK_FILENAME = "de_excel.xlsx"
@@ -184,18 +186,7 @@ def read_json_file(path):
 
 
 def write_json_atomic(path, payload):
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + f".tmp.{os.getpid()}")
-    try:
-        with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
-            json.dump(payload, fh, ensure_ascii=False, indent=2, default=str)
-            fh.write("\n")
-        os.replace(tmp, path)
-    finally:
-        if tmp.exists():
-            tmp.unlink()
-    return path
+    return _atomic_write_json_core(path, payload, indent=2, default=str)
 
 
 def clean_output_dir(out_dir):
@@ -328,16 +319,7 @@ def declared_file_problem(manifest, base_dir, rel):
 
 
 def _scalar(value):
-    if value is None:
-        return None
-    if isinstance(value, (list, tuple)):
-        if not value:
-            return None
-        return _scalar(value[0])
-    if isinstance(value, dict):
-        return None
-    s = str(value).strip()
-    return s if s else None
+    return first_scalar_string(value, first_item_only=True)
 
 
 def _string_list(value):

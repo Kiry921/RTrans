@@ -37,7 +37,6 @@ import argparse
 import copy
 import csv
 import glob
-import hashlib
 import importlib.metadata
 import json
 import os
@@ -51,6 +50,17 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+
+from rtrans_core.env_lock import parse_explicit_lock
+from rtrans_core.hashing import sha256_bytes, sha256_file
+from rtrans_core.io import (
+    atomic_write_json as _atomic_write_json_core,
+    atomic_write_text as _write_text_atomic_core,
+    read_json_strict as _read_json,
+)
+from rtrans_core.lock_parse import parse_conda_lock_dependencies
+from rtrans_core.paths import default_project_root
+from rtrans_core.time import utc_now_iso
 
 RUN_MANIFEST_SCHEMA_VERSION = 1
 RUN_MANIFEST_KIND = "rtrans_run_manifest"
@@ -105,14 +115,11 @@ PYTHON_PACKAGE_NAMES = [
 # Generic helpers
 # ---------------------------------------------------------------------------
 def _default_root() -> Path:
-    return Path(__file__).resolve().parents[2]
+    return default_project_root(anchor=__file__)
 
 
 def _now_iso(moment: datetime | None = None) -> str:
-    moment = moment or datetime.now(timezone.utc)
-    if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=timezone.utc)
-    return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return utc_now_iso(moment)
 
 
 def _abs_path(path, root) -> Path:
@@ -139,54 +146,18 @@ def canonical_json(obj: Any) -> str:
                       separators=(",", ":"), default=str)
 
 
-def sha256_bytes(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
 def sha256_text(text: str) -> str:
     return sha256_bytes(text.encode("utf-8"))
 
 
-def sha256_file(path) -> str:
-    h = hashlib.sha256()
-    with open(path, "rb") as fh:
-        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
 def _write_json_atomic(path, payload, indent: int = 2, sort_keys: bool = False) -> Path:
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}.{secrets.token_hex(3)}")
-    try:
-        with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
-            json.dump(payload, fh, ensure_ascii=False, indent=indent,
-                      sort_keys=sort_keys, default=str)
-            fh.write("\n")
-        os.replace(tmp, path)
-    finally:
-        if tmp.exists():
-            tmp.unlink()
-    return path
+    return _atomic_write_json_core(
+        path, payload, indent=indent, sort_keys=sort_keys, default=str
+    )
 
 
 def _write_text_atomic(path, text: str) -> Path:
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}.{secrets.token_hex(3)}")
-    try:
-        with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
-            fh.write(text)
-        os.replace(tmp, path)
-    finally:
-        if tmp.exists():
-            tmp.unlink()
-    return path
-
-
-def _read_json(path):
-    return json.loads(Path(path).read_text(encoding="utf-8"))
+    return _write_text_atomic_core(path, text)
 
 
 def _read_json_if_exists(path):
@@ -298,31 +269,7 @@ def collect_git_info(root) -> dict:
 # Environment lock, runtime and package versions
 # ---------------------------------------------------------------------------
 def _parse_lock_dependencies(text: str) -> list:
-    try:
-        data = yaml.safe_load(text) or {}
-    except Exception:
-        data = None
-    if isinstance(data, dict):
-        deps = data.get("dependencies", [])
-        out = []
-        if isinstance(deps, list):
-            for item in deps:
-                if isinstance(item, str):
-                    s = item.strip()
-                    if s and not s.startswith("#"):
-                        out.append(s)
-                elif isinstance(item, dict):
-                    out.append(json.dumps(item, ensure_ascii=False, sort_keys=True))
-        if out:
-            return out
-    out = []
-    for line in text.splitlines():
-        s = line.strip()
-        if not s or s.startswith("#") or s.endswith(":"):
-            continue
-        if s.startswith("- "):
-            out.append(s[2:].strip())
-    return out
+    return parse_conda_lock_dependencies(text, dict_format="json")
 
 
 def _python_package_versions(names=None) -> dict:
@@ -409,8 +356,6 @@ def collect_environment(root, env_rel: str = DEFAULT_ENV_REL,
                         include_content: bool = True,
                         pinned_lock_rel: str = DEFAULT_PINNED_LOCK_REL) -> dict:
     """Capture environment spec, explicit conda lockfile and runtime versions."""
-    from env_lock import parse_explicit_lock
-
     root = Path(root)
     env_path = _abs_path(env_rel, root)
     lock = {

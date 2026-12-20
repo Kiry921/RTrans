@@ -31,7 +31,6 @@ from __future__ import annotations
 import base64
 import csv
 import gzip
-import html
 import json
 import math
 import os
@@ -41,6 +40,14 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
+
+from rtrans_core.io import (
+    atomic_write_json as _atomic_write_json_core,
+    atomic_write_text as _atomic_write_text_core,
+    read_json_or_none as _read_json,
+    write_tsv as _core_write_tsv,
+)
+from rtrans_core.text import html_escape as _core_html_escape
 
 GENE_LOOKUP_SCHEMA_VERSION = 1
 DEFAULT_MAX_EMBEDDED_EXPRESSION_VALUES = 500_000
@@ -214,48 +221,31 @@ def _fmt_num(value, digits=12):
 
 
 def _write_tsv(path, columns, rows):
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", encoding="utf-8", newline="") as fh:
-        writer = csv.writer(fh, delimiter="\t", lineterminator="\n")
-        writer.writerow(columns)
-        for row in rows:
-            vals = []
-            for col in columns:
-                v = row.get(col) if isinstance(row, dict) else None
-                if v is None:
-                    vals.append("NA")
-                elif isinstance(v, bool):
-                    vals.append("TRUE" if v else "FALSE")
-                elif isinstance(v, float):
-                    vals.append(_fmt_num(v) if col not in ("own_kME",) else _fmt_num(v))
-                else:
-                    vals.append(str(v).replace("\t", " ").replace("\r", " ").replace("\n", " "))
-            writer.writerow(vals)
+    formatted = []
+    for row in rows:
+        vals = []
+        for col in columns:
+            v = row.get(col) if isinstance(row, dict) else None
+            if v is None:
+                vals.append("NA")
+            elif isinstance(v, bool):
+                vals.append("TRUE" if v else "FALSE")
+            elif isinstance(v, float):
+                vals.append(_fmt_num(v))
+            else:
+                vals.append(str(v).replace("\t", " ").replace("\r", " ").replace("\n", " "))
+        formatted.append(vals)
+    return _core_write_tsv(path, columns, formatted, cell=lambda v: v)
 
 
 def _atomic_write_text(path, text):
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + f".tmp.{os.getpid()}")
-    try:
-        with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
-            fh.write(text)
-        os.replace(tmp, path)
-    finally:
-        if tmp.exists():
-            tmp.unlink()
-    return path
+    return _atomic_write_text_core(path, text)
 
 
 def _atomic_write_json(path, payload):
-    return _atomic_write_text(
-        path,
-        json.dumps(
-            payload, ensure_ascii=False, separators=(",", ":"), sort_keys=False,
-            allow_nan=False,
-        )
-        + "\n",
+    return _atomic_write_json_core(
+        path, payload, indent=None, sort_keys=False,
+        ensure_ascii=False, allow_nan=False, separators=(",", ":"),
     )
 
 
@@ -276,13 +266,6 @@ def _read_tsv_rows(path):
                 row[str(key).strip()] = value
             rows.append(row)
         return fields, rows
-
-
-def _read_json(path):
-    try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
-    except Exception:
-        return None
 
 
 def _rel_display(path, root):
@@ -1575,9 +1558,7 @@ def search_genes(query, genes):
 # HTML rendering
 # ---------------------------------------------------------------------------
 def _html_escape(value):
-    if value is None:
-        return ""
-    return html.escape(str(value), quote=True)
+    return _core_html_escape(value, na="", quote=True)
 
 
 def _data_json_for_script(data):

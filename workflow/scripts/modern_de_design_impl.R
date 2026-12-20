@@ -2,29 +2,12 @@
 # counts, CPM matrix and annotation loading.  Owns cpm_matrix.tsv and the
 # design stage state/manifest (issue #9).
 
-modern_de_spec_text <- function(x) {
-  if (is.null(x) || !length(x)) return(NULL)
-  s <- trimws(as.character(x)[1])
-  if (is.na(s) || !nzchar(s)) NULL else s
-}
+modern_de_spec_text <- function(x) design_spec_text(x)
 
-modern_de_bt <- function(x) paste0("`", gsub("`", "\\\\`", x), "`")
+modern_de_bt <- function(x) design_backtick(x)
 
 modern_de_rewrite_formula_expr <- function(expr, map) {
-  if (is.symbol(expr)) {
-    nm <- as.character(expr)
-    if (nm %in% names(map)) return(as.name(map[[nm]]))
-    return(expr)
-  }
-  if (is.call(expr)) {
-    for (i in seq_along(expr)) {
-      if (i == 1L) next
-      ei <- tryCatch(expr[[i]], error = function(e) NULL)
-      if (is.null(ei) || identical(ei, quote(expr = ))) next
-      expr[[i]] <- modern_de_rewrite_formula_expr(ei, map)
-    }
-  }
-  expr
+  design_rewrite_formula_expr(expr, map)
 }
 
 modern_de_design_stage <- function(ctx) {
@@ -89,13 +72,10 @@ modern_de_design_stage <- function(ctx) {
   if (isTRUE(model_paired_flag) && !isTRUE(paired_cfg$active)) {
     stop("Model '", model, "': `paired: true` requires top-level `paired.subject_column` configuration")
   }
-  contrast_raw <- model_spec$contrast
-  if (is.list(contrast_raw) && is.null(names(contrast_raw)) && length(contrast_raw) == 3L) {
-    contrast_raw <- vapply(contrast_raw, function(x) as.character(x)[1], character(1))
-  }
-  if (is.list(contrast_raw) && !length(contrast_raw)) contrast_raw <- NULL
-  if (is.character(contrast_raw) && all(!nzchar(trimws(contrast_raw)))) contrast_raw <- NULL
-  if (!is.null(contrast_raw) && !(is.list(contrast_raw) || (is.character(contrast_raw) && length(contrast_raw) == 3L))) {
+  contrast_spec <- design_normalize_contrast(model_spec$contrast)
+  contrast_raw <- if (identical(contrast_spec$status, "absent")) NULL else model_spec$contrast
+  if (identical(contrast_spec$status, "invalid") &&
+      identical(contrast_spec$detail, "invalid_shape")) {
     stop("Model '", model, "': invalid `contrast` specification; expected {factor, numerator, denominator} or a 3-item list")
   }
   if (!is.null(coef_explicit) && !is.null(contrast_raw)) {
@@ -115,26 +95,26 @@ modern_de_design_stage <- function(ctx) {
 
   formula_input <- NULL
   if (!is.null(formula_explicit)) {
-    fstr <- formula_explicit
-    if (!startsWith(fstr, "~")) fstr <- paste("~", fstr)
-    formula_input <- tryCatch(as.formula(fstr), error = function(e) stop("Invalid formula for model '", model, "': ", conditionMessage(e)))
-    if (attr(terms(formula_input), "response") != 0L) {
-      stop("Model '", model, "': formula must not contain a response variable (use e.g. '~ treatment + age')")
-    }
-    predictors <- unique(all.vars(formula_input))
-    formula_source <- "config"
-    if (!length(predictors) || any(predictors == ".")) {
+    formula_info <- design_parse_formula(formula_explicit)
+    if (!isTRUE(formula_info$ok)) {
+      if (identical(formula_info$error, "invalid_formula_syntax")) {
+        stop("Invalid formula for model '", model, "': ", formula_info$message)
+      }
+      if (identical(formula_info$error, "formula_has_response")) {
+        stop("Model '", model, "': formula must not contain a response variable (use e.g. '~ treatment + age')")
+      }
       stop("Model '", model, "': formula must reference explicit predictor columns")
     }
-    design_formula_display <- fstr
+    formula_input <- formula_info$formula_input
+    predictors <- formula_info$predictors
+    formula_source <- "config"
+    design_formula_display <- formula_info$fstr
   } else {
-    model_clean <- gsub("~", "", model, fixed = TRUE)
-    predictors <- trimws(strsplit(model_clean, "+", fixed = TRUE)[[1]])
-    predictors <- unique(predictors[nzchar(predictors)])
+    derived <- design_derived_predictors(model)
+    predictors <- derived$predictors
     if (!length(predictors)) stop("Model '", model, "' has no predictors")
     formula_source <- "derived"
-    display_pred <- vapply(predictors, function(p) if (identical(make.names(p), p)) p else modern_de_bt(p), character(1))
-    design_formula_display <- paste("~", paste(display_pred, collapse = " + "))
+    design_formula_display <- derived$formula
   }
   if (!length(predictors)) stop("Model '", model, "' has no predictors")
 
@@ -142,41 +122,31 @@ modern_de_design_stage <- function(ctx) {
   # effect.  Explicit formulas must include the subject column when paired is
   # requested; derived formulas get the subject fixed effect prepended unless
   # the model explicitly opts out with `paired: false`.  No silent omission.
-  paired_model <- FALSE
-  paired_subject_omitted <- FALSE
-  if (isTRUE(paired_cfg$active)) {
-    subj_in <- paired_cfg$subject_column %in% predictors
-    if (!is.null(formula_explicit)) {
-      if (isTRUE(model_paired_flag) && !subj_in) {
-        stop("Model '", model, "': `paired: true` requires subject_column '",
-             paired_cfg$subject_column, "' in the design formula")
-      }
-      if (identical(model_paired_flag, FALSE) && subj_in) {
-        stop("Model '", model, "': `paired: false` conflicts with a formula containing subject_column '",
-             paired_cfg$subject_column, "'")
-      }
-      paired_model <- subj_in
-      paired_subject_omitted <- !subj_in && !identical(model_paired_flag, FALSE)
-    } else {
-      if (!identical(model_paired_flag, FALSE)) {
-        if (!subj_in) {
-          predictors <- unique(c(paired_cfg$subject_column, predictors))
-          display_pred <- vapply(predictors, function(p) if (identical(make.names(p), p)) p else modern_de_bt(p), character(1))
-          design_formula_display <- paste("~", paste(display_pred, collapse = " + "))
-          formula_source <- "derived_paired"
-        }
-        paired_model <- paired_cfg$subject_column %in% predictors
-      } else {
-        paired_model <- paired_cfg$subject_column %in% predictors
-        if (paired_model) {
-          stop("Model '", model, "': `paired: false` conflicts with subject_column '",
-               paired_cfg$subject_column, "' in the derived predictors")
-        }
-      }
+  paired_res <- design_resolve_paired(
+    formula_explicit, model_paired_flag, predictors, paired_cfg
+  )
+  if (!isTRUE(paired_res$ok)) {
+    if (identical(paired_res$error, "paired_true_requires_subject_in_formula")) {
+      stop("Model '", model, "': `paired: true` requires subject_column '",
+           paired_cfg$subject_column, "' in the design formula")
     }
-  } else if (isTRUE(model_paired_flag)) {
+    if (identical(paired_res$error, "paired_false_conflicts_subject_in_formula")) {
+      stop("Model '", model, "': `paired: false` conflicts with a formula containing subject_column '",
+           paired_cfg$subject_column, "'")
+    }
+    if (identical(paired_res$error, "paired_false_conflicts_subject_in_derived")) {
+      stop("Model '", model, "': `paired: false` conflicts with subject_column '",
+           paired_cfg$subject_column, "' in the derived predictors")
+    }
     stop("Model '", model, "': `paired: true` requires top-level `paired.subject_column` configuration")
   }
+  if (isTRUE(paired_res$changed)) {
+    predictors <- paired_res$predictors
+    design_formula_display <- paired_res$formula
+    formula_source <- paired_res$formula_source
+  }
+  paired_model <- isTRUE(paired_res$paired_model)
+  paired_subject_omitted <- isTRUE(paired_res$subject_omitted)
   paired_subject_column <- if (isTRUE(paired_model)) paired_cfg$subject_column else ""
   if (length(predictors) && paired_cfg$active && !paired_model && isTRUE(paired_subject_omitted)) {
     log_msg("modern_de", sprintf(
@@ -208,18 +178,12 @@ modern_de_design_stage <- function(ctx) {
   contrast_factor <- contrast_num <- contrast_den <- NULL
   contrast_factor_safe <- NULL
   if (!is.null(contrast_raw)) {
-    if (is.list(contrast_raw) && !is.null(names(contrast_raw))) {
-      contrast_factor <- modern_de_spec_text(contrast_raw$factor)
-      contrast_num <- modern_de_spec_text(contrast_raw$numerator)
-      contrast_den <- modern_de_spec_text(contrast_raw$denominator)
-    } else if (is.character(contrast_raw) && length(contrast_raw) == 3L) {
-      contrast_factor <- modern_de_spec_text(contrast_raw[1])
-      contrast_num <- modern_de_spec_text(contrast_raw[2])
-      contrast_den <- modern_de_spec_text(contrast_raw[3])
-    }
-    if (any(vapply(list(contrast_factor, contrast_num, contrast_den), is.null, logical(1)))) {
+    if (identical(contrast_spec$status, "invalid")) {
       stop("Model '", model, "': `contrast` must define factor, numerator and denominator")
     }
+    contrast_factor <- contrast_spec$factor
+    contrast_num <- contrast_spec$numerator
+    contrast_den <- contrast_spec$denominator
     if (!(contrast_factor %in% predictors)) {
       stop("Model '", model, "': contrast factor '", contrast_factor, "' is not a model predictor")
     }
@@ -333,8 +297,9 @@ modern_de_design_stage <- function(ctx) {
   if (!("(Intercept)" %in% colnames(design))) {
     stop("Model '", model, "': formula must include an intercept (e.g. '~ treatment + age')")
   }
-  design_rank <- qr(design)$rank
-  if (design_rank < ncol(design)) {
+  design_info <- design_matrix_info(design)
+  design_rank <- design_info$design_rank
+  if (isTRUE(design_info$rank_deficient)) {
     extra_msg <- if (isTRUE(paired_model)) {
       sprintf(paste0(" Paired design with subject_column '%s': subject fixed effects are aliased with ",
                      "other predictors (check subject x condition/group confounding, missing pairs or ",
@@ -344,7 +309,7 @@ modern_de_design_stage <- function(ctx) {
       " Check for constant/collinear/aliased predictors."
     }
     stop(sprintf("Design matrix is rank-deficient for model '%s' (rank %d < %d columns: %s).%s",
-                 model, design_rank, ncol(design), paste(colnames(design), collapse = ", "), extra_msg))
+                 model, design_rank, design_info$design_columns, paste(colnames(design), collapse = ", "), extra_msg))
   }
   non_int_cols <- setdiff(colnames(design), "(Intercept)")
 
@@ -380,32 +345,28 @@ modern_de_design_stage <- function(ctx) {
   effect_description <- NULL
   if (!is.null(contrast_raw)) {
     f <- contrast_factor; f_safe <- contrast_factor_safe; num <- contrast_num; den <- contrast_den
-    if (!is.factor(meta2[[f_safe]])) {
+    cv_res <- design_contrast_vector(design, design_formula, meta2, f_safe, num, den)
+    if (identical(cv_res$status, "not_factor")) {
       stop("Model '", model, "': predictor '", f, "' used in factor contrast must be categorical")
     }
-    lv <- levels(meta2[[f_safe]])
-    if (!(num %in% lv)) {
+    if (!isTRUE(cv_res$numerator_present)) {
       stop("Contrast numerator level '", num, "' not found in predictor '", f, "' levels: ",
-           paste(lv, collapse = ", "))
+           paste(cv_res$levels, collapse = ", "))
     }
-    if (!(den %in% lv)) {
+    if (!isTRUE(cv_res$denominator_present)) {
       stop("Contrast denominator level '", den, "' not found in predictor '", f, "' levels: ",
-           paste(lv, collapse = ", "))
+           paste(cv_res$levels, collapse = ", "))
     }
-    tmpl <- meta2[1, , drop = FALSE]
-    row_num <- tmpl; row_num[[f_safe]] <- factor(num, levels = lv)
-    row_den <- tmpl; row_den[[f_safe]] <- factor(den, levels = lv)
-    X2 <- model.matrix(design_formula, data = rbind(row_num, row_den))
-    if (!all(colnames(design) %in% colnames(X2))) {
+    if (identical(cv_res$status, "align_failed")) {
       stop("Failed to align design columns when building contrast vector for model '", model, "'")
     }
-    cv <- X2[1, colnames(design)] - X2[2, colnames(design)]
-    names(cv) <- colnames(design)
-    if (anyNA(cv)) stop("Failed to build contrast vector for model '", model, "'")
-    if (all(abs(cv) < 1e-12)) {
+    if (identical(cv_res$status, "na")) {
+      stop("Failed to build contrast vector for model '", model, "'")
+    }
+    if (identical(cv_res$status, "zero")) {
       stop("Contrast '", num, "' vs '", den, "' for '", f, "' yields a zero contrast vector")
     }
-    contrast_vec <- cv
+    contrast_vec <- cv_res$vector
     contrast_info <- list(factor = f, numerator = num, denominator = den)
     effect_description <- sprintf("%s: %s vs %s", f, num, den)
   } else if (!is.null(coef_explicit)) {
@@ -446,12 +407,11 @@ modern_de_design_stage <- function(ctx) {
     effect_cv <- as.numeric(contrast_vec)
     names(effect_cv) <- names(contrast_vec)
   } else if (!is.null(coef_col)) {
-    effect_cv <- stats::setNames(rep(0, ncol(design)), colnames(design))
-    effect_cv[coef_col] <- 1
+    effect_cv <- design_coefficient_vector(design, coef_col)
   }
   effect_estimable <- TRUE
   if (!is.null(effect_cv)) {
-    effect_estimable <- paired_effect_estimable(design, effect_cv)
+    effect_estimable <- design_effect_estimable(design, effect_cv)
     if (!isTRUE(effect_estimable)) {
       stop("Tested effect (", effect_description, ") is not estimable in the design matrix for model '", model,
            "' (contrast/coefficient is not in the row space of the design matrix",

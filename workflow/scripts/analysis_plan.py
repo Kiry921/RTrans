@@ -34,7 +34,6 @@ from __future__ import annotations
 
 import argparse
 import copy
-import hashlib
 import json
 import os
 import re
@@ -43,42 +42,29 @@ from pathlib import Path
 
 import yaml
 
+from rtrans_core.hashing import (
+    normalized_file_sha256,
+    normalized_sha256 as normalized_sha256,
+    sha256_file,
+)
+from rtrans_core.paths import default_project_root, display_path
+from step_registry import (
+    ENRICHMENT_DBS,
+    LEGACY_GLOBAL_STEPS,
+    LEGACY_MODEL_STEPS,
+    MODERN_DE_STAGE_IDS,
+    MODERN_FEATURES,
+    PROFILE_DBS,
+    PUBLICATION_STEP_OUTPUTS,
+    STEP_ORDER,
+    iter_flag_specs,
+    model_manifest_entries,
+    report_entries,
+    top_manifest_entries,
+)
+
 PLAN_SCHEMA_VERSION = 1
 PLAN_FILENAME = "analysis_plan.json"
-
-ENRICHMENT_DBS = [
-    "go", "kegg", "reactome", "disease_ontology", "wikipathways",
-    "disgenet", "ncg",
-]
-PROFILE_DBS = ["go", "kegg", "reactome", "topgo", "topgo_enriched"]
-MODERN_FEATURES = [
-    "deseq2", "limma_voom", "limma_trend", "fgsea", "gsva", "ssgsea", "plots",
-]
-MODERN_DE_STAGE_IDS = (
-    "modern_de_design", "modern_de_de", "modern_de_genesets", "modern_de_plots",
-)
-
-# Canonical publication outputs (results-relative) produced by the global
-# `publication` step.  Keep this list in sync with
-# workflow/scripts/publication.py:PUBLICATION_OUTPUTS.
-PUBLICATION_STEP_OUTPUTS = (
-    "publication/publication.manifest.json",
-    "publication/methods.md",
-    "publication/methods.docx",
-    "publication/software_versions.tsv",
-    "publication/references.bib",
-    "publication/supplementary_tables/samples.tsv",
-    "publication/supplementary_tables/sample_groups.tsv",
-    "publication/supplementary_tables/models_design.tsv",
-    "publication/supplementary_tables/de_methods.tsv",
-    "publication/supplementary_tables/de_comparison.tsv",
-    "publication/supplementary_tables/qc_summary.tsv",
-    "publication/supplementary_tables/resources_timings.tsv",
-    "publication/supplementary_tables/skipped_fallbacks.tsv",
-)
-
-LEGACY_MODEL_STEPS = ("de", "heatmaps", "indetails", "kegg_viz")
-LEGACY_GLOBAL_STEPS = ("prepare", "summaries")
 
 _SKIP_NOT_APPLICABLE = "not_applicable_for_organism"
 _SKIP_DISABLED = "disabled_by_config"
@@ -91,9 +77,7 @@ _SKIP_NOT_REQUIRED = "not_required"
 # Basic helpers
 # ---------------------------------------------------------------------------
 def _default_root(root=None):
-    if root is None:
-        return Path(__file__).resolve().parents[2]
-    return Path(root)
+    return default_project_root(root, __file__)
 
 
 def deep_merge(base, override):
@@ -112,20 +96,7 @@ def deep_merge(base, override):
 
 def _display_path(path, root):
     """Display an input/output path relative to root when possible."""
-    if path is None:
-        return None
-    p = Path(str(path))
-    root = Path(root)
-    try:
-        if not p.is_absolute():
-            p = root / p
-        rel = p.resolve().relative_to(root.resolve())
-        return rel.as_posix()
-    except Exception:
-        try:
-            return p.resolve().as_posix()
-        except Exception:
-            return p.as_posix().replace("\\", "/")
+    return display_path(path, root)
 
 
 def _join_posix(base, rel):
@@ -140,18 +111,6 @@ def _join_posix(base, rel):
     return f"{base}/{rel}"
 
 
-def normalized_sha256(data):
-    """SHA-256 of bytes/str with CRLF/CR line endings normalized to LF.
-
-    Used for plan/snapshot drift checks so the same logical content hashes
-    identically on Windows and Linux checkouts.
-    """
-    if isinstance(data, str):
-        data = data.encode("utf-8")
-    data = bytes(data).replace(b"\r\n", b"\n").replace(b"\r", b"\n")
-    return hashlib.sha256(data).hexdigest()
-
-
 def _file_sha256(path, normalize_newlines=True):
     """SHA-256 of file contents, normalizing text line endings to LF.
 
@@ -161,26 +120,8 @@ def _file_sha256(path, normalize_newlines=True):
     ``normalize_newlines=False`` only for binary payloads.
     """
     if not normalize_newlines:
-        h = hashlib.sha256()
-        with open(path, "rb") as fh:
-            for chunk in iter(lambda: fh.read(1024 * 1024), b""):
-                h.update(chunk)
-        return h.hexdigest()
-    h = hashlib.sha256()
-    pending_cr = False
-    with open(path, "rb") as fh:
-        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
-            if pending_cr:
-                chunk = b"\r" + chunk
-                pending_cr = False
-            if chunk.endswith(b"\r"):
-                chunk = chunk[:-1]
-                pending_cr = True
-            chunk = chunk.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
-            h.update(chunk)
-    if pending_cr:
-        h.update(b"\n")
-    return h.hexdigest()
+        return sha256_file(path)
+    return normalized_file_sha256(path)
 
 
 # ---------------------------------------------------------------------------
@@ -360,42 +301,10 @@ def _lookup_step_flag(cfg, path, default):
 
 def _flag_mapping(cfg):
     flags = {}
-    for sid, flag, default in [
-        ("prepare", "prepare", True),
-        ("de", "de", True),
-        ("heatmaps", "heatmaps", True),
-        ("indetails", "indetails", True),
-        ("kegg_viz", "kegg_viz", True),
-        ("summaries", "summaries", True),
-        ("modern_de", "modern_de", True),
-        ("de_comparison", "de_comparison", True),
-        ("de_excel", "de_excel", True),
-        ("enrichplot_viz", "enrichplot_viz", True),
-        ("cross_model", "cross_model", True),
-        ("gene_lookup", "gene_lookup", True),
-        ("reports", "reports", True),
-        ("dashboard", "dashboard", True),
-        ("wgcna", "wgcna", False),
-        ("annotation_coverage", "annotation_coverage", True),
-        ("qc", "qc", True),
-        ("survival", "survival", False),
-        ("time_course", "time_course", False),
-        ("run_manifest", "run_manifest", True),
-        ("publication", "publication", True),
-    ]:
-        flags[sid] = (flag, *_lookup_step_flag(cfg, flag, default))
-    for db in ENRICHMENT_DBS:
-        for kind in ("classic", "trends"):
-            sid = f"enrichment_{db}_{kind}"
-            flag = f"enrichment.{db}_{kind}"
-            flags[sid] = (flag, *_lookup_step_flag(cfg, flag, False))
-    flags["enrichment_topgo"] = (
-        "enrichment.topgo", *_lookup_step_flag(cfg, "enrichment.topgo", False)
-    )
-    for db in PROFILE_DBS:
-        sid = f"profile_{db}"
-        flag = f"expression_profiles.{db}"
-        flags[sid] = (flag, *_lookup_step_flag(cfg, flag, False))
+    for spec in iter_flag_specs():
+        flags[spec.id] = (
+            spec.flag, *_lookup_step_flag(cfg, spec.flag, spec.default)
+        )
     return flags
 
 
@@ -1683,135 +1592,15 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         outputs_root=[result_root("run_manifest.json")],
     )
 
-    step_order = [
-        "prepare", "de", "heatmaps", "indetails", "kegg_viz",
-    ]
-    step_order += [
-        f"enrichment_{db}_{kind}"
-        for db in ENRICHMENT_DBS for kind in ("classic", "trends")
-    ]
-    step_order += ["enrichment_topgo"]
-    step_order += [f"profile_{db}" for db in PROFILE_DBS]
-    step_order += [
-        "summaries", "annotation_resources", "wikipathways_gmt",
-        "qc", "annotation_coverage",
-        "modern_de_design", "modern_de_de", "modern_de_genesets",
-        "modern_de_plots", "modern_de", "de_comparison", "de_excel",
-        "enrichplot_viz", "cross_model", "gene_lookup", "wgcna", "survival",
-        "time_course", "reports", "dashboard", "run_manifest", "publication",
-    ]
+    step_order = list(STEP_ORDER)
     steps = {sid: step_defs[sid] for sid in step_order if sid in step_defs}
 
     # ---- expected outputs (same ordering as historical check_results) ----
-    model_manifests = {slug: {} for slug in slugs}
-    for slug in slugs:
-        mp = model_manifests[slug]
-        if enabled.get("modern_de"):
-            mp["modern"] = f"models/{slug}/modern/modern_de.manifest.json"
-        if enabled.get("de_comparison"):
-            mp["de_comparison"] = f"models/{slug}/de_comparison/de_comparison.manifest.json"
-        if enabled.get("de_excel"):
-            mp["de_excel"] = f"models/{slug}/de_excel/de_excel.manifest.json"
-        if enabled.get("enrichplot_viz"):
-            mp["enrichplot"] = f"models/{slug}/enrichplot/enrichplot.manifest.json"
-        if enabled.get("de"):
-            mp["de"] = f"models/{slug}/de/de.manifest.json"
-        for key in ("heatmaps", "indetails", "kegg_viz"):
-            if enabled.get(key):
-                mp[key] = f"models/{slug}/{key}/{key}.manifest.json"
-        for db in ENRICHMENT_DBS:
-            for kind in ("classic", "trends"):
-                sid = f"enrichment_{db}_{kind}"
-                if enabled.get(sid):
-                    mp[sid] = f"models/{slug}/{sid}/{sid}.manifest.json"
-        if enabled.get("enrichment_topgo"):
-            mp["enrichment_topgo"] = (
-                f"models/{slug}/enrichment_topgo/enrichment_topgo.manifest.json"
-            )
-        for db in PROFILE_DBS:
-            sid = f"profile_{db}"
-            if enabled.get(sid):
-                mp[sid] = f"models/{slug}/{sid}/{sid}.manifest.json"
-
-    top_manifests = []
-    if enabled.get("prepare"):
-        top_manifests.append({
-            "label": "(prepare)", "step": "prepare",
-            "path": "prepare.manifest.json",
-        })
-    if enabled.get("summaries"):
-        top_manifests.append({
-            "label": "(summaries)", "step": "summaries",
-            "path": "summaries/summaries.manifest.json",
-        })
-    if enabled.get("wgcna"):
-        top_manifests.append({
-            "label": "(wgcna)", "step": "wgcna",
-            "path": "wgcna/wgcna.manifest.json",
-        })
-    if enabled.get("annotation_coverage"):
-        top_manifests.append({
-            "label": "(annotation_coverage)", "step": "annotation_coverage",
-            "path": "annotation_coverage/annotation_coverage.manifest.json",
-        })
-    if enabled.get("qc"):
-        top_manifests.append({
-            "label": "(qc)", "step": "qc",
-            "path": "qc/qc.manifest.json",
-        })
-    if enabled.get("de_excel"):
-        top_manifests.append({
-            "label": "(de_excel)", "step": "de_excel",
-            "path": "de_excel/de_excel.manifest.json",
-        })
-    if enabled.get("survival"):
-        top_manifests.append({
-            "label": "(survival)", "step": "survival",
-            "path": "survival/survival.manifest.json",
-        })
-    if enabled.get("time_course"):
-        top_manifests.append({
-            "label": "(time_course)", "step": "time_course",
-            "path": "time_course/time_course.manifest.json",
-        })
-    if enabled.get("cross_model"):
-        top_manifests.append({
-            "label": "(cross_model)", "step": "cross_model",
-            "path": "cross_model/cross_model.manifest.json",
-        })
-    if enabled.get("gene_lookup"):
-        top_manifests.append({
-            "label": "(gene_lookup)", "step": "gene_lookup",
-            "path": "gene_lookup/gene_lookup.manifest.json",
-        })
-
-    if enabled.get("dashboard"):
-        top_manifests.append({
-            "label": "(dashboard)", "step": "dashboard",
-            "path": "dashboard/dashboard.manifest.json",
-        })
-    if enabled.get("run_manifest"):
-        top_manifests.append({
-            "label": "(run_manifest)", "step": "run_manifest",
-            "path": "run_manifest.json",
-        })
-    if enabled.get("publication"):
-        top_manifests.append({
-            "label": "(publication)", "step": "publication",
-            "path": "publication/publication.manifest.json",
-        })
-
-    expected_reports = []
-    if enabled.get("reports"):
-        for slug in slugs:
-            expected_reports.append({
-                "label": slug, "step": "reports", "slug": slug,
-                "path": f"models/{slug}/report/model_report.html",
-            })
-        expected_reports.append({
-            "label": "(summary)", "step": "reports", "slug": None,
-            "path": "reports/summary_report.html",
-        })
+    model_manifests = {
+        slug: model_manifest_entries(slug, enabled) for slug in slugs
+    }
+    top_manifests = top_manifest_entries(enabled)
+    expected_reports = report_entries(slugs, enabled)
 
     resource_outputs = []
     if enabled.get("annotation_resources") and annotation_manifest_in:

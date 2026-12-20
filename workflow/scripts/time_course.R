@@ -1193,25 +1193,25 @@ tc_build_model_specs <- function(model_records, cfg) {
       spec$reason <- cov_info$detail
     }
 
-    # design rank / residual df checks
+    # design rank / residual df checks (canonical design_spec.R helpers)
     if (!is.null(spec$X)) {
-      qrX <- qr(spec$X)
-      rk <- qrX$rank
-      spec$n_coefficients <- ncol(spec$X)
+      X_info <- design_matrix_info(spec$X)
+      rk <- X_info$design_rank
+      spec$n_coefficients <- X_info$design_columns
       spec$rank <- rk
-      spec$residual_df <- nrow(spec$X) - rk
+      spec$residual_df <- X_info$residual_df
       if (spec$status == "ok") {
-        if (rk < ncol(spec$X)) {
+        if (isTRUE(X_info$rank_deficient)) {
           spec$status <- "not_estimable_rank_deficient"
           spec$reason <- sprintf(
             "design matrix rank %d < %d coefficients (rank-deficient/confounded design; columns: %s)",
-            rk, ncol(spec$X), paste(colnames(spec$X), collapse = ", ")
+            rk, X_info$design_columns, paste(colnames(spec$X), collapse = ", ")
           )
         } else if (spec$residual_df < 1L) {
           spec$status <- "not_estimable_no_residual_df"
           spec$reason <- sprintf(
             "residual df = %d (n=%d, coefficients=%d)",
-            spec$residual_df, nrow(spec$X), ncol(spec$X)
+            spec$residual_df, nrow(spec$X), X_info$design_columns
           )
         } else {
           inv <- tryCatch(solve(crossprod(spec$X)), error = function(e) NULL)
@@ -1233,7 +1233,8 @@ tc_build_model_specs <- function(model_records, cfg) {
             }
           } else if (test$kind == "block") {
             X0 <- spec$X[, setdiff(seq_len(ncol(spec$X)), test$cols), drop = FALSE]
-            if (!ncol(X0) || qr(X0)$rank < ncol(X0)) {
+            X0_info <- design_matrix_info(X0)
+            if (!isTRUE(X0_info$full_rank)) {
               test$status <- "not_estimable_rank_deficient"
               test$reason <- "reduced design matrix is rank deficient"
             } else {

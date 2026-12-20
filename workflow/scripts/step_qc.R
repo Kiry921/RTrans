@@ -45,11 +45,7 @@ as_chr1 <- function(x) {
   if (is.na(x)) "" else x
 }
 
-model_text <- function(x) {
-  if (is.null(x) || !length(x)) return(NULL)
-  s <- trimws(as.character(x)[1])
-  if (is.na(s) || !nzchar(s)) NULL else s
-}
+model_text <- function(x) design_spec_text(x)
 
 decode_json_arg <- function(name) {
   raw <- args[[name]]
@@ -1225,20 +1221,7 @@ empty_design_df <- function() {
   )
 }
 rewrite_formula_expr <- function(expr, map) {
-  if (is.symbol(expr)) {
-    nm <- as.character(expr)
-    if (nm %in% names(map)) return(as.name(map[[nm]]))
-    return(expr)
-  }
-  if (is.call(expr)) {
-    for (i in seq_along(expr)) {
-      if (i == 1L) next
-      ei <- tryCatch(expr[[i]], error = function(e) NULL)
-      if (is.null(ei) || identical(ei, quote(expr = ))) next
-      expr[[i]] <- rewrite_formula_expr(ei, map)
-    }
-  }
-  expr
+  design_rewrite_formula_expr(expr, map)
 }
 
 design_rows <- list()
@@ -1312,12 +1295,8 @@ for (mi in seq_along(models)) {
     next
   }
   row$coefficient <- if (is.null(coef_explicit)) "" else coef_explicit
-  contrast_raw <- m$contrast
-  if (is.list(contrast_raw) && is.null(names(contrast_raw)) && length(contrast_raw) == 3L) {
-    contrast_raw <- vapply(contrast_raw, function(x) as.character(x)[1], character(1))
-  }
-  if (is.list(contrast_raw) && !length(contrast_raw)) contrast_raw <- NULL
-  if (is.character(contrast_raw) && all(!nzchar(trimws(contrast_raw)))) contrast_raw <- NULL
+  contrast_spec <- design_normalize_contrast(m$contrast)
+  contrast_raw <- if (identical(contrast_spec$status, "absent")) NULL else m$contrast
   if (!is.null(coef_explicit) && !is.null(contrast_raw)) {
     mw("design_spec_invalid", sprintf("Model '%s': both coefficient and contrast are specified.", name),
        "Specify either coefficient or contrast; design diagnostics skipped.", metric = "effect_spec", value = "coefficient+contrast")
@@ -1327,23 +1306,17 @@ for (mi in seq_along(models)) {
   }
   contrast_factor <- contrast_num <- contrast_den <- NULL
   if (!is.null(contrast_raw)) {
-    if (is.list(contrast_raw) && !is.null(names(contrast_raw))) {
-      contrast_factor <- model_text(contrast_raw$factor)
-      contrast_num <- model_text(contrast_raw$numerator)
-      contrast_den <- model_text(contrast_raw$denominator)
-    } else if (is.character(contrast_raw) && length(contrast_raw) == 3L) {
-      contrast_factor <- model_text(contrast_raw[1])
-      contrast_num <- model_text(contrast_raw[2])
-      contrast_den <- model_text(contrast_raw[3])
-    }
-    if (any(vapply(list(contrast_factor, contrast_num, contrast_den), is.null, logical(1)))) {
+    if (identical(contrast_spec$status, "invalid")) {
       mw("design_contrast_invalid", sprintf("Model '%s': contrast must define factor, numerator and denominator.", name),
          "Invalid contrast specification; design diagnostics skipped.", metric = "contrast", value = "incomplete")
       row$status <- "invalid_contrast"
       finish_model()
       next
     }
-    row$contrast <- paste0(contrast_factor, ":", contrast_num, "_vs_", contrast_den)
+    contrast_factor <- contrast_spec$factor
+    contrast_num <- contrast_spec$numerator
+    contrast_den <- contrast_spec$denominator
+    row$contrast <- contrast_spec$display
     if (identical(contrast_num, contrast_den)) {
       mw("design_contrast_invalid", sprintf("Model '%s': contrast numerator and denominator must differ.", name),
          "Invalid contrast specification; design diagnostics skipped.", metric = "contrast", value = row$contrast)
@@ -1368,37 +1341,29 @@ for (mi in seq_along(models)) {
 
   formula_input <- NULL
   if (!is.null(formula_explicit)) {
-    fstr <- formula_explicit
-    if (!startsWith(fstr, "~")) fstr <- paste("~", fstr)
-    formula_input <- tryCatch(stats::as.formula(fstr), error = function(e) e)
-    if (inherits(formula_input, "error")) {
-      mw("design_formula_invalid", sprintf("Model '%s': invalid formula '%s': %s", name, fstr, conditionMessage(formula_input)),
-         "Formula syntax is invalid; design diagnostics skipped.")
+    formula_info <- design_parse_formula(formula_explicit)
+    if (!isTRUE(formula_info$ok)) {
+      if (identical(formula_info$error, "invalid_formula_syntax")) {
+        mw("design_formula_invalid", sprintf("Model '%s': invalid formula '%s': %s", name, formula_info$fstr, formula_info$message),
+           "Formula syntax is invalid; design diagnostics skipped.")
+      } else if (identical(formula_info$error, "formula_has_response")) {
+        mw("design_formula_invalid", sprintf("Model '%s': formula must not contain a response variable.", name),
+           "Use a right-hand-side-only formula such as '~ Condition + Age'; design diagnostics skipped.")
+      } else {
+        mw("design_formula_invalid", sprintf("Model '%s': formula must reference explicit predictor columns.", name),
+           "Design diagnostics skipped.")
+      }
       row$status <- "invalid_formula"
       finish_model()
       next
     }
-    if (attr(stats::terms(formula_input), "response") != 0L) {
-      mw("design_formula_invalid", sprintf("Model '%s': formula must not contain a response variable.", name),
-         "Use a right-hand-side-only formula such as '~ Condition + Age'; design diagnostics skipped.")
-      row$status <- "invalid_formula"
-      finish_model()
-      next
-    }
-    predictors <- unique(all.vars(formula_input))
-    if (!length(predictors) || any(predictors == ".")) {
-      mw("design_formula_invalid", sprintf("Model '%s': formula must reference explicit predictor columns.", name),
-         "Design diagnostics skipped.")
-      row$status <- "invalid_formula"
-      finish_model()
-      next
-    }
-    row$formula <- fstr
+    formula_input <- formula_info$formula_input
+    predictors <- formula_info$predictors
+    row$formula <- formula_info$fstr
     row$formula_source <- "config"
   } else {
-    model_clean <- gsub("~", "", name, fixed = TRUE)
-    predictors <- trimws(strsplit(model_clean, "+", fixed = TRUE)[[1]])
-    predictors <- unique(predictors[nzchar(predictors)])
+    derived <- design_derived_predictors(name)
+    predictors <- derived$predictors
     if (!length(predictors)) {
       mw("design_formula_invalid", sprintf("Model '%s': cannot derive predictors from model name.", name),
          "Provide an explicit formula in config$models[] or use 'Predictor' / 'A + B' model names.")
@@ -1406,66 +1371,47 @@ for (mi in seq_along(models)) {
       finish_model()
       next
     }
-    row$formula <- paste("~", paste(vapply(predictors, function(p) if (identical(make.names(p), p)) p else paste0("`", p, "`"), character(1)), collapse = " + "))
+    row$formula <- derived$formula
     row$formula_source <- "derived"
   }
   # Paired/repeated-measures model resolution (mirrors modern_de design stage):
   # derived formulas prepend subject_column unless paired: false; explicit
   # formulas must be consistent with the model paired flag.
-  paired_model <- FALSE
-  paired_subject_omitted <- FALSE
-  if (isTRUE(paired_cfg$active)) {
-    subj_in <- paired_cfg$subject_column %in% predictors
-    if (!is.null(formula_explicit)) {
-      if (isTRUE(model_paired_flag) && !subj_in) {
-        mw("design_paired_spec_invalid",
-           sprintf("Model '%s': `paired: true` requires subject_column '%s' in the design formula.",
-                   name, paired_cfg$subject_column),
-           "Add the subject fixed effect to the formula or remove `paired: true`.")
-        row$status <- "invalid_paired_spec"
-        finish_model()
-        next
-      }
-      if (identical(model_paired_flag, FALSE) && subj_in) {
-        mw("design_paired_spec_invalid",
-           sprintf("Model '%s': `paired: false` conflicts with a formula containing subject_column '%s'.",
-                   name, paired_cfg$subject_column),
-           "Remove `paired: false` or the subject term from the formula.")
-        row$status <- "invalid_paired_spec"
-        finish_model()
-        next
-      }
-      paired_model <- subj_in
-      paired_subject_omitted <- !subj_in && !identical(model_paired_flag, FALSE)
+  paired_res <- design_resolve_paired(
+    formula_explicit, model_paired_flag, predictors, paired_cfg
+  )
+  if (!isTRUE(paired_res$ok)) {
+    if (identical(paired_res$error, "paired_true_requires_subject_in_formula")) {
+      mw("design_paired_spec_invalid",
+         sprintf("Model '%s': `paired: true` requires subject_column '%s' in the design formula.",
+                 name, paired_cfg$subject_column),
+         "Add the subject fixed effect to the formula or remove `paired: true`.")
+    } else if (identical(paired_res$error, "paired_false_conflicts_subject_in_formula")) {
+      mw("design_paired_spec_invalid",
+         sprintf("Model '%s': `paired: false` conflicts with a formula containing subject_column '%s'.",
+                 name, paired_cfg$subject_column),
+         "Remove `paired: false` or the subject term from the formula.")
+    } else if (identical(paired_res$error, "paired_false_conflicts_subject_in_derived")) {
+      mw("design_paired_spec_invalid",
+         sprintf("Model '%s': `paired: false` conflicts with subject_column '%s' in derived predictors.",
+                 name, paired_cfg$subject_column),
+         "Remove `paired: false` or rename the model.")
     } else {
-      if (!identical(model_paired_flag, FALSE)) {
-        if (!subj_in) {
-          predictors <- unique(c(paired_cfg$subject_column, predictors))
-          row$formula <- paste("~", paste(vapply(predictors, function(p) if (identical(make.names(p), p)) p else paste0("`", p, "`"), character(1)), collapse = " + "))
-          row$formula_source <- "derived_paired"
-        }
-        paired_model <- paired_cfg$subject_column %in% predictors
-      } else {
-        paired_model <- paired_cfg$subject_column %in% predictors
-        if (paired_model) {
-          mw("design_paired_spec_invalid",
-             sprintf("Model '%s': `paired: false` conflicts with subject_column '%s' in derived predictors.",
-                     name, paired_cfg$subject_column),
-             "Remove `paired: false` or rename the model.")
-          row$status <- "invalid_paired_spec"
-          finish_model()
-          next
-        }
-      }
+      mw("design_paired_spec_invalid",
+         sprintf("Model '%s': `paired: true` requires top-level paired.subject_column configuration.", name),
+         "Add `paired: {subject_column: ...}` to config or remove `paired: true`.")
     }
-  } else if (isTRUE(model_paired_flag)) {
-    mw("design_paired_spec_invalid",
-       sprintf("Model '%s': `paired: true` requires top-level paired.subject_column configuration.", name),
-       "Add `paired: {subject_column: ...}` to config or remove `paired: true`.")
     row$status <- "invalid_paired_spec"
     finish_model()
     next
   }
+  if (isTRUE(paired_res$changed)) {
+    predictors <- paired_res$predictors
+    row$formula <- paired_res$formula
+    row$formula_source <- paired_res$formula_source
+  }
+  paired_model <- isTRUE(paired_res$paired_model)
+  paired_subject_omitted <- isTRUE(paired_res$subject_omitted)
   if (isTRUE(paired_model)) {
     row$paired <- TRUE
     row$subject_column <- paired_cfg$subject_column
@@ -1615,23 +1561,22 @@ for (mi in seq_along(models)) {
     finish_model()
     next
   }
-  row$design_rows <- as.integer(nrow(design))
-  row$design_columns <- as.integer(ncol(design))
-  qr_design <- qr(design)
-  rank <- as.integer(qr_design$rank)
+  design_info <- design_matrix_info(design)
+  rank <- design_info$design_rank
+  row$design_rows <- design_info$design_rows
+  row$design_columns <- design_info$design_columns
   row$design_rank <- rank
-  row$residual_df <- as.integer(nrow(design) - rank)
-  rank_def <- rank < ncol(design)
+  row$residual_df <- design_info$residual_df
+  rank_def <- isTRUE(design_info$rank_deficient)
   row$rank_deficient <- rank_def
   if (rank_def) {
-    pivot <- qr_design$pivot
-    aliased <- colnames(design)[pivot[seq.int(rank + 1L, ncol(design))]]
+    aliased <- design_info$aliased_columns
     row$aliased_columns <- paste(aliased, collapse = ";")
     mw("design_rank_deficient",
        sprintf("Model '%s': design matrix is rank-deficient (rank %d < %d columns); aliased/linearly dependent column(s): %s.",
-               name, rank, ncol(design), paste(aliased, collapse = ", ")),
+               name, rank, design_info$design_columns, paste(aliased, collapse = ", ")),
        "Rank deficiency means some coefficients/effects are not identifiable (collinear or aliased predictors, e.g. confounded metadata). Model design is not modified automatically.",
-       metric = "design_rank", value = sprintf("%d/%d", rank, ncol(design)),
+       metric = "design_rank", value = sprintf("%d/%d", rank, design_info$design_columns),
        threshold = "rank < ncol(design)")
   }
   if (!("(Intercept)" %in% colnames(design))) {
@@ -1687,34 +1632,38 @@ for (mi in seq_along(models)) {
       }
       if (effect_status != "invalid") {
         effect_desc <- sprintf("contrast: %s %s vs %s", contrast_factor, contrast_num, contrast_den)
-        tmpl <- meta2[1, , drop = FALSE]
-        row_num <- tmpl; row_den <- tmpl
-        row_num[[f_safe]] <- factor(contrast_num, levels = lv)
-        row_den[[f_safe]] <- factor(contrast_den, levels = lv)
-        X2 <- tryCatch(stats::model.matrix(design_formula, data = rbind(row_num, row_den)), error = function(e) NULL)
-        if (is.null(X2) || !all(colnames(design) %in% colnames(X2))) {
+        cv_res <- design_contrast_vector(
+          design, design_formula, meta2, f_safe, contrast_num, contrast_den
+        )
+        if (identical(cv_res$status, "not_factor")) {
+          effect_status <- "invalid"
+          mw("design_contrast_invalid", sprintf("Model '%s': contrast factor '%s' is not categorical.", name, contrast_factor),
+             "Contrast requires a categorical factor; effect diagnostics marked invalid.",
+             metric = "contrast", value = row$contrast)
+        } else if (identical(cv_res$status, "levels_missing")) {
+          effect_status <- "invalid"
+          mw("design_contrast_invalid", sprintf("Model '%s': contrast levels are not present in factor '%s'.", name, contrast_factor),
+             "Effect diagnostics marked invalid; fix contrast in config.",
+             metric = "contrast", value = row$contrast)
+        } else if (identical(cv_res$status, "align_failed")) {
           effect_status <- "invalid"
           mw("design_contrast_invalid", sprintf("Model '%s': failed to align contrast with design columns.", name),
              "Effect diagnostics marked invalid.", metric = "contrast", value = row$contrast)
+        } else if (identical(cv_res$status, "na") || identical(cv_res$status, "zero")) {
+          effect_status <- "non_estimable"
+          mw("design_contrast_zero", sprintf("Model '%s': contrast vector is zero or contains NA.", name),
+             "The contrast does not estimate a nonzero effect in this design; review model/contrast.",
+             metric = "contrast", value = row$contrast)
         } else {
-          cv <- X2[1, colnames(design), drop = FALSE] - X2[2, colnames(design), drop = FALSE]
-          if (anyNA(cv) || all(abs(cv) < 1e-12)) {
+          effect_vec <- cv_res$vector
+          if (!isTRUE(design_effect_estimable(design, effect_vec))) {
             effect_status <- "non_estimable"
-            mw("design_contrast_zero", sprintf("Model '%s': contrast vector is zero or contains NA.", name),
-               "The contrast does not estimate a nonzero effect in this design; review model/contrast.",
+            mw("design_effect_not_estimable",
+               sprintf("Model '%s': contrast vector for '%s' is not estimable in this design matrix%s.",
+                       name, row$contrast,
+                       if (isTRUE(paired_model)) paste0(" (paired subject_column '", paired_cfg$subject_column, "')") else ""),
+               "The contrast vector is not in the row space of the design matrix (aliased/collinear predictors); the effect cannot be estimated.",
                metric = "contrast", value = row$contrast)
-          } else {
-            effect_vec <- as.numeric(cv)
-            names(effect_vec) <- colnames(design)
-            if (!isTRUE(paired_effect_estimable(design, effect_vec))) {
-              effect_status <- "non_estimable"
-              mw("design_effect_not_estimable",
-                 sprintf("Model '%s': contrast vector for '%s' is not estimable in this design matrix%s.",
-                         name, row$contrast,
-                         if (isTRUE(paired_model)) paste0(" (paired subject_column '", paired_cfg$subject_column, "')") else ""),
-                 "The contrast vector is not in the row space of the design matrix (aliased/collinear predictors); the effect cannot be estimated.",
-                 metric = "contrast", value = row$contrast)
-            }
           }
         }
       }
@@ -1730,9 +1679,8 @@ for (mi in seq_along(models)) {
          metric = "coefficient", value = coef_explicit)
     } else {
       effect_desc <- sprintf("coefficient '%s'", coef_explicit)
-      effect_vec <- stats::setNames(rep(0, ncol(design)), colnames(design))
-      effect_vec[coef_explicit] <- 1
-      if (!isTRUE(paired_effect_estimable(design, effect_vec))) {
+      effect_vec <- design_coefficient_vector(design, coef_explicit)
+      if (!isTRUE(design_effect_estimable(design, effect_vec))) {
         effect_status <- "non_estimable"
         mw("design_effect_not_estimable",
            sprintf("Model '%s': coefficient '%s' is not estimable in this design matrix%s.",
@@ -1745,9 +1693,8 @@ for (mi in seq_along(models)) {
   } else {
     if (length(non_int_cols) == 1L) {
       effect_desc <- sprintf("derived single coefficient '%s'", non_int_cols[1])
-      effect_vec <- stats::setNames(rep(0, ncol(design)), colnames(design))
-      effect_vec[non_int_cols[1]] <- 1
-      if (!isTRUE(paired_effect_estimable(design, effect_vec))) {
+      effect_vec <- design_coefficient_vector(design, non_int_cols[1])
+      if (!isTRUE(design_effect_estimable(design, effect_vec))) {
         effect_status <- "non_estimable"
         mw("design_effect_not_estimable",
            sprintf("Model '%s': derived coefficient '%s' is not estimable in this design matrix%s.",

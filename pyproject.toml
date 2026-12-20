@@ -23,6 +23,18 @@ warn_unused_ignores = true
 warn_redundant_casts = true
 files = [
   "workflow/scripts/env_lock.py",
+  "workflow/scripts/step_registry.py",
+  "workflow/scripts/rtrans_core/__init__.py",
+  "workflow/scripts/rtrans_core/env_lock.py",
+  "workflow/scripts/rtrans_core/hashing.py",
+  "workflow/scripts/rtrans_core/io.py",
+  "workflow/scripts/rtrans_core/lock_parse.py",
+  "workflow/scripts/rtrans_core/metadata.py",
+  "workflow/scripts/rtrans_core/numbers.py",
+  "workflow/scripts/rtrans_core/paths.py",
+  "workflow/scripts/rtrans_core/tables.py",
+  "workflow/scripts/rtrans_core/text.py",
+  "workflow/scripts/rtrans_core/time.py",
   "bin/check_env_lock.py",
 ]
 

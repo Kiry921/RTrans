@@ -25,12 +25,13 @@ Design decisions and limitations are documented in
 from __future__ import annotations
 
 import argparse
-import csv
 import hashlib
 import json
 import math
 import sys
 from pathlib import Path
+
+from rtrans_core.tables import read_strict_tsv, require_table_columns
 
 SCHEMA_VERSION = 1
 KIND = "rtrans_multi_omics_feasibility"
@@ -306,39 +307,11 @@ def _is_na(token: str) -> bool:
 
 
 def _read_tsv(path: Path):
-    if not path.is_file():
-        raise FileNotFoundError(str(path))
-    with open(path, "r", encoding="utf-8-sig", newline="") as fh:
-        rows = [row for row in csv.reader(fh, delimiter="\t")
-                if any(cell.strip() for cell in row)]
-    if not rows:
-        raise ValueError(f"{path.name} is empty")
-    header = [cell.strip() for cell in rows[0]]
-    if any(not h for h in header):
-        raise ValueError(f"{path.name} has an empty column name")
-    if len(set(header)) != len(header):
-        raise ValueError(f"{path.name} has duplicate column names")
-    data = []
-    for line_no, row in enumerate(rows[1:], start=2):
-        if len(row) != len(header):
-            raise ValueError(
-                f"{path.name}:{line_no} has {len(row)} columns, "
-                f"expected {len(header)}"
-            )
-        data.append({h: c.strip() for h, c in zip(header, row)})
-    return header, data
+    return read_strict_tsv(path)
 
 
 def _require_columns(header, required, table, diags, code) -> bool:
-    missing = [c for c in required if c not in header]
-    if missing:
-        _diagnostic(
-            diags, code,
-            f"{table} is missing required column(s): {', '.join(missing)}",
-            table=table, missing_columns=missing,
-        )
-        return False
-    return True
+    return require_table_columns(header, required, table, diags, code, _diagnostic)
 
 
 def _safe_rel_path(value: str):

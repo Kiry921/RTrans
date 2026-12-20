@@ -51,9 +51,7 @@ import html
 import io
 import json
 import math
-import os
 import re
-import secrets
 import sys
 from collections import Counter
 from datetime import datetime, timezone
@@ -72,6 +70,14 @@ from run_manifest import (  # noqa: E402
     validate_run_manifest,
     verify_manifest_integrity,
 )
+from rtrans_core.io import (  # noqa: E402
+    atomic_write_json as _atomic_write_json_core,
+    atomic_write_text as _atomic_write_text_core,
+    write_tsv as _core_write_tsv,
+)
+from rtrans_core.paths import safe_relative_path  # noqa: E402
+from rtrans_core.text import first_scalar_string  # noqa: E402
+from rtrans_core.time import utc_now_iso  # noqa: E402
 
 COMPARE_REPORT_SCHEMA_VERSION = 1
 COMPARE_REPORT_KIND = "rtrans_run_comparison"
@@ -172,28 +178,15 @@ class TableError(Exception):
 
 
 def _now_iso() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return utc_now_iso()
 
 
 def _write_text_atomic(path, text: str) -> Path:
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}.{secrets.token_hex(3)}")
-    try:
-        with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
-            fh.write(text)
-        os.replace(tmp, path)
-    finally:
-        if tmp.exists():
-            tmp.unlink()
-    return path
+    return _atomic_write_text_core(path, text)
 
 
 def _write_json_atomic(path, payload) -> Path:
-    return _write_text_atomic(
-        path,
-        json.dumps(payload, ensure_ascii=False, indent=2, default=str) + "\n",
-    )
+    return _atomic_write_json_core(path, payload, indent=2, default=str)
 
 
 def _read_json_file(path: Path, what: str):
@@ -209,20 +202,7 @@ def _read_json_file(path: Path, what: str):
 
 def _scalar(value):
     """Return the first non-empty scalar string, treating NA/NULL/NONE as absent."""
-    if value is None:
-        return None
-    if isinstance(value, list):
-        for item in value:
-            got = _scalar(item)
-            if got is not None:
-                return got
-        return None
-    if isinstance(value, dict):
-        return None
-    text = str(value).strip()
-    if not text or text.upper() in ("NA", "NULL", "NONE"):
-        return None
-    return text
+    return first_scalar_string(value, treat_na_as_none=True)
 
 
 def _as_number(value):
@@ -257,13 +237,12 @@ def _json_equal(a, b) -> bool:
 
 
 def _safe_rel(rel: str) -> str:
-    rel = str(rel).replace("\\", "/")
-    if rel.startswith("./"):
-        rel = rel[2:]
-    p = Path(rel)
-    if p.is_absolute() or any(part == ".." for part in rel.split("/")):
+    try:
+        return safe_relative_path(
+            rel, strip_leading_dot=True, reject_dot_parts=False
+        ) or ""
+    except ValueError:
         raise CompareError(f"unsafe relative path: {rel!r}")
-    return rel
 
 
 # ---------------------------------------------------------------------------
@@ -3230,12 +3209,7 @@ def _tsv_value(value):
 
 
 def _write_tsv(path: Path, header: list, rows: list) -> None:
-    buf = io.StringIO()
-    writer = csv.writer(buf, delimiter="\t", lineterminator="\n")
-    writer.writerow(header)
-    for row in rows:
-        writer.writerow([_tsv_value(row.get(col)) for col in header])
-    _write_text_atomic(path, buf.getvalue())
+    _core_write_tsv(path, header, rows, cell=_tsv_value, atomic=True)
 
 
 METADATA_COLUMNS = ["section", "path", "change", "value_a", "value_b", "note"]

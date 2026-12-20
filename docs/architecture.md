@@ -2916,3 +2916,74 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   `tests/test_run_manifest.py`, reference manifest теперь фиксирует R 4.5.3
   и версии пакетов, а `publication`/`software_versions.tsv` получают
   фактические версии.
+
+## 37. P1 issue #30: переиспользуемое ядро, единый реестр шагов и канонический design-spec
+
+- **Проблема.** После расширения пайплайна (#29) одинаковые хелперы (атомарная
+  запись, SHA-256, безопасные относительные пути, TSV/JSON writers, парсинг
+  metadata и lock-файлов) дублировались в крупных CLI-модулях, а список шагов,
+  флагов, дефолтов и ожидаемых выходов был продублирован между
+  `analysis_plan.py`, `config_validation.py`, `common.smk`, `check_results.py`
+  и `publication.py`. В R логика formula/contrast/paired-разбора, design-matrix
+  rank и estimability независимо повторялась в `step_qc.R`,
+  `modern_de_design_impl.R` и `time_course.R`.
+- **Python-ядро (`workflow/scripts/rtrans_core/`).** Выделены небольшие
+  типизированные модули: `hashing.py` (SHA-256, normalized newline-hash),
+  `io.py` (атомарные text/JSON, `read_json_*`, общий `write_tsv` с
+  callback-форматированием ячеек), `paths.py` (`default_project_root`,
+  `display_path`, `resolve_config_path`, `safe_relative_path`), `tables.py`
+  (`read_strict_tsv`, `require_table_columns`), `metadata.py`
+  (`normalize_time_unit`, `parse_samples_tsv`), `numbers.py`, `text.py`,
+  `time.py`, `lock_parse.py` и `env_lock.py`. Исторические модули
+  (`env_lock.py`, `run_manifest.py`, `compare_runs.py`, `dashboard.py`,
+  `gene_lookup.py`, `publication.py`, `de_excel.py`, `report_params.py`,
+  `summarize_benchmarks.py`, `config_validation.py`, `analysis_plan.py`,
+  `survival_metadata.py`, `time_course_metadata.py`,
+  `multi_omics_feasibility.py`, `splicing_feasibility.py`) сохранили прежние
+  публичные/private имена как тонкие обёртки или алиасы; дублирующие тела
+  удалены. CLI-команды, JSON/TSV/HTML-контракты и сообщения об ошибках не
+  менялись.
+- **Единый реестр шагов (`workflow/scripts/step_registry.py`).** Содержит
+  канонический порядок шагов (`STEP_ORDER`, включая pseudo-стадии
+  `modern_de_*`), спецификации флагов `steps.*` с дефолтами и путями
+  (`FLAG_SPECS`/`FLAG_DEFAULTS`/`STEP_DEFAULTS`, включая legacy enrichment и
+  expression profiles), шаблоны per-model/top-level манифестов, ожидаемые
+  отчёты и `PUBLICATION_STEP_OUTPUTS`. `analysis_plan.py` строит
+  `_flag_mapping` и `expected_outputs` только из реестра, `common.smk`
+  использует `default_for_flag` в `step_enabled`, `publication.py` — общий
+  список выходов. Для соответствия реестру в `config.schema.yaml` добавлен
+  отсутствовавший флаг `steps.enrichment.wikipathways_trends`; drift-снимок
+  `tests/reference/repo_analysis_plan.json` не изменился.
+- **R design-spec (`workflow/scripts/design_spec.R`).** Новый base-R модуль:
+  `design_spec_text`/`design_backtick`/`design_formula_display`,
+  `design_rewrite_formula_expr`, `design_normalize_contrast` (named list,
+  3-item list/vector, пустые/неполные/одинаковые уровни),
+  `design_parse_formula` (ошибки синтаксиса/response/`.` явно кодируются),
+  `design_derived_predictors`, `design_resolve_paired` (явная/выведенная
+  формула, `paired: true/false/null`, subject omitted/конфликты),
+  `design_matrix_info` (rank, residual df, aliased columns, zero-column
+  design), `design_effect_estimable`, `design_contrast_vector` и
+  `design_coefficient_vector`. `common.R` подключает модуль (по `root` или
+  относительно cwd) и оставляет `paired_effect_estimable` алиасом;
+  `step_qc.R`, `modern_de_design_impl.R` и `time_course.R` используют общие
+  функции, сохраняя прежние warning-коды, статусы и сообщения. Старые R-имена
+  (`model_text`, `rewrite_formula_expr`, `modern_de_*`) сохранены обёртками.
+- **Characterization/тесты.** До/вместе с переносом поведения добавлены
+  `tests/test_core_refactor.py` (18 тестов: core-хелперы, совместимые алиасы,
+  реестр шагов, сверка флагов с JSON-схемой, проводка R-модуля и CI) и
+  `tests/test_design_spec.R` (разбор formula/contrast/paired, rank/aliasing,
+  contrast-векторы, estimability, алиас `paired_effect_estimable`). Обновлена
+  wiring-проверка `tests/test_paired_designs.py` под канонические имена.
+  R-наборы (`test_paired_designs.R`, `test_qc.R`, `test_modern_de*.R`,
+  `test_time_course.R`, `test_survival.R`, `test_de_comparison.R`,
+  `test_cross_model.R`, `test_enrichplot_inputs.R`, `test_count_*.R`,
+  `test_annotation_coverage.R`, `test_custom_annotation.R`) и полный Python
+  suite (417 тестов) пройдены; R-прогон выполнялся на `eimb2` во временной
+  копии без изменения серверного репозитория.
+- **Гейты/CI.** В CI `r-tests` добавлен шаг `Rscript tests/test_design_spec.R`;
+  `bin/check_r_coverage.R` измеряет `design_spec.R` с порогом 60% (ratchet).
+  `rtrans_core/*.py`, `step_registry.py` и `test_core_refactor.py` добавлены в
+  `ruff format --check`-guard (CI и `tests/test_static_analysis.py`), mypy
+  allow-list и Python coverage (`--fail-under=70`, фактически ~77%).
+  `tests/test_static_analysis.py`/`tests/test_core_refactor.py` проверяют
+  проводку политики.

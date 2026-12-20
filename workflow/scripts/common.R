@@ -5,6 +5,21 @@ if (!exists("log_msg", mode = "function")) {
   # placeholder so annotation.R can be sourced standalone if ever needed
 }
 
+# Canonical design-spec helpers (issue #30): formula/contrast normalization,
+# paired-design resolution, design rank and effect estimability.
+if (!exists("design_matrix_info", mode = "function")) {
+  .design_spec_path <- if (exists("root", inherits = TRUE)) {
+    file.path(root, "workflow", "scripts", "design_spec.R")
+  } else {
+    file.path("workflow", "scripts", "design_spec.R")
+  }
+  if (!file.exists(.design_spec_path)) {
+    stop("design_spec.R not found: ", .design_spec_path)
+  }
+  source(.design_spec_path, local = FALSE)
+  rm(.design_spec_path)
+}
+
 parse_cli <- function(argv = commandArgs(trailingOnly = TRUE)) {
   out <- list()
   i <- 1L
@@ -850,12 +865,7 @@ paired_empty_summary_df <- function() {
 }
 
 paired_effect_estimable <- function(design, cvec) {
-  if (is.null(design) || is.null(cvec)) return(FALSE)
-  if (!is.matrix(design) || ncol(design) != length(cvec)) return(FALSE)
-  if (anyNA(cvec) || any(!is.finite(as.numeric(cvec)))) return(FALSE)
-  rank_design <- qr(design)$rank
-  rank_ext <- qr(rbind(design, as.numeric(cvec)))$rank
-  isTRUE(rank_ext == rank_design)
+  design_effect_estimable(design, cvec)
 }
 
 paired_diagnose_values <- function(sample_ids, subject, condition = NULL,

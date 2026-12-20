@@ -9,7 +9,8 @@ from __future__ import annotations
 import json
 import os
 import re
-from pathlib import Path
+
+from rtrans_core.io import atomic_write_json as _atomic_write_json_core
 
 SCHEMA_VERSION = 1
 SLUG_RE = re.compile(r"^[a-z0-9_]+$")
@@ -179,18 +180,11 @@ def validate_summary_params(obj):
 
 
 def _atomic_write_json(path, payload):
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + f".tmp.{os.getpid()}")
-    try:
-        with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
-            json.dump(payload, fh, ensure_ascii=False, indent=2, sort_keys=True)
-            fh.write("\n")
-        os.replace(tmp, path)
-    finally:
-        if tmp.exists():
-            tmp.unlink()
-    return str(path)
+    return str(
+        _atomic_write_json_core(
+            path, payload, indent=2, sort_keys=True, default=None,
+        )
+    )
 
 
 def write_model_report_params(path, *, root, results_dir, slug, model, organism, manifests,

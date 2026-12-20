@@ -38,7 +38,6 @@ Values with an explicit unit suffix (e.g. ``512MB``) are converted.
 from __future__ import annotations
 
 import argparse
-import csv
 import html
 import json
 import math
@@ -46,6 +45,9 @@ import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+
+from rtrans_core.io import write_tsv as _core_write_tsv
+from rtrans_core.text import html_escape as _core_html_escape
 
 SCHEMA_VERSION = 1
 KIND = "rtrans_benchmark_summary"
@@ -723,11 +725,7 @@ def _tsv_value(value):
 
 
 def _write_tsv(path, columns, rows):
-    with open(path, "w", encoding="utf-8", newline="") as fh:
-        writer = csv.writer(fh, delimiter="\t", lineterminator="\n")
-        writer.writerow(columns)
-        for row in rows:
-            writer.writerow([_tsv_value(row.get(col)) for col in columns])
+    _core_write_tsv(path, columns, rows, cell=_tsv_value)
 
 
 def _html_escape(value):
@@ -737,7 +735,7 @@ def _html_escape(value):
         if not math.isfinite(value):
             return "NA"
         return format(value, ".6g")
-    return html.escape(str(value))
+    return _core_html_escape(value, na="NA")
 
 
 def _html_table(headers, rows):

@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import copy
 import csv
-import hashlib
 import json
 import math
 import os
@@ -34,6 +33,12 @@ from pathlib import Path
 
 import yaml
 
+from rtrans_core.hashing import (
+    normalized_file_sha256,
+    sha256_bytes,
+    sha256_file,
+)
+from rtrans_core.paths import display_path, resolve_config_path
 from survival_metadata import (
     SURVIVAL_ALLOWED_KEYS,
     SURVIVAL_DEFAULTS,
@@ -82,20 +87,10 @@ CONSISTENCY_CFG_KEYS = {
 
 
 def file_sha256(path, normalize_newlines: bool = False) -> str:
-    """SHA-256 of a file.
-
-    With normalize_newlines=True CRLF/CR line endings are normalized to LF
-    before hashing, so generated TSVs produce the same hash on Windows and
-    Linux checkouts (hash is over logical text content, not platform EOLs).
-    """
+    """SHA-256 of a file (optionally normalizing CRLF/CR to LF)."""
     if normalize_newlines:
-        data = Path(path).read_bytes().replace(b"\r\n", b"\n").replace(b"\r", b"\n")
-        return hashlib.sha256(data).hexdigest()
-    h = hashlib.sha256()
-    with open(path, "rb") as fh:
-        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
-            h.update(chunk)
-    return h.hexdigest()
+        return normalized_file_sha256(path)
+    return sha256_file(path)
 
 
 def model_list_signature(models) -> str:
@@ -111,20 +106,15 @@ def model_list_signature(models) -> str:
         if isinstance(m, dict)
     ]
     payload = json.dumps(sig, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+    return sha256_bytes(payload.encode("utf-8"))
 
 
 def _resolve(root, path) -> Path:
-    p = Path(str(path))
-    return p if p.is_absolute() else Path(root) / p
+    return resolve_config_path(root, path)
 
 
 def _display_path(path, root) -> str:
-    p = Path(str(path))
-    try:
-        return p.resolve().relative_to(Path(root).resolve()).as_posix()
-    except Exception:
-        return p.as_posix()
+    return display_path(path, root) or Path(str(path)).as_posix()
 
 
 def _abs_configfile(path, root) -> Path:

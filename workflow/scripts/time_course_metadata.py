@@ -25,9 +25,14 @@ checks and warnings) and by the unit tests.
 from __future__ import annotations
 
 import copy
-import csv
 import math
 import re
+
+from rtrans_core.metadata import (
+    normalize_time_unit as _core_normalize_time_unit,
+    parse_finite_number as parse_finite_number,
+    parse_samples_tsv as parse_samples_tsv,
+)
 
 TIME_COURSE_TIME_UNITS = ("hours", "days", "weeks", "months", "years")
 TIME_COURSE_TREND_MODELS = ("linear", "spline")
@@ -89,30 +94,7 @@ _RESERVED_SAMPLE_COLUMNS = ("Sample names", "File names")
 
 def normalize_time_unit(value):
     """Normalize a time unit label; returns None if unknown."""
-    if value is None:
-        return None
-    s = str(value).strip().lower()
-    aliases = {
-        "hour": "hours", "hours": "hours", "h": "hours", "hr": "hours", "hrs": "hours",
-        "day": "days", "days": "days", "d": "days",
-        "week": "weeks", "weeks": "weeks", "wk": "weeks", "wks": "weeks",
-        "month": "months", "months": "months", "mo": "months", "mos": "months",
-        "year": "years", "years": "years", "yr": "years", "yrs": "years",
-    }
-    return aliases.get(s)
-
-
-def parse_finite_number(raw):
-    if raw is None:
-        return None
-    s = str(raw).strip()
-    if not s or not _NUMERIC_RE.match(s):
-        return None
-    try:
-        val = float(s)
-    except ValueError:
-        return None
-    return val if math.isfinite(val) else None
+    return _core_normalize_time_unit(value, allow_hours=True)
 
 
 def format_time_value(value):
@@ -123,16 +105,6 @@ def format_time_value(value):
     if val == int(val) and abs(val) < 1e15:
         return str(int(val))
     return format(val, ".15g")
-
-
-def parse_samples_tsv(path):
-    """Read a samples TSV as (header, rows) with raw string cells."""
-    with open(path, "r", encoding="utf-8-sig", newline="") as fh:
-        rows = list(csv.reader(fh, delimiter="\t"))
-    if not rows:
-        return [], []
-    header = [h.strip() for h in rows[0]]
-    return header, rows[1:]
 
 
 def _is_number(value):

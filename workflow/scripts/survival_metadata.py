@@ -18,9 +18,14 @@ checks and warnings) and by the unit tests.
 """
 from __future__ import annotations
 
-import csv
 import math
 import re
+
+from rtrans_core.metadata import (
+    normalize_time_unit as _core_normalize_time_unit,
+    parse_finite_number as parse_finite_number,
+    parse_samples_tsv as parse_samples_tsv,
+)
 
 SURVIVAL_TIME_UNITS = ("days", "weeks", "months", "years")
 SURVIVAL_TIES_METHODS = ("efron", "breslow")
@@ -54,16 +59,7 @@ _NUMERIC_RE = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$")
 
 def normalize_time_unit(value):
     """Normalize a per-record time unit label; returns None if unknown."""
-    if value is None:
-        return None
-    s = str(value).strip().lower()
-    aliases = {
-        "day": "days", "days": "days", "d": "days",
-        "week": "weeks", "weeks": "weeks", "wk": "weeks", "wks": "weeks",
-        "month": "months", "months": "months", "mo": "months",
-        "year": "years", "years": "years", "yr": "years", "yrs": "years",
-    }
-    return aliases.get(s)
+    return _core_normalize_time_unit(value, allow_hours=False)
 
 
 def normalize_code(value):
@@ -124,34 +120,11 @@ def normalize_code_list(values):
     return out, None
 
 
-def parse_samples_tsv(path):
-    """Read a samples TSV as (header, rows) with raw string cells."""
-    with open(path, "r", encoding="utf-8-sig", newline="") as fh:
-        rows = list(csv.reader(fh, delimiter="\t"))
-    if not rows:
-        return [], []
-    header = [h.strip() for h in rows[0]]
-    return header, rows[1:]
-
-
 def _cell(row, header_index, column):
     idx = header_index.get(column)
     if idx is None or idx >= len(row):
         return ""
     return str(row[idx]).strip()
-
-
-def parse_finite_number(raw):
-    if raw is None:
-        return None
-    s = str(raw).strip()
-    if not s or not _NUMERIC_RE.match(s):
-        return None
-    try:
-        val = float(s)
-    except ValueError:
-        return None
-    return val if math.isfinite(val) else None
 
 
 _parse_finite = parse_finite_number

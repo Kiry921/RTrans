@@ -2054,20 +2054,22 @@ python bin/check_e2e_fixture.py --project /tmp/rtrans_e2e_ci --profile ci_smoke
 CI-job `python-tests` устанавливает `pyyaml openpyxl pandas jsonschema xlsxwriter coverage`
 и запускает проверку конфига + все Python-тесты с branch-coverage по
 core-модулям (`env_lock`, `analysis_plan`, `config_validation`, `run_manifest`,
-`dashboard`, `gene_lookup`) и ratchet-порогом `--fail-under=70` (фактически
-~76%); `static-analysis` выполняет `ruff check .`, `ruff format --check` для
-guarded-модулей, `mypy` по allow-list и `bin/check_static.py` (YAML без дублей
-ключей + JSON-схема `config.yaml` и metadata-шаблонов);
-`snakemake-dry-run` ставит Snakemake 9 и проверяет DAG; `r-tests` ставит
-R-пакеты `data.table`, `ggplot2`, `ggrepel`, `jsonlite`, `yaml`, `base64enc`,
-`R.utils`, `digest`, `survival`, `covr`, запускает `Rscript bin/check_r_syntax.R`
-(парсинг всех R-исходников), `Rscript bin/check_r_coverage.R` (ratchet line
-coverage core-модулей `common.R` + `annotation_coverage.R`, порог 30%) и
-`tests/test_count_io.R`,
+`dashboard`, `gene_lookup`, `step_registry`, `rtrans_core`) и ratchet-порогом
+`--fail-under=70` (фактически ~77%); `static-analysis` выполняет
+`ruff check .`, `ruff format --check` для guarded-модулей, `mypy` по
+allow-list и `bin/check_static.py` (YAML без дублей ключей + JSON-схема
+`config.yaml` и metadata-шаблонов); `snakemake-dry-run` ставит Snakemake 9 и
+проверяет DAG; `r-tests` ставит R-пакеты `data.table`, `ggplot2`, `ggrepel`,
+`jsonlite`, `yaml`, `base64enc`, `R.utils`, `digest`, `survival`, `covr`,
+запускает `Rscript bin/check_r_syntax.R` (парсинг всех R-исходников),
+`Rscript bin/check_r_coverage.R` (ratchet line coverage core-модулей
+`common.R` + `annotation_coverage.R`, порог 30%, и `design_spec.R`, порог 60%)
+и `tests/test_design_spec.R`, `tests/test_count_io.R`,
 `tests/test_count_cache.R`, `tests/test_modern_de.R`, `tests/test_modern_de_stages.R`,
-`tests/test_enrichplot_inputs.R`,
+`tests/test_paired_designs.R`, `tests/test_enrichplot_inputs.R`,
 `tests/test_annotation_coverage.R`, `tests/test_qc.R`,
-`tests/test_de_comparison.R`, `tests/test_cross_model.R` (и другие R-тесты).
+`tests/test_de_comparison.R`, `tests/test_cross_model.R`,
+`tests/test_survival.R`, `tests/test_time_course.R` (и другие R-тесты).
 Отдельный pinned Linux-job `bioc-integration` (`ubuntu-24.04`, micromamba
 `2.10.0-0`, окружение `workflow/envs/rtrans-bioc-ci.yaml` с закреплёнными
 R 4.5.3 / Bioconductor 3.22: DESeq2 1.50.2, apeglm 1.32.0, limma 3.66.0,
@@ -2095,14 +2097,15 @@ micromamba-окружение, чинит раскладку Quarto, запус�
 
 ```bash
 python -m ruff check .                     # блокирующий lint всего репозитория
-python -m ruff format --check workflow/scripts/env_lock.py workflow/scripts/rule_*.py \
-  bin/check_env_lock.py bin/check_static.py tests/test_env_lock.py tests/test_static_analysis.py
+python -m ruff format --check workflow/scripts/env_lock.py workflow/scripts/step_registry.py \
+  workflow/scripts/rtrans_core workflow/scripts/rule_*.py bin/check_env_lock.py \
+  bin/check_static.py tests/test_core_refactor.py tests/test_env_lock.py tests/test_static_analysis.py
 python -m mypy                             # инкрементальный allow-list из pyproject.toml
 python bin/check_static.py                 # YAML без дублей ключей + JSON-схема config/examples
 Rscript bin/check_r_syntax.R               # синтаксис всех *.R (шаг r-tests)
-Rscript bin/check_r_coverage.R             # covr line coverage core R-модулей (порог 30%, ratchet)
+Rscript bin/check_r_coverage.R             # covr line coverage core R-модулей (порог 30% / 60% design_spec, ratchet)
 coverage run -m unittest discover -s tests -p "test_*.py"
-coverage report --include="workflow/scripts/env_lock.py,workflow/scripts/analysis_plan.py,workflow/scripts/config_validation.py,workflow/scripts/run_manifest.py,workflow/scripts/dashboard.py,workflow/scripts/gene_lookup.py" --fail-under=70
+coverage report --include="workflow/scripts/env_lock.py,workflow/scripts/analysis_plan.py,workflow/scripts/config_validation.py,workflow/scripts/run_manifest.py,workflow/scripts/dashboard.py,workflow/scripts/gene_lookup.py,workflow/scripts/step_registry.py,workflow/scripts/rtrans_core/*.py" --fail-under=70
 ```
 
 - Ruff: `E4/E7/E9/F` по всему репо; единственное исключение — `F821` для
@@ -2110,18 +2113,61 @@ coverage report --include="workflow/scripts/env_lock.py,workflow/scripts/analysi
   Подавлять замечания можно только точечным `# noqa: <код>` с причиной или
   `per-file-ignores`; глобальные отключения запрещены.
 - Mypy: allow-list в `pyproject.toml` (`workflow/scripts/env_lock.py`,
+  `workflow/scripts/step_registry.py`, `workflow/scripts/rtrans_core/*.py`,
   `bin/check_env_lock.py`); новые аннотированные модули добавляются в список,
   старые проверяются по мере рефакторинга #30.
-- Формат: guarded-список новых/небольших модулей; большие legacy-модули пока
-  вне `ruff format` (advisory), чтобы не создавать шумный diff до #30.
-- Покрытие: Python branch coverage по core-модулям с порогом 70% (фактически
-  ~76%); R line coverage через `covr` для `common.R` + `annotation_coverage.R`
-  с порогом 30% (фактически ~46%). Пороги можно только повышать
-  (ratchet); при падении — добавить тесты, а не снижать порог.
+- Формат: guarded-список новых/небольших модулей (`rtrans_core`/`step_registry`
+  добавлены в #30); большие legacy-модули пока вне `ruff format` (advisory).
+- Покрытие: Python branch coverage по core-модулям (включая `step_registry` и
+  `rtrans_core`) с порогом 70% (фактически ~77%); R line coverage через `covr`
+  для `common.R` + `annotation_coverage.R` с порогом 30% (фактически ~46%) и
+  `design_spec.R` с порогом 60%. Пороги можно только повышать (ratchet); при
+  падении — добавить тесты, а не снижать порог.
 - YAML/schema: `bin/check_static.py` ловит дубли ключей и проверяет
   `config/config.yaml` + `examples/metadata/*/config.yaml` по JSON-схеме.
 - CI: джоб `static-analysis` (ruff/mypy/check_static), coverage-шаги в
   `python-tests`, R syntax/coverage — в `r-tests`.
+
+### Архитектурное ядро и рефакторинг (issue #30)
+
+- **Python-ядро.** `workflow/scripts/rtrans_core/` — переиспользуемые
+  небольшие модули без привязки к CLI: `hashing` (SHA-256, normalized
+  newline-hash), `io` (атомарные text/JSON и общий TSV writer с
+  контролируемым форматированием ячеек), `paths` (root/display/safe relative
+  path), `tables` (строгий TSV-reader и проверка колонок), `metadata`
+  (`samples.tsv`/time-unit), `numbers`, `text`, `time`, `lock_parse`
+  и `env_lock`. Исторические пути (`env_lock.py`, `analysis_plan.py`,
+  `config_validation.py`, `run_manifest.py`, `dashboard.py`, `gene_lookup.py`,
+  `publication.py`, `de_excel.py`, `compare_runs.py`, `report_params.py`,
+  `summarize_benchmarks.py`, `survival_metadata.py`, `time_course_metadata.py`,
+  `multi_omics_feasibility.py`, `splicing_feasibility.py`) остались тонкими
+  обёртками/алиасами, поэтому CLI-команды, сигнатуры и форматы выходов не
+  изменились; дублирующиеся реализации хелперов удалены.
+- **Единый реестр шагов.** `workflow/scripts/step_registry.py` — единственный
+  источник истины для списка/порядка шагов, путей флагов `steps.*`, их
+  дефолтов, шаблонов per-model/top-level манифестов, ожидаемых отчётов и
+  публикационных выходов. Его используют `analysis_plan.py` (план/DAG/expected
+  outputs), `workflow/rules/common.smk` (`step_enabled` без разбросанных
+  литералов), `publication.py` и проверки; `wikipathways_trends` добавлен в
+  `config.schema.yaml` для синхронизации со схемой. Drift-снимок
+  `tests/reference/repo_analysis_plan.json` остался без изменений.
+- **Каноническая R-спецификация дизайна.** `workflow/scripts/design_spec.R`
+  содержит общие функции нормализации formula/contrast/paired-спецификации,
+  построения design matrix rank/aliasing-диагностики, contrast-векторов и
+  проверки estimability. Модуль подключается из `common.R` и используется
+  `step_qc.R`, `modern_de_design_impl.R`, `time_course.R` и
+  `paired_effect_estimable`; старые имена (`model_text`,
+  `rewrite_formula_expr`, `modern_de_*`) сохранены как обёртки, а тексты
+  ошибок/статусы и предупреждения — без изменений.
+- **Characterization-тесты.** `tests/test_core_refactor.py` фиксирует
+  поведение core-хелперов, совместимых алиасов, реестра шагов, соответствие
+  флагов JSON-схеме и проводку R-модуля; `tests/test_design_spec.R` покрывает
+  formula/contrast/paired-разбор, rank/aliasing, contrast-векторы,
+  estimability и алиас `paired_effect_estimable`. Оба теста включены в CI;
+  `rtrans_core`/`step_registry` добавлены в ruff-format guard, mypy allow-list
+  и Python coverage, `design_spec.R` — в R coverage (`covr`, порог 60%).
+- **Документация.** Раздел дополняет `docs/architecture.md` и структуру
+  репозитория в README; поведение CLI и формат артефактов не менялись.
 
 ## Структура репозитория
 
@@ -2129,6 +2175,11 @@ coverage report --include="workflow/scripts/env_lock.py,workflow/scripts/analysi
 Snakefile                      точка входа Snakemake
 workflow/rules/                правила (*.smk)
 workflow/scripts/              CLI-скрипты шагов и общие R-хелперы
+workflow/scripts/rtrans_core/  переиспользуемое Python-ядро: IO/hash/paths/TSV/metadata/lock (issue #30)
+workflow/scripts/step_registry.py  единый реестр шагов/флагов/дефолтов/expected outputs (issue #30)
+workflow/scripts/design_spec.R  каноническая R-спецификация дизайна/контрастов/estimability (issue #30)
+tests/test_core_refactor.py    characterization-тесты Python-ядра и реестра (issue #30)
+tests/test_design_spec.R       unit-тесты канонического R design-spec модуля (issue #30)
 workflow/envs/rtrans.yaml      закреплённое окружение
 workflow/envs/rtrans.lock.linux-64.txt  explicit lockfile точных сборок (issue #36)
 bin/check_env_lock.py          проверка соответствия rtrans.yaml и lockfile (issue #36)

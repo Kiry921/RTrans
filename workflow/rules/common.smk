@@ -26,6 +26,7 @@ from analysis_plan import (
     resolve_modern_features as _plan_modern_features,
     resolve_modern_gene_sets as _plan_modern_gene_sets,
 )
+from step_registry import default_for_flag
 
 try:
     from snakemake.exceptions import WorkflowError
@@ -167,8 +168,14 @@ def model_dir(wildcards):
     return os.path.join(RESULTS, "models", wildcards.model)
 
 
-def step_enabled(path, default=True):
-    """Look up a nested boolean flag in config['steps']."""
+def step_enabled(path, default=None):
+    """Look up a nested boolean flag in config['steps'].
+
+    Missing/None flags fall back to the canonical default from step_registry
+    (when known) instead of repeating literals at every call site.
+    """
+    if default is None:
+        default = default_for_flag(path, True)
     node = config.get("steps", {})
     for key in path.split("."):
         if not isinstance(node, dict) or key not in node:
@@ -353,7 +360,7 @@ def de_excel_joint_targets():
     state = plan_step_state("de_excel")
     if state is not None and not state.get("enabled"):
         return []
-    if state is None and not step_enabled("de_excel", True):
+    if state is None and not step_enabled("de_excel"):
         return []
     return [os.path.join(RESULTS, "de_excel", "de_excel.manifest.json")]
 
@@ -421,7 +428,7 @@ def qc_inputs(wildcards=None):
 
 
 def qc_targets():
-    if not step_enabled("qc", True):
+    if not step_enabled("qc"):
         return []
     return [os.path.join(RESULTS, "qc", "qc.manifest.json")]
 
@@ -444,7 +451,7 @@ def cross_model_targets():
     state = plan_step_state("cross_model")
     if state is not None and not state.get("enabled"):
         return []
-    if state is None and not step_enabled("cross_model", True):
+    if state is None and not step_enabled("cross_model"):
         return []
     return [os.path.join(RESULTS, "cross_model", "cross_model.manifest.json")]
 
@@ -475,7 +482,7 @@ def gene_lookup_targets():
         if state.get("enabled"):
             return [norm_smk_path(os.path.join(RESULTS, "gene_lookup", "gene_lookup.manifest.json"))]
         return []
-    if not step_enabled("gene_lookup", True):
+    if not step_enabled("gene_lookup"):
         return []
     return [norm_smk_path(os.path.join(RESULTS, "gene_lookup", "gene_lookup.manifest.json"))]
 
@@ -505,7 +512,7 @@ def dashboard_targets():
         if state.get("enabled"):
             return [os.path.join(RESULTS, "dashboard", "dashboard.manifest.json")]
         return []
-    if step_enabled("dashboard", True):
+    if step_enabled("dashboard"):
         return [os.path.join(RESULTS, "dashboard", "dashboard.manifest.json")]
     return []
 
@@ -560,7 +567,7 @@ def survival_targets():
         if state.get("enabled"):
             return [os.path.join(RESULTS, "survival", "survival.manifest.json")]
         return []
-    if not step_enabled("survival", False):
+    if not step_enabled("survival"):
         return []
     if not isinstance(config.get("survival"), dict) or not config.get("survival"):
         return []
@@ -599,7 +606,7 @@ def time_course_targets():
         if state.get("enabled"):
             return [os.path.join(RESULTS, "time_course", "time_course.manifest.json")]
         return []
-    if not step_enabled("time_course", False):
+    if not step_enabled("time_course"):
         return []
     if not isinstance(config.get("time_course"), dict) or not config.get("time_course"):
         return []
@@ -658,7 +665,7 @@ def annotation_rule_inputs(wildcards=None):
 
 
 def annotation_coverage_targets():
-    if not step_enabled("annotation_coverage", True):
+    if not step_enabled("annotation_coverage"):
         return []
     return [ANNOTATION_COVERAGE_MANIFEST]
 
@@ -723,7 +730,7 @@ def publication_targets():
     state = plan_step_state("publication")
     if state is not None and not state.get("enabled"):
         return []
-    if state is None and not step_enabled("publication", True):
+    if state is None and not step_enabled("publication"):
         return []
     return [os.path.join(RESULTS, rel) for rel in PUBLICATION_STEP_OUTPUTS]
 
@@ -800,7 +807,7 @@ def run_manifest_targets():
         if state.get("enabled"):
             return [os.path.join(RESULTS, "run_manifest.json")]
         return []
-    if step_enabled("run_manifest", True):
+    if step_enabled("run_manifest"):
         return [os.path.join(RESULTS, "run_manifest.json")]
     return []
 

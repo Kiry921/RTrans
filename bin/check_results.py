@@ -303,17 +303,6 @@ def _read_config(config_path: Path):
     return cfg
 
 
-def _step_flag(steps, path, default=True):
-    node = steps
-    for key in path.split("."):
-        if not isinstance(node, dict) or key not in node:
-            return default
-        node = node[key]
-    if node is None:
-        return default
-    return bool(node)
-
-
 def expected_from_plan(plan):
     """Return (models_steps, top_manifests, reports) from an analysis plan."""
     eo = plan.get("expected_outputs", {}) or {}

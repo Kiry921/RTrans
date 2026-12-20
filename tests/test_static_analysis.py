@@ -115,6 +115,18 @@ class StaticToolingPolicyTests(unittest.TestCase):
             self.skipTest("ruff is not installed in this environment")
         guarded = [
             "workflow/scripts/env_lock.py",
+            "workflow/scripts/step_registry.py",
+            "workflow/scripts/rtrans_core/__init__.py",
+            "workflow/scripts/rtrans_core/env_lock.py",
+            "workflow/scripts/rtrans_core/hashing.py",
+            "workflow/scripts/rtrans_core/io.py",
+            "workflow/scripts/rtrans_core/lock_parse.py",
+            "workflow/scripts/rtrans_core/metadata.py",
+            "workflow/scripts/rtrans_core/numbers.py",
+            "workflow/scripts/rtrans_core/paths.py",
+            "workflow/scripts/rtrans_core/tables.py",
+            "workflow/scripts/rtrans_core/text.py",
+            "workflow/scripts/rtrans_core/time.py",
             "workflow/scripts/rule_analysis_plan.py",
             "workflow/scripts/rule_dashboard.py",
             "workflow/scripts/rule_de_excel.py",
@@ -123,6 +135,7 @@ class StaticToolingPolicyTests(unittest.TestCase):
             "workflow/scripts/rule_summary_report_params.py",
             "bin/check_env_lock.py",
             "bin/check_static.py",
+            "tests/test_core_refactor.py",
             "tests/test_env_lock.py",
             "tests/test_static_analysis.py",
         ]

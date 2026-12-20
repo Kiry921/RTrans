@@ -34,6 +34,12 @@ _SCRIPTS_DIR = Path(__file__).resolve().parent
 if str(_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_DIR))
 
+from rtrans_core.io import (  # noqa: E402
+    atomic_write_text as _atomic_write_text_core,
+    read_json_result as _read_json_core,
+)
+from rtrans_core.paths import default_project_root, safe_relative_path  # noqa: E402
+
 DASHBOARD_SCHEMA_VERSION = 1
 DASHBOARD_DIRNAME = "dashboard"
 DASHBOARD_HTML_NAME = "dashboard.html"
@@ -170,9 +176,7 @@ def normalize_dashboard_options(raw=None):
 
 
 def _default_root(root=None):
-    if root is None:
-        return Path(__file__).resolve().parents[2]
-    return Path(root)
+    return default_project_root(root, __file__)
 
 
 def _as_text(value, limit=None):
@@ -270,15 +274,10 @@ def _safe_rel(name):
     """Validate a manifest-declared relative path (no traversal/absolute)."""
     if name is None:
         return None
-    s = str(name).strip().replace("\\", "/")
-    if not s:
+    try:
+        return safe_relative_path(name, allow_none=True, reject_dot_parts=True)
+    except ValueError:
         return None
-    if s.startswith("/") or _DRIVE_RE.match(s):
-        return None
-    parts = s.split("/")
-    if any(part in ("", ".", "..") for part in parts):
-        return None
-    return "/".join(parts)
 
 
 def _manifest_file_list(manifest):
@@ -325,28 +324,11 @@ def _declared_size_problem(manifest, base_dir, rel):
 
 
 def _read_json(path):
-    try:
-        with open(path, "r", encoding="utf-8-sig") as fh:
-            return json.load(fh), None
-    except Exception as exc:
-        return None, str(exc)
+    return _read_json_core(path)
 
 
 def _atomic_write_text(path, text):
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + f".tmp.{os.getpid()}")
-    try:
-        with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
-            fh.write(text)
-        os.replace(tmp, path)
-    finally:
-        if tmp.exists():
-            try:
-                tmp.unlink()
-            except OSError:
-                pass
-    return path
+    return _atomic_write_text_core(path, text)
 
 
 def _manifest_issue_code(prefix, status):

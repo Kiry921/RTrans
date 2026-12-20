@@ -433,15 +433,16 @@ class PairedWiringTests(unittest.TestCase):
                        "paired_confounding.tsv", "paired_missing_pair",
                        "paired_duplicate_observation",
                        "paired_subject_condition_confounded",
-                       "paired_effect_estimable", "paired_config_normalize"):
+                       "design_effect_estimable", "paired_config_normalize"):
             self.assertIn(needle, qc_r, needle)
         self.assertIn("paired-b64", shared_r)
         for needle in ("paired_info", "subject_fixed_effect",
-                       "paired_effect_estimable", "paired_subject_omitted",
-                       "subject_column"):
+                       "design_effect_estimable", "design_resolve_paired",
+                       "paired_subject_omitted", "subject_column"):
             self.assertIn(needle, design_r, needle)
         for needle in ("paired_config_normalize", "paired_diagnose_values",
-                       "paired_effect_estimable", "repeated_measures"):
+                       "paired_effect_estimable", "design_effect_estimable",
+                       "repeated_measures"):
             self.assertIn(needle, common_r, needle)
 
     def test_common_helper_returns_base64_json(self):

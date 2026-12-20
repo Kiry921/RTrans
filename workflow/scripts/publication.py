@@ -28,9 +28,7 @@ from __future__ import annotations
 import argparse
 import base64
 import csv
-import hashlib
 import json
-import os
 import re
 import sys
 from pathlib import Path
@@ -47,24 +45,19 @@ from analysis_plan import (  # noqa: E402
     validate_analysis_plan,
 )
 from publication_docx import write_docx  # noqa: E402
+from rtrans_core.hashing import sha256_file as _core_sha256_file  # noqa: E402
+from rtrans_core.io import (  # noqa: E402
+    atomic_write_json as _atomic_write_json_core,
+    atomic_write_text as _atomic_write_text_core,
+    read_json_or_none as _read_json,
+    write_tsv as _core_write_tsv,
+)
+from rtrans_core.lock_parse import parse_conda_lock_dependencies  # noqa: E402
+from step_registry import PUBLICATION_STEP_OUTPUTS  # noqa: E402
 
 PUBLICATION_SCHEMA_VERSION = 1
 PUBLICATION_STEP = "publication"
-PUBLICATION_OUTPUTS = [
-    "publication/publication.manifest.json",
-    "publication/methods.md",
-    "publication/methods.docx",
-    "publication/software_versions.tsv",
-    "publication/references.bib",
-    "publication/supplementary_tables/samples.tsv",
-    "publication/supplementary_tables/sample_groups.tsv",
-    "publication/supplementary_tables/models_design.tsv",
-    "publication/supplementary_tables/de_methods.tsv",
-    "publication/supplementary_tables/de_comparison.tsv",
-    "publication/supplementary_tables/qc_summary.tsv",
-    "publication/supplementary_tables/resources_timings.tsv",
-    "publication/supplementary_tables/skipped_fallbacks.tsv",
-]
+PUBLICATION_OUTPUTS = list(PUBLICATION_STEP_OUTPUTS)
 
 # ---------------------------------------------------------------------------
 # References: only actually used tools/methods are emitted.
@@ -243,16 +236,6 @@ METHOD_CITATIONS = {
 # ---------------------------------------------------------------------------
 # Small helpers
 # ---------------------------------------------------------------------------
-def _read_json(path):
-    try:
-        p = Path(path)
-        if not p.exists() or not p.is_file():
-            return None
-        return json.loads(p.read_text(encoding="utf-8"))
-    except Exception:
-        return None
-
-
 def _read_yaml(path):
     try:
         p = Path(path)
@@ -295,11 +278,7 @@ def _sha256_file(path):
         p = Path(path)
         if not p.exists() or not p.is_file():
             return None
-        h = hashlib.sha256()
-        with open(p, "rb") as fh:
-            for chunk in iter(lambda: fh.read(1024 * 1024), b""):
-                h.update(chunk)
-        return h.hexdigest()
+        return _core_sha256_file(p)
     except Exception:
         return None
 
@@ -365,45 +344,20 @@ def _safe_cell(value):
 
 
 def _write_text(path, text):
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", encoding="utf-8", newline="\n") as fh:
-        fh.write(text)
-    return path
+    return _atomic_write_text_core(path, text)
 
 
 def _write_json(path, payload):
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + f".tmp.{os.getpid()}")
-    try:
-        with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
-            json.dump(payload, fh, ensure_ascii=False, indent=2, sort_keys=False)
-            fh.write("\n")
-        os.replace(tmp, path)
-    finally:
-        if tmp.exists():
-            try:
-                tmp.unlink()
-            except OSError:
-                pass
-    return path
+    return _atomic_write_json_core(
+        path, payload, indent=2, sort_keys=False,
+        ensure_ascii=False, default=None,
+    )
 
 
 def _write_tsv(path, headers, rows):
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", encoding="utf-8", newline="") as fh:
-        writer = csv.writer(fh, delimiter="\t", lineterminator="\n",
-                            quoting=csv.QUOTE_MINIMAL)
-        writer.writerow([_safe_cell(h) for h in headers])
-        for row in rows:
-            if isinstance(row, dict):
-                writer.writerow([_safe_cell(row.get(h)) for h in headers])
-            else:
-                vals = list(row) + [None] * max(0, len(headers) - len(row))
-                writer.writerow([_safe_cell(v) for v in vals[:len(headers)]])
-    return path
+    return _core_write_tsv(
+        path, headers, rows, cell=_safe_cell, header_cell=_safe_cell,
+    )
 
 
 def _status_is_skipped(status):
@@ -534,23 +488,7 @@ def _is_missing_value(value):
 
 
 def _parse_lock_dependencies(text):
-    try:
-        data = yaml.safe_load(text) or {}
-    except Exception:
-        data = None
-    out = []
-    if isinstance(data, dict) and isinstance(data.get("dependencies"), list):
-        for item in data["dependencies"]:
-            if isinstance(item, str) and item.strip() and not item.strip().startswith("#"):
-                out.append(item.strip())
-            elif isinstance(item, dict):
-                for k, v in item.items():
-                    if isinstance(v, list):
-                        for sub in v:
-                            out.append(f"{k}::{sub}")
-                    else:
-                        out.append(f"{k}::{v}")
-    return out
+    return parse_conda_lock_dependencies(text, dict_format="colon")
 
 
 def _lock_lookup(deps):

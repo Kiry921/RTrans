@@ -213,6 +213,7 @@ properties:
           disease_ontology_classic: {type: boolean}
           disease_ontology_trends: {type: boolean}
           wikipathways_classic: {type: boolean}
+          wikipathways_trends: {type: boolean}
           disgenet_classic: {type: boolean}
           disgenet_trends: {type: boolean}
           ncg_classic: {type: boolean}

@@ -20,6 +20,11 @@ targets <- list(
     sources = c("workflow/scripts/common.R", "workflow/scripts/annotation_coverage.R"),
     tests = "tests/test_annotation_coverage.R",
     threshold = 30
+  ),
+  list(
+    sources = c("workflow/scripts/design_spec.R"),
+    tests = "tests/test_design_spec.R",
+    threshold = 60
   )
 )
 
