@@ -1,0 +1,597 @@
+# RTrans user guide
+
+Language: English · Русский: [руководство пользователя](ru/user_guide.md)
+
+Related documents: [README](../README.md) ·
+[Configuration reference](configuration_reference.md) ·
+[Methods and limitations](methods_and_limitations.md) ·
+[Developer architecture](developer_architecture.md) ·
+[Feasibility notes](feasibility/README.md) ·
+[Metadata templates](../examples/metadata/README.md)
+
+This guide is the practical English reference for configuring and running
+RTrans. It covers requirements, inputs and metadata, configuration workflow,
+targets, outputs, validation and troubleshooting. The generated
+[configuration reference](configuration_reference.md) lists every schema key
+with types, defaults and descriptions; the
+[methods and limitations](methods_and_limitations.md) page documents scientific
+assumptions and capability statuses. The Russian
+[user guide](ru/user_guide.md) contains additional detailed Russian notes on
+every step.
+
+## 1. Requirements and installation
+
+RTrans runs on Linux (Snakemake is not natively supported on Windows). Use
+[micromamba](https://mamba.readthedocs.io/) or conda/mamba.
+
+| Environment | Purpose | File |
+| --- | --- | --- |
+| Production | R 4.5 / Bioconductor 3.22 / Snakemake 9 workflow | `workflow/envs/rtrans.yaml` with explicit linux-64 lockfile `workflow/envs/rtrans.lock.linux-64.txt` |
+| Bioconductor CI | pinned integration tests, DESeq2/apeglm, WGCNA, Quarto | `workflow/envs/rtrans-bioc-ci.yaml` |
+| Offline e2e CI | minimal pinned environment for the offline `ci_smoke` fixture | `workflow/envs/rtrans-e2e-ci.yaml` |
+
+```bash
+# Reproducible environment from the explicit lockfile
+micromamba create -y -p "$HOME/envs/rtrans" -f workflow/envs/rtrans.lock.linux-64.txt
+python bin/check_env_lock.py
+bash bin/postinstall-quarto-fix.sh "$HOME/envs/rtrans"
+export PATH="$HOME/envs/rtrans/bin:$PATH"
+```
+
+`bin/check_env_lock.py` verifies that the environment specification and the
+lockfile agree; CI also runs a lockfile-based offline e2e job. If access to
+`bioconductor.org` is slow, create the environment from the specification with
+`BIOCONDUCTOR_MIRROR=https://bioconductor.posit.co` and rebuild the lockfile
+only after an intentional dependency change. Python utilities require Python
+3.12 with `pyyaml`, `openpyxl`, `pandas`, `jsonschema`, `xlsxwriter` (plus
+`ruff`, `mypy`, `coverage` for local checks).
+
+## 2. Configuration workflow
+
+`config/config.yaml` is the single control point for the Snakemake DAG. The
+repository ships an example already converted from
+`examples/RTrans.parameters.xlsx` into `config/config.yaml` plus generated TSV
+tables (`config/samples.tsv`, `config/params.tsv`, `config/annotations.tsv`,
+`config/analyses_groups.tsv`).
+
+Regenerate `config/` from an Excel parameter workbook:
+
+```bash
+python bin/rtrans-params-to-yaml.py examples/RTrans.parameters.xlsx --out-dir config
+# Optionally choose an organism profile explicitly (default: resolved from species)
+python bin/rtrans-params-to-yaml.py params.xlsx --out-dir config --species arabidopsis --organism arabidopsis
+python bin/check_config.py config/config.yaml
+```
+
+Useful workbook features supported by the converter:
+
+- **`Sample setup` auto-selection:** when `Models to Test` is `{auto}` or empty
+  and predictor columns containing `_vs_` exist, only those columns are used
+  as models; metadata columns are excluded. Without `_vs_` columns all
+  predictor columns are selected as before. Explicit model lists are kept as
+  given. The selection mode and lists are recorded in `consistency.model_selection`.
+- **`Organism` sheet:** optional key–value overrides (`profile`, `code`,
+  `ensembl.*`, `annotation_tsv`, `gene_sets`, ...) merged deeply into the
+  selected profile from `workflow/organisms.yaml`. The template workbook is
+  `examples/RTrans.parameters.organisms.xlsx`.
+- **`Model design` sheet:** optional explicit model design columns `model`,
+  `formula`, `coefficient`, `contrast` (or `contrast_factor`/`contrast_numerator`/
+  `contrast_denominator`), `reference_levels`; comment rows start with `#`.
+  Missing model names, duplicates, incomplete contrasts and simultaneous
+  `coefficient` + `contrast` stop the converter with an explicit error.
+
+The converter writes a `consistency` block into `config/config.yaml` with
+SHA-256 hashes of the source workbook and generated TSV files (line endings
+normalized) and a model `name+slug` signature. Snakefile startup and
+`bin/check_config.py` fail on drift between the workbook, generated tables and
+YAML, with instructions to re-run the converter. Model design fields
+(`formula`, `coefficient`, `contrast`, `reference_levels`) may be edited in YAML
+without breaking the model-list signature.
+
+### Overrides with `--configfile`
+
+Snakemake recursively merges `--configfile` overrides with the base
+`config/config.yaml`. RTrans classifies the effective configuration:
+
+- **resource-only / execution override** (`results_dir`, `log_dir`, `resources`,
+  `steps`, `reports`, ...): base `consistency` hashes are still enforced for
+  the effective config.
+- **replacement experiment override** (`species`, `organism`, `parameters_file`,
+  `samples`, `models`, `annotations`, `analyses_groups`, `wgcna_groups`,
+  `counts`, `merge_samples_separator`): base hashes are not inherited; if the
+  override provides `consistency`, it is verified, otherwise hash checks are
+  explicitly marked `waived` in the validation report and effective
+  `samples`/models/TSV references are validated directly.
+
+Check before running:
+
+```bash
+python bin/check_config.py config/config.yaml --configfile override.yaml
+python bin/check_config.py config/config.yaml --configfile override.yaml --json
+```
+
+An intentional manual waiver requires
+`consistency: {waived: true, reason: "..."}`; waiving without a reason is an
+error. `workflow/schemas/config.schema.yaml` is strict: unknown keys at the top
+level and in models/steps are rejected, and an explicitly named organism
+profile must exist (there is no silent fallback to `species`).
+
+### Unified analysis plan
+
+`workflow/scripts/analysis_plan.py` builds an organism-aware plan
+(`analysis_plan.json`, `schema_version: 1`) covering the resolved organism
+profile, models, enabled/disabled steps, dependencies, inputs, resource
+versions, expected outputs and skip reasons. The canonical runtime file is
+`results/analysis_plan.json` written by the `analysis_plan` rule; the
+converter also writes an informational snapshot `<out-dir>/analysis_plan.json`
+next to `config.yaml` (not tracked in VCS, issue #38). Skip reason codes are
+`not_applicable_for_organism`, `disabled_by_config`, `missing_prerequisite`,
+`not_configured` (opt-in steps without their config block) and `not_required`.
+The plan is used by Snakemake targets, `bin/check_results.py --config`,
+Quarto report parameters and `workflow/scripts/run_manifest.py`.
+
+## 3. Inputs and metadata
+
+### Sample table and counts
+
+- `samples` points to a TSV table derived from `Sample setup` whose first
+  column is `Sample names`; sample IDs must match counts columns and the
+  literal column names referenced by model formulas/design fields.
+- `counts.dir` + `counts.suffix` declare per-sample count files, or
+  `counts.table` declares a single TSV (`gene_id` first column, then sample
+  columns).
+- Strict validation rejects NA/NaN/Inf/negative/non-numeric counts, duplicate
+  or empty `gene_id`, mismatched gene sets across per-sample files, and
+  duplicate sample columns. NA values are never replaced by zero.
+- `counts.fractional_policy` is `reject` by default (error listing affected
+  values); `round` rounds explicitly and logs the policy, affected count and
+  examples in manifests and logs.
+- `merge_samples_separator` (default `,`; `""` or `null` disables splitting)
+  defines compound sample names. A direct `<sample><suffix>` file takes
+  precedence over merged parts consistently in the DAG, `modern_de`, QC and
+  WGCNA.
+- `counts.cache` (`auto` default, `"on"`, `"off"`) controls the shared validated
+  raw-counts cache under `resources/cache/counts/`: `auto` reads/publishes and
+  falls back to direct validation with an explicit warning/status on a bad
+  cache; `"on"` requires a valid cache (error instead of fallback); `"off"`
+  performs direct validation only. YAML 1.1 parses unquoted `on`/`off` as
+  booleans, so quote these values.
+
+### Organisms, annotations and gene sets
+
+Organism profiles live in `workflow/organisms.yaml` (animals,
+`arabidopsis`, `medicago`, `linum`, `amaranthus`, fungi, `yeast`, `custom`).
+`organism` in `config.yaml` may be a profile key/alias or a mapping with
+`profile:` plus overrides (e.g. custom `ensembl.url`, `kegg.code`, `gene_sets`).
+Unknown explicit profiles are errors.
+
+`annotations_all` builds `resources/annotation_cache/<code>/`:
+`annotation.tsv` (gene IDs, symbol, description, biotype, Entrez),
+`sets/<collection>.tsv.gz` TERM2GENE/TERM2NAME collections,
+`organism_profile.json` and `annotation.manifest.json`. Sources include
+Ensembl/Plants/Fungi or local/custom GTF, OrgDb, QuickGO, KEGG REST, Plant
+Reactome, MapMan, WikiPathways and organism-specific resources; raw downloads
+are cached in `_raw/`. Slow or unavailable sources get explicit
+`skipped (...)`/`failed (...)` statuses, never silent zeros.
+
+`annotation_coverage_all` creates `results/annotation_coverage/` with
+collection coverage, identifier mapping counts, resource versions, an HTML
+report and `annotation_coverage.manifest.json`. Unavailable sources keep
+explicit statuses and `NA` metrics; an empty collection is reported as
+`empty collection (0 pairs)`.
+
+For custom gene sets and orthology mapping (experimental, issue #28), use
+`organism.custom_gene_sets` (GMT or TERM2GENE TSV/CSV with column selection,
+filters and optional `id_map`) and `organism.id_mappings` (`method: table` or
+`method: diamond` with `query_fasta`/`subject_fasta`, `evalue`, `max_targets`,
+`threads`, `mode`). Collections are written to
+`resources/annotation_cache/<code>/sets/<id>.tsv.gz` and used by fgsea,
+GSVA/ssGSEA and ORA. Validate external mappings and DIAMOND availability before
+production use; missing mappings are reported explicitly.
+
+### Models and effects
+
+`models` is a non-empty list of `{name, slug}` plus optional design fields:
+`formula`, `coefficient`, `contrast`, `reference_levels`, `paired`. Slug values
+must match `^[a-z0-9_]+$` and be unique. Simple single-predictor models may
+derive the effect; models with multiple non-intercept coefficients (multi-term
+formulas, 3+ level factors, interactions) require an explicit `coefficient` or
+`contrast`. Contrasts are `{factor, numerator, denominator}` or a 3-item list,
+with optional `reference_levels` mapping predictor to reference level.
+Snakefile startup validates predictors against `samples`, constant predictors,
+reference levels, full-rank design matrix and effect estimability; actual
+design/effect metadata and the gene-universe hash are recorded in
+`modern_de.manifest.json`.
+
+DESeq2 applies `apeglm` shrinkage when the verified effect maps to a named
+DESeq2 coefficient (`de_deseq2_apeglm.tsv`). Contrasts without an equivalent
+single coefficient fall back to MLE log2 fold change (`de_deseq2_mle.tsv`),
+recorded explicitly in `deseq2_shrinkage`; reports show the actual method, not
+a false `apeglm` label.
+
+## 4. Opt-in designs and metadata templates
+
+Opt-in modules are active only with explicit metadata/config; without their
+configuration block the plan reports `not_configured` and the step is not part
+of `all`. Synthetic, self-contained onboarding examples live under
+`examples/metadata/`:
+
+| Design | Template | Required explicit metadata |
+| --- | --- | --- |
+| Paired / repeated measures | [`examples/metadata/paired/`](../examples/metadata/paired/) | `paired.subject_column` + non-empty subject IDs; model formula includes subject fixed effect |
+| Irregular time-course | [`examples/metadata/time_course_irregular/`](../examples/metadata/time_course_irregular/) | `time_course.time_column` + `time_course.time_unit`; optional `timepoint_order` |
+| Right-censored survival | [`examples/metadata/survival_right_censored/`](../examples/metadata/survival_right_censored/) | `survival.time_column`, `time_unit`, `event_column`, `event_codes`, `censor_codes` |
+
+All IDs/groups/counts in the templates are synthetic (`SYN-...`) placeholders;
+replace them with study data. Validate any template or custom config before
+computing:
+
+```bash
+python bin/check_config.py examples/metadata/paired/config.yaml
+python bin/check_config.py examples/metadata/time_course_irregular/config.yaml
+python bin/check_config.py examples/metadata/survival_right_censored/config.yaml
+python -m snakemake -n --configfile examples/metadata/paired/config.yaml --cores 1
+```
+
+### Paired and repeated-measures (`paired:`)
+
+```yaml
+paired:
+  subject_column: Subject       # required, non-empty IDs for all samples
+  condition_column: Condition   # optional, for pair diagnostics
+  design: auto                  # auto | paired | repeated_measures
+  subject_effect: fixed         # only fixed is implemented
+models:
+- name: Condition
+  slug: condition
+  formula: "~ Subject + Condition"
+  contrast: {factor: Condition, numerator: treatment, denominator: control}
+  reference_levels: {Condition: control}
+  paired: true
+```
+
+Subjects are categorical **fixed effects** (blocking); random effects and
+correlated blocking (e.g. limma `duplicateCorrelation`, mixed models) are not
+implemented and rejected. Paired contrasts estimate within-subject effects;
+subject terms cannot be the tested coefficient/contrast. Unbalanced/missing
+pairs are handled on complete predictor rows, duplicates in a subject ×
+condition cell are preserved and flagged, and rank-deficient/non-estimable
+designs fail explicitly. `paired: true` requires the subject column in the
+formula; `paired: false` explicitly opts out. QC adds paired diagnostics
+(`paired_design.tsv`, `paired_subjects.tsv`, `paired_confounding.tsv` and
+warning codes); `modern_de` manifests record the paired block. Samples are
+never silently dropped or aggregated; the inference is conditional on observed
+subjects (not a population-level random-effects claim).
+
+### Survival (`survival:`)
+
+```yaml
+survival:
+  time_column: time_days
+  time_unit: days                # days | weeks | months | years (no implicit conversion)
+  event_column: event_status
+  event_codes: [1]               # explicit event codes
+  censor_codes: [0]              # explicit censor codes, disjoint from event_codes
+  subject_column: Subject        # optional duplicate check
+  group_column: Group            # optional pre-specified KM/log-rank group
+  covariates: [Age]              # categorical covariates need reference_levels
+  padj_cutoff: 0.05
+  min_samples: 10
+  min_events: 5
+```
+
+Event status is never inferred from follow-up duration or column names.
+Invalid/conflicting records are listed in `survival_issues.tsv` and excluded
+without imputation; too few valid samples/events is an explicit error. The
+step fits per-gene right-censored Cox PH models on `log2(CPM + 1)` (CPM from
+validated raw counts, prior count 1), reports HR/CI/Wald p/BH FDR, optional
+pre-specified group Kaplan-Meier/log-rank tests, and PH diagnostics for top
+genes. Continuous expression is not dichotomized. Assumptions and limits
+(independent censoring, no competing risks/left truncation/time-varying
+covariates, PH assumed, linear log-hazard, complete-case) are recorded in
+`survival_methods.tsv`, HTML and manifest; see
+[methods and limitations](methods_and_limitations.md#survival-analysis).
+Outputs live in `results/survival/`.
+
+### Time-course (`time_course:`)
+
+```yaml
+time_course:
+  time_column: time_days
+  time_unit: days                # hours | days | weeks | months | years
+  timepoint_order: [0, 2, 11]    # optional strict order covering observed values
+  subject_column: Subject        # optional; falls back explicitly to paired.subject_column
+  subject_effect: fixed          # only fixed
+  group_column: Group
+  covariates: [Age, Batch]
+  reference_levels: {Batch: B1, Group: control}
+  hypotheses: [time_effect, group_by_time, within_subject_time_effect, timepoint_contrasts]
+  trend_model: linear            # linear | spline
+  spline_df: 3
+```
+
+Time values are finite numbers with an explicit unit (never inferred or
+converted). Supported hypotheses: overall `time_effect`, `group_by_time`
+differences vs a reference group, `within_subject_time_effect` with fixed
+subject effects, and `timepoint_contrasts` vs the first ordered timepoint.
+Models use OLS with partial t/F tests and BH FDR within each hypothesis family;
+sparse/missing timepoints are flagged but not imputed, and invalid records are
+excluded into `time_course_issues.tsv`. Outputs (tables, `time_course.html`
+with inline SVG trajectories, manifest) live in `results/time_course/`.
+Fixed subject effects do not replace random/mixed models; see
+[methods and limitations](methods_and_limitations.md#time-course-analysis).
+
+## 5. Running the workflow
+
+### Targets
+
+Each step is a Snakemake rule with explicit inputs/outputs under `results/`.
+Common targets:
+
+| Target | What it runs |
+| --- | --- |
+| `all` | all enabled steps for the configured organism and flags |
+| `prepare`, `de_all`, `enrichment_all`, `heatmaps_all`, `indetails_all`, `kegg_viz_all`, `profiles_all`, `summaries` | legacy steps (skipped for `legacy: false` organisms) |
+| `annotations_all`, `annotation_coverage_all` | annotation cache/sets and coverage report |
+| `modern_de_all`, `modern_de_design_all`, `modern_de_de_all`, `modern_de_genesets_all`, `modern_de_plots_all` | modern DE and independently restartable stages |
+| `enrichplot_all` | modern ORA and enrichplot GSEA visualizations |
+| `qc_all` | experimental QC and design diagnostics |
+| `de_comparison_all`, `de_excel_all`, `de_excel_joint_all` | DE method comparison and Excel workbooks |
+| `cross_model_all`, `gene_lookup_all`, `dashboard_all` | study-wide cross-model analysis, gene search/card, offline dashboard |
+| `reports_all`, `publication_all`, `run_manifest_all`, `analysis_plan` | Quarto reports, publication package, provenance/archive, analysis plan |
+| `wgcna_all`, `survival_all`, `time_course_all` | optional/opt-in modules when configured |
+| `benchmark_summary`, `benchmarks_all` | experimental benchmark aggregation (not part of `all`) |
+
+Typical commands:
+
+```bash
+snakemake -n --cores 1                         # dry-run DAG
+snakemake all --cores 8                        # everything enabled in config.yaml
+snakemake modern_de_all --cores 4              # one target
+snakemake all --until reports_all --cores 8    # everything up to reports
+snakemake results/models/m1c_vs_m1b/de/de.manifest.json --cores 1
+snakemake de_all --cores 4 --forcerun de
+snakemake enrichment_all --cores 8 --rerun-triggers params
+```
+
+`--forcerun` restarts a specific rule; `--rerun-triggers params` reacts to
+parameter changes; `--configfile` supplies overrides (see above). Rule threads
+are an upper limit; actual parallelism is controlled by `--cores`. Override
+resources via `--configfile` (nested `resources:` cannot be set with
+`--config key=value` at the top level) and verify with
+`python bin/check_config.py config/config.yaml --configfile override.yaml`.
+
+### `modern_de` stages
+
+`modern_de` is split into restartable stages that preserve the canonical
+`results/models/<slug>/modern/modern_de.manifest.json` contract:
+
+| Stage | Rule | Inputs | Canonical outputs |
+| --- | --- | --- | --- |
+| design/data | `modern_de_design` | samples, counts, annotation, legacy `CPMs.tsv`/`Startup.Data.rds` | design validation, `cpm_matrix.tsv`, `stages/modern_de_design.manifest.json`, hidden `.modern_de_stages/<slug>/design.rds` |
+| DE methods | `modern_de_de` | design state | `de_deseq2_{apeglm,mle}.tsv`, `de_limma_voom.tsv`, `de_limma_trend.tsv`, `de_log2fc_only.tsv`, stage manifest |
+| gene sets | `modern_de_genesets` | design + DE state, annotation | `fgsea_*.tsv`, `gsva_*.tsv`, `ssgsea_*.tsv`, stage manifest |
+| plots | `modern_de_plots` | design + DE state | `plots/volcano_*`, `plots/ma_*`, `plots/log2fc_only.*`, stage manifest |
+| manifest | `modern_de` | stage states/manifests | `modern_de.manifest.json` (with `stages`) |
+
+Editing plot scripts reruns only plots + final manifest; editing DE scripts
+reruns DE and downstream without recomputing design/CPM. The monolithic
+`workflow/scripts/step_modern_de.R` remains a compatible CLI entry point using
+the same stage functions.
+
+### Reports parameters and reruns
+
+Quarto report parameters are passed via tracked JSON files
+(`results/models/<slug>/report/report_params.json` and
+`results/reports/summary_report_params.json`, `schema_version: 1`), not long
+base64 arguments. They contain root/results/model/organism and a map of step
+manifests; Python (`workflow/scripts/report_params.py`) and the R Quarto
+templates validate schema, slug, step keys and manifest paths. Only a short
+`-P params_file:<path>` is passed to Quarto.
+
+### Benchmarks (experimental, optional)
+
+Expensive rules have Snakemake `benchmark:` files under `logs/benchmarks/` (not
+`results/`). Summarize them with the optional target or script (not part of
+`all`):
+
+```bash
+snakemake benchmark_summary --cores 1
+python workflow/scripts/summarize_benchmarks.py \
+  --benchmarks-dir logs/benchmarks \
+  --out-dir logs/benchmarks/summary \
+  --config config/config.yaml
+```
+
+The summary writes normalized/aggregated TSVs, a self-contained HTML report and
+`benchmark_summary.manifest.json` with explicit `ok`/`partial`/`failed`/`empty`
+statuses and `unattributable` job accounting. Reproducible fixture profiles
+(`descriptive`, `replicated`, `many_model`, plus `ci_smoke`) live in
+`benchmarks/`; see `benchmarks/README.md`. Requested resource defaults and
+measured baselines are documented there and in the developer architecture
+guide; measured values are observations, not default guarantees.
+
+## 6. Outputs and step notes
+
+All steps write canonical outputs under `results/` with manifests containing
+`files` and `file_sizes`; `bin/check_results.py` verifies existence, sizes,
+stale/foreign files and expected outputs from the analysis plan. Reports read
+only manifest-declared files and show warnings for missing/changed artifacts.
+
+```
+results/
+  analysis_plan.json
+  Startup.Data.rds, CPMs.tsv, prepare.manifest.json     # legacy prepare
+  models/<slug>/de/de_results.{tsv,rds}, de.manifest.json
+  models/<slug>/modern/... (DE, fgsea, GSVA, plots, cpm_matrix.tsv)
+  models/<slug>/modern/stages/modern_de_*.manifest.json
+  models/<slug>/enrichplot/..., de_comparison/..., de_excel/de_excel.xlsx
+  models/<slug>/report/model_report.html
+  reports/summary_report.html
+  de_excel/de_excel.xlsx, de_excel.manifest.json
+  qc/... (qc_report.html, qc.manifest.json)
+  annotation_coverage/... (annotation_coverage.html, *.manifest.json)
+  cross_model/... (cross_model.html, cross_model.manifest.json)
+  gene_lookup/gene_lookup.html, gene_lookup.manifest.json, index TSV/JSON
+  dashboard/dashboard.html, dashboard_data.json, dashboard.manifest.json
+  publication/... (methods.md, methods.docx, references.bib, manifest)
+  survival/..., time_course/...
+  run_manifest.json, runs/<run_id>/..., runs/index.json
+  wgcna/..., summaries/..., .modern_de_stages/
+resources/
+  annotation_cache/<code>/..., cache/counts/..., wikipathways/...
+```
+
+Key steps at a glance:
+
+- **`qc` (`qc_all`, `steps.qc` default true):** advisory QC without removing or
+  imputing samples. Outputs include library sizes, detected genes, PCA/MDS,
+  sample correlations/clustering, metadata gaps, pairing/confounding
+  diagnostics, design rank/estimability, unified `warning_summary.tsv`,
+  `qc_thresholds.tsv`, plots, self-contained `qc_report.html` and manifest.
+- **`de_comparison` (issue #16):** compares DESeq2 (apeglm or explicit MLE
+  fallback), limma-voom and limma-trend on the same active manifest-declared
+  effect. Outputs include method overview, pairwise correlations/disagreements,
+  significant intersections/UpSet data, `de_comparison.html` and manifest.
+  Agreement is **not independent validation** (RU: «согласие методов не
+  является независимой валидацией»): all methods reuse the same counts,
+  samples and design.
+- **`de_excel` (issue #27):** pure Python/xlsxwriter workbooks per model and
+  jointly across models (`de_excel_all`, `de_excel_joint_all`). Per-model
+  sheets include Summary, Methods, DE tables, Expression_CPM/log2CPM and
+  Sample_metadata; the joint workbook includes Top-N sheets (configured by
+  `de_excel.top_n`, default 5000/1000/100/50), Excluded_genes, separate
+  `LogFC_inferential`/`Padj_inferential` and `LogFC_descriptive` sheets,
+  expression profiles and metadata. Significance uses
+  `padj < padj_threshold` and `|log2FC| >= lfc_threshold` for inferential
+  methods only; two-sample descriptive models are explicitly
+  `descriptive; no p-values` and never ranked. Missing values are explicit
+  `NA`; limits/truncations and provenance are written to Summary/manifests.
+- **`cross_model` (issue #17):** study-wide summary over active
+  `modern_de.manifest.json` models. Inferential and descriptive models are
+  kept separate; outputs include effect/geneset matrices, significant gene
+  intersections, pairwise similarities/clusters, plots, warnings,
+  `cross_model.html` and manifest. Comparability fingerprints (issue #39) for
+  design, covariates, sample set and gene universe use a warn-and-retain policy:
+  incomparable pairs are flagged and kept unless you filter `comparable == TRUE`.
+- **`gene_lookup` (issue #19):** offline search/gene card across all active
+  models. `results/gene_lookup/gene_lookup.html` plus `gene_lookup_data.json`,
+  `gene_index.tsv`, `gene_aliases.tsv`, gene DE/expression/WGCNA/external-link
+  tables and `gene_lookup.manifest.json`. Ambiguous symbols return candidate
+  lists; unknown IDs give explicit `not found`; non-inferencial two-sample
+  results stay marked descriptive (no fake p-values).
+- **`dashboard` (issue #18):** self-contained offline HTML/JS with searchable
+  tables, linked model/method selection, volcano/heatmap controls, static
+  `<noscript>` fallback and explicit caps/truncation recorded in
+  `dashboard_data.json` and manifest.
+- **`run_manifest` (issue #12):** writes `results/run_manifest.json` and an
+  archive `results/runs/<run_id>/` (`run_manifest.json`,
+  `resolved_config.json`, `analysis_plan.json`, environment lock snapshot),
+  `runs/index.json`, `runs/active_run.json`. Tracks config/plan/inputs/code/env
+  fingerprint, git state, runtime/package versions, annotation versions,
+  artifact SHA-256 and sizes, timings, warnings/fallbacks and validation report.
+  Resume/new modes are explicit; unavailable git/R info is recorded as
+  `unavailable`, never invented.
+- **`rtrans compare` (issue #20):** `bin/rtrans.py compare RUN_A RUN_B`
+  (or `python bin/rtrans.py compare ...`; POSIX launcher `bin/rtrans`)
+  compares two runs by config, samples, inputs, design, software, resources,
+  artifacts, warnings, timings and effects. It writes `compare_report.json`,
+  TSV exports, self-contained HTML and manifest. Exit codes: `0` compatible,
+  `2` incompatible (`--allow-incompatible` returns 0 while report stays
+  `incompatible`), `1` usage/IO/validation error. Run archives do not contain
+  result tables; supply result snapshots via `--results-a`/`--results-b`.
+- **`publication` (issue #21):** generates editable `methods.md`/`methods.docx`,
+  `software_versions.tsv`, `references.bib` (only for actually used tools) and
+  supplementary tables from manifests/run facts. Skipped/failed/fallback
+  analyses are listed explicitly and never described as performed.
+- **`wgcna`:** enabled by `steps.wgcna` and a `wgcna_groups` feature table;
+  works for legacy organisms (`CPMs.tsv`) and non-legacy organisms (validated
+  raw counts/cache + annotation).
+
+## 7. Validation and troubleshooting
+
+Always validate configuration, results and provenance:
+
+```bash
+python bin/check_config.py config/config.yaml
+python bin/check_results.py --results results --config config/config.yaml
+python bin/check_run.py --results results
+python bin/check_run.py --results results --list-runs
+python bin/check_run.py --results results --check-extras --json
+```
+
+For a single run archive and optional RO-Crate 1.1 export:
+
+```bash
+python bin/check_run.py --results results --run-id <run_id>
+python bin/check_run.py --results results --export-rocrate ro-crate
+```
+
+Common problems and explicit contracts:
+
+- **Config drift:** if the Excel workbook or generated TSV changes after
+  conversion, re-run `bin/rtrans-params-to-yaml.py`; or use an explicit
+  replacement-experiment override with its own `consistency` block. Use
+  `consistency.waived: true` + `reason` only intentionally.
+- **Missing prerequisite:** steps such as `gene_lookup`, `cross_model`,
+  `de_comparison`, `de_excel`, `enrichplot_viz` require `modern_de`; without it
+  they are skipped with `missing_prerequisite`.
+- **Ambiguous effect / rank deficiency:** for multi-coefficient models specify
+  `coefficient` or `contrast` and `reference_levels`; check
+  `results/qc/design_rank.tsv` / `warning_summary.tsv` for aliasing or
+  non-estimable effects.
+- **Counts errors:** fix non-numeric/negative/NA/duplicate/mismatched gene
+  values or choose `counts.fractional_policy: round` explicitly; never rely on
+  silent zero-fill.
+- **Descriptive two-sample models:** have log2FC only, no p-values; they are
+  excluded from inferential ranking/volcano and marked `descriptive`.
+- **Cache warnings:** `counts.cache: auto` falls back with explicit
+  `counts_cache` status/warning; use `"off"` for one-off/disjoint runs or
+  `"on"` to fail hard on cache problems.
+- **Metadata errors (opt-in):** missing required columns/codes, conflicting
+  event-time/censoring codes, unknown time units, duplicate subject ×
+  timepoint/condition cells or missing reference levels are explicit errors or
+  warnings; review `*_issues.tsv` and warnings before interpretation.
+- **Network/resource issues:** annotation downloads use retries/cache;
+  unavailable sources are recorded as `skipped (...)` not zeros. Check
+  `benchmarks/README.md` for resource overrides and slow-mirror notes.
+- **Quarto:** run `bash bin/postinstall-quarto-fix.sh <env-prefix>` if Quarto
+  utilities are mis-laid out after environment creation.
+
+## 8. Tests, CI and development
+
+Local checks used by CI:
+
+```bash
+python -m unittest discover -s tests -p "test_*.py" -v
+python -m ruff check .
+python -m mypy
+python bin/check_static.py
+python bin/gen_config_reference.py --check
+python bin/check_docs.py
+```
+
+R integration tests (`tests/test_*.R`) require R/Rscript and, for full
+Bioconductor/Quarto integration, the pinned `workflow/envs/rtrans-bioc-ci.yaml`
+environment; commands and CI job details are in
+[developer architecture](developer_architecture.md). The offline e2e fixture
+uses `workflow/envs/rtrans-e2e-ci.yaml` and the `ci_smoke` profile.
+
+## 9. Feasibility-only modules (issues #25 and #26)
+
+Issues #25 (alternative splicing) and #26 (multi-omics integration/sample
+alignment) are **feasibility-only** scoping modules, **not pipeline steps**:
+they add no Snakemake rules, no `steps.*` flags, no configuration schema keys
+and no R implementation. They provide scoping notes, contracts, synthetic
+fixtures and standalone Python validators:
+
+- [Alternative splicing feasibility note (issue #25)](feasibility/alternative_splicing.md)
+  — fixture `tests/fixtures/splicing/`, validator
+  `workflow/scripts/splicing_feasibility.py`.
+- [Multi-omics feasibility note (issue #26)](feasibility/multi_omics.md)
+  — fixture `tests/fixtures/multi_omics/`, validator
+  `workflow/scripts/multi_omics_feasibility.py`.
+
+See the [feasibility index](feasibility/README.md) and
+[methods and limitations](methods_and_limitations.md#feasibility-only-modules)
+for the NO-GO/conditional-GO decisions and limitations.

@@ -1,7 +1,10 @@
 # Feasibility note: multi-omics интеграция и выравнивание образцов (issue #26)
 
-Статус: **scoping / feasibility (P3)**, полноценный multi-omics интегратор в
-рамках issue не реализуется. Артефакты: настоящая записка, контракт
+Статус: **feasibility-only / scoping (P3)**, это не шаг пайплайна;
+полноценный multi-omics интегратор в рамках issue не реализуется.
+Англоязычная сводка статусов и ограничений:
+[methods_and_limitations.md](../methods_and_limitations.md); индекс:
+[README.md](README.md). Артефакты: настоящая записка, контракт
 метаданных/провенанса, детерминированный matched/unmatched пример
 `tests/fixtures/multi_omics/` и standalone-валидатор
 `workflow/scripts/multi_omics_feasibility.py` (тесты —
@@ -430,8 +433,10 @@ mapping/строки mapping, duplicate/invalid mapping, ambiguous/unmapped,
 5. Провести серверную валидацию на реальном matched/unmatched примере
    (человек + минимум один не-модельный организм, если применимо),
    проверить ресурсы, воспроизводимость checksum, `check_results` и
-   регресс существующих тестов/целей; обновить README/architecture/docs и
-   описать ограничения (малое n, confounding, missingness, causality).
+   регресс существующих тестов/целей; обновить README, `docs/user_guide.md`,
+   `docs/configuration_reference.md`, `docs/methods_and_limitations.md` и
+   `docs/architecture.md`, описать ограничения (малое n, confounding,
+   missingness, causality).
 6. До выполнения условий multi-omics остаётся scoping-артефактом: фикстура
    + валидатор + эта записка; production-интеграция не выполняется.
 

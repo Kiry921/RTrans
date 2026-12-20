@@ -1,7 +1,9 @@
 # Feasibility note: альтернативный сплайсинг как опциональный модуль (issue #25)
 
-Статус: **scoping / feasibility (P3)**, реализация splicing-пайплайна в рамках
-issue не требуется. Артефакты: настоящая записка, контракт диагностики и
+Статус: **feasibility-only / scoping (P3)**, это не шаг пайплайна; реализация
+splicing-пайплайна в рамках issue не требуется. Англоязычная сводка статусов
+и ограничений: [methods_and_limitations.md](../methods_and_limitations.md);
+индекс: [README.md](README.md). Артефакты: настоящая записка, контракт диагностики и
 proposed outputs, детерминированная фикстура `tests/fixtures/splicing/` и
 проверяющий её standalone-валидатор `workflow/scripts/splicing_feasibility.py`
 (тесты — `tests/test_feasibility_splicing.py`). Основной DAG, `all`,
@@ -444,9 +446,10 @@ junctions и events. Для `G1` включение высокое в `control` 
    `check_results.py --config`). Определить и задокументировать пороги
    фильтрации (минимальное покрытие junction/exon, число событий, FDR
    multiple testing, обработка нулевых знаменателей PSI).
-6. **Документация/провенанс**: обновить `docs/architecture.md`, README
-   (входы, outputs, ограничения, диагностика, ресурсы), описать
-   несовместимые входы и запрет silent fallback.
+6. **Документация/провенанс**: обновить `docs/architecture.md`,
+   `docs/user_guide.md`, `docs/configuration_reference.md`,
+   `docs/methods_and_limitations.md` и README (входы, outputs, ограничения,
+   диагностика, ресурсы), описать несовместимые входы и запрет silent fallback.
 
 До выполнения этих условий splicing остаётся **scoping-артефактом**:
 фикстура + валидатор + эта записка; production-выводы не генерируются.

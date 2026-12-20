@@ -1,0 +1,302 @@
+# RTrans developer architecture and migration journal
+
+Related documents: [README](../README.md) · [User guide](user_guide.md) ·
+[Configuration reference](configuration_reference.md) ·
+[Methods and limitations](methods_and_limitations.md) ·
+[Detailed Russian migration journal](architecture.md) ·
+[Feasibility notes](feasibility/README.md)
+· Русский: [полное руководство](ru/user_guide.md),
+[журнал архитектуры](architecture.md)
+
+This page is the English developer overview: repository architecture, runtime
+contracts, the migration journal summary, testing/CI and documentation
+maintenance. The detailed Russian journal [docs/architecture.md](architecture.md)
+contains the full audit, per-issue evidence, server measurements and test
+diaries (sections 1–37). When this summary and the detailed journal differ in
+detail, the journal and the code/tests are authoritative.
+
+## Architecture overview
+
+RTrans is a Snakemake workflow that wraps/forked legacy RTrans steps while
+providing modern organism-aware steps. The original RTrans code stays in
+`legacy/` as a reference; the Snakemake entry point is `Snakefile`, which loads
+`config/config.yaml` and includes rules from `workflow/rules/*.smk`.
+
+```
+Snakefile                         entry point; configfile + include workflow rules
+workflow/rules/*.smk              Snakemake rules and target aliases (all, *_all)
+workflow/scripts/                 step CLIs, R helpers, Python modules, rtrans_core/
+workflow/scripts/rtrans_core/     reusable Python core: hashing/IO/paths/tables/
+                                  metadata/numbers/text/time/lock_parse/env_lock (#30)
+workflow/scripts/step_registry.py single source of truth for steps, flags, defaults,
+                                  expected manifests/reports/publication outputs (#30)
+workflow/scripts/design_spec.R    canonical R design/formula/contrast/estimability (#30)
+workflow/scripts/analysis_plan.py unified organism-aware plan (analysis_plan.json)
+workflow/scripts/config_validation.py strict config + metadata validation
+workflow/schemas/config.schema.yaml JSON Schema for config.yaml
+workflow/organisms.yaml           organism profiles and annotation sources
+workflow/envs/                    production pinned yaml+explicit lock; CI envs
+bin/                              CLI utilities/checks, Excel->YAML converter, rtrans
+benchmarks/                       fixture profiles, runner, resource defaults/baselines
+reports/model_report.qmd, summary_report.qmd  Quarto report templates
+tests/                            Python unittest suites and R integration tests
+docs/                             user/configuration/methods/developer docs + journal
+```
+
+### Execution model and invariants
+
+- **Config is the single control point.** `config/config.yaml` is validated at
+  Snakemake startup and by `bin/check_config.py` against
+  `workflow/schemas/config.schema.yaml` (unknown keys rejected) plus semantic
+  checks (unique slugs, predictors present, formulas/contrasts/reference
+  levels, consistency hashes, `--configfile` override classification, explicit
+  organism profile resolution without silent fallback).
+- **Analysis plan.** `workflow/scripts/analysis_plan.py` resolves organism,
+  models, enabled/applicable steps, dependencies, inputs, resource versions and
+  expected outputs (`results/analysis_plan.json`). Rules, targets,
+  `bin/check_results.py --config`, report parameters and `run_manifest` all use
+  the plan. Opt-in steps without config are `not_configured`; legacy-inapplicable
+  steps are `not_applicable_for_organism`.
+- **Step registry.** `workflow/scripts/step_registry.py` owns step order, flag
+  specs/defaults, per-model/top-level manifest templates, expected reports and
+  publication outputs; `analysis_plan.py`, `common.smk`, `publication.py` and
+  consistency tests consume it.
+- **Canonical outputs and manifests.** Every step writes explicit outputs under
+  `results/` and a manifest containing `files`/`file_sizes`, statuses and
+  provenance. Steps clean their canonical directory before writing; reports
+  and downstream steps read only active manifest-declared files (no directory
+  scanning/stale pickup). `bin/check_results.py` verifies expected outputs,
+  manifest presence, sizes and stale/foreign files.
+- **No silent substitution.** Missing/failed values are explicit `NA`/`skipped`/
+  `failed`/`unavailable`; NA-to-zero, silent rounding, silent gene dropping,
+  implicit effect selection, silent organism fallback and hidden cache fallback
+  are prohibited and covered by tests.
+- **Run provenance.** `workflow/scripts/run_manifest.py` writes
+  `results/run_manifest.json` and `results/runs/<run_id>/` archives
+  (`run_manifest.json`, `resolved_config.json`, `analysis_plan.json`,
+  environment lock snapshot), tracking experiment fingerprint, config/plan,
+  inputs, code/git, environment/package versions, annotation versions, artifact
+  SHA-256/sizes, timings, warnings/fallbacks and validation. `bin/check_run.py`
+  verifies integrity (including same-size content changes) and exports
+  optional RO-Crate 1.1.
+- **Config/report parameter handoff.** Quarto reports receive parameters via
+  validated JSON files (`results/models/<slug>/report/report_params.json`,
+  `results/reports/summary_report_params.json`) and a short `-P params_file:`
+  path, avoiding OS argument-length limits.
+- **Shared Python core and R design spec.** `rtrans_core` holds typed helpers
+  for atomic IO, hashing (CRC/newline-normalized), paths, strict TSV reading,
+  metadata/time/lock parsing; legacy modules remain thin wrappers preserving
+  CLI/JSON/TSV contracts. `design_spec.R` centralizes formula/contrast/paired
+  normalization, design-matrix rank/aliasing, contrast vectors and estimability
+  for QC, `modern_de` design and `time_course`, with old names kept as aliases.
+
+### Capability status in the architecture
+
+The authoritative status table is in [README](../README.md). Key boundaries for
+developers:
+
+- **implemented:** core legacy/modern DE, annotation cache/coverage, enrichplot,
+  QC, de_comparison, de_excel, cross_model, gene_lookup, dashboard, reports,
+  WGCNA (configured), counts cache, run_manifest/compare, publication, metadata
+  templates. Each has Python wiring tests plus R integration tests where
+  applicable, and expected-output wiring in `analysis_plan`/`check_results`.
+- **opt-in:** `paired` (fixed subject effects only; random/correlated blocking
+  not implemented), `survival` (mandatory explicit time/unit/event/censor
+  metadata), `time_course` (mandatory explicit time/unit metadata). All three
+  have schema blocks, validators, plan wiring, synthetic fixtures and tests;
+  without their config blocks they are `not_configured`.
+- **experimental:** custom gene sets/ID orthology mapping (`custom_gene_sets`,
+  `id_mappings`, #28) and benchmark tooling (#11/#33). Implemented/tested, but
+  outside the default `all` DAG or requiring validation of external mappings;
+  interfaces/validated envelope may evolve.
+- **feasibility-only:** issues #25 (alternative splicing) and #26 (multi-omics
+  integration/sample alignment). These are **not pipeline steps**: no Snakemake
+  rules, `steps.*` flags, schema blocks or R code. They consist of scoping
+  notes, standalone Python validators and deterministic fixtures under
+  `docs/feasibility/`, `tests/fixtures/splicing/`, `tests/fixtures/multi_omics/`.
+
+## Step and data-flow map
+
+| Layer | Components | Notes |
+| --- | --- | --- |
+| Configuration | `bin/rtrans-params-to-yaml.py`, `workflow/scripts/analysis_plan.py`, `config_validation.py`, `workflow/schemas/config.schema.yaml`, `workflow/organisms.yaml` | Excel→YAML converter; consistency hashes; plan; strict schema |
+| Annotation | `annotation_resources` rules/scripts, `workflow/scripts/annotation_coverage.R`, custom sets/ID mappings | cache under `resources/annotation_cache/<code>/` |
+| Legacy steps | `prepare`, `de`, `enrichment`, `heatmaps`, `indetails`, `kegg_viz`, `profile`, `summaries` | only legacy organisms; scratch under hidden `results/.legacy/`, canonical links/copies |
+| Modern DE | `modern_de_design` → `modern_de_de` → `modern_de_genesets`/`modern_de_plots` → `modern_de`; monolithic `step_modern_de.R` kept compatible | DESeq2+apeglm/MLE, limma-voom/trend, fgsea/GSVA/ssGSEA, plots; per-stage manifests/state |
+| Counting | `workflow/scripts/count_io.R`, `count_cache.R` | strict validated raw counts; shared cache `auto`/`"on"`/`"off"` |
+| Downstream modern | `de_comparison`, `de_excel`, `enrichplot_viz`, `cross_model`, `gene_lookup`, `qc`, `dashboard`, `publication` | manifest-declared inputs only; explicit statuses/caveats |
+| Reports | `report_params`, `summary_report_params`, Quarto `reports/*.qmd` | HTML per model and summary |
+| Provenance | `run_manifest`, `check_run.py`, `rtrans compare` (`bin/rtrans.py`), `publication` | archives, integrity, comparison and editable publication package |
+| Opt-in | `paired` (design layer + QC/manifests), `survival`, `time_course` | explicit metadata; fixed effects only; records excluded with issues tables |
+| Benchmarks | `benchmarks.smk`, `summarize_benchmarks.py`, `benchmarks/` | optional targets; requested defaults vs measured baselines |
+
+## Migration journal summary
+
+The full chronological record with evidence, measurements and server logs is in
+[docs/architecture.md](architecture.md) (Russian; sections 1–37). A concise map
+of issues and outcomes:
+
+| Issue | Outcome | Details in journal |
+| --- | --- | --- |
+| — | Audit of original RTrans, Snakemake migration architecture, environment pinning, organism profiles and annotation cache | sections 1–6 |
+| P0/P1 | Strict counts/design/effect validation, stale-file protection, config validation and Excel/YAML/TSV consistency; enrichplot reads only active DE manifests (#5); analysis plan (#6) | sections 7–11 |
+| #14, #15, #16 | QC/design diagnostics; annotation coverage/ID mapping; DE method comparison with explicit "not independent validation" caveat | sections 12–14 |
+| #12, #17, #8, #11, #9, #10 | Versioned run manifest/provenance/integrity; cross-model analysis; Bioconductor integration/numerical regression CI; benchmarks/resource profiles; restartable modern_de stages; shared validated raw-counts cache | sections 15–20 |
+| #19, #20, #21, #18, #27 | gene_lookup; `rtrans compare`; publication package; offline dashboard; DE/expression Excel workbooks | sections 21–25 |
+| #22, #24, #23 | Opt-in paired/repeated-measures (fixed effects only), survival (explicit event/censoring metadata), time-course (explicit time metadata) | sections 26–27, 30 |
+| #25, #26 | Feasibility-only scoping notes for alternative splicing and multi-omics; standalone validators/fixtures only, **not pipeline steps** | sections 28–29 |
+| #28 | Custom gene sets and ID/orthology mapping layer (experimental) | section 31 |
+| #38, #32 | Analysis plan snapshot moved to test fixture + drift check; offline end-to-end Snakemake CI fixture (`ci_smoke`) | sections 32–33 |
+| #36, #31 | Explicit production lockfile + lockfile CI; static analysis (ruff/mypy/check_static), coverage gates and R coverage ratchet | sections 34–35 |
+| #42 | Real-data Atlant reference run archived in `tests/reference/real_atlant_2026/`; R runtime version collection fix | section 36 |
+| #30 | Shared `rtrans_core` Python modules, single `step_registry`, canonical R `design_spec.R`, characterization tests | section 37 |
+| #39 | Cross-model comparability fingerprints (design, covariates, sample set, gene universe; warn-and-retain) | section 16 (issue #17) and cross-model tests |
+| #43 | Synthetic metadata templates for opt-in designs and `check_config.py` onboarding validation | `examples/metadata/README.md` and tests |
+| #49 | Documentation split/localization: concise English README, user/config/methods/developer pages, generated configuration reference, link/stale-example checks | this page, `bin/check_docs.py`, `bin/gen_config_reference.py` |
+
+Where a journal entry is not present in `docs/architecture.md`, the issue
+implementation and tests in the repository are authoritative; the journal is
+the detailed migration record rather than a substitute for code/tests.
+
+## Development workflow
+
+### Setup
+
+Use the pinned production environment or a conda environment with the Python
+dependencies (`pyyaml`, `openpyxl`, `pandas`, `jsonschema`, `xlsxwriter`,
+`coverage`, `ruff`, `mypy`) and R packages as in CI for R tests. R/Rscript is
+not available on all developer machines; R integration tests must be run on
+the server/CI (do not report them as passed locally when R is absent).
+
+### Local checks
+
+```bash
+python -m unittest discover -s tests -p "test_*.py" -v
+python -m ruff check .
+python -m ruff format --check workflow/scripts/env_lock.py workflow/scripts/step_registry.py \
+  workflow/scripts/rtrans_core workflow/scripts/rule_*.py bin/check_env_lock.py \
+  bin/check_static.py tests/test_core_refactor.py tests/test_env_lock.py \
+  tests/test_static_analysis.py
+python -m mypy
+python bin/check_static.py
+python bin/check_env_lock.py
+python bin/gen_config_reference.py --check
+python bin/check_docs.py
+python bin/check_config.py config/config.yaml
+```
+
+R syntax/covr and integration tests (server/CI):
+
+```bash
+Rscript bin/check_r_syntax.R
+Rscript bin/check_r_coverage.R
+Rscript tests/test_design_spec.R
+Rscript tests/test_count_io.R
+Rscript tests/test_count_cache.R
+Rscript tests/test_modern_de.R
+Rscript tests/test_modern_de_stages.R
+Rscript tests/test_annotation_coverage.R
+Rscript tests/test_qc.R
+Rscript tests/test_de_comparison.R
+Rscript tests/test_cross_model.R
+Rscript tests/test_paired_designs.R
+Rscript tests/test_survival.R
+Rscript tests/test_time_course.R
+Rscript tests/test_custom_annotation.R
+```
+
+The canonical R test list is maintained in `.github/workflows/ci.yml`.
+
+Bioconductor/Quarto numerical integration uses the pinned
+`workflow/envs/rtrans-bioc-ci.yaml` environment:
+
+```bash
+Rscript tests/test_bioc_integration.R
+Rscript tests/bioc/update_baselines.R   # only after intentional baseline review
+```
+
+### CI jobs (`.github/workflows/ci.yml`)
+
+- **`python-tests`:** validates config and runs all Python tests with
+  branch-coverage over core modules (`env_lock`, `analysis_plan`,
+  `config_validation`, `run_manifest`, `dashboard`, `gene_lookup`,
+  `step_registry`, `rtrans_core`) with a ratchet threshold (currently ≥70%,
+  actually ~77%).
+- **`static-analysis`:** `ruff check .`, `ruff format --check` for guarded
+  modules, `mypy` allow-list, `bin/check_static.py` (YAML duplicate-key and
+  JSON-schema validation for `config.yaml` and metadata templates).
+- **`snakemake-dry-run`:** Snakemake DAG dry-run on the example config.
+- **`r-tests`:** R syntax check, covr coverage ratchet for core R modules
+  (`common.R` + `annotation_coverage.R` ≥30%, `design_spec.R` ≥60%), and R
+  integration tests.
+- **`lockfile-check` / `lockfile-e2e`:** verify lock/spec consistency and run
+  offline e2e from the explicit lockfile.
+- **`bioc-integration`:** pinned R/Bioconductor/Quarto environment, fixture
+  `tests/fixtures/bioc/`, reviewed baseline `tests/reference/bioc/baseline.json`,
+  `tests/test_bioc_integration.R`; diagnostics and artifacts uploaded even on
+  failure; baseline updates via `tests/bioc/update_baselines.R` (see
+  `tests/bioc/README.md`).
+- **`e2e-fixture`:** minimal pinned `workflow/envs/rtrans-e2e-ci.yaml`; generates
+  `ci_smoke` offline project with `benchmarks/run_fixture.py`, runs
+  `snakemake all --cores 2`, then `bin/check_results.py --config`,
+  `bin/check_run.py`, `bin/check_e2e_fixture.py`; uploads artifacts.
+
+### Static policy and conventions
+
+- Lint rules: `E4/E7/E9/F` repo-wide; only `workflow/scripts/rule_*.py` ignores
+  `F821` (`snakemake` is injected at runtime). Suppressions require targeted
+  `# noqa: <code>` with a reason or `per-file-ignores`; no global disables.
+- Mypy allow-list lives in `pyproject.toml`; new typed modules should be added
+  there.
+- `ruff format --check` guards newly added/small modules; large legacy modules
+  remain advisory.
+- R tests/scripts: keep explicit status codes, never silently coerce NA/zero or
+  infer metadata; declarations go into manifests and reports.
+- Manifest/report changes require tests and docs updates; configuration schema
+  changes require regenerating `docs/configuration_reference.md` and running
+  docs checks.
+
+### Adding or changing a step
+
+1. Update `workflow/scripts/step_registry.py` (flag/default/order/manifest
+   template/expected outputs) and, if needed, `workflow/schemas/config.schema.yaml`.
+2. Implement rules/scripts using the shared R helpers (`common.R`,
+   `design_spec.R`, `count_io.R`) or Python `rtrans_core` helpers; make all
+   inputs explicit in rule `input` and write canonical manifest with
+   `files`/`file_sizes`.
+3. Wire `analysis_plan.py`, `common.smk`/rules targets, `check_results.py`,
+   `run_manifest.py` and reports as applicable.
+4. Add Python wiring tests and R integration tests; update
+   `benchmarks/resource_defaults.yaml` if resources changed.
+5. Regenerate configuration reference (`python bin/gen_config_reference.py`),
+   update user/config/methods docs (EN + RU links where relevant), and run
+   `python bin/check_docs.py` plus the full test suite.
+
+### Documentation maintenance
+
+- `README.md` is intentionally concise (quick start, status table, docs map).
+  Detailed user workflows belong in `docs/user_guide.md` and
+  `docs/ru/user_guide.md`; scientific assumptions/statuses in
+  `docs/methods_and_limitations.md`; development details here or in
+  `docs/architecture.md`.
+- `docs/configuration_reference.md` is generated only; never edit by hand.
+  `bin/check_docs.py` verifies it is in sync with the schema, checks relative
+  Markdown links/anchors in README/docs/examples metadata README, checks
+  documented example paths/commands and Snakemake targets, verifies status
+  labels and that issues #25/#26 are explicitly feasibility-only and not
+  pipeline steps.
+- `tests/test_docs_structure.py` runs these checks and generator tests as part
+  of the Python suite.
+
+## Known gaps and links
+
+- `survival` and `time_course` are opt-in and were not exercised in the
+  archived real-data reference run (no explicit event/time metadata); they are
+  covered by synthetic fixtures/templates and unit/integration tests.
+- Paired models use fixed subject effects; random-effects/mixed models remain
+  future work.
+- Alternative splicing (#25) and multi-omics (#26) remain feasibility-only;
+  see [feasibility/README.md](feasibility/README.md).
+- Detailed server evidence, measured benchmarks and the historical audit are in
+  [docs/architecture.md](architecture.md), [benchmarks/README.md](../benchmarks/README.md)
+  and `tests/reference/real_atlant_2026/README.md`.

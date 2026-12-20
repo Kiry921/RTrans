@@ -1,5 +1,18 @@
 # Архитектура RTrans и план миграции
 
+> **Статус документа:** подробный русскоязычный журнал аудита, миграции и
+> реализации issues #5–#43 (исторические evidence/тестовые дневники).
+> Англоязычный обзор архитектуры и контрактов:
+> [developer_architecture.md](developer_architecture.md).
+> Пользовательские документы: [README](../README.md),
+> [user_guide.md](user_guide.md), [configuration_reference.md](configuration_reference.md),
+> [methods_and_limitations.md](methods_and_limitations.md);
+> русскоязычное руководство: [ru/user_guide.md](ru/user_guide.md).
+> Справочник конфигурации генерируется из JSON-схемы (`python bin/gen_config_reference.py`).
+>
+> Feasibility-заметки issues #25/#26 — только scoping-материалы, **не шаги
+> пайплайна**; индекс: [feasibility/README.md](feasibility/README.md).
+
 Документ фиксирует результаты аудита исходного пайплайна (коммит `e7371e6`,
 ветка `snakemake` форка `Kiry921/RTrans`) и целевую архитектуру на Snakemake.
 
@@ -2678,7 +2691,8 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
     (как у custom-прогонов) даёт правильный input universe.
 - **DIAMOND/окружение/доки:** `diamond` добавлен в
   `workflow/envs/rtrans.yaml`; контракт и пример YAML описаны в
-  `workflow/organisms.yaml`, `README.md` и `docs/architecture.md`.
+  `workflow/organisms.yaml`, `docs/configuration_reference.md`,
+  `docs/user_guide.md` и `docs/architecture.md`.
 - **Тесты:** `tests/test_custom_annotation.R` (без сети/реального DIAMOND):
   GMT/term2gene+gzip/фильтр/ошибки колонок, table mapping (best hit,
   max_targets=2, max_evalue, несматчившиеся source, malformed table),
@@ -2716,8 +2730,9 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   staged-root (без локальных `resources/` кэшей), пишет план и сравнивает с
   фикстурой по line-ending-normalized SHA-256 и JSON. Дрейф конфигурации или
   профилей теперь падает в CI с инструкцией перегенерации фикстуры.
-- **Документация.** README и `docs/architecture.md` уточняют, что канонический
-  путь — `results/analysis_plan.json`, а `config/analysis_plan.json` больше не
+- **Документация.** `docs/user_guide.md` (и `README.md`/`docs/ru/user_guide.md`)
+  и `docs/architecture.md` уточняют, что канонический путь —
+  `results/analysis_plan.json`, а `config/analysis_plan.json` больше не
   отслеживается; ссылки на прежний снимок обновлены на фикстуру.
 
 ## 33. Issue #32: офлайн end-to-end Snakemake CI на маленькой фикстуре
@@ -2770,8 +2785,8 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   которые остаются в `rtrans-bioc-ci.yaml`). Micromamba-окружение кэшируется
   (`cache-environment`, `cache-downloads`), Quarto-раскладка чинится
   `bin/postinstall-quarto-fix.sh`.
-- **Локальный запуск:** тот же набор команд описан в `README.md` и
-  `benchmarks/README.md`:
+- **Локальный запуск:** тот же набор команд описан в `README.md`,
+  `docs/user_guide.md` и `benchmarks/README.md`:
   `python benchmarks/run_fixture.py generate --profile ci_smoke ...` →
   `(cd ... && snakemake all --cores 2)` →
   `python bin/check_results.py --results ... --config ...` →

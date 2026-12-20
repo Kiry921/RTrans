@@ -34,5 +34,10 @@ computation. `check_config.py` exits non-zero and lists the exact missing or
 conflicting items; record-level issues are printed as explicit warnings and
 those records are excluded, never silently imputed or inferred.
 
-See the main `README.md` section «Шаблоны метаданных и onboarding-проверка
-(issue #43)» for column contracts, event/censoring coding and common pitfalls.
+See [docs/user_guide.md](../../docs/user_guide.md) for the English metadata
+contracts, [docs/methods_and_limitations.md](../../docs/methods_and_limitations.md)
+for scientific assumptions, and [docs/ru/user_guide.md](../../docs/ru/user_guide.md)
+(«Шаблоны метаданных и onboarding-проверка (issue #43)») for column contracts,
+event/censoring coding and common pitfalls. Capability statuses and the
+feasibility-only notes (#25/#26, not pipeline steps) are listed in the main
+[README.md](../../README.md).
