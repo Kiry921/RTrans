@@ -1,0 +1,5 @@
+Sample names	File names	Condition	Batch
+SYN_S1	sample_s1.txt	control	B1
+SYN_S2	sample_s2.txt	control	B2
+SYN_S3	sample_s3.txt	treated	B1
+SYN_S4	sample_s4.txt	treated	B2

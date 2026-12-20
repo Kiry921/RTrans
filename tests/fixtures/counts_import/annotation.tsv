@@ -1,0 +1,9 @@
+gene_id	gene_name	biotype
+SYN_GENE_001	SYN_A	protein_coding
+SYN_GENE_002	SYN_B	protein_coding
+SYN_GENE_003	SYN_C	protein_coding
+SYN_GENE_004	SYN_D	protein_coding
+SYN_GENE_005	SYN_E	lncRNA
+SYN_GENE_006	SYN_F	protein_coding
+SYN_GENE_007	SYN_G	protein_coding
+SYN_GENE_008	SYN_H	pseudogene

@@ -1,0 +1,13 @@
+# Synthetic featureCounts per-sample outputs (issue #47).
+# Same 8 synthetic genes and integer counts as featurecounts_matrix.txt.
+
+# Program:featureCounts v2.0.6; Command:"featureCounts" "-T" "1" "-a" "synthetic_annotation.gtf" "-o" "sample_s1.txt" "s1.bam"
+Geneid	Chr	Start	End	Strand	Length	s1.bam
+SYN_GENE_001	chr1	100	600	+	501	10
+SYN_GENE_002	chr1	1000	1500	+	501	0
+SYN_GENE_003	chr2	200	900	-	701	100
+SYN_GENE_004	chr2	1200	1700	-	501	7
+SYN_GENE_005	chr3	300	800	+	501	50
+SYN_GENE_006	chr3	1300	1600	+	301	3
+SYN_GENE_007	chr4	400	2200	-	1801	1000
+SYN_GENE_008	chr4	3000	3400	-	401	21

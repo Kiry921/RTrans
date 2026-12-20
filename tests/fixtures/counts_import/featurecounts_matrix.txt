@@ -1,0 +1,10 @@
+# Program:featureCounts v2.0.6; Command:"featureCounts" "-T" "1" "-a" "synthetic_annotation.gtf" "-o" "featurecounts_matrix.txt" "s1.bam" "s2.bam" "s3.bam" "s4.bam"
+Geneid	Chr	Start	End	Strand	Length	s1.bam	s2.bam	s3.bam	s4.bam
+SYN_GENE_001	chr1	100	600	+	501	10	12	40	44
+SYN_GENE_002	chr1	1000	1500	+	501	0	1	0	2
+SYN_GENE_003	chr2	200	900	-	701	100	95	110	105
+SYN_GENE_004	chr2	1200	1700	-	501	7	8	1	0
+SYN_GENE_005	chr3	300	800	+	501	50	48	52	49
+SYN_GENE_006	chr3	1300	1600	+	301	3	4	3	5
+SYN_GENE_007	chr4	400	2200	-	1801	1000	980	1020	990
+SYN_GENE_008	chr4	3000	3400	-	401	21	19	60	58

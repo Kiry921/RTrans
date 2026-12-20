@@ -1,0 +1,5 @@
+Sample names	count_column	Condition	Batch
+SYN_S1	s1.bam	control	B1
+SYN_S2	s2.bam	control	B2
+SYN_S3	s3.bam	treated	B1
+SYN_S4	s4.bam	treated	B2

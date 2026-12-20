@@ -3157,3 +3157,33 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   `tests/test_count_cache.R` — маркер блокировки и `auto_policy_hint` (прогон
   на `eimb2`). `rtrans_core/cache.py` добавлен в mypy/format/coverage guard,
   `bin/rtrans-cache.py` — в format guard.
+
+## 42. P3 issue #47: опциональный импорт featureCounts counts (вне DAG)
+
+- **Граница пайплайна.** RTrans стартует с raw counts и не обрабатывает
+  FASTQ/BAM. Для маршрута featureCounts добавлен опциональный standalone-адаптер
+  `bin/rtrans-import-counts.py` + `workflow/scripts/counts_import.py`
+  (Python stdlib + `rtrans_core`, без новых зависимостей); в Snakefile,
+  `snakemake all` и окружение он не входит.
+- **Входы/выходы.** `--format featurecounts-matrix` (объединённый вывод
+  featureCounts) или `featurecounts-tables` (каталог per-sample таблиц),
+  samples mapping TSV (`Sample names` + `count_column`/`File names` +
+  метаданные) и gene annotation TSV (`gene_id`). Выход: канонический
+  `counts/<sample><suffix>` (2 колонки без заголовка), `samples.tsv`
+  (`Sample names` + метаданные), `import_manifest.json` (провенанс, SHA-256
+  входов/выходов, параметры, версия/команда featureCounts из header-комментария,
+  checks/warnings), опциональные `unmapped_annotation_genes.tsv` и HTML-отчёт.
+- **Валидации.** Уникальность/непустота sample names и их взаимно-однозначное
+  соответствие колонкам/файлам, обязательные колонки и формат featureCounts,
+  уникальные gene ID и одинаковый порядок генов между таблицами, аннотация
+  (неизвестные count ID — ошибка; annotation-only гены — явный список+warning
+  или ошибка с `--require-all-annotation-genes`), NA/Inf/нечисловые/отрицательные
+  значения отклоняются, дробные — `reject` по умолчанию или явный
+  `round` с записью в манифест (как в `count_io.R`); непустой `--out-dir`
+  не перезаписывается, ID не версионируются/не ремапятся молча.
+- **Ограничения/тесты.** Только gene-level featureCounts (без Salmon/kallisto/
+  tximport и без lengthScaledTPM); документация — `docs/import_counts.md`,
+  синтетическая фикстура — `tests/fixtures/counts_import/`, тесты —
+  `tests/test_counts_import.py` (включая проверку совместимости с
+  `validate_workflow_config` и `counts_inputs` без R).
+

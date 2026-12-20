@@ -196,6 +196,16 @@ command list; R/Rscript is required on the server/CI). CI jobs include
   example paths/commands, Snakemake targets, status labels, feasibility-only
   #25/#26 notes and that the generated configuration reference is up to date.
 
+## Optional upstream counts import
+
+RTrans starts from validated raw counts (it does not process FASTQ/BAM by
+itself).  For the common featureCounts route, an optional standalone adapter
+(`bin/rtrans-import-counts.py`, not part of `snakemake all` or the default
+environment) maps sample columns and gene IDs, validates annotation
+consistency and emits the validated counts contract plus provenance.  See
+[docs/import_counts.md](docs/import_counts.md) for usage and limitations
+(Salmon/kallisto/tximport are not implemented).
+
 ## Documentation maintenance
 
 - Change the configuration schema in `workflow/schemas/config.schema.yaml`, then
@@ -212,3 +222,4 @@ command list; R/Rscript is required on the server/CI). CI jobs include
 
 The original RTrans repository did not include a license file; this fork keeps
 that state until it is agreed with the original author.
+

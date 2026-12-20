@@ -37,6 +37,8 @@ files = [
   "workflow/scripts/rtrans_core/text.py",
   "workflow/scripts/rtrans_core/time.py",
   "bin/check_env_lock.py",
+  "workflow/scripts/counts_import.py",
+  "bin/rtrans-import-counts.py",
 ]
 
 [tool.coverage.run]
