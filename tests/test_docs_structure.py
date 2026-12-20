@@ -44,6 +44,10 @@ class DocumentationStructureTests(unittest.TestCase):
         self.assertGreater(result["stale_paths_checked"], 50)
         self.assertGreater(result["commands_checked"], 20)
         self.assertGreater(result["snakemake_targets_checked"], 10)
+        self.assertGreater(result["code_fences_checked"], 40)
+        self.assertGreater(result["headings_checked"], 100)
+        self.assertEqual(result["headings_inside_fences"], 0)
+        self.assertEqual(result["empty_sections"], 0)
 
     def test_check_docs_cli_json_summary(self):
         proc = subprocess.run(
@@ -167,6 +171,77 @@ class DocumentationStructureTests(unittest.TestCase):
             self.assertTrue(any("missing-anchor" in e for e in errors))
             self.assertEqual(stats["links_checked"], 3)
             self.assertEqual(stats["anchors_checked"], 2)
+
+    def _check_markdown_text(self, text: str):
+        mod = self.check_docs_mod
+        errors: list[str] = []
+        stats = {
+            "code_fences_checked": 0,
+            "headings_checked": 0,
+            "headings_inside_fences": 0,
+            "empty_sections": 0,
+        }
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "sample.md"
+            path.write_text(text, encoding="utf-8")
+            mod._check_code_fences_and_sections(
+                path.read_text(encoding="utf-8"), "sample.md", errors, stats
+            )
+        return errors, stats
+
+    def test_markdown_structure_valid_document_passes(self):
+        errors, stats = self._check_markdown_text(
+            "# Title\n\nIntro text.\n\n## First\n\nBody with a list:\n\n"
+            "- item\n\n"
+            "```bash\n# shell comment is not a heading\necho ok\n```\n\n"
+            "## Second\n\nAnother body.\n"
+        )
+        self.assertEqual(errors, [])
+        self.assertEqual(stats["headings_inside_fences"], 0)
+        self.assertEqual(stats["empty_sections"], 0)
+        self.assertGreaterEqual(stats["code_fences_checked"], 1)
+        self.assertGreaterEqual(stats["headings_checked"], 3)
+
+    def test_markdown_structure_detects_unbalanced_fence(self):
+        errors, stats = self._check_markdown_text(
+            "# Title\n\n```bash\necho hi\n\n## Not closed\n"
+        )
+        self.assertTrue(any("unbalanced code fences" in error for error in errors), errors)
+        self.assertTrue(any("opened at line 3" in error for error in errors), errors)
+        self.assertEqual(stats["headings_inside_fences"], 1)
+
+    def test_markdown_structure_detects_heading_nested_in_fence(self):
+        errors, stats = self._check_markdown_text(
+            "# Title\n\n```bash\n# shell comment\necho ok\n\n"
+            "## Configuration presets\n\nstill code\n```\n"
+        )
+        self.assertEqual(stats["headings_inside_fences"], 1)
+        self.assertTrue(
+            any("heading nested in fenced code block" in error.lower() for error in errors),
+            errors,
+        )
+        self.assertTrue(any("Configuration presets" in error for error in errors), errors)
+        self.assertFalse(any("shell comment" in error for error in errors), errors)
+
+    def test_markdown_structure_detects_heading_in_markdown_fence(self):
+        errors, stats = self._check_markdown_text(
+            "# Title\n\n````markdown\n# Nested title\n````\n"
+        )
+        self.assertEqual(stats["headings_inside_fences"], 1)
+        self.assertTrue(any("Nested title" in error for error in errors), errors)
+
+    def test_markdown_structure_detects_empty_section(self):
+        errors, stats = self._check_markdown_text(
+            "# Title\n\n## Empty section\n\n## Next\n\nHas body.\n"
+        )
+        self.assertEqual(stats["empty_sections"], 1)
+        self.assertTrue(any("empty section 'Empty section'" in error for error in errors), errors)
+        # A parent section followed by a non-empty subheading is not empty.
+        errors, stats = self._check_markdown_text(
+            "# Title\n\n## Parent\n\n### Child\n\nBody.\n"
+        )
+        self.assertEqual(errors, [])
+        self.assertEqual(stats["empty_sections"], 0)
 
 
 class ConfigurationReferenceGeneratorTests(unittest.TestCase):

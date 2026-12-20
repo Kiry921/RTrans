@@ -15,6 +15,8 @@ Checks performed (no heavy commands, no network):
   * status labels (implemented, opt-in, experimental, feasibility-only) are
     present, and issues #25/#26 are explicitly marked feasibility-only scoping
     modules that are not pipeline steps;
+  * Markdown code fences are balanced, no Markdown headings are nested inside
+    fenced code blocks, and required sections have a non-empty body (issue #54);
   * ``README.md`` stays concise.
 
 Usage:
@@ -98,6 +100,9 @@ MAX_README_BYTES = 60_000
 _LINK_RE = re.compile(r"!?\[[^\]]*\]\(\s*(<[^>]+>|[^)\s]+)(?:\s+[\"'][^\"']*[\"'])?\s*\)")
 _INLINE_CODE_RE = re.compile(r"`([^`\n]+)`")
 _HEADING_RE = re.compile(r"^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$")
+_FENCE_OPEN_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+_FENCE_HEADING_RE = re.compile(r"^\s{0,3}(#{1,6})\s+\S")
+_MARKDOWN_FENCE_LANGUAGES = {"markdown", "md", "mdx"}
 _COMMAND_RE = re.compile(r"(?<![\w./-])(python(?:3)?|Rscript|bash|sh)\s+([^\s`\"']+)")
 _SNAKEMAKE_RE = re.compile(r"(?:^|[(&;]\s*|\s)snakemake\s+([^\n#]+)")
 _SNAKEMAKE_VALUE_OPTIONS = {
@@ -197,6 +202,87 @@ def _iter_lines_outside_fences(text: str) -> list[tuple[int, str]]:
             if re.match(rf"^{re.escape(fence_char)}{{3,}}\s*$", stripped):
                 in_fence = False
     return result
+
+
+def _check_code_fences_and_sections(
+    text: str,
+    rel: str,
+    errors: list[str],
+    stats: dict[str, Any],
+) -> None:
+    """Validate fenced code blocks and detect empty Markdown sections."""
+    lines_outside_fences: list[tuple[int, str]] = []
+    # (opening line number, fence character, fence length, language)
+    open_fence: tuple[int, str, int, str] | None = None
+    for lineno, raw in enumerate(_normalize_newlines(text).splitlines(), start=1):
+        if open_fence is None:
+            match = _FENCE_OPEN_RE.match(raw)
+            if match:
+                token, info = match.group(1), match.group(2).strip()
+                if token.startswith("`") and "`" in info:
+                    # CommonMark: a backtick fence info string cannot contain backticks.
+                    lines_outside_fences.append((lineno, raw))
+                    continue
+                language = info.split()[0].lower() if info else ""
+                open_fence = (lineno, token[0], len(token), language)
+                stats["code_fences_checked"] += 1
+                continue
+            lines_outside_fences.append((lineno, raw))
+            continue
+
+        start_line, fence_char, fence_len, language = open_fence
+        stripped = raw.lstrip()
+        indent = len(raw) - len(stripped)
+        if indent <= 3 and re.match(rf"^{re.escape(fence_char)}{{{fence_len},}}\s*$", stripped):
+            open_fence = None
+            continue
+        heading = _FENCE_HEADING_RE.match(raw)
+        if heading and (len(heading.group(1)) >= 2 or language in _MARKDOWN_FENCE_LANGUAGES):
+            # Single-hash comments inside shell/code blocks are not headings;
+            # multi-hash lines (and any heading in a Markdown block) are.
+            errors.append(
+                f"{rel}:{lineno}: Markdown heading nested in fenced code block "
+                f"opened at line {start_line}: {raw.strip()}"
+            )
+            stats["headings_inside_fences"] += 1
+    if open_fence is not None:
+        start_line, fence_char, fence_len, _language = open_fence
+        errors.append(
+            f"{rel}: unbalanced code fences: fenced code block opened at line "
+            f"{start_line} with {fence_char * fence_len} is never closed"
+        )
+
+    headings: list[tuple[int, int, str]] = []
+    for index, (_lineno, raw) in enumerate(lines_outside_fences):
+        match = _HEADING_RE.match(raw)
+        if match:
+            headings.append((index, len(match.group(1)), match.group(2).strip()))
+    stats["headings_checked"] += len(headings)
+
+    for pos, (index, level, title) in enumerate(headings):
+        end_index = len(lines_outside_fences)
+        for next_index, next_level, _next_title in headings[pos + 1 :]:
+            if next_level <= level:
+                end_index = next_index
+                break
+        has_content = False
+        for _lineno, raw in lines_outside_fences[index + 1 : end_index]:
+            stripped = raw.strip()
+            if not stripped:
+                continue
+            if re.fullmatch(r"([-*_]\s*){3,}", stripped):
+                continue
+            # Deeper subheadings are handled by their own entries and count as
+            # structural content of the parent section.
+            has_content = True
+            break
+        if not has_content:
+            heading_line = lines_outside_fences[index][0]
+            errors.append(
+                f"{rel}:{heading_line}: empty section '{title}' has no content "
+                "before the next heading"
+            )
+            stats["empty_sections"] += 1
 
 
 def _strip_inline_code(line: str) -> str:
@@ -538,6 +624,10 @@ def check_docs(root: Path = ROOT) -> dict[str, Any]:
         "stale_paths_checked": 0,
         "commands_checked": 0,
         "snakemake_targets_checked": 0,
+        "code_fences_checked": 0,
+        "headings_checked": 0,
+        "headings_inside_fences": 0,
+        "empty_sections": 0,
         "config_reference_checked": False,
         "statuses_checked": False,
         "readme_lines": 0,
@@ -549,6 +639,11 @@ def check_docs(root: Path = ROOT) -> dict[str, Any]:
             errors.append(f"required documentation page is missing: {rel}")
 
     markdown_files = _check_markdown_links(root, errors, stats)
+    for path in markdown_files:
+        rel = path.relative_to(root).as_posix()
+        _check_code_fences_and_sections(
+            path.read_text(encoding="utf-8"), rel, errors, stats
+        )
     _check_example_paths_and_commands(root, markdown_files, errors, stats)
     _check_config_reference(root, errors, stats)
     _check_statuses_and_structure(root, errors, stats)

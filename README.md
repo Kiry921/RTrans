@@ -128,33 +128,6 @@ snakemake all --cores 8
 
 # 4. Validate results and run provenance
 python bin/check_results.py --results results --config config/config.yaml
-
-## Configuration presets
-
-## Unified `rtrans` CLI
-
-The same validation, planning, run-comparison, status/report checks and cache
-inspection are available through `python bin/rtrans.py <command>` (on POSIX:
-`bin/rtrans <command>`): `validate`, `plan`, `run`, `status`, `report`,
-`cache`, `compare`. Wrappers invoke the existing scripts/Snakemake rather than
-duplicating logic and support `--json`, config/profile overrides and safe
-Snakemake pass-through; exit codes are 0 success, 1 validation/check failure,
-2 incompatible runs in `compare`, 127 missing Snakemake. See
-[docs/cli.md](docs/cli.md) for commands and JSON contracts; cache lifecycle
-pruning (`list`/`info`/`prune`) is provided by
-`python bin/rtrans-cache.py` (see [docs/cache_management.md](docs/cache_management.md)).
-
-
-Configs may select a named preset (`preset: minimal|core|full` in
-`config/config.yaml`) instead of listing every `steps.*` flag: `minimal` runs
-the core analysis, `core` adds standard QC/reporting, and `full` enables all
-non-opt-in steps. Explicit `steps.*` flags always override the preset; opt-in
-modules (`wgcna`, `survival`, `time_course`) are never enabled by a preset.
-Old configs without a preset keep previous defaults, and validation/plan
-reports list default-enabled additions for migration review. See
-`docs/configuration_reference.md`, `docs/user_guide.md` and the architecture
-journal.
-
 python bin/check_run.py --results results
 ```
 
@@ -188,10 +161,41 @@ descriptions are in the generated
   Scientific assumptions and restrictions are documented in
   [docs/methods_and_limitations.md](docs/methods_and_limitations.md).
 
-## Validation, tests and CI
+## Configuration presets
 
-Local checks used by CI (Python dependencies: `pyyaml openpyxl pandas
-jsonschema xlsxwriter coverage`, plus `ruff` and `mypy`):
+Configs may select a named preset (`preset: minimal|core|full` in
+`config/config.yaml`) instead of listing every `steps.*` flag: `minimal` runs
+the core analysis, `core` adds standard QC/reporting, and `full` enables all
+non-opt-in steps. Explicit `steps.*` flags always override the preset; opt-in
+modules (`wgcna`, `survival`, `time_course`) are never enabled by a preset.
+Old configs without a preset keep previous defaults, and validation/plan
+reports list default-enabled additions for migration review. See
+[docs/configuration_reference.md](docs/configuration_reference.md),
+[docs/user_guide.md](docs/user_guide.md) and the
+[architecture journal](docs/architecture.md).
+
+## Unified `rtrans` CLI
+
+The same validation, planning, run-comparison, status/report checks and cache
+inspection are available through `python bin/rtrans.py <command>` (on POSIX:
+`bin/rtrans <command>`): `validate`, `plan`, `run`, `status`, `report`,
+`cache`, `compare`. Wrappers invoke the existing scripts/Snakemake rather than
+duplicating logic and support `--json`, config/profile overrides and safe
+Snakemake pass-through; exit codes are 0 success, 1 validation/check failure,
+2 incompatible runs in `compare`, 127 missing Snakemake. See
+[docs/cli.md](docs/cli.md) for commands and JSON contracts; cache lifecycle
+pruning (`list`/`info`/`prune`) is provided by
+`python bin/rtrans-cache.py` (see [docs/cache_management.md](docs/cache_management.md)).
+
+```bash
+python bin/rtrans.py validate config/config.yaml
+python bin/rtrans.py plan --config config/config.yaml --stdout
+python bin/rtrans.py run --dry-run --cores 1
+python bin/rtrans.py status --results results --json
+python bin/rtrans.py report all --results results --config config/config.yaml
+python bin/rtrans.py cache list --json
+python bin/rtrans.py compare RUN_A RUN_B --out-dir compare_out
+```
 
 ## Scaling large offline reports
 
@@ -204,7 +208,6 @@ duplicated embedded payloads, while the default Snakemake outputs remain
 self-contained inline pages. Reproducible benchmarks and recommended limits:
 `python benchmarks/offline_reports_benchmark.py run --profile smoke --split-files --out-dir /tmp/rtrans_offline_bench`
 (see `benchmarks/README.md`).
-
 
 ## Prospective power and sample size
 
@@ -219,9 +222,28 @@ versions/SHA-256 inputs; it is not part of the default DAG or config schema.
 See [docs/power_analysis.md](docs/power_analysis.md) and
 `examples/power_analysis/example_config.yaml`.
 
+## Optional upstream counts import
+
+RTrans starts from validated raw counts (it does not process FASTQ/BAM by
+itself). For the common featureCounts route, an optional standalone adapter
+(`bin/rtrans-import-counts.py`, not part of `snakemake all` or the default
+environment) maps sample columns and gene IDs, validates annotation
+consistency and emits the validated counts contract plus provenance. See
+[docs/import_counts.md](docs/import_counts.md) for usage and limitations
+(Salmon/kallisto/tximport are not implemented).
+
+## Validation, tests and CI
+
+Local checks used by CI (Python dependencies: `pyyaml openpyxl pandas
+jsonschema xlsxwriter coverage`, plus `ruff` and `mypy`):
 
 ```bash
+# Configuration, results and run provenance
 python bin/check_config.py config/config.yaml
+python bin/check_results.py --results results --config config/config.yaml
+python bin/check_run.py --results results
+
+# Test suite, static analysis and documentation
 python -m unittest discover -s tests -p "test_*.py" -v
 python -m ruff check .
 python -m mypy
@@ -250,17 +272,8 @@ command list; R/Rscript is required on the server/CI). CI jobs include
 - Documentation checks (`python bin/check_docs.py` and
   `tests/test_docs_structure.py`) verify relative links/anchors, documented
   example paths/commands, Snakemake targets, status labels, feasibility-only
-  #25/#26 notes and that the generated configuration reference is up to date.
-
-## Optional upstream counts import
-
-RTrans starts from validated raw counts (it does not process FASTQ/BAM by
-itself).  For the common featureCounts route, an optional standalone adapter
-(`bin/rtrans-import-counts.py`, not part of `snakemake all` or the default
-environment) maps sample columns and gene IDs, validates annotation
-consistency and emits the validated counts contract plus provenance.  See
-[docs/import_counts.md](docs/import_counts.md) for usage and limitations
-(Salmon/kallisto/tximport are not implemented).
+  #25/#26 notes, balanced Markdown code fences, non-empty required sections
+  and that the generated configuration reference is up to date.
 
 ## Documentation maintenance
 

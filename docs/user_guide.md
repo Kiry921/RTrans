@@ -116,6 +116,36 @@ error. `workflow/schemas/config.schema.yaml` is strict: unknown keys at the top
 level and in models/steps are rejected, and an explicitly named organism
 profile must exist (there is no silent fallback to `species`).
 
+### Configuration presets
+
+Instead of listing every `steps.*` flag, `config/config.yaml` may select a named
+`preset` (issue #48, expanded from `workflow/scripts/step_registry.py`):
+
+- `minimal` — core analysis only: legacy `prepare`/`de` where applicable to the
+  organism plus `modern_de` and its stages; reporting, QC, exports and
+  provenance are off.
+- `core` — `minimal` plus legacy heatmaps/inDetails/KEGG visualization and
+  summaries, `de_comparison`, `enrichplot_viz`, `qc`, `annotation_coverage`,
+  `reports` and `run_manifest`.
+- `full` — all non-opt-in steps: `core` plus `de_excel`, `cross_model`,
+  `gene_lookup`, `dashboard`, `publication` and all legacy enrichment /
+  expression-profile flags.
+
+Resolution priority is explicit `steps.*` in the config, then `preset`, then
+historical registry defaults: explicit flags always override the preset, and
+opt-in modules (`wgcna`, `survival`, `time_course`) are never enabled by a
+preset. `preset` may be `minimal`, `core`, `full` or omitted/`null`; configs
+without a preset keep the previous defaults. For such configs the validation
+report (`python bin/check_config.py config/config.yaml --json` or
+`rtrans validate --json`) and `analysis_plan.json` include a migration report
+(`migration` / `migration_report`) that lists implicitly default-enabled steps
+(`default_enabled_steps`, `default_enabled_step_ids`) so they can be reviewed
+before pinning a preset; the converter accepts
+`python bin/rtrans-params-to-yaml.py --preset <name>` to write `preset:` plus
+only explicit overrides. See the
+[configuration reference](configuration_reference.md) for the `preset` and
+`steps.*` keys.
+
 ### Unified analysis plan
 
 `workflow/scripts/analysis_plan.py` builds an organism-aware plan
@@ -129,6 +159,31 @@ next to `config.yaml` (not tracked in VCS, issue #38). Skip reason codes are
 `not_configured` (opt-in steps without their config block) and `not_required`.
 The plan is used by Snakemake targets, `bin/check_results.py --config`,
 Quarto report parameters and `workflow/scripts/run_manifest.py`.
+
+### Unified `rtrans` CLI
+
+The same configuration validation, planning, Snakemake launch, status/report
+checks, cache inspection and run comparison are also available through one
+wrapper, `python bin/rtrans.py <command>` (POSIX launcher: `bin/rtrans
+<command>`). It delegates to the existing scripts/Snakemake and keeps the
+quick-start commands above working unchanged.
+
+```bash
+python bin/rtrans.py validate config/config.yaml
+python bin/rtrans.py plan --config config/config.yaml --stdout
+python bin/rtrans.py run --dry-run --cores 1
+python bin/rtrans.py status --results results --json
+python bin/rtrans.py report all --results results --config config/config.yaml
+python bin/rtrans.py cache list --json
+python bin/rtrans.py compare RUN_A RUN_B --out-dir compare_out
+```
+
+Commands are `validate`, `plan`, `run`, `status`, `report`, `cache` and
+`compare`; `--json` prints one JSON document, exit codes are `0` success, `1`
+validation/check failure, `2` incompatible runs in `compare` and `127` missing
+Snakemake. Full options and JSON contracts are documented in
+[CLI reference](cli.md); cache lifecycle `list`/`info`/`prune` remains in
+`python bin/rtrans-cache.py` (see [cache management](cache_management.md)).
 
 ## 3. Inputs and metadata
 

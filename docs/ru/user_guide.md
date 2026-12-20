@@ -224,6 +224,39 @@ reports`).
   миграции `Prepare()` читает из неё расширенные и кастомные листы;
 - `resources` — потоки/память по умолчанию.
 
+### Пресеты конфигурации (`preset: minimal|core|full`) и единый CLI
+
+Вместо перечисления всех флагов `steps.*` в `config/config.yaml` можно задать
+`preset: minimal`, `preset: core` или `preset: full` (issue #48): `minimal` —
+базовый анализ (`modern_de` и применимые legacy `prepare`/`de`), `core` —
+`minimal` + legacy heatmaps/inDetails/kegg_viz/summaries, `de_comparison`,
+`enrichplot_viz`, `qc`, `annotation_coverage`, `reports`, `run_manifest`,
+`full` — все не-opt-in шаги (включая `de_excel`, `cross_model`,
+`gene_lookup`, `dashboard`, `publication` и legacy enrichment/expression
+profiles). Приоритет: явный `steps.*` > `preset` > исторические дефолты
+реестра; opt-in модули (`wgcna`, `survival`, `time_course`) пресетом не
+включаются. Конфиги без `preset` работают как прежде, но в validation/plan
+отчётах появляется миграционный отчёт (`migration`) со списком неявно
+включённых по умолчанию шагов; конвертер поддерживает
+`python bin/rtrans-params-to-yaml.py --preset <name>`. Полный список ключей —
+в [configuration_reference.md](../configuration_reference.md).
+
+Единая обёртка `python bin/rtrans.py <command>` (или `bin/rtrans <command>`)
+поддерживает `validate`, `plan`, `run`, `status`, `report`, `cache`,
+`compare`:
+
+```bash
+python bin/rtrans.py validate config/config.yaml
+python bin/rtrans.py plan --config config/config.yaml --stdout
+python bin/rtrans.py status --results results --json
+python bin/rtrans.py report all --results results --config config/config.yaml
+python bin/rtrans.py compare RUN_A RUN_B --out-dir compare_out
+```
+
+Подробности опций и JSON-контрактов — в [cli.md](../cli.md); прежние прямые
+команды (`bin/check_config.py`, `snakemake`, `bin/check_results.py` и т. д.)
+остаются рабочими.
+
 ### Единый organism-aware план анализа (`analysis_plan.json`)
 
 Резолвинг профиля организма, моделей, включённых шагов, зависимостей между
