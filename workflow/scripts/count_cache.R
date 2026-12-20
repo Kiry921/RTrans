@@ -51,6 +51,24 @@ counts_cache_as_chr <- function(x) {
   if (is.na(v)) "" else v
 }
 
+# Short-lived reader marker created while a cache entry is being loaded.  The
+# Python lifecycle tool (rtrans_core.cache.prune_cache / bin/rtrans-cache.py)
+# skips entries with active .in-use-<pid>-* markers.
+counts_cache_lock_acquire <- function(entry) {
+  if (!dir.exists(entry)) return(NULL)
+  token <- paste(sample(c(letters, 0:9), 8L, replace = TRUE), collapse = "")
+  marker <- file.path(entry, sprintf(".in-use-%d-%s", Sys.getpid(), token))
+  ok <- tryCatch(file.create(marker), error = function(e) FALSE)
+  if (isTRUE(ok)) marker else NULL
+}
+
+counts_cache_lock_release <- function(marker) {
+  if (!is.null(marker) && file.exists(marker)) {
+    suppressWarnings(unlink(marker, force = TRUE))
+  }
+  invisible(TRUE)
+}
+
 counts_cache_norm_path <- function(path) {
   normalizePath(path, winslash = "/", mustWork = FALSE)
 }
@@ -331,6 +349,10 @@ counts_cache_load <- function(cache_root, fp_info, samples_keep) {
   if (!dir.exists(entry)) {
     return(list(ok = FALSE, invalid = FALSE, reason = "cache entry not found", entry = entry))
   }
+  lock_marker <- counts_cache_lock_acquire(entry)
+  if (!is.null(lock_marker)) {
+    on.exit(counts_cache_lock_release(lock_marker), add = TRUE)
+  }
   manifest_path <- file.path(entry, "manifest.json")
   matrix_path <- file.path(entry, "matrix.rds")
   if (!file.exists(manifest_path) || !file.exists(matrix_path)) {
@@ -570,6 +592,14 @@ counts_cache_status_info <- function(status, mode, root, cache_root, key, fp_inf
     cache_bytes = cache_bytes,
     n_genes = n_genes,
     n_samples = n_samples,
+    auto_policy_hint = if (identical(mode, "auto") &&
+                           !is.null(fp_info$input_bytes) &&
+                           is.finite(fp_info$input_bytes) &&
+                           fp_info$input_bytes < 65536) {
+      paste0("small input (<64 KB): counts.cache=off may be faster for ",
+             "single-consumer/disjoint workloads (benchmark issue #10/#35); ",
+             "auto retains cache for cross-run/multi-consumer reuse")
+    } else NULL,
     reason = reason
   )
 }

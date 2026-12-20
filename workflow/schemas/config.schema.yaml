@@ -138,7 +138,13 @@ properties:
           direct validated read with an explicit warning/status if the cache
           entry is invalid or cannot be published), "on" (require a valid
           cache read/publish; fail instead of falling back) or "off" (direct
-          validated read only, no cache reads/writes).
+          validated read only, no cache reads/writes). Lifecycle tooling
+          (issue #35): `python bin/rtrans-cache.py list|info|prune` (dry-run by
+          default, TTL/size/entry LRU policies, atomic deletion and in-use
+          lock protection); run_manifest records `cache_summary` footprint and
+          hit/miss savings. Recommended: keep `auto` for multi-model/QC/WGCNA
+          runs and cross-run reuse; use `"off"` for one-off single-consumer or
+          small disjoint workloads (see docs/cache_management.md).
   models:
     type: array
     minItems: 1

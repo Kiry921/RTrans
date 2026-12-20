@@ -155,7 +155,12 @@ Quarto report parameters and `workflow/scripts/run_manifest.py`.
   falls back to direct validation with an explicit warning/status on a bad
   cache; `"on"` requires a valid cache (error instead of fallback); `"off"`
   performs direct validation only. YAML 1.1 parses unquoted `on`/`off` as
-  booleans, so quote these values.
+  booleans, so quote these values. Lifecycle commands
+  (`python bin/rtrans-cache.py list|info|prune`, dry-run by default, TTL/size/
+  entry LRU policies, atomic deletion, in-use lock protection) and
+  `run_manifest.json` `cache_summary` footprint/hit-miss savings are documented
+  in `docs/cache_management.md`; use `"off"` for one-off small/disjoint
+  workloads.
 
 ### Organisms, annotations and gene sets
 
@@ -549,7 +554,7 @@ Common problems and explicit contracts:
   silent zero-fill.
 - **Descriptive two-sample models:** have log2FC only, no p-values; they are
   excluded from inferential ranking/volcano and marked `descriptive`.
-- **Cache warnings:** `counts.cache: auto` falls back with explicit
+- **Cache warnings/lifecycle:** `counts.cache: auto` falls back with explicit
   `counts_cache` status/warning; use `"off"` for one-off/disjoint runs or
   `"on"` to fail hard on cache problems.
 - **Metadata errors (opt-in):** missing required columns/codes, conflicting

@@ -894,10 +894,25 @@ count-файлы. `workflow/scripts/count_cache.R` (`read_counts_validated_cache
   единственного потребителя и непересекающихся (disjoint) моделей с уникальными
   образцами/файлами, где запись и фингерпринтинг кэша не окупаются; кэш
   выгоден, когда несколько моделей/шагов делят один sample mapping и файлы.
+  `auto` остаётся дефолтом и пишет `auto_policy_hint` для маленьких входов
+  (<64 КБ) с рекомендацией `"off"` для single-consumer/disjoint.
   Воспроизводимый бенчмарк overlapping vs disjoint (время, I/O, память):
   `benchmarks/counts_cache_benchmark.py` + `benchmarks/counts_cache_benchmark.R`
   (см. `benchmarks/README.md`; требует R на сервере/CI, локально без R можно
   генерировать фикстуры и проверять суммаризацию Python-тестами).
+- **Жизненный цикл кэша (issue #35):** `python bin/rtrans-cache.py list|info|prune`
+  (`--json`, `--cache-dir`/`--root`; `info KEY` проверяет SHA-256 `matrix.rds`;
+  `prune` по умолчанию dry-run, `--apply` — атомарное удаление через скрытое
+  `.prune-*` переименование; политики `--ttl-days`, `--max-bytes`/`--max-mb`,
+  `--max-entries`, удаление invalid/incomplete и старых скрытых staging
+  каталогов). Читатели (`count_cache.R::counts_cache_load`) создают
+  краткоживущие `.in-use-<pid>-*` маркеры, которые `prune` учитывает и
+  пропускает занятые записи (`skipped_in_use`, `target_met=false` при
+  недостижимой цели). `run_manifest.json` агрегирует `counts_cache` из
+  активных манифестов в `cache_summary` (reads/hits/misses/fallbacks/disabled,
+  `input_bytes_avoided_by_hits`, размер кэша и footprint). Подробности и
+  политика auto/off — `docs/cache_management.md`; тесты —
+  `tests/test_cache_admin.py` и `tests/test_run_manifest.py`.
 - **Тесты:** `tests/test_count_cache.R` (хит/мисс, идентичность значений/
   порядка для per-sample/merged/table, инвалидация по содержимому/порядку
   образцов/разделителю/политике/читателю, direct-file precedence, атомарная

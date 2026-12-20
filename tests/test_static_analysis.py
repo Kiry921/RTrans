@@ -116,6 +116,7 @@ class StaticToolingPolicyTests(unittest.TestCase):
         guarded = [
             "workflow/scripts/env_lock.py",
             "workflow/scripts/step_registry.py",
+            "workflow/scripts/rtrans_core/cache.py",
             "workflow/scripts/rtrans_core/__init__.py",
             "workflow/scripts/rtrans_core/env_lock.py",
             "workflow/scripts/rtrans_core/hashing.py",
@@ -135,6 +136,8 @@ class StaticToolingPolicyTests(unittest.TestCase):
             "workflow/scripts/rule_summary_report_params.py",
             "bin/check_env_lock.py",
             "bin/check_static.py",
+            "bin/rtrans-cache.py",
+            "tests/test_cache_admin.py",
             "tests/test_core_refactor.py",
             "tests/test_env_lock.py",
             "tests/test_static_analysis.py",

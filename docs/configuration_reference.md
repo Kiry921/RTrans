@@ -219,7 +219,7 @@ Root schema constraints:
 - **Type:** `string`
 - **Default:** `"auto"`
 - **Constraints:** enum: `"auto"`, `"on"`, `"off"`
-- **Description:** Shared validated raw-counts cache under resources/cache/counts/ (issue #10): "auto" (default; read/publish cache, fall back to the direct validated read with an explicit warning/status if the cache entry is invalid or cannot be published), "on" (require a valid cache read/publish; fail instead of falling back) or "off" (direct validated read only, no cache reads/writes).
+- **Description:** Shared validated raw-counts cache under resources/cache/counts/ (issue #10): "auto" (default; read/publish cache, fall back to the direct validated read with an explicit warning/status if the cache entry is invalid or cannot be published), "on" (require a valid cache read/publish; fail instead of falling back) or "off" (direct validated read only, no cache reads/writes). Lifecycle tooling (issue #35): `python bin/rtrans-cache.py list|info|prune` (dry-run by default, TTL/size/entry LRU policies, atomic deletion and in-use lock protection); run_manifest records `cache_summary` footprint and hit/miss savings. Recommended: keep `auto` for multi-model/QC/WGCNA runs and cross-run reuse; use `"off"` for one-off single-consumer or small disjoint workloads (see docs/cache_management.md).
 
 ### `models`
 

@@ -3120,3 +3120,40 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   `tests/test_benchmark_fixtures.py` (representative), `benchmarks/README.md`,
   `docs/user_guide.md`, `docs/ru/user_guide.md`, `docs/validation/README.md`;
   `bin/check_docs.py` и `bin/gen_config_reference.py --check` проходят.
+
+## 41. P2 issue #35: жизненный цикл кэша counts и адаптивная политика auto
+
+- **CLI (`bin/rtrans-cache.py`, `workflow/scripts/rtrans_core/cache.py`).**
+  `list` показывает записи/статусы/размеры/скрытые staging-каталоги; `info KEY`
+  выводит manifest и проверяет SHA-256 `matrix.rds` (`--no-verify` отключает);
+  `prune` поддерживает `--ttl-days`, `--max-bytes`/`--max-mb`,
+  `--max-entries`, удаление invalid/incomplete (`--remove-invalid`) и старых
+  `.tmp-*`/`.invalid-*`/`.prune-*` (`--clean-orphans`, `--min-age-seconds`);
+  `--json` и `--cache-dir`/`--root`. `prune` по умолчанию dry-run; `--apply`
+  удаляет атомарно: запись переименовывается в скрытый `.prune-<key>-...`,
+  затем рекурсивно удаляется (при ошибке — rollback переименования). Без
+  TTL/размерной/entry-политики prune отклоняется (exit 2). Порядок политик:
+  invalid, TTL, max_entries, max_bytes; LRU по mtime файлов записи.
+- **In-use safety / кэш-читатели.** `count_cache.R::counts_cache_load()`
+  создаёт короткоживущий `.in-use-<pid>-<token>` маркер на время чтения и
+  удаляет его на выходе (on.exit); `prune` пропускает записи с живым pid или
+  свежим маркером (`lock-stale-seconds`), учитывает их в footprint и сообщает
+  `skipped_in_use`/`target_met=false`. В `counts_cache_status_info` добавлен
+  `auto_policy_hint` для маленьких входов (<64 КБ) с рекомендацией
+  `counts.cache: "off"` для single-consumer/disjoint; поведение `auto`
+  (остаётся дефолтом, fallback/repair) и политика задокументированы в
+  `docs/cache_management.md`, `docs/user_guide.md`, `docs/ru/user_guide.md`,
+  `docs/configuration_reference.md` (обновлённое описание `counts.cache`).
+- **Run summary.** `run_manifest.py` собирает `counts_cache` из активных
+  modern_de/QC/WGCNA манифестов и добавляет в `run_manifest.json` блок
+  `cache_summary` (`reads`, `hits`, `misses`, `fallbacks`, `disabled`,
+  `published_entries`, `input_bytes_total`, `input_bytes_avoided_by_hits`,
+  `cache_bytes_reported`, `footprint` из `scan_cache`: entries/valid/invalid/
+  in_use/total/orphan bytes).
+- **Тесты.** `tests/test_cache_admin.py` покрывает scan/list/info (включая
+  checksum mismatch), dry-run/apply TTL, max_entries, max_bytes LRU,
+  in-use lock protection, очистку orphan, валидацию политик, `summarize_cache_usage`,
+  CLI JSON/exit codes; `tests/test_run_manifest.py` — интеграцию `cache_summary`;
+  `tests/test_count_cache.R` — маркер блокировки и `auto_policy_hint` (прогон
+  на `eimb2`). `rtrans_core/cache.py` добавлен в mypy/format/coverage guard,
+  `bin/rtrans-cache.py` — в format guard.

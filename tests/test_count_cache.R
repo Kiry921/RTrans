@@ -137,6 +137,20 @@ assert_true(identical(as.character(mf$fingerprint$reader$count_io_reader_version
             "reader version recorded in fingerprint")
 assert_true(is.numeric(info_miss$input_bytes) && info_miss$input_bytes > 0,
             "input bytes recorded in cache status")
+assert_true(is.character(info_miss$auto_policy_hint) &&
+              grepl("small input", info_miss$auto_policy_hint, fixed = TRUE),
+            "small-input auto policy hint recorded for awareness")
+# Reader lock marker helpers (issue #35): acquired marker is visible while held
+# and released cleanly; load() must not leave .in-use-* files behind.
+lock_marker <- counts_cache_lock_acquire(entry)
+assert_true(!is.null(lock_marker) && file.exists(lock_marker),
+            "cache reader lock marker can be acquired")
+assert_true(length(list.files(entry, pattern = "^\\.in-use-", all.files = TRUE)) == 1L,
+            "active lock marker visible in entry")
+counts_cache_lock_release(lock_marker)
+assert_true(!file.exists(lock_marker), "cache reader lock marker released")
+assert_true(length(list.files(entry, pattern = "^\\.in-use-", all.files = TRUE)) == 0L,
+            "no lock marker left after load/release")
 
 hit <- read_counts_validated_cached(
   c("S1", "S2", "S3"), root, nz_dir, ".txt",

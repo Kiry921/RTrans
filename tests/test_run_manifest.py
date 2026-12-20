@@ -287,6 +287,48 @@ class RunManifestProvenanceTests(unittest.TestCase):
             self.assertTrue((res / "runs" / "index.json").exists())
             self.assertTrue((res / "runs" / "active_run.json").exists())
 
+    def test_cache_summary_aggregates_step_cache_infos_and_footprint(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            root, cfg, _ = make_project(tmp)
+            res = root / "results"
+            modern_manifest = res / "models" / "m1" / "modern" / "modern_de.manifest.json"
+            modern_manifest.parent.mkdir(parents=True)
+            modern_manifest.write_text(json.dumps({
+                "step": "modern_de",
+                "counts_cache": {
+                    "status": "hit", "mode": "auto", "input_bytes": 1000,
+                    "cache_bytes": 200, "published": False,
+                },
+            }), encoding="utf-8")
+            qc_dir = res / "qc"
+            qc_dir.mkdir(parents=True)
+            (qc_dir / "qc.manifest.json").write_text(json.dumps({
+                "step": "qc",
+                "counts_cache": {
+                    "status": "miss", "mode": "auto", "input_bytes": 500,
+                    "cache_bytes": 200, "published": True,
+                },
+            }), encoding="utf-8")
+            entry = root / "resources" / "cache" / "counts" / "key1"
+            entry.mkdir(parents=True)
+            (entry / "matrix.rds").write_bytes(b"x" * 10)
+            (entry / "manifest.json").write_text(json.dumps({
+                "kind": "rtrans_counts_cache", "cache_key": "key1",
+                "matrix_file": "matrix.rds", "n_genes": 1, "n_samples": 1,
+            }), encoding="utf-8")
+            m = write_run(root, cfg, make_plan())["manifest"]
+            cs = m["cache_summary"]
+            self.assertEqual(cs["reads"], 2)
+            self.assertEqual(cs["hits"], 1)
+            self.assertEqual(cs["misses"], 1)
+            self.assertEqual(cs["published_entries"], 1)
+            self.assertEqual(cs["input_bytes_total"], 1500)
+            self.assertEqual(cs["input_bytes_avoided_by_hits"], 1000)
+            self.assertEqual(cs["footprint"]["entry_count"], 1)
+            self.assertEqual(cs["footprint"]["valid_count"], 1)
+            self.assertGreater(cs["footprint"]["total_bytes"], 0)
+
     def test_snakemake_metadata_timings_are_parsed(self):
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)

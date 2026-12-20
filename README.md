@@ -58,7 +58,7 @@ Every capability is explicitly labelled with one of these statuses:
 | Offline interactive dashboard (`dashboard_all`, `steps.dashboard`) | implemented | issue #18; self-contained HTML with static fallback, explicit data caps |
 | Quarto reports (`reports_all`) | implemented | per-model HTML reports and summary report |
 | WGCNA (`wgcna_all`, `steps.wgcna` + `wgcna_groups`) | implemented | any organism; enabled explicitly by config |
-| Shared validated raw-counts cache (`counts.cache`: `auto`/`"on"`/`"off"`) | implemented | issue #10; `auto` falls back with explicit warning/status, `"on"` fails, `"off"` bypasses cache |
+| Shared validated raw-counts cache (`counts.cache`: `auto`/`"on"`/`"off"`, `bin/rtrans-cache.py list|info|prune`) | implemented | issues #10/#35; `auto` falls back with explicit warning/status, `"on"` fails, `"off"` bypasses cache; prune dry-run/apply with TTL/size/LRU + in-use locks; `run_manifest` `cache_summary` footprint/hit-miss savings |
 | Run provenance and artifact integrity (`run_manifest_all`, `bin/check_run.py`) | implemented | issue #12; `run_manifest.json`, `results/runs/<run_id>/` archives, optional RO-Crate export |
 | Run comparison CLI (`bin/rtrans.py compare`, `bin/rtrans compare`) | implemented | issue #20; semantic config/input/design/software/resource/artifact/effect comparison |
 | Publication package (`publication_all`, `steps.publication`) | implemented | issue #21; `methods.md`/`methods.docx`, BibTeX, software versions and supplementary tables from actual run facts |

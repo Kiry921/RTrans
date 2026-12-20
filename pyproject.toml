@@ -24,6 +24,7 @@ warn_redundant_casts = true
 files = [
   "workflow/scripts/env_lock.py",
   "workflow/scripts/step_registry.py",
+  "workflow/scripts/rtrans_core/cache.py",
   "workflow/scripts/rtrans_core/__init__.py",
   "workflow/scripts/rtrans_core/env_lock.py",
   "workflow/scripts/rtrans_core/hashing.py",

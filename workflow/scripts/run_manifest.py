@@ -51,6 +51,7 @@ from typing import Any
 
 import yaml
 
+from rtrans_core.cache import summarize_cache_usage
 from rtrans_core.env_lock import parse_explicit_lock
 from rtrans_core.hashing import sha256_bytes, sha256_file
 from rtrans_core.io import (
@@ -1598,6 +1599,25 @@ def write_run_manifest(root, config=None, results_dir=None, plan=None,
         root_abs, results_abs, started_at, completed_at or _now_iso(),
         time.monotonic() - t0,
     )
+    cache_infos = []
+    expected_models = ((ctx["plan"].get("expected_outputs") or {}).get("model_manifests") or {})
+    for slug in sorted(expected_models):
+        rel = (expected_models.get(slug) or {}).get("modern")
+        if not rel:
+            continue
+        manifest_probe = _read_json_if_exists(results_abs / rel)
+        if isinstance(manifest_probe, dict) and isinstance(
+            manifest_probe.get("counts_cache"), dict
+        ):
+            cache_infos.append(manifest_probe["counts_cache"])
+    for rel in ("qc/qc.manifest.json", "wgcna/wgcna.manifest.json"):
+        probe = _read_json_if_exists(results_abs / rel)
+        if isinstance(probe, dict) and isinstance(probe.get("counts_cache"), dict):
+            cache_infos.append(probe["counts_cache"])
+    cache_summary = summarize_cache_usage(
+        cache_infos,
+        cache_root=Path(root_abs) / "resources" / "cache" / "counts",
+    )
     validation_report = validation_report if isinstance(validation_report, dict) else None
     validation_summary = None
     if validation_report is not None:
@@ -1660,6 +1680,7 @@ def write_run_manifest(root, config=None, results_dir=None, plan=None,
         "inputs": ctx["inputs"],
         "artifacts": artifacts,
         "timings": timings,
+        "cache_summary": cache_summary,
         "warnings": warnings["warnings"],
         "warnings_by_code": warnings["warnings_by_code"],
         "warning_count": warnings["warning_count"],
