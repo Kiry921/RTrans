@@ -634,10 +634,17 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   SHA-256/ожидаемыми источниками профиля, `wikipathways` с meta GMT,
   `consistency`). Коды пропуска: `not_applicable_for_organism`,
   `disabled_by_config`, `missing_prerequisite`, `not_required`.
-- Экспорт: runtime `<results_dir>/analysis_plan.json` пишет правило
-  `analysis_plan` (включено в `all`, использует эффективную конфигурацию,
-  включая merged `--configfile`); конвертер пишет снимок
-  `<out-dir>/analysis_plan.json` рядом с `config.yaml`.
+- Экспорт: канонический runtime `<results_dir>/analysis_plan.json` пишет
+  правило `analysis_plan` (включено в `all`, использует эффективную
+  конфигурацию, включая merged `--configfile`); конвертер пишет
+  информационный снимок `<out-dir>/analysis_plan.json` рядом с `config.yaml`.
+  Сгенерированный `config/analysis_plan.json` не хранится в VCS (issue #38):
+  drift-проверка использует фикстуру `tests/reference/repo_analysis_plan.json`
+  (см. `tests/reference/README.md`). SHA-256 текстовых входов плана
+  (`profile_source`, `resources.organism_profiles`, annotation manifest,
+  WikiPathways GMT) нормализует CRLF/CR→LF, поэтому одинаков на
+  Windows/Linux; тест дрейфа сравнивает regenerated-план с фикстурой через
+  line-ending-normalized SHA-256.
 - Исправлен баг issue #6: для `organism: arabidopsis` (и любого профиля с
   `legacy: false`, включая `custom`) при опущенных legacy-флагах
   `prepare`/`de`/`heatmaps`/`indetails`/`kegg_viz`/`summaries`/legacy
@@ -1390,10 +1397,11 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   добавлена проверка в `tests/test_bioc_ci.py`; R:
   `tests/test_modern_de_stages.R` (паритет staged vs monolithic, two-sample,
   skipped/missing, неизменность design/DE при перезапуске plots), запуск
-  добавлен в CI `r-tests`. `config/analysis_plan.json` перегенерирован;
-  README обновлён (раздел «Стадии modern_de (issue #9)»). Локально (Windows,
-  без R/Snakemake) выполнены Python-тесты, `py_compile`, `check_config.py` и
-  статическая проверка R; `Rscript tests/test_modern_de*.R`,
+  добавлен в CI `r-tests`. Фикстура плана
+  `tests/reference/repo_analysis_plan.json` (ранее `config/analysis_plan.json`)
+  перегенерирована; README обновлён (раздел «Стадии modern_de (issue #9)»).
+  Локально (Windows, без R/Snakemake) выполнены Python-тесты, `py_compile`,
+  `check_config.py` и статическая проверка R; `Rscript tests/test_modern_de*.R`,
   `snakemake -n` и smoke на сервере/в CI остаются обязательными.
 
 ## 20. P1 issue #10: общий кэш валидированных raw counts (modern_de, QC, WGCNA)
@@ -1518,7 +1526,8 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   `tests/test_modern_de_stages.py`, `tests/test_config_validation.py`,
   `tests/test_counts_inputs.py`. CI `r-tests` добавляет `any::digest` и
   `Rscript tests/test_count_cache.R`; в `workflow/envs/rtrans-bioc-ci.yaml`
-  добавлен `r-digest`. `config/analysis_plan.json` обновлён (`inputs.counts.cache`),
+  добавлен `r-digest`. Фикстура плана `tests/reference/repo_analysis_plan.json`
+  (ранее `config/analysis_plan.json`) обновлена (`inputs.counts.cache`),
   `config/config.yaml`/схема/валидатор/конвертер — `counts.cache: auto`.
   Документация: README (раздел «Кэш валидированных raw counts (issue #10)»),
   `benchmarks/README.md`. Локально без R выполнены Python-тесты, `py_compile`,
@@ -1532,7 +1541,8 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   флаг `steps.gene_lookup` (по умолчанию `true`) добавлен в схему
   `workflow/schemas/config.schema.yaml`, `config_validation.py`
   (`_validate_gene_lookup_config`), конвертер `bin/rtrans-params-to-yaml.py`,
-  `config/config.yaml` и снимок `config/analysis_plan.json`. План
+  `config/config.yaml` и фикстура плана `tests/reference/repo_analysis_plan.json`
+  (ранее `config/analysis_plan.json`). План
   (`workflow/scripts/analysis_plan.py`): шаг `kind=modern`, `scope=global`,
   зависит от `modern_de` (иначе `missing_prerequisite`) и опционально от
   `annotation_resources`, `annotation_coverage`, `de_comparison`, `wgcna`;
@@ -1818,7 +1828,8 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   фильтр publication из входов `run_manifest`), `Snakefile`
   (`publication.smk`/`publication_all`), схема `config.schema.yaml`,
   `config_validation.py` (`steps.publication`), конвертер, `config/config.yaml`,
-  снимок `config/analysis_plan.json`, `bin/check_results.py`,
+  фикстура плана `tests/reference/repo_analysis_plan.json` (ранее
+  `config/analysis_plan.json`), `bin/check_results.py`,
   `benchmarks/resource_defaults.yaml`. Тесты `tests/test_publication.py`:
   полный стек с fallback/descriptive/skipped, проверка DOCX/BibTeX/TSV/manifest
   и `check_results`; сценарии disabled/missing/partial без кредита
@@ -1862,7 +1873,9 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   top manifest `(dashboard)`; `run_manifest` зависит от `dashboard` и включает его
   артефакты; `common.smk`: `dashboard_targets()`, `dashboard_inputs()`,
   `dashboard_config()`, `pipeline_output_targets()` включает
-  `dashboard_targets()`. Снимок `config/analysis_plan.json` перегенерирован.
+  `dashboard_targets()`. Фикстура плана
+  `tests/reference/repo_analysis_plan.json` (ранее `config/analysis_plan.json`)
+  перегенерирована.
 - **Контракт входов (только declared/active).** Генератор не сканирует каталоги:
   читает манифесты по путям из плана, проверяет `step`/`slug`/`model` (stale/чужой
   манифест отклоняется с issue) и `files`/`file_sizes` (небезопасные пути и
@@ -1994,8 +2007,9 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   `modern_de.manifest.json` всех моделей, config/samples/plan; для legacy
   организмов — явные `CPMs.tsv`/`prepare.manifest.json`). `pipeline_output_targets`
   и `run_manifest` включают `de_excel`; `reports` зависит от `de_excel` и
-  получает per-model/joint манифесты. Снимок `config/analysis_plan.json`
-  обновлён.
+  получает per-model/joint манифесты. Фикстура плана
+  `tests/reference/repo_analysis_plan.json` (ранее `config/analysis_plan.json`)
+  обновлена.
 - **Активные входы и научная корректность**: читаются только активные
   `modern/modern_de.manifest.json` и объявленные в них файлы (с проверкой
   `files`/`file_sizes`, без сканирования устаревших каталогов). Явные `NA`
@@ -2239,8 +2253,9 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   `survival_inputs`, `survival_config_b64`, `pipeline_output_targets`),
   `Snakefile` (`rule survival_all`), `reports.smk`/`summary_report.qmd`
   (секция со ссылкой на `survival.html` и предупреждениями), `run_manifest.py`
-  (validation/survival warnings), снимок `config/analysis_plan.json`
-  (генерируется CLI; в репозитории `survival` пропущен `not_configured`).
+  (validation/survival warnings), фикстура плана
+  `tests/reference/repo_analysis_plan.json` (ранее `config/analysis_plan.json`;
+  генерируется CLI; в репозитории `survival` пропущен `not_configured`).
   Конвертер Excel не создаёт `survival:` (opt-in ручная конфигурация; иначе
   новый конфиг не мог бы включить шаг); его снимок плана также содержит
   `not_configured`.
@@ -2477,7 +2492,8 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   `time_course/time_course.html`/`time_course_trajectories.html` и
   fallback-текстом), `run_manifest.py` (warnings/missing/sparse),
   `benchmarks/resource_defaults.yaml` (`resources.time_course_mem_mb=8000`),
-  снимок `config/analysis_plan.json` (`not_configured` без блока).
+  фикстура плана `tests/reference/repo_analysis_plan.json` (ранее
+  `config/analysis_plan.json`; `not_configured` без блока).
   Конвертер Excel не создаёт `time_course:` (opt-in ручная конфигурация), его
   снимок плана также содержит `not_configured`.
 - **Окружение/CI/тесты:** новых R-пакетов не требуется (base R + `splines`,
@@ -2585,3 +2601,30 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   (inputs/expected_profile_sources/helper), проводка `common.smk`/
   `annotation_coverage.smk`/`step_annotation_coverage.R`, env/CI/доки.
   CI `r-tests` запускает `Rscript tests/test_custom_annotation.R`.
+
+## 32. P1 issue #38: удаление/синхронизация отслеживаемого `config/analysis_plan.json`
+
+- **Проблема.** `config/analysis_plan.json` был сгенерированным снимком плана,
+  не обновлявшимся при изменении `workflow/organisms.yaml`; кроме того,
+  `profile_source.sha256` хешировал сырые байты файла, поэтому Windows
+  (CRLF из-за `core.autocrlf`) и Linux (LF) давали разные хеши, а CI не
+  проверял дрейф.
+- **Изменения.** Сгенерированный `config/analysis_plan.json` удалён из VCS и
+  перенесён в явно названную тестовую фикстуру
+  `tests/reference/repo_analysis_plan.json` (назначение описано в
+  `tests/reference/README.md`); тесты, читавшие снимок, используют
+  `tests/helpers.py:load_repo_plan_fixture()`. Канонический runtime-выход —
+  `<results_dir>/analysis_plan.json` (правило `analysis_plan`); конвертер
+  по-прежнему пишет информационный `<out-dir>/analysis_plan.json` рядом с
+  `config.yaml` (обратная совместимость).
+- **Детерминизм/дрейф.** В `workflow/scripts/analysis_plan.py` добавлен
+  `normalized_sha256()` и line-ending-normalized `_file_sha256()` (CRLF/CR→LF)
+  для текстовых входов плана; `write_analysis_plan()` пишет LF. Новый тест
+  `tests/test_analysis_plan.py:AnalysisPlanRepositorySnapshotTests` заново
+  строит план из `config/config.yaml` + `workflow/organisms.yaml` в чистом
+  staged-root (без локальных `resources/` кэшей), пишет план и сравнивает с
+  фикстурой по line-ending-normalized SHA-256 и JSON. Дрейф конфигурации или
+  профилей теперь падает в CI с инструкцией перегенерации фикстуры.
+- **Документация.** README и `docs/architecture.md` уточняют, что канонический
+  путь — `results/analysis_plan.json`, а `config/analysis_plan.json` больше не
+  отслеживается; ссылки на прежний снимок обновлены на фикстуру.

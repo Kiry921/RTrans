@@ -6,6 +6,16 @@ from pathlib import Path
 from openpyxl import Workbook
 
 ROOT = Path(__file__).resolve().parent.parent
+REPO_PLAN_FIXTURE = ROOT / "tests" / "reference" / "repo_analysis_plan.json"
+
+
+def load_repo_plan_fixture():
+    """Load the tracked drift-check plan for repository config/profiles.
+
+    This is a test reference fixture (not a runtime output); the canonical
+    runtime plan is <results_dir>/analysis_plan.json.
+    """
+    return json.loads(REPO_PLAN_FIXTURE.read_text(encoding="utf-8"))
 
 
 def write_minimal_run_manifest(results_dir, run_id="run-test", artifacts=None):

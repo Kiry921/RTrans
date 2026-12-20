@@ -1,5 +1,6 @@
 import copy
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -8,13 +9,19 @@ from pathlib import Path
 
 import yaml
 
-from helpers import ROOT, make_workbook, write_minimal_run_manifest
+from helpers import (
+    REPO_PLAN_FIXTURE,
+    ROOT,
+    make_workbook,
+    write_minimal_run_manifest,
+)
 
 sys.path.insert(0, str(ROOT / "workflow" / "scripts"))
 from analysis_plan import (  # noqa: E402
     PLAN_SCHEMA_VERSION,
     build_analysis_plan,
     export_analysis_plan,
+    normalized_sha256,
     plan_report_summary,
     resolve_modern_gene_sets,
     resolve_organism_profile,
@@ -483,6 +490,67 @@ class AnalysisPlanProfileAndStepsTests(unittest.TestCase):
     def test_unknown_explicit_profile_still_rejected(self):
         with self.assertRaises(ValueError):
             resolve_organism_profile({"organism": "no_such_profile"}, ROOT)
+
+
+class AnalysisPlanRepositorySnapshotTests(unittest.TestCase):
+    def test_normalized_sha256_ignores_line_endings(self):
+        self.assertEqual(
+            normalized_sha256(b"a\r\nb\rc\n"),
+            normalized_sha256(b"a\nb\nc\n"),
+        )
+        self.assertEqual(
+            normalized_sha256("a\r\nb\n"),
+            normalized_sha256(b"a\nb\n"),
+        )
+        self.assertNotEqual(
+            normalized_sha256(b"a\nb\n"),
+            normalized_sha256(b"a\nB\n"),
+        )
+
+    def test_repo_config_plan_matches_reference_snapshot(self):
+        # Stage only the tracked config/profile inputs so generated resources
+        # (annotation cache, WikiPathways GMT) on a developer machine cannot
+        # create spurious drift; the fixture represents a clean checkout.
+        with tempfile.TemporaryDirectory() as td:
+            staged = Path(td)
+            (staged / "config").mkdir(parents=True)
+            (staged / "workflow").mkdir(parents=True)
+            shutil.copyfile(
+                ROOT / "config" / "config.yaml",
+                staged / "config" / "config.yaml",
+            )
+            shutil.copyfile(
+                ROOT / "workflow" / "organisms.yaml",
+                staged / "workflow" / "organisms.yaml",
+            )
+            cfg = yaml.safe_load(
+                (staged / "config" / "config.yaml").read_text(encoding="utf-8")
+            )
+            plan = build_analysis_plan(cfg, staged)
+            out = staged / "results" / "analysis_plan.json"
+            write_analysis_plan(out, plan)
+            generated_bytes = out.read_bytes()
+            expected_bytes = REPO_PLAN_FIXTURE.read_bytes()
+            self.assertNotIn(b"\r\n", generated_bytes)
+            generated_hash = normalized_sha256(generated_bytes)
+            expected_hash = normalized_sha256(expected_bytes)
+            rel_fixture = REPO_PLAN_FIXTURE.relative_to(ROOT).as_posix()
+            self.assertEqual(
+                generated_hash,
+                expected_hash,
+                "analysis_plan drift for repository config/profiles "
+                f"(generated {generated_hash}, reference {expected_hash}); "
+                f"regenerate {rel_fixture} from a clean checkout via "
+                "`python workflow/scripts/analysis_plan.py --root . "
+                "--config config/config.yaml --out "
+                f"{rel_fixture}`; canonical runtime output is "
+                "<results_dir>/analysis_plan.json",
+            )
+            self.assertEqual(
+                plan,
+                json.loads(expected_bytes.decode("utf-8")),
+                "analysis plan JSON differs from the tracked reference fixture",
+            )
 
 
 class AnalysisPlanExportAndCheckResultsTests(unittest.TestCase):

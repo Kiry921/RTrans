@@ -11,12 +11,17 @@ the same logic is used by:
 * ``bin/rtrans-params-to-yaml.py`` (configuration conversion), and
 * the standalone CLI exported by this module.
 
-Runtime export: rule ``analysis_plan`` writes
+Runtime export: rule ``analysis_plan`` writes the canonical
 ``<results_dir>/analysis_plan.json`` (schema_version: 1).  The converter also
-writes a conversion snapshot ``<out_dir>/analysis_plan.json`` next to
-``config.yaml``.  All paths inside ``expected_outputs`` are relative to
-``results_dir``; step ``inputs``/``outputs`` are root-relative when possible
-(absolute if configured outside the project root).
+writes an informational conversion snapshot ``<out_dir>/analysis_plan.json``
+next to ``config.yaml``; the repository no longer tracks a generated
+``config/analysis_plan.json`` (a drift-check fixture lives under
+``tests/reference/repo_analysis_plan.json``).  All paths inside
+``expected_outputs`` are relative to ``results_dir``; step ``inputs``/``outputs``
+are root-relative when possible (absolute if configured outside the project
+root).  Hashes of plan text inputs (organism profiles, annotation manifest,
+WikiPathways GMT) normalize CRLF/CR line endings to LF so snapshots are
+identical on Windows and Linux checkouts.
 
 Skip reason codes:
   * ``not_applicable_for_organism`` - legacy step for ``legacy: false`` profile;
@@ -135,11 +140,46 @@ def _join_posix(base, rel):
     return f"{base}/{rel}"
 
 
-def _file_sha256(path):
+def normalized_sha256(data):
+    """SHA-256 of bytes/str with CRLF/CR line endings normalized to LF.
+
+    Used for plan/snapshot drift checks so the same logical content hashes
+    identically on Windows and Linux checkouts.
+    """
+    if isinstance(data, str):
+        data = data.encode("utf-8")
+    data = bytes(data).replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+    return hashlib.sha256(data).hexdigest()
+
+
+def _file_sha256(path, normalize_newlines=True):
+    """SHA-256 of file contents, normalizing text line endings to LF.
+
+    Plan metadata (organism profiles YAML, annotation manifest JSON,
+    WikiPathways GMT) must hash identically on Windows/Linux checkouts where
+    git's autocrlf yields CRLF or LF working-tree files.  Pass
+    ``normalize_newlines=False`` only for binary payloads.
+    """
+    if not normalize_newlines:
+        h = hashlib.sha256()
+        with open(path, "rb") as fh:
+            for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                h.update(chunk)
+        return h.hexdigest()
     h = hashlib.sha256()
+    pending_cr = False
     with open(path, "rb") as fh:
         for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            if pending_cr:
+                chunk = b"\r" + chunk
+                pending_cr = False
+            if chunk.endswith(b"\r"):
+                chunk = chunk[:-1]
+                pending_cr = True
+            chunk = chunk.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
             h.update(chunk)
+    if pending_cr:
+        h.update(b"\n")
     return h.hexdigest()
 
 

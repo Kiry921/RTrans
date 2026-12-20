@@ -10,7 +10,7 @@ from pathlib import Path
 
 import yaml
 
-from helpers import ROOT, make_workbook
+from helpers import ROOT, load_repo_plan_fixture, make_workbook
 
 sys.path.insert(0, str(ROOT / "workflow" / "scripts"))
 from analysis_plan import build_analysis_plan  # noqa: E402
@@ -164,9 +164,7 @@ class GeneLookupWiringTests(unittest.TestCase):
         self.assertTrue(p_arab["steps"]["gene_lookup"]["enabled"])
 
     def test_repo_plan_snapshot_includes_gene_lookup(self):
-        snapshot = json.loads(
-            (ROOT / "config" / "analysis_plan.json").read_text(encoding="utf-8")
-        )
+        snapshot = load_repo_plan_fixture()
         self.assertIn("gene_lookup", snapshot["steps"])
         self.assertTrue(snapshot["steps"]["gene_lookup"]["enabled"])
         self.assertIn(

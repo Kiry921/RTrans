@@ -50,7 +50,7 @@
   },
   "profile_source": {
     "path": "workflow/organisms.yaml",
-    "sha256": "a133c171cd53df076043916227fdd8c1bbdc9cdfe6f2fae99bf8953b08c75e7a",
+    "sha256": "076ede908b834ad3ea906e9e496c4e86c0ff430deb55e42f217263e51d45149e",
     "resolved": true,
     "warning": null
   },
@@ -2964,7 +2964,7 @@
   "resources": {
     "organism_profiles": {
       "file": "workflow/organisms.yaml",
-      "sha256": "a133c171cd53df076043916227fdd8c1bbdc9cdfe6f2fae99bf8953b08c75e7a",
+      "sha256": "076ede908b834ad3ea906e9e496c4e86c0ff430deb55e42f217263e51d45149e",
       "profile_key": "human",
       "code": "hsa",
       "name": "Homo sapiens",

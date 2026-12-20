@@ -9,7 +9,7 @@ from pathlib import Path
 
 import yaml
 
-from helpers import ROOT, make_workbook
+from helpers import ROOT, load_repo_plan_fixture, make_workbook
 
 sys.path.insert(0, str(ROOT / "workflow" / "scripts"))
 from analysis_plan import build_analysis_plan  # noqa: E402
@@ -111,9 +111,7 @@ class DeExcelPlanTests(unittest.TestCase):
                          [x["label"] for x in p_nomod["expected_outputs"]["top_manifests"]])
 
     def test_repo_plan_snapshot_includes_de_excel(self):
-        snapshot = json.loads(
-            (ROOT / "config" / "analysis_plan.json").read_text(encoding="utf-8")
-        )
+        snapshot = load_repo_plan_fixture()
         self.assertIn("de_excel", snapshot["steps"])
         self.assertTrue(snapshot["steps"]["de_excel"]["enabled"])
         self.assertIn("de_excel",

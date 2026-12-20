@@ -14,7 +14,7 @@ from pathlib import Path
 
 import yaml
 
-from helpers import ROOT, make_workbook, write_minimal_run_manifest
+from helpers import ROOT, load_repo_plan_fixture, make_workbook, write_minimal_run_manifest
 
 sys.path.insert(0, str(ROOT / "workflow" / "scripts"))
 from analysis_plan import (  # noqa: E402
@@ -374,10 +374,8 @@ class DashboardPlanAndWiringTests(unittest.TestCase):
         self.assertTrue(nomod["steps"]["dashboard"]["enabled"])
         self.assertEqual(nomod["dependencies"]["dashboard"], [])
 
-        # Repository snapshot includes the dashboard step/top manifest/outputs.
-        snapshot = json.loads(
-            (ROOT / "config" / "analysis_plan.json").read_text(encoding="utf-8")
-        )
+        # Repository plan fixture includes the dashboard step/top manifest/outputs.
+        snapshot = load_repo_plan_fixture()
         self.assertTrue(snapshot["steps"]["dashboard"]["enabled"])
         self.assertIn(
             "dashboard/dashboard.manifest.json",

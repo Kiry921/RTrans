@@ -10,7 +10,7 @@ from pathlib import Path
 
 import yaml
 
-from helpers import ROOT, make_workbook
+from helpers import ROOT, load_repo_plan_fixture, make_workbook
 
 sys.path.insert(0, str(ROOT / "workflow" / "scripts"))
 from analysis_plan import build_analysis_plan, plan_report_summary  # noqa: E402
@@ -477,9 +477,7 @@ class SurvivalAnalysisPlanTests(unittest.TestCase):
                              "not_configured")
 
     def test_repo_plan_snapshot_has_survival_not_configured(self):
-        snapshot = json.loads(
-            (ROOT / "config" / "analysis_plan.json").read_text(encoding="utf-8")
-        )
+        snapshot = load_repo_plan_fixture()
         self.assertIn("survival", snapshot["steps"])
         self.assertFalse(snapshot["steps"]["survival"]["enabled"])
         self.assertEqual(snapshot["skip_reasons"]["survival"]["code"],

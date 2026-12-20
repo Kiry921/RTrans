@@ -1,0 +1,20 @@
+# Test reference fixtures
+
+- `repo_analysis_plan.json` — drift-check snapshot of the analysis plan generated
+  from the tracked repository configuration and profiles
+  (`config/config.yaml` + `workflow/organisms.yaml`) in a clean checkout with no
+  generated `resources/` caches. It is **not** a runtime artifact and not the
+  canonical runtime plan: Snakemake rule `analysis_plan` writes
+  `<results_dir>/analysis_plan.json` (and the converter writes an informational
+  `<out-dir>/analysis_plan.json` next to generated `config.yaml`).
+  `tests/test_analysis_plan.py` regenerates the plan from the repository inputs
+  and compares it to this fixture using line-ending-normalized SHA-256.
+  Regenerate only after reviewing config/profile changes, from a clean checkout:
+
+  ```bash
+  python workflow/scripts/analysis_plan.py --root . --config config/config.yaml \
+    --out tests/reference/repo_analysis_plan.json
+  ```
+
+- `bioc/baseline.json` — reviewed reference metrics for the Bioconductor
+  integration fixture (see `tests/test_bioc_ci.py`).

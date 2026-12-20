@@ -12,7 +12,7 @@ from pathlib import Path
 
 import yaml
 
-from helpers import ROOT
+from helpers import ROOT, load_repo_plan_fixture
 
 sys.path.insert(0, str(ROOT / "workflow" / "scripts"))
 from analysis_plan import build_analysis_plan, PUBLICATION_STEP_OUTPUTS  # noqa: E402
@@ -883,8 +883,7 @@ class PublicationFullStackTests(unittest.TestCase):
             repo_cfg = yaml.safe_load((ROOT / "config" / "config.yaml").read_text(
                 encoding="utf-8"))
             self.assertTrue(repo_cfg["steps"]["publication"])
-            snapshot = json.loads((ROOT / "config" / "analysis_plan.json").read_text(
-                encoding="utf-8"))
+            snapshot = load_repo_plan_fixture()
             self.assertIn("publication", snapshot["steps"])
             self.assertIn("publication/publication.manifest.json",
                           [x["path"] for x in snapshot["expected_outputs"]["top_manifests"]])

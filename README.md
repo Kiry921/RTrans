@@ -205,8 +205,8 @@ reports`).
 используется:
 
 - конвертером `bin/rtrans-params-to-yaml.py` (профиль, `modern_de.gene_sets`,
-  шаги и проверка плана; рядом с `config.yaml` пишется снимок
-  `<out-dir>/analysis_plan.json`);
+  шаги и проверка плана; рядом с `config.yaml` пишется информационный снимок
+  `<out-dir>/analysis_plan.json`, не канонический runtime-выход);
 - Snakemake DAG (`workflow/rules/common.smk`, `reports.smk`, `enrichplot.smk`,
   `wgcna.smk`, `Snakefile`): цели `*_all`, `all`, карты манифестов отчётов и
   входы правил строятся по плану; правило `analysis_plan` включено в `all`;
@@ -222,9 +222,17 @@ reports`).
 - **Runtime-файл (канонический):** `<results_dir>/analysis_plan.json` — его
   пишет правило `analysis_plan` (цель `snakemake analysis_plan`) из
   эффективной конфигурации, включая merged `--configfile` override.
-- **Снимок конвертера:** `<out-dir>/analysis_plan.json` рядом с
-  `config.yaml` (для справки; при ручной правке конфигурации актуален
-  runtime-файл).
+- **Снимок конвертера (не канонический):** `<out-dir>/analysis_plan.json` рядом
+  с `config.yaml` (для справки; при ручной правке конфигурации актуален
+  runtime-файл). Сгенерированный `config/analysis_plan.json` не хранится в
+  VCS (issue #38); для проверки дрейфа плана из `config/config.yaml` +
+  `workflow/organisms.yaml` используется фикстура
+  `tests/reference/repo_analysis_plan.json` (см. `tests/reference/README.md`).
+- **Детерминизм/хеши:** SHA-256 текстовых входов плана (`profile_source`,
+  `resources.organism_profiles`, `annotation.manifest.json`, WikiPathways GMT)
+  нормализует CRLF/CR → LF, поэтому одинаков на Windows/Linux; тест дрейфа
+  сравнивает regenerated-план с фикстурой через line-ending-normalized SHA-256
+  и JSON-сравнение.
 - **CLI:**
   `python workflow/scripts/analysis_plan.py [--root .] [--config config/config.yaml] [--configfile override.yaml ...] [--out path]`
   (по умолчанию пишет `<root>/<results_dir>/analysis_plan.json`).
@@ -1624,8 +1632,9 @@ dashboard:
   фикстур, `node --check` JS при наличии node), обновлены
   `tests/test_analysis_plan.py`, `tests/test_check_results.py`,
   `tests/test_run_manifest.py`, `tests/test_benchmarks_wiring.py`,
-  `tests/test_summarize_benchmarks.py`; снимок `config/analysis_plan.json`
-  перегенерирован. Открытие `dashboard.html` из `file://` в браузере,
+  `tests/test_summarize_benchmarks.py`; фикстура плана
+  `tests/reference/repo_analysis_plan.json` (ранее `config/analysis_plan.json`)
+  перегенерирована. Открытие `dashboard.html` из `file://` в браузере,
   keyboard/zoom и визуальная проверка выполняются вручную/на сервере (локально нет
   браузера; R/Quarto для самого дашборда не требуются). Локальный
   `python -m snakemake -n --cores 1 modern_de_all` проходит; `dashboard_all`/полный
@@ -2455,7 +2464,8 @@ BH FDR контролирует только внутри каждой гипо�
 scan/stale/размеры и HTML), `run_manifest.py` (warnings/missing/sparse),
 `reports/summary_report.qmd` (ссылка на отчёт/fallback-текст),
 `workflow/schemas/config.schema.yaml`, `config_validation.py`,
-`benchmarks/resource_defaults.yaml`, снимок `config/analysis_plan.json`.
+`benchmarks/resource_defaults.yaml`, фикстура плана
+`tests/reference/repo_analysis_plan.json` (ранее `config/analysis_plan.json`).
 Тесты: синтетические фикстуры `tests/fixtures/time_course/`
 (`reference_samples.tsv`/`reference_counts.tsv` — регулярное расписание,
 2 группы, 4 повторно наблюдаемых субъекта, 6 генов с 2 константными;

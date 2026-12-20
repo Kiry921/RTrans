@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from helpers import ROOT
+from helpers import ROOT, load_repo_plan_fixture
 
 sys.path.insert(0, str(ROOT / "workflow" / "scripts"))
 from analysis_plan import build_analysis_plan  # noqa: E402
@@ -115,9 +115,7 @@ class ModernDeStagePlanTests(unittest.TestCase):
         self.assertNotIn("modern", plan["expected_outputs"]["model_manifests"]["m1"])
 
     def test_repo_plan_snapshot_includes_stages(self):
-        snapshot = json.loads(
-            (ROOT / "config" / "analysis_plan.json").read_text(encoding="utf-8")
-        )
+        snapshot = load_repo_plan_fixture()
         for sid in STAGE_IDS:
             self.assertIn(sid, snapshot["steps"], sid)
         self.assertEqual(snapshot["dependencies"]["modern_de"], list(STAGE_IDS))

@@ -3,7 +3,7 @@ import unittest
 
 import yaml
 
-from helpers import ROOT
+from helpers import ROOT, load_repo_plan_fixture
 
 sys.path.insert(0, str(ROOT / "workflow" / "scripts"))
 from analysis_plan import build_analysis_plan  # noqa: E402
@@ -92,9 +92,7 @@ class CountsCacheConfigAndPlanTests(unittest.TestCase):
         cfg["counts"]["cache"] = "off"
         plan_off = build_analysis_plan(cfg, ROOT)
         self.assertEqual(plan_off["inputs"]["counts"]["cache"], "off")
-        snapshot = yaml.safe_load(
-            (ROOT / "config" / "analysis_plan.json").read_text(encoding="utf-8")
-        )
+        snapshot = load_repo_plan_fixture()
         self.assertEqual(snapshot["inputs"]["counts"]["cache"], "auto")
         # Cache artifacts live under resources/, never canonical results/.
         outputs = plan["expected_outputs"]["all_results_outputs"]
