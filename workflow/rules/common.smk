@@ -26,7 +26,7 @@ from analysis_plan import (
     resolve_modern_features as _plan_modern_features,
     resolve_modern_gene_sets as _plan_modern_gene_sets,
 )
-from step_registry import default_for_flag
+from step_registry import effective_flag_value
 
 try:
     from snakemake.exceptions import WorkflowError
@@ -171,19 +171,10 @@ def model_dir(wildcards):
 def step_enabled(path, default=None):
     """Look up a nested boolean flag in config['steps'].
 
-    Missing/None flags fall back to the canonical default from step_registry
-    (when known) instead of repeating literals at every call site.
+    Resolution order is explicit config flag > named ``preset`` > canonical
+    registry default (shared with analysis_plan/config_validation).
     """
-    if default is None:
-        default = default_for_flag(path, True)
-    node = config.get("steps", {})
-    for key in path.split("."):
-        if not isinstance(node, dict) or key not in node:
-            return default
-        node = node[key]
-    if node is None:
-        return default
-    return bool(node)
+    return effective_flag_value(config, path, default)
 
 
 def manifest_path(slug, step_key):

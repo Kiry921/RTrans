@@ -126,6 +126,19 @@ snakemake all --cores 8
 
 # 4. Validate results and run provenance
 python bin/check_results.py --results results --config config/config.yaml
+
+## Configuration presets
+
+Configs may select a named preset (`preset: minimal|core|full` in
+`config/config.yaml`) instead of listing every `steps.*` flag: `minimal` runs
+the core analysis, `core` adds standard QC/reporting, and `full` enables all
+non-opt-in steps. Explicit `steps.*` flags always override the preset; opt-in
+modules (`wgcna`, `survival`, `time_course`) are never enabled by a preset.
+Old configs without a preset keep previous defaults, and validation/plan
+reports list default-enabled additions for migration review. See
+`docs/configuration_reference.md`, `docs/user_guide.md` and the architecture
+journal.
+
 python bin/check_run.py --results results
 ```
 

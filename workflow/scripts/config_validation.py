@@ -55,6 +55,11 @@ from time_course_metadata import (
     resolve_time_course_config,
     validate_time_course_rows,
 )
+from step_registry import (
+    PRESET_NAMES,
+    config_preset,
+    migration_report,
+)
 
 REQUIRED_TOP_LEVEL = ["species", "results_dir", "samples", "counts", "models"]
 
@@ -218,6 +223,13 @@ def _fallback_schema_check(config, schema):
         sep = config.get("merge_samples_separator")
         if sep is not None and not isinstance(sep, str):
             errors.append("merge_samples_separator: must be a string or null")
+    if "preset" in config and config.get("preset") is not None:
+        preset_val = config.get("preset")
+        if not isinstance(preset_val, str):
+            errors.append("preset: must be a string or null")
+        elif preset_val not in PRESET_NAMES:
+            allowed = ", ".join(PRESET_NAMES)
+            errors.append(f"preset: must be one of {allowed} (got {preset_val!r})")
     return errors
 
 
@@ -389,6 +401,29 @@ def _validate_de_comparison_config(config):
         if isinstance(val, bool) or not isinstance(val, int) or val < 1:
             errors.append("`de_comparison.max_upset_intersections` must be an integer >= 1")
     return errors
+
+
+def _validate_preset_config(config):
+    """Validate optional top-level `preset` selection (issue #48).
+
+    Expansion itself is performed by step_registry; explicit ``steps.*`` flags
+    always override the preset.  Returns ``(errors, preset_name)``.
+    """
+    errors = []
+    raw = config.get("preset")
+    if raw is None:
+        return errors, None
+    if not isinstance(raw, str):
+        errors.append(
+            "`preset` must be a string or null; known presets: "
+            + ", ".join(PRESET_NAMES)
+        )
+        return errors, None
+    try:
+        return errors, config_preset(config)
+    except ValueError as exc:
+        errors.append(str(exc))
+        return errors, None
 
 
 def _validate_gene_lookup_config(config):
@@ -2289,6 +2324,8 @@ def format_validation_report(report, include_checks=True) -> str:
         "  consistency source: "
         + str(override.get("consistency_source") or "none (waived/missing)")
     )
+    if report.get("preset"):
+        lines.append(f"  preset: {report.get('preset')}")
     design = report.get("effective_design", {}) or {}
     lines.append(
         "  effective design: species={!r}, organism={!r}, samples={!r}, counts={}, "
@@ -2324,7 +2361,7 @@ def format_validation_report(report, include_checks=True) -> str:
         # useful as a pre-flight report before running the workflow.
         metadata_checks = {
             "paired_config", "survival_config", "survival_metadata",
-            "time_course_config", "time_course_metadata",
+            "time_course_config", "time_course_metadata", "preset_config",
         }
         if checks:
             lines.append("  checks:")
@@ -2348,6 +2385,13 @@ def format_validation_report(report, include_checks=True) -> str:
                     lines.append("    - {}: {}".format(code, message))
                 else:
                     lines.append("    - {}".format(warning))
+    migration = report.get("migration") or {}
+    if migration.get("migration_needed"):
+        lines.append("  migration:")
+        lines.append(
+            "    - default_enabled_steps: "
+            + str(migration.get("message") or "")
+        )
     waivers = report.get("waivers", []) or []
     if waivers:
         lines.append("  waivers:")
@@ -2485,6 +2529,25 @@ def validate_workflow_config(
         "name": "publication_config",
         "status": "failed" if len(errors) > pub_before else "passed",
     })
+    preset_before = len(errors)
+    preset_errors, preset_name = _validate_preset_config(config)
+    errors.extend(preset_errors)
+    if preset_name is not None:
+        preset_detail = (
+            f"preset={preset_name!r} expanded from step_registry; "
+            "explicit steps.* flags remain authoritative"
+        )
+    elif preset_errors:
+        preset_detail = "invalid preset selection"
+    else:
+        preset_detail = (
+            "no preset selected (registry defaults apply; explicit steps.* flags authoritative)"
+        )
+    checks.append({
+        "name": "preset_config",
+        "status": "failed" if len(errors) > preset_before else "passed",
+        "detail": preset_detail,
+    })
     dash_before = len(errors)
     errors.extend(_validate_dashboard_config(config))
     checks.append({
@@ -2522,6 +2585,8 @@ def validate_workflow_config(
                 "docs/configuration_reference.md)."
             ),
         })
+    migration = migration_report(config)
+
     structure_before = len(errors)
     errors.extend(_validate_models_and_samples(config, root))
     checks.append({
@@ -2626,6 +2691,8 @@ def validate_workflow_config(
         },
         "effective_design": _effective_design(config, selection),
         "predictor_selection": selection,
+        "preset": migration["preset"],
+        "migration": migration,
         "checks": checks,
         "warnings": warnings,
         "waivers": waivers,

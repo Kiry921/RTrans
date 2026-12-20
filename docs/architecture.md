@@ -3187,3 +3187,55 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   `tests/test_counts_import.py` (включая проверку совместимости с
   `validate_workflow_config` и `counts_inputs` без R).
 
+## 43. P2 issue #48: пресеты конфигурации и явная миграция default-enabled шагов
+
+- **Пресеты (`preset: minimal|core|full`).** Определены в
+  `workflow/scripts/step_registry.py` (`PRESET_SPECS`/`PRESET_NAMES`,
+  `preset_flag_values`, `resolve_step_flags`, `effective_flag_value`,
+  `migration_report`) как единственном источнике истины и раскрываются в
+  канонические `steps.*` флаги без перечисления всех флагов в конфиге:
+  - `minimal` — только базовый анализ: legacy `prepare`/`de` (если применимы
+    к организму) и `modern_de` со стадиями; остальные отчёты/экспорт/QC/
+    провенанс выключены;
+  - `core` — `minimal` + legacy `heatmaps`/`indetails`/`kegg_viz`/`summaries`,
+    `de_comparison`, `enrichplot_viz`, `qc`, `annotation_coverage`, `reports`,
+    `run_manifest`;
+  - `full` — все не-opt-in шаги: `core` + `de_excel`, `cross_model`,
+    `gene_lookup`, `dashboard`, `publication` и все legacy-флаги
+    `steps.enrichment.*` / `steps.expression_profiles.*`.
+  Opt-in модули `wgcna`, `survival`, `time_course` пресетом никогда не
+  включаются (нужны явный флаг и/или соответствующий блок/таблица); для
+  `legacy: false` организмов legacy-шаги по-прежнему `not_applicable_for_organism`.
+- **Приоритет и обратная совместимость.** Порядок разрешения флага:
+  явный `steps.*` в конфиге > `preset` > исторический дефолт реестра. Явные
+  флаги авторитетны и одинаково отражаются в `analysis_plan.json`
+  (`flag_value`/`flag_source`: `config`/`preset`/`default`), DAG
+  (`common.smk::step_enabled` использует `effective_flag_value`),
+  `bin/check_results.py` (через `expected_from_config`/план) и конвертере.
+  Конфиг без `preset` продолжает работать с прежними дефолтами; drift-снимок
+  `tests/reference/repo_analysis_plan.json` не изменился.
+- **Миграционный отчёт.** Для конфига без `preset` `migration_report`
+  перечисляет все флаги, включённые дефолтом без явного значения
+  (`default_enabled_steps`, `default_enabled_step_ids`, `message`):
+  - в `analysis_plan.json` добавляется необязательный блок `migration`
+    (и `preset` при выбранном пресете) только когда он применим; CLI
+    `analysis_plan.py` печатает предупреждение в stderr, не меняя exit code;
+  - `config_validation.validate_workflow_config` добавляет проверку
+    `preset_config` и блоки `preset`/`migration` в validation report
+    (`migration.default_enabled_steps`/`default_enabled_step_ids`/`message`,
+    без изменения списка record-level `warnings`); `common.smk` и
+    `bin/check_config.py` печатают секцию `migration`/`default_enabled_steps`
+    (включая `--json`);
+  - JSON-схема `workflow/schemas/config.schema.yaml` валидирует
+    `preset: minimal|core|full|null`, fallback-валидация повторяет enum;
+  - конвертер `bin/rtrans-params-to-yaml.py --preset <name>` пишет
+    `preset:` и только явные переопределения из листа Advanced parameters /
+    `WGCNA groups` (явные флаги остаются авторитетными над пресетом);
+    без `--preset` вывод конвертера прежний (явные флаги без `preset`).
+- **Тесты.** Новый `tests/test_config_presets.py`: раскрытие
+  `minimal`/`core`/`full` (включая `legacy: false`), приоритет явных флагов
+  над пресетом, комбинации отключения и `missing_prerequisite`, старый конфиг
+  без пресета и миграционный отчёт (plan/validation/CLI/JSON `check_config`),
+  согласованность схемы/валидации/плана/`check_results`/конвертера и
+  `common.smk::step_enabled`.
+

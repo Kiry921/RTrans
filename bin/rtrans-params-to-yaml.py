@@ -38,9 +38,52 @@ from analysis_plan import (  # noqa: E402
     write_analysis_plan,
 )
 from config_validation import file_sha256, model_list_signature  # noqa: E402
+from step_registry import (  # noqa: E402
+    PRESET_NAMES,
+    STEP_DEFAULTS,
+    TOP_LEVEL_FLAG_SPECS,
+)
 
 TRUE_VALUES = {"true", "yes", "1", "y", "t"}
 FALSE_VALUES = {"false", "no", "0", "n", "f"}
+
+# Workbook "Advanced parameters" labels mapped to legacy steps.* flags.
+LEGACY_TOP_FLAG_LABELS = (
+    ("de", "Perform DE analysis", True),
+    ("heatmaps", "Create heatmaps", True),
+    ("indetails", "Perform inDetails analysis", True),
+    ("kegg_viz", "Perform KEGG pathway visualization", True),
+)
+LEGACY_ENRICHMENT_FLAG_LABELS = (
+    ("go_classic", "Perform classic GO enrichment", True),
+    ("go_trends", "Perform trends GO enrichment", True),
+    ("topgo", "Perform topGO enrichment", True),
+    ("kegg_classic", "Perform KEGG classic enrichment", True),
+    ("kegg_trends", "Perform KEGG trends enrichment", True),
+    ("reactome_classic", "Perform Reactome classic enrichment", True),
+    ("reactome_trends", "Perform Reactome trends enrichment", True),
+    ("disease_ontology_classic", "Perform Disease Ontology classic enrichment", True),
+    ("disease_ontology_trends", "Perform Disease Ontology trends enrichment", True),
+    ("wikipathways_classic", "Perform WikiPathways classic enrichment", True),
+    ("disgenet_classic", "Perform DisGeNET classic enrichment", True),
+    ("disgenet_trends", "Perform DisGeNET trends enrichment", True),
+    ("ncg_classic", "Perform Network of Cancer Genes classic enrichment", True),
+    ("ncg_trends", "Perform Network of Cancer Genes trends enrichment", True),
+)
+LEGACY_PROFILE_FLAG_LABELS = (
+    ("go", "Create GO-centric expression profiles", False),
+    ("go_enriched", "Create GO-centric expression profiles for enriched terms", False),
+    ("topgo", "Create topGO-centric expression profiles", True),
+    ("topgo_enriched", "Create topGO-centric expression profiles for enriched terms", False),
+    ("kegg", "Create KEGG-centric expression profiles", True),
+    ("reactome", "Create Reactome-centric expression profiles", True),
+)
+LEGACY_SUMMARY_FLAG_LABEL = ("summaries", "Create summary reports", True)
+# Modern/report/global flags are non-legacy top-level registry steps; the
+# converter enables them explicitly for preset-less backwards-compatible output.
+CONVERTER_MODERN_FLAGS = tuple(
+    spec.id for spec in TOP_LEVEL_FLAG_SPECS if spec.kind in ("modern", "report", "global")
+)
 
 
 def to_bool(value, default=False):
@@ -183,6 +226,11 @@ def find_key(pairs, *names, default=None):
         if name.lower() in lookup:
             return lookup[name.lower()]
     return default
+
+
+def has_key(pairs, *names):
+    lookup = {str(k).lower() for k, _ in pairs}
+    return any(str(name).lower() in lookup for name in names)
 
 
 def parse_scalar_value(value):
@@ -513,6 +561,10 @@ def main():
     ap.add_argument("--results-dir", default=None, help="Override results dir")
     ap.add_argument("--rel-paths", action="store_true",
                     help="Write paths in config relative to project root (default)")
+    ap.add_argument("--preset", choices=PRESET_NAMES, default=None,
+                    help="Write `preset: <name>` expanded from step_registry and "
+                         "emit only explicit workbook step overrides "
+                         "(explicit steps.* flags remain authoritative)")
     args = ap.parse_args()
 
     wb = openpyxl.load_workbook(args.xlsx, data_only=True)
@@ -670,52 +722,54 @@ def main():
     def flag(name, default=True):
         return to_bool(find_key(adv_pairs, name, default=default), default)
 
-    if legacy_enabled:
-        steps = {
-            "prepare": True,
-            "de": flag("Perform DE analysis", True),
-            "heatmaps": flag("Create heatmaps", True),
-            "indetails": flag("Perform inDetails analysis", True),
-            "kegg_viz": flag("Perform KEGG pathway visualization", True),
-            "enrichment": {
-                "go_classic": flag("Perform classic GO enrichment", True),
-                "go_trends": flag("Perform trends GO enrichment", True),
-                "topgo": flag("Perform topGO enrichment", True),
-                "kegg_classic": flag("Perform KEGG classic enrichment", True),
-                "kegg_trends": flag("Perform KEGG trends enrichment", True),
-                "reactome_classic": flag("Perform Reactome classic enrichment", True),
-                "reactome_trends": flag("Perform Reactome trends enrichment", True),
-                "disease_ontology_classic": flag("Perform Disease Ontology classic enrichment", True),
-                "disease_ontology_trends": flag("Perform Disease Ontology trends enrichment", True),
-                "wikipathways_classic": flag("Perform WikiPathways classic enrichment", True),
-                "disgenet_classic": flag("Perform DisGeNET classic enrichment", True),
-                "disgenet_trends": flag("Perform DisGeNET trends enrichment", True),
-                "ncg_classic": flag("Perform Network of Cancer Genes classic enrichment", True),
-                "ncg_trends": flag("Perform Network of Cancer Genes trends enrichment", True),
-            },
-            "expression_profiles": {
-                "go": flag("Create GO-centric expression profiles", False),
-                "go_enriched": flag("Create GO-centric expression profiles for enriched terms", False),
-                "topgo": flag("Create topGO-centric expression profiles", True),
-                "topgo_enriched": flag("Create topGO-centric expression profiles for enriched terms", False),
-                "kegg": flag("Create KEGG-centric expression profiles", True),
-                "reactome": flag("Create Reactome-centric expression profiles", True),
-            },
-            "summaries": flag("Create summary reports", True),
-            "wgcna": not wgcna_df.empty,
-            "modern_de": True,
-            "de_comparison": True,
-            "de_excel": True,
-            "enrichplot_viz": True,
-            "cross_model": True,
-            "gene_lookup": True,
-            "annotation_coverage": True,
-            "qc": True,
-            "run_manifest": True,
-            "reports": True,
-            "publication": True,
-            "dashboard": True,
+    def explicit_legacy_step_overrides():
+        """Legacy flags explicitly present in the workbook Advanced sheet."""
+        overrides = {}
+        for key, label, default in LEGACY_TOP_FLAG_LABELS:
+            if has_key(adv_pairs, label):
+                overrides[key] = flag(label, default)
+        enrichment = {}
+        for key, label, default in LEGACY_ENRICHMENT_FLAG_LABELS:
+            if has_key(adv_pairs, label):
+                enrichment[key] = flag(label, default)
+        if enrichment:
+            overrides["enrichment"] = enrichment
+        profiles = {}
+        for key, label, default in LEGACY_PROFILE_FLAG_LABELS:
+            if has_key(adv_pairs, label):
+                profiles[key] = flag(label, default)
+        if profiles:
+            overrides["expression_profiles"] = profiles
+        key, label, default = LEGACY_SUMMARY_FLAG_LABEL
+        if has_key(adv_pairs, label):
+            overrides[key] = flag(label, default)
+        return overrides
+
+    if args.preset:
+        # A named preset expands from step_registry; only workbook flags that
+        # are explicitly present remain as authoritative per-step overrides.
+        steps = {}
+        if legacy_enabled:
+            steps.update(explicit_legacy_step_overrides())
+        if not wgcna_df.empty:
+            steps["wgcna"] = True
+    elif legacy_enabled:
+        steps = {"prepare": True}
+        for key, label, default in LEGACY_TOP_FLAG_LABELS:
+            steps[key] = flag(label, default)
+        steps["enrichment"] = {
+            key: flag(label, default)
+            for key, label, default in LEGACY_ENRICHMENT_FLAG_LABELS
         }
+        steps["expression_profiles"] = {
+            key: flag(label, default)
+            for key, label, default in LEGACY_PROFILE_FLAG_LABELS
+        }
+        key, label, default = LEGACY_SUMMARY_FLAG_LABEL
+        steps[key] = flag(label, default)
+        steps["wgcna"] = not wgcna_df.empty
+        for key in CONVERTER_MODERN_FLAGS:
+            steps[key] = STEP_DEFAULTS.get(key, True)
     else:
         # New organism profiles (plants/fungi/yeast/custom) use only the modern
         # Snakemake stack; legacy RTrans steps are not applicable.  WGCNA works
@@ -730,19 +784,9 @@ def main():
             "expression_profiles": {},
             "summaries": False,
             "wgcna": not wgcna_df.empty,
-            "modern_de": True,
-            "de_comparison": True,
-            "de_excel": True,
-            "enrichplot_viz": True,
-            "cross_model": True,
-            "gene_lookup": True,
-            "annotation_coverage": True,
-            "qc": True,
-            "run_manifest": True,
-            "reports": True,
-            "publication": True,
-            "dashboard": True,
         }
+        for key in CONVERTER_MODERN_FLAGS:
+            steps[key] = STEP_DEFAULTS.get(key, True)
 
     # Gene set collections via the shared analysis_plan resolver: MSigDB
     # Hallmark for legacy animal profiles, profile collections otherwise.
@@ -829,6 +873,7 @@ def main():
         "analyses_groups": analyses_groups_cfg_path,
         "models": model_entries,
         **({"paired": paired_cfg} if paired_cfg else {}),
+        **({"preset": args.preset} if args.preset else {}),
         "steps": steps,
         "modern_de": {
             "features": ["deseq2", "limma_voom", "limma_trend", "fgsea", "ssgsea", "gsva", "plots"],
@@ -889,6 +934,11 @@ def main():
     write_analysis_plan(out / PLAN_FILENAME, analysis_plan)
 
     print(f"Wrote {out / 'config.yaml'} ({len(models)} models)")
+    if args.preset:
+        print(
+            f"Applied step preset: {args.preset} "
+            "(explicit workbook Advanced-parameter/WGCNA flags override the preset)"
+        )
     print(f"Wrote {out / PLAN_FILENAME} (analysis_plan schema v{PLAN_SCHEMA_VERSION})")
     print(f"Wrote {out / 'params.tsv'} ({len(params_rows)} rows)")
     print(f"Wrote {out / 'samples.tsv'} ({len(samples)} samples)")

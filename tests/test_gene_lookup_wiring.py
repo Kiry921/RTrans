@@ -184,7 +184,11 @@ class GeneLookupWiringTests(unittest.TestCase):
         converter = (ROOT / "bin" / "rtrans-params-to-yaml.py").read_text(
             encoding="utf-8"
         )
-        self.assertEqual(converter.count('"gene_lookup": True'), 2)
+        # Step flags are registry-driven (issue #30/#48), not duplicated literals.
+        self.assertIn("TOP_LEVEL_FLAG_SPECS", converter)
+        self.assertIn("STEP_DEFAULTS", converter)
+        from step_registry import STEP_DEFAULTS
+        self.assertTrue(STEP_DEFAULTS["gene_lookup"])
 
         cfg = yaml.safe_load(cfg_text)
         validate_workflow_config(copy.deepcopy(cfg), ROOT)

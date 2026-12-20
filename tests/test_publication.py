@@ -876,7 +876,10 @@ class PublicationFullStackTests(unittest.TestCase):
             self.assertIn("publication", schema["properties"]["steps"]["properties"])
             converter = (ROOT / "bin" / "rtrans-params-to-yaml.py").read_text(
                 encoding="utf-8")
-            self.assertEqual(converter.count('"publication": True'), 2)
+            # Step flags are registry-driven (issue #30/#48), not duplicated literals.
+            self.assertIn("TOP_LEVEL_FLAG_SPECS", converter)
+            from step_registry import STEP_DEFAULTS
+            self.assertTrue(STEP_DEFAULTS["publication"])
             repo_cfg = yaml.safe_load((ROOT / "config" / "config.yaml").read_text(
                 encoding="utf-8"))
             self.assertTrue(repo_cfg["steps"]["publication"])

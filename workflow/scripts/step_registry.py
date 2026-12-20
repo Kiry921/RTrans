@@ -11,6 +11,42 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+__all__ = [
+    "ENRICHMENT_DBS",
+    "ENRICHMENT_KINDS",
+    "PROFILE_DBS",
+    "MODERN_FEATURES",
+    "MODERN_DE_STAGE_IDS",
+    "LEGACY_MODEL_STEPS",
+    "LEGACY_GLOBAL_STEPS",
+    "PUBLICATION_STEP_OUTPUTS",
+    "StepFlagSpec",
+    "PresetSpec",
+    "TOP_LEVEL_FLAG_SPECS",
+    "FLAG_SPECS",
+    "FLAG_DEFAULTS",
+    "STEP_DEFAULTS",
+    "FLAG_PATH_TO_STEP_ID",
+    "FLAG_KINDS",
+    "STEP_ORDER",
+    "PRESET_SPECS",
+    "PRESETS",
+    "PRESET_NAMES",
+    "default_for_flag",
+    "config_preset",
+    "preset_flag_values",
+    "resolve_step_flags",
+    "effective_flag_value",
+    "migration_report",
+    "top_manifest_path",
+    "TOP_MANIFEST_SPECS",
+    "TOP_MANIFEST_PATHS",
+    "MODEL_MANIFEST_SPECS",
+    "model_manifest_entries",
+    "top_manifest_entries",
+    "report_entries",
+]
+
 ENRICHMENT_DBS = (
     "go",
     "kegg",
@@ -65,6 +101,13 @@ class StepFlagSpec:
     kind: str = "global"
 
 
+@dataclass(frozen=True)
+class PresetSpec:
+    name: str
+    description: str
+    steps: tuple[str, ...]
+
+
 # Order is part of the historical contract (flag mapping and skip diagnostics).
 TOP_LEVEL_FLAG_SPECS = (
     StepFlagSpec("prepare", "prepare", True, "legacy"),
@@ -116,11 +159,194 @@ FLAG_SPECS = tuple(iter_flag_specs())
 FLAG_DEFAULTS = {spec.flag: spec.default for spec in FLAG_SPECS}
 STEP_DEFAULTS = {spec.id: spec.default for spec in FLAG_SPECS}
 FLAG_PATH_TO_STEP_ID = {spec.flag: spec.id for spec in FLAG_SPECS}
+FLAG_KINDS = {spec.id: spec.kind for spec in FLAG_SPECS}
 
 
 def default_for_flag(flag_path: str, fallback: bool = True) -> bool:
     """Return the canonical default for a steps.* flag path."""
     return FLAG_DEFAULTS.get(str(flag_path), bool(fallback))
+
+
+def _validate_preset_steps(name: str, step_ids: tuple[str, ...]) -> tuple[str, ...]:
+    seen: set[str] = set()
+    validated: list[str] = []
+    for sid in step_ids:
+        if sid not in STEP_DEFAULTS:
+            raise ValueError(f"preset {name!r} references unknown step id {sid!r}")
+        if FLAG_KINDS.get(sid) == "optin":
+            raise ValueError(f"preset {name!r} must not enable opt-in step {sid!r}")
+        if sid in seen:
+            raise ValueError(f"preset {name!r} lists step {sid!r} more than once")
+        seen.add(sid)
+        validated.append(sid)
+    return tuple(validated)
+
+
+_MINIMAL_PRESET_STEPS = ("prepare", "de", "modern_de")
+_CORE_PRESET_STEPS = (
+    "prepare",
+    "de",
+    "heatmaps",
+    "indetails",
+    "kegg_viz",
+    "summaries",
+    "modern_de",
+    "de_comparison",
+    "enrichplot_viz",
+    "reports",
+    "annotation_coverage",
+    "qc",
+    "run_manifest",
+)
+# Full enables every non-opt-in registered step (including all legacy
+# enrichment/expression-profile flags). Opt-in modules (wgcna, survival,
+# time_course) require explicit flags/config blocks and stay disabled.
+_FULL_PRESET_STEPS = tuple(spec.id for spec in FLAG_SPECS if spec.kind != "optin")
+
+PRESET_SPECS = (
+    PresetSpec(
+        "minimal",
+        "Core analysis only: legacy prepare/de (when applicable) and modern_de; "
+        "all optional reports, views, exports, QC and provenance steps are disabled.",
+        _validate_preset_steps("minimal", _MINIMAL_PRESET_STEPS),
+    ),
+    PresetSpec(
+        "core",
+        "Standard analysis: minimal plus legacy heatmaps/indetails/kegg_viz/summaries, "
+        "de_comparison, enrichplot_viz, qc, annotation_coverage, reports and run_manifest.",
+        _validate_preset_steps("core", _CORE_PRESET_STEPS),
+    ),
+    PresetSpec(
+        "full",
+        "All non-opt-in steps: core plus de_excel, cross_model, gene_lookup, dashboard, "
+        "publication and every legacy enrichment/expression-profile flag. Opt-in "
+        "wgcna/survival/time_course steps are never enabled by a preset.",
+        _validate_preset_steps("full", _FULL_PRESET_STEPS),
+    ),
+)
+PRESETS = {spec.name: spec for spec in PRESET_SPECS}
+PRESET_NAMES = tuple(spec.name for spec in PRESET_SPECS)
+
+
+def config_preset(cfg) -> str | None:
+    """Return the validated top-level `preset` name from cfg (None if unset)."""
+    if not isinstance(cfg, dict):
+        return None
+    value = cfg.get("preset")
+    if value is None:
+        return None
+    if not isinstance(value, str) or value not in PRESETS:
+        known = ", ".join(PRESET_NAMES)
+        raise ValueError(f"unknown configuration preset {value!r}; known presets: {known}")
+    return value
+
+
+def preset_flag_values(name: str) -> dict[str, bool]:
+    """Expand a named preset into every registered steps.* flag path value.
+
+    Flags not listed as enabled by the preset are explicitly disabled by the
+    preset; explicit steps.* values in a config still take precedence.
+    """
+    spec = PRESETS.get(name)
+    if spec is None:
+        known = ", ".join(PRESET_NAMES)
+        raise ValueError(f"unknown configuration preset {name!r}; known presets: {known}")
+    enabled = set(spec.steps)
+    return {flag_spec.flag: (flag_spec.id in enabled) for flag_spec in FLAG_SPECS}
+
+
+def _explicit_flag_value(cfg, flag_path: str) -> bool | None:
+    steps = cfg.get("steps") if isinstance(cfg, dict) else None
+    if not isinstance(steps, dict):
+        return None
+    node = steps
+    for key in flag_path.split("."):
+        if not isinstance(node, dict) or key not in node:
+            return None
+        node = node[key]
+    if node is None:
+        return None
+    return bool(node)
+
+
+def resolve_step_flags(cfg) -> dict[str, tuple[str, bool, str]]:
+    """Resolve every registry step flag: explicit config > preset > default.
+
+    Returns ``{step_id: (flag_path, value, source)}`` where source is
+    ``"config"``, ``"preset"`` or ``"default"``.
+    """
+    preset = config_preset(cfg)
+    preset_values = preset_flag_values(preset) if preset is not None else {}
+    resolved: dict[str, tuple[str, bool, str]] = {}
+    for spec in FLAG_SPECS:
+        explicit = _explicit_flag_value(cfg, spec.flag)
+        if explicit is not None:
+            resolved[spec.id] = (spec.flag, explicit, "config")
+        elif preset is not None:
+            resolved[spec.id] = (spec.flag, bool(preset_values[spec.flag]), "preset")
+        else:
+            resolved[spec.id] = (spec.flag, spec.default, "default")
+    return resolved
+
+
+def effective_flag_value(cfg, flag_path: str, default: bool | None = None) -> bool:
+    """Resolve one steps.* flag path using explicit > preset > default."""
+    path = str(flag_path)
+    explicit = _explicit_flag_value(cfg, path)
+    if explicit is not None:
+        return explicit
+    preset = config_preset(cfg)
+    if preset is not None:
+        preset_values = preset_flag_values(preset)
+        if path in preset_values:
+            return preset_values[path]
+    if default is None:
+        return default_for_flag(path, True)
+    return bool(default)
+
+
+def migration_report(cfg) -> dict:
+    """Report implicitly default-enabled steps for upgrading pre-preset configs.
+
+    Configs without ``preset`` keep the historical registry defaults for
+    backward compatibility; the returned report lists every flag enabled by
+    those defaults without an explicit ``steps.*`` value so upgrades that
+    silently add steps/outputs stay visible.  Explicit flags and presets are
+    authoritative and never reported as implicit.
+    """
+    preset = config_preset(cfg)
+    resolved = resolve_step_flags(cfg)
+    entries: list[dict[str, str]] = []
+    if preset is None:
+        for spec in FLAG_SPECS:
+            _flag_path, value, source = resolved[spec.id]
+            if source == "default" and value:
+                entries.append(
+                    {
+                        "step": spec.id,
+                        "flag": spec.flag,
+                        "kind": spec.kind,
+                    }
+                )
+    step_ids = [entry["step"] for entry in entries]
+    message: str | None = None
+    if entries:
+        listed = ", ".join(f"steps.{entry['flag']} ({entry['kind']})" for entry in entries)
+        message = (
+            f"no preset selected and {len(entries)} step flag(s) are enabled by legacy "
+            f"defaults without explicit configuration: {listed}. Set `preset: "
+            "minimal|core|full` or explicit `steps.*` flags to make these choices explicit."
+        )
+    return {
+        "preset": preset,
+        "config_has_steps_block": (
+            isinstance(cfg.get("steps"), dict) if isinstance(cfg, dict) else False
+        ),
+        "default_enabled_steps": entries,
+        "default_enabled_step_ids": step_ids,
+        "migration_needed": bool(entries),
+        "message": message,
+    }
 
 
 def top_manifest_path(step_id: str) -> str | None:

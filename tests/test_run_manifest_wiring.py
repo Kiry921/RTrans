@@ -80,7 +80,16 @@ class RunManifestWiringTests(unittest.TestCase):
         self.assertIn("rscript_timeout_seconds:", schema)
         self.assertIn("env_file:", schema)
         converter = (ROOT / "bin" / "rtrans-params-to-yaml.py").read_text(encoding="utf-8")
-        self.assertIn('"run_manifest": True', converter)
+        # Step flags are registry-driven (issue #30/#48), not duplicated literals.
+        self.assertIn("TOP_LEVEL_FLAG_SPECS", converter)
+        self.assertIn("STEP_DEFAULTS", converter)
+        registry = (
+            ROOT / "workflow" / "scripts" / "step_registry.py"
+        ).read_text(encoding="utf-8")
+        self.assertIn(
+            'StepFlagSpec("run_manifest", "run_manifest", True, "global")',
+            registry,
+        )
         cfg_text = (ROOT / "config" / "config.yaml").read_text(encoding="utf-8")
         self.assertIn("run_manifest: true", cfg_text)
 

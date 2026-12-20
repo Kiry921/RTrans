@@ -54,12 +54,15 @@ from step_registry import (
     LEGACY_MODEL_STEPS,
     MODERN_DE_STAGE_IDS,
     MODERN_FEATURES,
+    PRESETS,
     PROFILE_DBS,
     PUBLICATION_STEP_OUTPUTS,
     STEP_ORDER,
-    iter_flag_specs,
+    config_preset,
+    migration_report,
     model_manifest_entries,
     report_entries,
+    resolve_step_flags,
     top_manifest_entries,
 )
 
@@ -288,24 +291,9 @@ def resolve_models(cfg):
 # ---------------------------------------------------------------------------
 # Step flags
 # ---------------------------------------------------------------------------
-def _lookup_step_flag(cfg, path, default):
-    node = cfg.get("steps", {}) or {}
-    for key in str(path).split("."):
-        if not isinstance(node, dict) or key not in node:
-            return bool(default), "default"
-        node = node[key]
-    if node is None:
-        return bool(default), "default"
-    return bool(node), "config"
-
-
 def _flag_mapping(cfg):
-    flags = {}
-    for spec in iter_flag_specs():
-        flags[spec.id] = (
-            spec.flag, *_lookup_step_flag(cfg, spec.flag, spec.default)
-        )
-    return flags
+    """Resolve all step flags from the shared registry (explicit > preset > default)."""
+    return resolve_step_flags(cfg)
 
 
 def _profile_source_info(root, resolved):
@@ -456,6 +444,8 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
     results_dir = str(cfg.get("results_dir", "results") or "results")
     log_dir = str(cfg.get("log_dir", "logs") or "logs")
 
+    preset_name = config_preset(cfg)
+    migration = migration_report(cfg)
     flags = _flag_mapping(cfg)
     for _sid in MODERN_DE_STAGE_IDS:
         flags[_sid] = flags["modern_de"]
@@ -1695,6 +1685,17 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
             "consistency": _consistency_info(cfg),
         },
     }
+    # Optional preset/migration metadata is emitted only when relevant so the
+    # historical default plan for explicit configs remains byte-identical.
+    if preset_name is not None:
+        preset_spec = PRESETS[preset_name]
+        plan["preset"] = {
+            "name": preset_spec.name,
+            "description": preset_spec.description,
+            "steps": list(preset_spec.steps),
+        }
+    if migration["migration_needed"]:
+        plan["migration"] = migration
     return plan
 
 
@@ -1844,6 +1845,11 @@ def main(argv=None):
     print(f"Wrote {out} (analysis_plan schema v{PLAN_SCHEMA_VERSION}, "
           f"{len(plan['enabled_steps'])} enabled steps, "
           f"{len(plan['skip_reasons'])} skipped)")
+    if plan.get("preset"):
+        print(f"Preset: {plan['preset']['name']}")
+    migration = plan.get("migration") or {}
+    if migration.get("migration_needed"):
+        print(f"warning: {migration.get('message')}", file=sys.stderr)
     return 0
 
 
