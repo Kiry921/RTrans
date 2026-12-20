@@ -65,11 +65,14 @@ def _pid_alive(pid: int) -> bool:
             import ctypes
 
             PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-            handle = ctypes.windll.kernel32.OpenProcess(
+            windll = getattr(ctypes, "windll", None)
+            if windll is None:
+                return True
+            handle = windll.kernel32.OpenProcess(
                 PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid)
             )
             if handle:
-                ctypes.windll.kernel32.CloseHandle(handle)
+                windll.kernel32.CloseHandle(handle)
                 return True
             return False
     except Exception:
