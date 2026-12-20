@@ -2987,3 +2987,79 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   allow-list и Python coverage (`--fail-under=70`, фактически ~77%).
   `tests/test_static_analysis.py`/`tests/test_core_refactor.py` проверяют
   проводку политики.
+
+## 38. P2 issue #40: валидация time-course против limma-trend и глобальный FDR
+
+- **Мультипликация.** Добавлен параметр `time_course.padj_scope`
+  (`per_hypothesis` по умолчанию — прежнее поведение #23, `global` — BH по
+  всем протестированным строкам gene × hypothesis/contrast). Валидация
+  зеркалирована в `time_course.R`/`time_course_metadata.py`, JSON-схема,
+  выбранный scope записывается в manifest (`config.padj_scope`,
+  `thresholds.padj_scope`, `multiplicity.{method,scope,threshold,lfc_threshold}`),
+  methods TSV (`padj_scope`, `multiplicity_scope`), HTML и учитывается при
+  расчёте `padj`. Невалидные значения отклоняются явно.
+- **Sensitivity diagnostics.** `tc_sensitivity_diagnostics()` формирует
+  `time_course_sensitivity.tsv` (code/severity/scope/metric/value/threshold/
+  detail/recommendation): residual df, покрытие временных точек, sparse/
+  missing timepoints и group-cells, минимальный размер ячейки/выборки,
+  число протестированных генов и итоговая `inferential_interpretation`.
+  Warning-строки добавляются в `warnings` (`time_course_sensitivity_<code>`),
+  переводят status в `ok_with_warnings` и в manifest помечают
+  `sensitivity.inferential_support = "exploratory_only"`; чистый reference
+  фикстур проходит без предупреждений (`standard_caution`). Таблица включена
+  в план (`analysis_plan.py`) и manifest (file_sizes/check_results).
+- **Валидация против limma-trend.** `benchmarks/time_course_limma_concordance.R`
+  сравнивает base-R OLS и `limma::lmFit + eBayes(trend=TRUE)` на одной
+  design matrix и шкале `log2(CPM+1)` (линейные single-coefficient гипотезы,
+  BH внутри family) на fixture (6 генов × 12 образцов) и детерминированном
+  synthetic realistic наборе (1500 генов × 36 образцов, 2 группы × 6 субъектов
+  × 3 времени; seed 20261220). Отчёт/метрики/JSON сохранены в
+  `docs/validation/concordance_{report.md,metrics.tsv,summary.json}`, сводка —
+  в `docs/time_course_validation.md`. Результат: effect Pearson r=1.0;
+  t-statistic r=0.997–0.999; direction agreement 1.0; significant Jaccard
+  0.855–0.947; отличия p/FDR ожидаемы из-за empirical-Bayes moderation в
+  limma. Ограничения (spline F-tests, random effects, limma-voom) описаны.
+- **Тесты.** `tests/test_time_course.R` покрывает default/global scope,
+  равенство pooled BH, отличия от per-family, sensitivity diagnostics для
+  чистого/sparse дизайна, CLI manifest/methods/HTML/файлы; Python
+  `tests/test_time_course_wiring.py` — валидацию scope, schema, plan outputs,
+  наличие benchmark/validation отчётов. R-тесты и benchmark выполнены на
+  `eimb2` в production env (R 4.5.3, limma 3.68.5).
+
+## 39. P2 issue #41: масштабирование fixed subject effects и оценка random-effects
+
+- **Scaling diagnostics.** В `design_spec.R` добавлены
+  `PAIRED_FIXED_EFFECT_WARN_SUBJECTS=64`,
+  `PAIRED_FIXED_EFFECT_WARN_COLUMNS=65`, `PAIRED_FIXED_EFFECT_WARN_CELLS=16384`
+  и `paired_design_scaling(design, n_subjects)` (размеры матрицы/байты,
+  коэффициент-порог, warning message). QC добавляет предупреждение
+  `design_large_paired_fixed_effects` (metric n_subjects, threshold, пояснение
+  про conditional within-subject inference и альтернативы) и записывает
+  пороги в manifest thresholds; `modern_de` логирует warning и сохраняет
+  `paired.large_fixed_effect_design`, `design_columns`,
+  `design_matrix_bytes`, `design_scaling_warning` + `design_scaling` в
+  design state/manifest. Порог не блокирует расчёт.
+- **Benchmark и оценка альтернатив.** `benchmarks/paired_design_scaling.R`
+  измеряет в изолированных R-процессах (peak RSS через `/proc/self/status`
+  VmHWM) рост design matrix, QR и `lm.fit` для 8–256 paired subjects (2
+  условия) и 8–128 repeated subjects (3 условия), проверяет full rank и
+  estimability контраста; при наличии limma выполняет assessment
+  `limma::duplicateCorrelation` + `lmFit(block=Subject, correlation=...)`
+  (subjects 8–64, 300 генов). Результаты: `docs/validation/
+  paired_design_scaling.{md,tsv,json}`. Решение и обоснование — в
+  `docs/validation/paired_random_effects_assessment.md`: fixed subject effects
+  остаются единственным поддерживаемым вариантом (`paired.subject_effect:
+  fixed`), random/mixed не реализованы; duplicateCorrelation технически
+  возможен в limma-пути, но меняет estimand на population-level random
+  effects, требует guards для малых/несбалансированных выборок и отдельного
+  opt-in режима/валидации; DESeq2/time_course не имеют random-effects движка
+  в default environment.
+- **Inference scope.** Документировано: fixed effects дают within-subject
+  (conditional) оценки для наблюдаемых субъектов, не population-level
+  variance/out-of-sample prediction; between-subject covariates, постоянные
+  внутри subject, rank-deficient и отражаются как прежде.
+- **Тесты.** `tests/test_design_spec.R` — границы порога (63 vs 64 субъекта);
+  `tests/test_paired_designs.R` — QC и modern_de на 64 субъектах × 2 условия
+  (128 образцов): full rank (65 колонок), estimable contrast, manifest/state и
+  warning; `tests/test_paired_designs.py` — wiring/наличие benchmark и
+  validation docs. R-тесты и benchmark выполнены на `eimb2`.
