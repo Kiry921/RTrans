@@ -2790,7 +2790,8 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   `run_manifest` фиксировал только YAML-спецификацию; воспроизвести точный
   набор пакетов на другой машине было нельзя. Кроме того, в спецификации
   числился несуществующий пакет `bioconductor-wgcna` — исправлено на `r-wgcna`
-  (как в `rtrans-bioc-ci.yaml`).
+  (как в `rtrans-bioc-ci.yaml`), а `bioconductor-sva` без версии решался в
+  старую сборку 3.18.0 (битую под R 4.5) — закреплён `bioconductor-sva=3.58.*`.
 - **Lockfile.** Добавлен `workflow/envs/rtrans.lock.linux-64.txt` — полный
   explicit-lock (`@EXPLICIT`, точные URL conda-пакетов linux-64/noarch,
   включая `diamond`, версии Python/R/Bioc/Quarto/сборки). Создан из чистого
@@ -2803,8 +2804,8 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   машинного использования. Exit code 1 при любом расхождении.
 - **CI.** Новые джобы `.github/workflows/ci.yml`: `lockfile-check` (быстрая
   сверка YAML/lockfile) и `lockfile-e2e` (создаёт окружение из explicit
-  lockfile, проверяет `check_env_lock.py`, версии Python/R/Quarto/Snakemake/
-  DIAMOND и ключевые R/Python-пакеты, затем реально прогоняет офлайн
+  lockfile, проверяет `check_env_lock.py`, версии Python/R/Snakemake/DIAMOND и
+  ключевые R/Python-пакеты, затем реально прогоняет офлайн
   `ci_smoke`-фикстуру: `snakemake all --cores 2`, `check_results`,
   `check_run`, `check_e2e_fixture`; артефакты сохраняются `if: always()`).
   `tests/test_env_lock.py` покрывает парсер, валидацию, CLI и проводку CI.

@@ -93,7 +93,7 @@ dependencies:
   - bioconductor-fgsea
   - bioconductor-gsva
   - bioconductor-complexheatmap
-  - bioconductor-sva
+  - bioconductor-sva=3.58.*
   - bioconductor-impute
   - bioconductor-graph
   - bioconductor-tximport
