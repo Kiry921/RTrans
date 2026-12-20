@@ -1,0 +1,13 @@
+Sample names	time_days	Subject	Group	Age	Batch
+SYN-TC-A1-T0	0	SYN-TC-A1	control	40	B1
+SYN-TC-A2-T0	0	SYN-TC-A2	control	50	B2
+SYN-TC-B1-T0	0	SYN-TC-B1	treated	45	B1
+SYN-TC-B2-T0	0	SYN-TC-B2	treated	55	B2
+SYN-TC-A1-T2	2	SYN-TC-A1	control	40	B1
+SYN-TC-A2-T2	2	SYN-TC-A2	control	50	B2
+SYN-TC-B1-T2	2	SYN-TC-B1	treated	45	B1
+SYN-TC-B2-T2	2	SYN-TC-B2	treated	55	B2
+SYN-TC-A1-T11	11	SYN-TC-A1	control	40	B1
+SYN-TC-A2-T11	11	SYN-TC-A2	control	50	B2
+SYN-TC-B1-T11	11	SYN-TC-B1	treated	45	B1
+SYN-TC-B2-T11	11	SYN-TC-B2	treated	55	B2

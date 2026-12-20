@@ -2329,13 +2329,23 @@ def format_validation_report(report, include_checks=True) -> str:
         )
     if include_checks:
         checks = report.get("checks", []) or []
+        # Metadata onboarding checks always show their resolved configuration
+        # (columns, units, codes) even when they pass, so check_config.py is
+        # useful as a pre-flight report before running the workflow.
+        metadata_checks = {
+            "paired_config", "survival_config", "survival_metadata",
+            "time_course_config", "time_course_metadata",
+        }
         if checks:
             lines.append("  checks:")
             for chk in checks:
                 status = chk.get("status")
                 line = "    - {}: {}".format(chk.get("name"), status)
                 detail = chk.get("detail")
-                if detail and status in ("waived", "missing", "failed", "inferred", "warning"):
+                if detail and (
+                    status in ("waived", "missing", "failed", "inferred", "warning")
+                    or chk.get("name") in metadata_checks
+                ):
                     line += " ({})".format(detail)
                 lines.append(line)
         report_warnings = report.get("warnings", []) or []
@@ -2422,9 +2432,25 @@ def validate_workflow_config(
         errors.append("`merge_samples_separator` must be a string or null")
     paired_before = len(errors)
     errors.extend(_validate_paired_config(config))
+    paired_cfg = config.get("paired")
+    if isinstance(paired_cfg, dict):
+        paired_detail = (
+            "configured: subject_column={!r}, condition_column={!r}, "
+            "design={!r}, subject_effect={!r}".format(
+                paired_cfg.get("subject_column"),
+                paired_cfg.get("condition_column"),
+                paired_cfg.get("design", "auto"),
+                paired_cfg.get("subject_effect", "fixed"),
+            )
+        )
+    elif paired_cfg is None:
+        paired_detail = "not configured (paired design is opt-in)"
+    else:
+        paired_detail = "paired is not a mapping"
     checks.append({
         "name": "paired_config",
         "status": "failed" if len(errors) > paired_before else "passed",
+        "detail": paired_detail,
     })
     qc_before = len(errors)
     errors.extend(_validate_qc_config(config))

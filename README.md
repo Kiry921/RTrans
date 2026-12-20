@@ -2479,6 +2479,214 @@ scan/stale/размеры и HTML), `run_manifest.py` (warnings/missing/sparse),
 R/Quarto локально могут отсутствовать: R-тест нужно прогнать на
 CI/сервере, а dry-run `time_course_all` — с реальным блоком `time_course:`.
 
+## Шаблоны метаданных и onboarding-проверка (issue #43)
+
+Для opt-in модулей (`paired`, `time_course`, `survival`) в репозитории есть
+самодостаточные синтетические шаблоны в [`examples/metadata/`](examples/metadata/):
+в каждом каталоге лежат `samples.tsv`, согласованный с ним по именам колонок
+`counts.tsv` и валидный `config.yaml`. Все ID, группы, возрасты и counts —
+**синтетические заглушки** (`SYN-...`), а не клинические данные; замените их
+своими. Шаблоны проверяются реальными валидаторами
+(`tests/test_metadata_templates.py`).
+
+| Дизайн | Каталог | Ключевые колонки `samples.tsv` |
+| --- | --- | --- |
+| Paired / repeated measures | [`examples/metadata/paired/`](examples/metadata/paired/) | `Sample names`, `Subject`, `Condition` |
+| Нерегулярный time-course (0, 2, 11 дней) | [`examples/metadata/time_course_irregular/`](examples/metadata/time_course_irregular/) | `Sample names`, `time_days`, `Subject`, `Group`, `Age`, `Batch` |
+| Right-censored survival | [`examples/metadata/survival_right_censored/`](examples/metadata/survival_right_censored/) | `Sample names`, `time_days`, `event_status`, `Subject`, `Group`, `Age` |
+
+### Paired (`examples/metadata/paired/`)
+
+```tsv
+Sample names	Subject	Condition
+SYN-P01-control	SYN-SUB-01	control
+SYN-P01-treatment	SYN-SUB-01	treatment
+SYN-P02-control	SYN-SUB-02	control
+SYN-P02-treatment	SYN-SUB-02	treatment
+```
+
+В `config.yaml` обязательны `paired.subject_column` и непустые ID субъектов у
+всех образцов; `condition_column` используется для диагностики пар, модель
+задаёт fixed subject effect явно:
+
+```yaml
+paired:
+  subject_column: Subject
+  condition_column: Condition
+  design: paired                 # auto | paired | repeated_measures
+  subject_effect: fixed          # только fixed
+models:
+- name: Condition
+  slug: condition
+  formula: "~ Subject + Condition"
+  contrast: {factor: Condition, numerator: treatment, denominator: control}
+  reference_levels: {Condition: control}
+  paired: true
+```
+
+`paired: true` требует `subject_column` в формуле; `paired: false` — явный
+отказ от subject effect. Случайные/коррелированные эффекты не поддерживаются.
+Дублирующиеся наблюдения subject × condition не удаляются молча, а
+флагируются в QC/манифесте; пропущенные пары не восстанавливаются.
+
+### Нерегулярный time-course (`examples/metadata/time_course_irregular/`)
+
+```tsv
+Sample names	time_days	Subject	Group	Age	Batch
+SYN-TC-A1-T0	0	SYN-TC-A1	control	40	B1
+SYN-TC-A2-T0	0	SYN-TC-A2	control	50	B2
+SYN-TC-B1-T2	2	SYN-TC-B1	treated	45	B1
+SYN-TC-B2-T11	11	SYN-TC-B2	treated	55	B2
+```
+
+Время задаётся конечными числами в `time_column`, единицы — только явным
+`time_unit` (`hours|days|weeks|months|years`, без неявной конвертации).
+Интервалы 0/2/11 не выравниваются: `trend_model: linear` использует фактические
+числовые значения. `timepoint_order` должен быть строго возрастающим и
+покрывать все наблюдаемые значения; иначе запись исключается с
+`timepoint_not_in_order`, а отсутствующие запрошенные точки помечаются
+`missing_timepoint`. Нулевое время допустимо как baseline (в отличие от
+survival, где время должно быть > 0).
+
+```yaml
+time_course:
+  time_column: time_days
+  time_unit: days
+  timepoint_order: [0, 2, 11]
+  subject_column: Subject
+  subject_effect: fixed
+  group_column: Group
+  covariates: [Age, Batch]
+  reference_levels: {Batch: B1, Group: control}
+  hypotheses: [time_effect, group_by_time,
+               within_subject_time_effect, timepoint_contrasts]
+  trend_model: linear
+```
+
+`subject_column` можно не дублировать, если задан `paired.subject_column`
+(он используется явно, источник фиксируется в манифесте; конфликт значений —
+ошибка). `group_by_time` требует `group_column`, `within_subject_time_effect`
+— subject-колонку. Повторные наблюдения одного субъекта в одной точке времени
+(дубликат subject × timepoint) исключаются и перечисляются в
+`time_course_issues.tsv`; sparse/missing точки — только предупреждения.
+
+### Right-censored survival (`examples/metadata/survival_right_censored/`)
+
+```tsv
+Sample names	time_days	event_status	Subject	Group	Age
+SYN-S01	5	1	SYN-SUB-01	A	52
+SYN-S02	9	0	SYN-SUB-02	B	61
+SYN-S03	14	1	SYN-SUB-03	A	47
+SYN-S04	21	1	SYN-SUB-04	B	68
+```
+
+Здесь `time_days` — время анализа: для события (`event_status = 1`) это время
+события, для право-цензурированной записи (`event_status = 0`) — время
+последнего наблюдения (follow-up). Статус события задаётся **только** явными
+`event_codes` и `censor_codes`; длительность наблюдения никогда не трактуется
+как событие, даже если время большое, а код пустой.
+
+```yaml
+survival:
+  time_column: time_days
+  time_unit: days
+  event_column: event_status
+  event_codes: [1]               # явные коды события
+  censor_codes: [0]              # явные коды цензурирования (не пересекаются)
+  subject_column: Subject
+  group_column: Group
+  covariates: [Age]
+  min_samples: 10
+  min_events: 5
+```
+
+Правое цензурирование означает, что событие не произошло до момента
+последнего наблюдения (запись учитывается в риске до этого момента и далее не
+наблюдается). Кодирование:
+
+- коды сравниваются как явные значения; числовые формы канонизируются
+  (`1`, `"1"`, `"1.0"` → `"1"`), текст — с точностью до пробелов (регистр
+  важен); `event_codes` и `censor_codes` должны быть непустыми и не
+  пересекаться;
+- пустой или неизвестный код события, `time <= 0`, нечисловое/неконечное
+  время, дубликат sample/subject, несовпадающая построчная единица
+  (`time_unit_column`) или пропущенный ковариат/группа исключают запись и
+  попадают в `survival_issues.tsv`/предупреждения;
+- если задан `event_time_column`, то `time_column` — follow-up: у события
+  `event_time` должен быть > 0 и ≤ follow-up (эффективное время — event time),
+  у цензурированной записи `event_time` обязан быть пустым; конфликты
+  («событие после follow-up», event time у цензурированной записи) исключаются,
+  а не разрешаются молча;
+- если после исключений меньше `min_samples`/`min_events` валидных записей,
+  шаг/конфигурация завершаются явной ошибкой.
+
+### Общая проверка до вычислений
+
+Используйте существующий `bin/check_config.py`; он запускает те же валидаторы
+метаданных, что и Snakefile, и печатает resolved-колонки/коды, ошибки и
+предупреждения (exit code 1 при любой ошибке):
+
+```bash
+# 1. Проверить шаблон или его копию со своими данными
+python bin/check_config.py examples/metadata/paired/config.yaml
+python bin/check_config.py examples/metadata/time_course_irregular/config.yaml
+python bin/check_config.py examples/metadata/survival_right_censored/config.yaml
+
+# 2. Полный отчёт в JSON (checks + warnings, включая исключаемые записи)
+python bin/check_config.py my_study/config.yaml --json
+
+# 3. Только после успешной проверки — dry-run DAG (шаблон как override)
+python -m snakemake -n --configfile examples/metadata/paired/config.yaml --cores 1
+```
+
+Для своего исследования скопируйте каталог шаблона, замените `samples.tsv`,
+`counts.tsv`, пути и модели в `config.yaml` и запустите
+`python bin/check_config.py <ваш-config.yaml>` до `snakemake -n`/расчёта.
+Ошибки (отсутствующая колонка, неизвестный/пересекающийся код, пустой subject
+ID, несовместимая единица, отсутствующая reference-группа, `steps.<module>:
+true` без блока модуля) блокируют запуск; предупреждения о проблемных записях
+показываются в отчёте, а сами записи явно исключаются с таблицей issues.
+Опциональные шаги без своего блока пропускаются с `not_configured` и не
+включаются в `all`.
+
+### Частые ошибки в метаданных
+
+- **Имена и формат колонок.** `samples.tsv` — TSV с заголовком и обязательной
+  первой колонкой `Sample names`; имена в `config.yaml`
+  (`time_column`, `event_column`, `subject_column`, `covariates`, ...) должны
+  совпадать с заголовком буквально (регистр и пробелы), а ID образцов — с
+  колонками counts. Не используйте запятую в именах образцов при стандартном
+  `merge_samples_separator: ","`.
+- **NA/пустые значения — не ноль и не «цензурировано».** Пропуск в event- или
+  time-колонке исключает запись (а не кодирует цензурирование/0); пропуск
+  ковариата исключает запись только из моделей с ковариатом, но пишется в
+  issues. Никакой импутации нет.
+- **Не кодируйте статус события длительностью или именем колонки.** Например,
+  `days to recurrence` с пропусками у цензурированных не задаёт статус: нужна
+  отдельная колонка события и явные `event_codes`/`censor_codes`. Проверьте,
+  что в данных нет смеси кодов (например, `1/0` и `yes/no`) без явного
+  перечисления всех вариантов в соответствующем списке.
+- **Единицы времени не конвертируются.** `days` в шаблоне и `months` в
+  реальных данных — ошибка, если `time_unit` не изменён; при
+  `time_unit_column` каждая запись должна совпадать с `time_unit` (с
+  допустимыми алиасами `day/days/d`, `week/wks`, ...).
+- **Категориальные ковариаты требуют baseline.** Числовые колонки трактуются
+  как непрерывные (на 1 единицу); текстовые/кодовые (например, `Batch`, `Group`)
+  нужно перечислить в `covariates` и задать `reference_levels.<column>`, иначе
+  валидатор сообщит о нечисловом ковариате/отсутствующем baseline.
+- **Дизайн-колонки — не предикторы обычных моделей.** Колонки времени,
+  субъекта, группы/условия и события/цензурирования следует анализировать
+  соответствующим модулем; использование их как обычных предикторов `models`
+  даёт явное предупреждение (`survival_column_used_as_model_predictor` /
+  `time_course_column_used_as_model_predictor`).
+- **Повторы и пары.** Отсутствующий/`NA` subject ID — ошибка; дубликат
+  subject × condition (paired) или subject × timepoint (time-course) не
+  «усредняется» молча, а флагируется/исключается с явной диагностикой.
+- **Предупреждения тоже важны.** Успешный `check_config.py` с warnings означает,
+  что часть записей будет исключена; просмотрите `warnings`/`*_issues.tsv` до
+  интерпретации результатов. Пороговые ошибки (`min_samples`, `min_events`,
+  `min_timepoints`) возникают уже после исключения невалидных записей.
+
 ## Лицензия
 
 Оригинальный RTrans не содержал файла лицензии; форк сохраняет это состояние до

@@ -14,6 +14,14 @@ the validation report classifies them as resource-only/execution overrides
 hashes not applied; override consistency if present, otherwise explicit waiver
 with direct validation of effective samples/models/TSVs).
 
+Metadata onboarding (issue #43): run this command on one of the synthetic
+templates or on your own config before computation, e.g.
+  python bin/check_config.py examples/metadata/paired/config.yaml
+  python bin/check_config.py examples/metadata/time_course_irregular/config.yaml
+  python bin/check_config.py examples/metadata/survival_right_censored/config.yaml
+The report lists resolved metadata columns/units/codes, missing/conflicting
+items (fatal, exit code 1) and record-level exclusions (explicit warnings).
+
 Exit code 1 on any validation problem.
 """
 from __future__ import annotations

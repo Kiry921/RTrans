@@ -1,0 +1,61 @@
+# Synthetic irregular time-course metadata template (issue #43).
+# Timepoints 0, 2 and 11 days are intentionally irregular and are modelled on
+# their actual numeric values (no equal-spacing assumption). All IDs and counts
+# are synthetic examples; replace them with your own data. Run:
+#   python bin/check_config.py examples/metadata/time_course_irregular/config.yaml
+species: human
+organism: human
+results_dir: results/metadata_templates/time_course_irregular
+samples: examples/metadata/time_course_irregular/samples.tsv
+counts:
+  dir: examples/metadata/time_course_irregular
+  suffix: .tsv
+  table: examples/metadata/time_course_irregular/counts.tsv
+  fractional_policy: reject
+  cache: "off"
+models:
+- name: Age
+  slug: age
+time_course:
+  time_column: time_days
+  time_unit: days
+  timepoint_order: [0, 2, 11]
+  subject_column: Subject
+  subject_effect: fixed
+  group_column: Group
+  covariates: [Age, Batch]
+  reference_levels:
+    Batch: B1
+    Group: control
+  hypotheses:
+  - time_effect
+  - group_by_time
+  - within_subject_time_effect
+  - timepoint_contrasts
+  trend_model: linear
+  min_samples: 4
+  min_samples_per_timepoint: 2
+  min_replicates: 2
+  min_timepoints: 2
+steps:
+  prepare: false
+  de: false
+  heatmaps: false
+  indetails: false
+  kegg_viz: false
+  summaries: false
+  wgcna: false
+  modern_de: false
+  de_comparison: false
+  de_excel: false
+  enrichplot_viz: false
+  cross_model: false
+  gene_lookup: false
+  annotation_coverage: false
+  qc: false
+  survival: false
+  time_course: true
+  run_manifest: false
+  reports: false
+  publication: false
+  dashboard: false

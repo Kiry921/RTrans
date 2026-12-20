@@ -1,0 +1,52 @@
+# Synthetic paired-design metadata template (issue #43).
+# All sample/subject IDs and counts are synthetic examples; replace them with
+# your own data. Run:
+#   python bin/check_config.py examples/metadata/paired/config.yaml
+species: human
+organism: human
+results_dir: results/metadata_templates/paired
+samples: examples/metadata/paired/samples.tsv
+counts:
+  dir: examples/metadata/paired
+  suffix: .tsv
+  table: examples/metadata/paired/counts.tsv
+  fractional_policy: reject
+  cache: "off"
+models:
+- name: Condition
+  slug: condition
+  formula: "~ Subject + Condition"
+  contrast:
+    factor: Condition
+    numerator: treatment
+    denominator: control
+  reference_levels:
+    Condition: control
+  paired: true
+paired:
+  subject_column: Subject
+  condition_column: Condition
+  design: paired
+  subject_effect: fixed
+steps:
+  prepare: false
+  de: false
+  heatmaps: false
+  indetails: false
+  kegg_viz: false
+  summaries: false
+  wgcna: false
+  modern_de: true
+  de_comparison: false
+  de_excel: false
+  enrichplot_viz: false
+  cross_model: false
+  gene_lookup: false
+  annotation_coverage: false
+  qc: true
+  survival: false
+  time_course: false
+  run_manifest: false
+  reports: false
+  publication: false
+  dashboard: false

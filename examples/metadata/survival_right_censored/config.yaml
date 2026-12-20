@@ -1,0 +1,52 @@
+# Synthetic right-censored survival metadata template (issue #43).
+# time_days is the analysis time: time of the event for event_status=1 records
+# and last follow-up time for right-censored event_status=0 records. Event and
+# censoring codes are explicit and disjoint; time is never treated as an event.
+# All IDs and values are synthetic examples; replace them with your own data. Run:
+#   python bin/check_config.py examples/metadata/survival_right_censored/config.yaml
+species: human
+organism: human
+results_dir: results/metadata_templates/survival_right_censored
+samples: examples/metadata/survival_right_censored/samples.tsv
+counts:
+  dir: examples/metadata/survival_right_censored
+  suffix: .tsv
+  table: examples/metadata/survival_right_censored/counts.tsv
+  fractional_policy: reject
+  cache: "off"
+models:
+- name: Age
+  slug: age
+survival:
+  time_column: time_days
+  time_unit: days
+  event_column: event_status
+  event_codes: [1]
+  censor_codes: [0]
+  subject_column: Subject
+  group_column: Group
+  covariates: [Age]
+  min_samples: 10
+  min_events: 5
+steps:
+  prepare: false
+  de: false
+  heatmaps: false
+  indetails: false
+  kegg_viz: false
+  summaries: false
+  wgcna: false
+  modern_de: false
+  de_comparison: false
+  de_excel: false
+  enrichplot_viz: false
+  cross_model: false
+  gene_lookup: false
+  annotation_coverage: false
+  qc: false
+  survival: true
+  time_course: false
+  run_manifest: false
+  reports: false
+  publication: false
+  dashboard: false
