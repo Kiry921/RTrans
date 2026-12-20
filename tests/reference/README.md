@@ -18,3 +18,10 @@
 
 - `bioc/baseline.json` — reviewed reference metrics for the Bioconductor
   integration fixture (see `tests/test_bioc_ci.py`).
+
+- `real_atlant_2026/` — compact recipe, configuration snapshot and baseline
+  (metrics, manifest checksums, environment/run provenance) of the full
+  real-data Linum Atlant reference run covering the expanded workflow
+  (`snakemake all`, `check_results`, `check_run`), issue #42. Raw counts and
+  annotation tables are not stored in git; see its `README.md` and
+  `tests/test_real_reference_run.py`.

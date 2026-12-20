@@ -1,0 +1,312 @@
+species: other
+organism:
+  profile: custom
+  code: atlant
+  name: Linum usitatissimum cv. Atlant (custom genome)
+  kingdom: plant
+  legacy: false
+  msigdb: false
+  wikipathways: null
+  ensembl:
+    source: custom
+    local_path: /mnt/raid/ganyaole/Linum/drought_atlant/PPline/atlant_chromosomes_published.gtf
+    strip_version: false
+    lenient_gtf: false
+  annotation_tsv: /mnt/raid/ganyaole/Linum/RTrans_3896__PRJN_RnaSeq_Atlant_gtf/RTrans_Svyatogor2.0/InterPro_setup/Atlant.annotation.biomaRt.table.tsv
+  gene_sets:
+  - interpro
+  - lus_go_bp
+  - lus_go_cc
+  - lus_go_mf
+  - lus_kegg
+  id_mappings:
+  - id: lus_to_atlant
+    method: diamond
+    executable: /local/klimovKA/miniconda3/envs/busco-5.8.3/bin/diamond
+    query_fasta: /local/klimovKA/rtrans_trials/atlant_clean_2026/custom/lus_proteins.faa
+    subject_fasta: /local/klimovKA/rtrans_trials/atlant_clean_2026/custom/atlant_proteins.faa
+    query_id_strip: \.[tp][0-9]+$
+    subject_id_strip: \.[tp][0-9]+$
+    evalue: 1.0e-05
+    max_targets: 1
+    threads: 32
+    mode: fast
+  custom_gene_sets:
+  - id: lus_go_bp
+    label: GO biological process (lus YY5 via DIAMOND to Atlant)
+    namespace: GO
+    path: /local/klimovKA/RTrans/resources/annotation_cache/_raw/GOannotation.gene.tsv
+    format: term2gene
+    gene_id_column: gene
+    term_id_column: GO
+    term_name_column: Description
+    filter_column: level
+    filter_values:
+    - biological_process
+    id_map: lus_to_atlant
+  - id: lus_go_cc
+    label: GO cellular component (lus YY5 via DIAMOND to Atlant)
+    namespace: GO
+    path: /local/klimovKA/RTrans/resources/annotation_cache/_raw/GOannotation.gene.tsv
+    format: term2gene
+    gene_id_column: gene
+    term_id_column: GO
+    term_name_column: Description
+    filter_column: level
+    filter_values:
+    - cellular_component
+    id_map: lus_to_atlant
+  - id: lus_go_mf
+    label: GO molecular function (lus YY5 via DIAMOND to Atlant)
+    namespace: GO
+    path: /local/klimovKA/RTrans/resources/annotation_cache/_raw/GOannotation.gene.tsv
+    format: term2gene
+    gene_id_column: gene
+    term_id_column: GO
+    term_name_column: Description
+    filter_column: level
+    filter_values:
+    - molecular_function
+    id_map: lus_to_atlant
+  - id: lus_kegg
+    label: KEGG pathways (lus YY5 via DIAMOND to Atlant)
+    namespace: kegg
+    path: /local/klimovKA/RTrans/resources/annotation_cache/_raw/KOannotation.gene.tsv
+    format: term2gene
+    gene_id_column: gene
+    term_id_column: pathway
+    term_name_column: description
+    id_map: lus_to_atlant
+results_dir: /local/klimovKA/rtrans_trials/atlant_clean_2026_ref_issue42/results
+log_dir: /local/klimovKA/rtrans_trials/atlant_clean_2026_ref_issue42/logs
+samples: /local/klimovKA/rtrans_trials/atlant_clean_2026_ref_issue42/samples.tsv
+annotations: null
+wgcna_groups: null
+analyses_groups: /local/klimovKA/rtrans_trials/atlant_clean_2026_ref_issue42/analyses_groups.tsv
+counts:
+  dir: /mnt/raid/ganyaole/Linum/drought_atlant/PPline/RTrans_v2/counts
+  suffix: .counts
+  table: null
+  fractional_policy: reject
+  cache: auto
+paired:
+  subject_column: PairBlock
+  condition_column: Condition
+  design: paired
+  subject_effect: fixed
+models:
+- name: drought_all_adj
+  slug: drought_all_adj
+  formula: ~ Genotype + Organ + Stage + Condition
+  contrast:
+    factor: Condition
+    numerator: drought
+    denominator: control
+  reference_levels:
+    Condition: control
+    Genotype: Levit_1
+    Organ: root_maturation
+    Stage: stage1
+  paired: false
+- name: drought_atlant_paired
+  slug: drought_atlant_paired
+  formula: ~ PairBlock + Condition_Atlant
+  contrast:
+    factor: Condition_Atlant
+    numerator: drought
+    denominator: control
+  reference_levels:
+    Condition_Atlant: control
+  paired: true
+- name: drought_levit_1_paired
+  slug: drought_levit_1_paired
+  formula: ~ PairBlock + Condition_Levit
+  contrast:
+    factor: Condition_Levit
+    numerator: drought
+    denominator: control
+  reference_levels:
+    Condition_Levit: control
+  paired: true
+- name: drought_hermes_paired
+  slug: drought_hermes_paired
+  formula: ~ PairBlock + Condition_Hermes
+  contrast:
+    factor: Condition_Hermes
+    numerator: drought
+    denominator: control
+  reference_levels:
+    Condition_Hermes: control
+  paired: true
+- name: drought_china_1_paired
+  slug: drought_china_1_paired
+  formula: ~ PairBlock + Condition_China
+  contrast:
+    factor: Condition_China
+    numerator: drought
+    denominator: control
+  reference_levels:
+    Condition_China: control
+  paired: true
+- name: genotype_control_atlant_vs_levit_1
+  slug: genotype_control_atlant_vs_levit_1
+  formula: ~ Genotype_control + Organ + Stage
+  contrast:
+    factor: Genotype_control
+    numerator: Atlant
+    denominator: Levit_1
+  reference_levels:
+    Genotype_control: Levit_1
+    Organ: root_maturation
+    Stage: stage1
+  paired: false
+- name: genotype_control_hermes_vs_levit_1
+  slug: genotype_control_hermes_vs_levit_1
+  formula: ~ Genotype_control + Organ + Stage
+  contrast:
+    factor: Genotype_control
+    numerator: Hermes
+    denominator: Levit_1
+  reference_levels:
+    Genotype_control: Levit_1
+    Organ: root_maturation
+    Stage: stage1
+  paired: false
+- name: genotype_control_china_1_vs_levit_1
+  slug: genotype_control_china_1_vs_levit_1
+  formula: ~ Genotype_control + Organ + Stage
+  contrast:
+    factor: Genotype_control
+    numerator: China_1
+    denominator: Levit_1
+  reference_levels:
+    Genotype_control: Levit_1
+    Organ: root_maturation
+    Stage: stage1
+  paired: false
+- name: genotype_drought_atlant_vs_levit_1
+  slug: genotype_drought_atlant_vs_levit_1
+  formula: ~ Genotype_drought + Organ + Stage
+  contrast:
+    factor: Genotype_drought
+    numerator: Atlant
+    denominator: Levit_1
+  reference_levels:
+    Genotype_drought: Levit_1
+    Organ: root_maturation
+    Stage: stage1
+  paired: false
+- name: genotype_drought_hermes_vs_levit_1
+  slug: genotype_drought_hermes_vs_levit_1
+  formula: ~ Genotype_drought + Organ + Stage
+  contrast:
+    factor: Genotype_drought
+    numerator: Hermes
+    denominator: Levit_1
+  reference_levels:
+    Genotype_drought: Levit_1
+    Organ: root_maturation
+    Stage: stage1
+  paired: false
+- name: genotype_drought_china_1_vs_levit_1
+  slug: genotype_drought_china_1_vs_levit_1
+  formula: ~ Genotype_drought + Organ + Stage
+  contrast:
+    factor: Genotype_drought
+    numerator: China_1
+    denominator: Levit_1
+  reference_levels:
+    Genotype_drought: Levit_1
+    Organ: root_maturation
+    Stage: stage1
+  paired: false
+- name: tolerance_control_resistant_vs_susceptible
+  slug: tolerance_control_resistant_vs_susceptible
+  formula: ~ Tolerance_control + Organ + Stage
+  contrast:
+    factor: Tolerance_control
+    numerator: resistant
+    denominator: susceptible
+  reference_levels:
+    Tolerance_control: susceptible
+    Organ: root_maturation
+    Stage: stage1
+  paired: false
+- name: tolerance_drought_resistant_vs_susceptible
+  slug: tolerance_drought_resistant_vs_susceptible
+  formula: ~ Tolerance_drought + Organ + Stage
+  contrast:
+    factor: Tolerance_drought
+    numerator: resistant
+    denominator: susceptible
+  reference_levels:
+    Tolerance_drought: susceptible
+    Organ: root_maturation
+    Stage: stage1
+  paired: false
+steps:
+  prepare: false
+  de: false
+  heatmaps: false
+  indetails: false
+  kegg_viz: false
+  enrichment: {}
+  expression_profiles: {}
+  summaries: false
+  wgcna: false
+  modern_de: true
+  de_comparison: true
+  de_excel: true
+  enrichplot_viz: true
+  cross_model: true
+  gene_lookup: true
+  annotation_coverage: true
+  qc: true
+  run_manifest: true
+  reports: true
+  publication: true
+  dashboard: true
+  survival: false
+  time_course: false
+modern_de:
+  features:
+  - deseq2
+  - limma_voom
+  - limma_trend
+  - fgsea
+  - ssgsea
+  - gsva
+  - plots
+  gene_sets:
+  - interpro
+  - lus_go_bp
+  - lus_go_cc
+  - lus_go_mf
+  - lus_kegg
+de_excel:
+  top_n:
+  - 5000
+  - 1000
+  - 100
+  - 50
+  padj_threshold: 0.05
+  lfc_threshold: 1.0
+  max_genes: null
+  max_models: null
+  max_formatted_cells: 35000
+dashboard:
+  padj_threshold: 0.05
+  lfc_threshold: 1.0
+  max_volcano_points: 1500
+  max_heatmap_genes: 40
+  max_geneset_heatmap_rows: 40
+  max_table_rows: 3000
+qc: {}
+wikipathways:
+  gmt_file: resources/wikipathways/wikipathways-current.gmt
+resources:
+  modern_de_threads: 1
+  modern_de_mem_mb: 16000
+  enrichplot_mem_mb: 12000
+  report_mem_mb: 8000
+  annotation_mem_mb: 16000

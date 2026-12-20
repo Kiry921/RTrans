@@ -2869,3 +2869,50 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   pyyaml, jsonschema и выполняет lint/format/mypy/`check_static.py`. Джобы
   `python-tests`/`r-tests` дополнены coverage и R syntax/coverage шагами;
   проводка и политика проверяются `tests/test_static_analysis.py`.
+
+## 36. P1 issue #42: реальный end-to-end reference-прогон расширенного workflow
+
+- **Датасет.** Linum usitatissimum cv. Atlant: 184 RNA-Seq библиотеки
+  (4 генотипа × 2 условия × 4 стадии × 7 органов; 92 полные matched-пары
+  `PairBlock`), 13 моделей: общая drought-модель с поправками, 5 paired
+  моделей `~ PairBlock + Condition_*` (fixed subject effects), 6
+  genotype-контрастов и 2 tolerance-контраста. Происхождение/пути сырых
+  данных описаны в `tests/reference/real_atlant_2026/README.md`; сырые
+  counts/GTF/аннотации не коммитятся.
+- **Окружение и прогон.** Чистое окружение создано по
+  `workflow/envs/rtrans.yaml`/explicit lockfile (588 пакетов, R 4.5.3,
+  Python 3.12.16, Snakemake 9.27.2), Quarto-раскладка исправлена
+  `bin/postinstall-quarto-fix.sh`; запущено
+  `snakemake --configfile ... --cores 16 --rerun-incomplete` (первый проход
+  остановился на `report` из-за symlink `resources/tmp` для Quarto SQLite;
+  после замены `resources` на реальный каталог с symlink-подкаталогами и
+  реальным `tmp` повторный проход 60/60 шагов успешно, всего 1337
+  артефактов).
+  `bin/check_config.py`, `bin/check_results.py --config` и
+  `bin/check_run.py` завершились с кодом 0 (1337/1337 artifacts unchanged).
+- **Baseline.** `tests/reference/real_atlant_2026/baseline.json` (compact,
+  ~127 KB) записывает provenance (commit `1997732…`, SHA-256 конфига и
+  lockfile, версии Python/R), run-manifest fingerprint/счётчики, проверки,
+  сводки шагов (`qc`: 184 образца, 37184 гена, paired complete_paired=true;
+  `annotation_coverage`: universe 37184; `cross_model`: 13 inferential,
+  политика `warn_and_retain`; `de_excel`: 13 моделей, 29001 ген с валидным
+  p-value, 2327 значимых в ранжировании; `dashboard`/`gene_lookup` —
+  13 моделей; `publication` — 12 файлов), per-model дизайн/размеры/счётчики
+  significant (`padj<0.05`, `|log2FC|>=1`) по DEC одному файлу на метод и
+  SHA-256/size 115 активных манифестов/индексов. Контракт проверяется
+  `tests/test_real_reference_run.py` (8 тестов, без перезапуска пайплайна).
+- **Ограничения.** `survival`/`time_course` не запускались (в metadata нет
+  явных event/censoring/числового времени; контракты покрыты шаблонами
+  `examples/metadata/` и synthetic-тестами; режимы opt-in остаются
+  выключенными, без вывода событий). Paired-модели используют fixed subject
+  effects (без random effects; #41). Annotation cache переиспользован с
+  сервера (pinning/bundle — #37). QC фиксирует 434 info/warning-флага (в т.ч.
+  ожидаемые nested/partial-confounding для fixed subject effects; samples не
+  удалялись).
+- **Попутный фикс.** В `run_manifest.py::_collect_r_versions` исправлена
+  лишняя закрывающая `}` в генерируемом R-коде (раньше `Rscript` падал с
+  синтаксической ошибкой, и `environment.runtime.r`/R-пакеты записывались
+  как `unavailable`); добавлен регрессионный тест в
+  `tests/test_run_manifest.py`, reference manifest теперь фиксирует R 4.5.3
+  и версии пакетов, а `publication`/`software_versions.tsv` получают
+  фактические версии.

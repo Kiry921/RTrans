@@ -2191,6 +2191,8 @@ benchmarks/baselines/          шаблон для серверных измер
 tests/                         Python unit-тесты и R-интеграционные тесты
 tests/fixtures/bioc/           детерминированный фикстур 80 генов × 8 образцов (issue #8)
 tests/reference/bioc/baseline.json  reviewed-эталоны и допуски численной регрессии
+tests/reference/real_atlant_2026/  рецепт/конфиг/бэзлайн реального reference-прогона (#42)
+tests/test_real_reference_run.py  проверка контракта real-data baseline (#42)
 tests/bioc/README.md           обновление baseline и диагностика CI (issue #8)
 tests/bioc/update_baselines.R  обновление эталонов после ревью
 .github/workflows/ci.yml       CI: тесты, check_config, Snakemake dry-run, bioc-integration, e2e-fixture (#32)
@@ -2272,6 +2274,17 @@ docs/architecture.md           аудит, архитектура, журнал 
   `/local/klimovKA/rtrans_trials/drought_atlant/retest` (88 моделей: 24
   DESeq2/limma + 64 two-sample log2FC-only; 267 шагов, 2:07 на 32 ядрах;
   88 отчётов моделей + сводный; `check_results.py --config` — OK).
+- [x] Реальный end-to-end reference-прогон #42 (Linum Atlant, 184 образца,
+  13 моделей включая 5 paired `~ PairBlock + Condition_*`, полный DAG,
+  1337 артефактов) в чистом pinned окружении по explicit lockfile:
+  `snakemake all --cores 16` + `check_config` + `check_results` +
+  `check_run` — все exit 0; рецепт, конфиг, компактный baseline (метрики,
+  SHA-256 всех манифестов, версии R/Python, проверки) и ограничения —
+  в `tests/reference/real_atlant_2026/` (сырые данные не коммитятся);
+  контракт проверяется `tests/test_real_reference_run.py`. Заодно исправлен
+  баг `_collect_r_versions` в `run_manifest.py` (лишняя `}` в R-коде из-за
+  чего runtime R/пакеты ошибочно писались как `unavailable`) — теперь
+  reference manifest фиксирует R 4.5.3 и версии пакетов.
 - [ ] Сверка с эталонным прогоном старой версии (R 3.6 / Bioc ~3.10): solve
       старого окружения не собрался; проверки — функциональные на современном
       стеке.

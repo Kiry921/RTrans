@@ -362,7 +362,7 @@ def _collect_r_versions(timeout: float = 60.0) -> tuple[dict, dict]:
         'v <- tryCatch(as.character(packageVersion(p)), '
         'error = function(e) NA_character_); '
         'if (is.na(v)) cat("PKG\\t", p, "\\tNOT_INSTALLED\\n", sep="") '
-        'else cat("PKG\\t", p, "\\t", v, "\\n", sep=""); }}'
+        'else cat("PKG\\t", p, "\\t", v, "\\n", sep=""); }'
     )
     try:
         res = subprocess.run(

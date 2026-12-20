@@ -1,0 +1,3020 @@
+{
+  "checks": {
+    "check_config_rc": 0,
+    "check_results_ok": true,
+    "check_results_rc": 0,
+    "check_run_ok": true,
+    "check_run_rc": 0
+  },
+  "dataset": {
+    "data_location": "server /mnt/raid/ganyaole/Linum and /local/klimovKA/rtrans_trials",
+    "n_genes_qc": 37184,
+    "n_models": 13,
+    "n_samples": 184,
+    "name": "Linum usitatissimum cv. Atlant RNA-Seq reference",
+    "organism_code": "atlant",
+    "organism_name": "Linum usitatissimum cv. Atlant (custom genome)",
+    "organism_profile": "custom/atlant",
+    "paired_design": {
+      "condition_column": "Condition",
+      "paired_models": [
+        "drought_all_adj",
+        "drought_atlant_paired",
+        "drought_china_1_paired",
+        "drought_hermes_paired",
+        "drought_levit_1_paired",
+        "genotype_control_atlant_vs_levit_1",
+        "genotype_control_china_1_vs_levit_1",
+        "genotype_control_hermes_vs_levit_1",
+        "genotype_drought_atlant_vs_levit_1",
+        "genotype_drought_china_1_vs_levit_1",
+        "genotype_drought_hermes_vs_levit_1",
+        "tolerance_control_resistant_vs_susceptible",
+        "tolerance_drought_resistant_vs_susceptible"
+      ],
+      "subject_column": "PairBlock",
+      "subject_effect": "fixed"
+    },
+    "raw_data_committed": false
+  },
+  "environment": {
+    "lockfile_package_count": 588,
+    "lockfile_path": "workflow/envs/rtrans.lock.linux-64.txt",
+    "lockfile_sha256": "260ef4fd1fd3166f7e728a2e7d8701a117858ff3ca9aec3ceaae71344171a4e7",
+    "lockfile_sha256_in_run_manifest": "260ef4fd1fd3166f7e728a2e7d8701a117858ff3ca9aec3ceaae71344171a4e7",
+    "platform": "Linux-7.0.0-44-generic-x86_64-with-glibc2.43",
+    "python": "3.12.16",
+    "r": "4.5.3"
+  },
+  "kind": "rtrans_real_reference_run",
+  "known_limitations": [
+    "survival and time_course are opt-in and were not run: the reference sample sheet has no explicit event/censoring or numeric time columns; their contracts are covered by synthetic templates/fixtures.",
+    "paired/repeated-measures models use fixed subject effects (one dummy per PairBlock); no random-effects or duplicateCorrelation model is fitted.",
+    "annotation cache was reused from the existing server cache; offline bundle/pinning is addressed separately by issue #37."
+  ],
+  "manifest_checksums": [
+    {
+      "path": "annotation_coverage/annotation_coverage.manifest.json",
+      "sha256": "135baa33bbbd2c2f35a3cb4dcdc51766add57f4d7fcc699e7798e33baf06ac04",
+      "size": 1242
+    },
+    {
+      "path": "cross_model/cross_model.manifest.json",
+      "sha256": "03bfff9d2cdcf6833f433de2d49756fd927422f7e26b17faa06e0d0d5890b40f",
+      "size": 162387
+    },
+    {
+      "path": "dashboard/dashboard.manifest.json",
+      "sha256": "cfd3a69d13ff61909b2f8d4c0ff2618c843a320832141bdf54fafd4e8c89c0b1",
+      "size": 161425
+    },
+    {
+      "path": "de_excel/de_excel.manifest.json",
+      "sha256": "2b02b2ae918ab25d26bcf4e52ae1f05e2de522e9f6a55966f0a6d080394e4598",
+      "size": 150206
+    },
+    {
+      "path": "gene_lookup/gene_lookup.manifest.json",
+      "sha256": "e5871eb6c79ac120393cffe0ac35cf980e4b7251266c4f4ec81dea6cb2849c4c",
+      "size": 37074
+    },
+    {
+      "path": "models/drought_all_adj/de_comparison/de_comparison.manifest.json",
+      "sha256": "3e9e46156a7374b8da1ad78196f63e2fbea25e8b424e14f13b877b84d6e4ae96",
+      "size": 5737
+    },
+    {
+      "path": "models/drought_all_adj/de_excel/de_excel.manifest.json",
+      "sha256": "fbf4cfbd5923bf41bb6a10767822f0d22d0c81dec9b21b1b7d0326145a4cc8a3",
+      "size": 21903
+    },
+    {
+      "path": "models/drought_all_adj/enrichplot/enrichplot.manifest.json",
+      "sha256": "f4056aec89ecbd9f6a36bf2594266968bb9fb6f4e9c9bfcfb3149defce062074",
+      "size": 7842
+    },
+    {
+      "path": "models/drought_all_adj/modern/modern_de.manifest.json",
+      "sha256": "0dc0e1267e332c049525680821728d6a1b0fcfa87a3073a436ff5a2ef0a67606",
+      "size": 20597
+    },
+    {
+      "path": "models/drought_all_adj/modern/stages/modern_de_de.manifest.json",
+      "sha256": "8e4a0981de853a6dcd8617766695579474533db7df9ae74387e67452e356ad8d",
+      "size": 1282
+    },
+    {
+      "path": "models/drought_all_adj/modern/stages/modern_de_design.manifest.json",
+      "sha256": "938d7eb940c21529dc6e7d898b193cb8506004d5307f93ab52705edd005d8bdd",
+      "size": 9542
+    },
+    {
+      "path": "models/drought_all_adj/modern/stages/modern_de_genesets.manifest.json",
+      "sha256": "f4ad03201c6b5d831be0c2a5d954ef42f62a76e094af47b005c9182edd28e3db",
+      "size": 2749
+    },
+    {
+      "path": "models/drought_all_adj/modern/stages/modern_de_plots.manifest.json",
+      "sha256": "f353f508232452c75968546f354e7a70e9dc26a7776f0930d36f7c6f49c7f59e",
+      "size": 1213
+    },
+    {
+      "path": "models/drought_atlant_paired/de_comparison/de_comparison.manifest.json",
+      "sha256": "d3278e7056c84a6d03d0569d8cf4c9364ee23a11374772cc1408636b0df48b0b",
+      "size": 5825
+    },
+    {
+      "path": "models/drought_atlant_paired/de_excel/de_excel.manifest.json",
+      "sha256": "dbbfa49bd67533129c26194e40893d56ebb8a5378ba4f9adb733d456ef8ec910",
+      "size": 15688
+    },
+    {
+      "path": "models/drought_atlant_paired/enrichplot/enrichplot.manifest.json",
+      "sha256": "246affdd7a04155c6fde6372657457349d592c283768738eafb61b21e0159141",
+      "size": 7873
+    },
+    {
+      "path": "models/drought_atlant_paired/modern/modern_de.manifest.json",
+      "sha256": "d2d572c0321b41cd80f035f7f2359e2514fe3cd93c2e9549dd6f0c9cb114fe6f",
+      "size": 15874
+    },
+    {
+      "path": "models/drought_atlant_paired/modern/stages/modern_de_de.manifest.json",
+      "sha256": "497402940f7c01c0cb1b34841200017c7bc9de5dc66b3abb3c99a5b12460764e",
+      "size": 1329
+    },
+    {
+      "path": "models/drought_atlant_paired/modern/stages/modern_de_design.manifest.json",
+      "sha256": "54f3956b8102086e9c1ac130fcc3ab872b0e9f6cb58dd166ac7af1508616c044",
+      "size": 7744
+    },
+    {
+      "path": "models/drought_atlant_paired/modern/stages/modern_de_genesets.manifest.json",
+      "sha256": "dc8b30803eb1a4e6580ca1c548e6979dd12560e995c8404fb0adb1c6f358ea26",
+      "size": 2757
+    },
+    {
+      "path": "models/drought_atlant_paired/modern/stages/modern_de_plots.manifest.json",
+      "sha256": "11e52a0f25a64b2ec1ab4a771a231d04b3b952c032435add459f490b597437dd",
+      "size": 1225
+    },
+    {
+      "path": "models/drought_china_1_paired/de_comparison/de_comparison.manifest.json",
+      "sha256": "1a3f0f679100ff270130953342457d7e51e18a584b1e2d33e547e7f9d7293235",
+      "size": 5812
+    },
+    {
+      "path": "models/drought_china_1_paired/de_excel/de_excel.manifest.json",
+      "sha256": "35d10f6b2f48c2581ce2be232624aeb961df59daa4d473b6ab3aea55ef136bbc",
+      "size": 15677
+    },
+    {
+      "path": "models/drought_china_1_paired/enrichplot/enrichplot.manifest.json",
+      "sha256": "f292dee7c6852d93a3917e8eb94505225317194e1d0d0dfa8e27b3c1e96a41cf",
+      "size": 7550
+    },
+    {
+      "path": "models/drought_china_1_paired/modern/modern_de.manifest.json",
+      "sha256": "320150829dd32f1ddff0a7d012fe7ab87e45da5dbf242535eb014107e4d09e79",
+      "size": 15514
+    },
+    {
+      "path": "models/drought_china_1_paired/modern/stages/modern_de_de.manifest.json",
+      "sha256": "2c2fe24e2e0c040cdd0ec8f9cccd0604b863e145696102ef99f937140eaa224f",
+      "size": 1326
+    },
+    {
+      "path": "models/drought_china_1_paired/modern/stages/modern_de_design.manifest.json",
+      "sha256": "23978bf8ba7d7fb59af636d857997ac86971851dc7dbdf0f1d94af4358a03143",
+      "size": 7388
+    },
+    {
+      "path": "models/drought_china_1_paired/modern/stages/modern_de_genesets.manifest.json",
+      "sha256": "da1766b671174e0c384b24a838f48276fad23a86b613cf6c77273473d2a9ac9a",
+      "size": 2759
+    },
+    {
+      "path": "models/drought_china_1_paired/modern/stages/modern_de_plots.manifest.json",
+      "sha256": "aa31d84f3edc6b5ae4b715ab56044b6e0dece65434e7d05e5b2c4ad1a528d1e2",
+      "size": 1227
+    },
+    {
+      "path": "models/drought_hermes_paired/de_comparison/de_comparison.manifest.json",
+      "sha256": "0ceb8ad5e23278a8909c36c41483575495763ee5aa698b68ad0903084f6bc5d3",
+      "size": 5817
+    },
+    {
+      "path": "models/drought_hermes_paired/de_excel/de_excel.manifest.json",
+      "sha256": "c6c76aaca903daeacd662b165d9f5cdda9aef4a346a91bf2c1ad02df58da5eb6",
+      "size": 15685
+    },
+    {
+      "path": "models/drought_hermes_paired/enrichplot/enrichplot.manifest.json",
+      "sha256": "f7aff334decfc11b04caafa5a02e26b6f1b206c15612b4556eab1bdcb4ab444b",
+      "size": 7552
+    },
+    {
+      "path": "models/drought_hermes_paired/modern/modern_de.manifest.json",
+      "sha256": "d87d0cba010edb45125546c9d0a3a08d410515d15844e9e57e09d22695e37581",
+      "size": 15481
+    },
+    {
+      "path": "models/drought_hermes_paired/modern/stages/modern_de_de.manifest.json",
+      "sha256": "0ae445e6cc3236dbf38645e2794362a197da55e6e3071bd95f9bd4206cb88aa4",
+      "size": 1329
+    },
+    {
+      "path": "models/drought_hermes_paired/modern/stages/modern_de_design.manifest.json",
+      "sha256": "bccc417b790ec536160837a1bcc85458b2acc702b48dd75f0f17433e7ec6b5a8",
+      "size": 7351
+    },
+    {
+      "path": "models/drought_hermes_paired/modern/stages/modern_de_genesets.manifest.json",
+      "sha256": "a7b547d6a010847346fb8034824d0b7cb0f165bc2f7beb16278cd37a391759be",
+      "size": 2757
+    },
+    {
+      "path": "models/drought_hermes_paired/modern/stages/modern_de_plots.manifest.json",
+      "sha256": "3727183879da1978258864085b3f306b3143b0ba885ee332ca8b3984780302f7",
+      "size": 1225
+    },
+    {
+      "path": "models/drought_levit_1_paired/de_comparison/de_comparison.manifest.json",
+      "sha256": "d53dd493e90ef64084cd62fc2df489b4372aff41c98abc619bafd1aab05421ff",
+      "size": 5819
+    },
+    {
+      "path": "models/drought_levit_1_paired/de_excel/de_excel.manifest.json",
+      "sha256": "8b5af0967db6622efaeeddc333537badbe7d757d8cf112b5b8597bb19ff9b494",
+      "size": 15680
+    },
+    {
+      "path": "models/drought_levit_1_paired/enrichplot/enrichplot.manifest.json",
+      "sha256": "0b133c68be9cedaff3c949fe0168b36c6d3387ab05276d9d08bb326e91e8908d",
+      "size": 8043
+    },
+    {
+      "path": "models/drought_levit_1_paired/modern/modern_de.manifest.json",
+      "sha256": "6f02e28b59cd36a24535d0afb669cff9ddeb548c1f69a264b3b8ba85b2a2805f",
+      "size": 15514
+    },
+    {
+      "path": "models/drought_levit_1_paired/modern/stages/modern_de_de.manifest.json",
+      "sha256": "01963956926c0829a4cbe3ff1b2be8f6f79c2d80c2a328c157e4f2f337c1786f",
+      "size": 1326
+    },
+    {
+      "path": "models/drought_levit_1_paired/modern/stages/modern_de_design.manifest.json",
+      "sha256": "4650ea9f90d56140806e8b0d22d1decffef0dd08867aaa5060d017ac6ef7d37d",
+      "size": 7388
+    },
+    {
+      "path": "models/drought_levit_1_paired/modern/stages/modern_de_genesets.manifest.json",
+      "sha256": "07b378390d07e0578036768f98b30709cceb20d9f462ddf29477660434c4516c",
+      "size": 2759
+    },
+    {
+      "path": "models/drought_levit_1_paired/modern/stages/modern_de_plots.manifest.json",
+      "sha256": "a90189d08c2b39d2a694c6313144bdb9eaf9bf61263daa90668866b29d5f949d",
+      "size": 1227
+    },
+    {
+      "path": "models/genotype_control_atlant_vs_levit_1/de_comparison/de_comparison.manifest.json",
+      "sha256": "424144036a9375f28ec3ced54842c347a1c04b423114558c225730a8e9bf058f",
+      "size": 5856
+    },
+    {
+      "path": "models/genotype_control_atlant_vs_levit_1/de_excel/de_excel.manifest.json",
+      "sha256": "9b77c778b15339b0e9b5b61adfe9166cd966922004addbd7473ffee28767dfed",
+      "size": 18010
+    },
+    {
+      "path": "models/genotype_control_atlant_vs_levit_1/enrichplot/enrichplot.manifest.json",
+      "sha256": "cc050eb91867bd2f8a827501a6cad7c4c1f2c7a1f4c8fbca9175255c3169bd7a",
+      "size": 6059
+    },
+    {
+      "path": "models/genotype_control_atlant_vs_levit_1/modern/modern_de.manifest.json",
+      "sha256": "609081fc132af93576e5845599615087495b2a9f083cbbd1f75562e06d5e6ae9",
+      "size": 19571
+    },
+    {
+      "path": "models/genotype_control_atlant_vs_levit_1/modern/stages/modern_de_de.manifest.json",
+      "sha256": "920497619ca6e95ece4b028b8ebff47510dc7db9f03bda1911025c46df9ee54e",
+      "size": 1350
+    },
+    {
+      "path": "models/genotype_control_atlant_vs_levit_1/modern/stages/modern_de_design.manifest.json",
+      "sha256": "c949d41196c1420a66a9fc4142c17193c3c0fc78e6ef973a54b5c7ae756f400e",
+      "size": 10418
+    },
+    {
+      "path": "models/genotype_control_atlant_vs_levit_1/modern/stages/modern_de_genesets.manifest.json",
+      "sha256": "b4c41f5fa33d84e21bdb58b2964af6d9d0c24e09c382fb020e921fbe400dfa5d",
+      "size": 2785
+    },
+    {
+      "path": "models/genotype_control_atlant_vs_levit_1/modern/stages/modern_de_plots.manifest.json",
+      "sha256": "88dee53999d3d488d81d53524ad0de4530dce44711777b8d0e9396ecd477534e",
+      "size": 1247
+    },
+    {
+      "path": "models/genotype_control_china_1_vs_levit_1/de_comparison/de_comparison.manifest.json",
+      "sha256": "4450ad1220878d2c9a4b8a3633e56514a0cd52806c560b0e4d5fbe91290d10f3",
+      "size": 5869
+    },
+    {
+      "path": "models/genotype_control_china_1_vs_levit_1/de_excel/de_excel.manifest.json",
+      "sha256": "7c043364f89a9e5ae11f7425b7748c114eb78a0831291796d5df05faca662021",
+      "size": 18026
+    },
+    {
+      "path": "models/genotype_control_china_1_vs_levit_1/enrichplot/enrichplot.manifest.json",
+      "sha256": "07bdfc2a6a42ba45bbc64bd9f36f435779ef2b7cc841b66791650bea4239367a",
+      "size": 5601
+    },
+    {
+      "path": "models/genotype_control_china_1_vs_levit_1/modern/modern_de.manifest.json",
+      "sha256": "91cc53b74454f6ecdc9a8f8e5dc1cb43db7191c90e4dfce8b663089de055e30d",
+      "size": 19580
+    },
+    {
+      "path": "models/genotype_control_china_1_vs_levit_1/modern/stages/modern_de_de.manifest.json",
+      "sha256": "b952674e455bb3ff69bdc70cfd7c23612f720059d0aefb690ddbd0779ef9a3c4",
+      "size": 1357
+    },
+    {
+      "path": "models/genotype_control_china_1_vs_levit_1/modern/stages/modern_de_design.manifest.json",
+      "sha256": "175fbc3fb8cb2f9f2fdbc91f27d224a256edacd9b68bc7ba857c524cc2c2007e",
+      "size": 10423
+    },
+    {
+      "path": "models/genotype_control_china_1_vs_levit_1/modern/stages/modern_de_genesets.manifest.json",
+      "sha256": "a46903590cbdf1325b978b28a4c03909e872a3e06736cc6e29dc3da235388a12",
+      "size": 2787
+    },
+    {
+      "path": "models/genotype_control_china_1_vs_levit_1/modern/stages/modern_de_plots.manifest.json",
+      "sha256": "e1c33e16c3acef4b601cdc5376c265606ed536dbb33951dc973bcdb292d4772b",
+      "size": 1249
+    },
+    {
+      "path": "models/genotype_control_hermes_vs_levit_1/de_comparison/de_comparison.manifest.json",
+      "sha256": "51ef2518fe20816029fce21df6f154592b8d12967fecc7a33ef4b4d63185a999",
+      "size": 5854
+    },
+    {
+      "path": "models/genotype_control_hermes_vs_levit_1/de_excel/de_excel.manifest.json",
+      "sha256": "1a7b4740123d6b5dc9b78cb922c480f5a05a8edaff3e09fe5c3aeacf7a198cb1",
+      "size": 18010
+    },
+    {
+      "path": "models/genotype_control_hermes_vs_levit_1/enrichplot/enrichplot.manifest.json",
+      "sha256": "6242e9679b74768d212def7763107425b491d3ab8a4356fe005aa599d76a3e63",
+      "size": 6324
+    },
+    {
+      "path": "models/genotype_control_hermes_vs_levit_1/modern/modern_de.manifest.json",
+      "sha256": "e9a66c76a0d4c82e4b4a612cfd2cbddf611d67a2feb3ec3caacf073dfd10306a",
+      "size": 19571
+    },
+    {
+      "path": "models/genotype_control_hermes_vs_levit_1/modern/stages/modern_de_de.manifest.json",
+      "sha256": "34f41b329e5457fc35fb23c91b026382b4643b5b43293faa753ade265636e1a0",
+      "size": 1350
+    },
+    {
+      "path": "models/genotype_control_hermes_vs_levit_1/modern/stages/modern_de_design.manifest.json",
+      "sha256": "416bc215f4471afef25f73d90005908ed1a3687ff586d7959d738a5840309c5e",
+      "size": 10418
+    },
+    {
+      "path": "models/genotype_control_hermes_vs_levit_1/modern/stages/modern_de_genesets.manifest.json",
+      "sha256": "c17441c0a5903fd97c92fce4d0346e79885735185dcf0c05070cd010de7e6a59",
+      "size": 2785
+    },
+    {
+      "path": "models/genotype_control_hermes_vs_levit_1/modern/stages/modern_de_plots.manifest.json",
+      "sha256": "c0ae0363b515396a09ce2ea9e4d30b5b17a2fa659d988ac22c3ed3738e8f8812",
+      "size": 1247
+    },
+    {
+      "path": "models/genotype_drought_atlant_vs_levit_1/de_comparison/de_comparison.manifest.json",
+      "sha256": "5d233597ebc3e02ac5d75945907fdac5dc8f05b73607a61160b19782e7a242b6",
+      "size": 5857
+    },
+    {
+      "path": "models/genotype_drought_atlant_vs_levit_1/de_excel/de_excel.manifest.json",
+      "sha256": "84b913edc61c31da9b8412544a784f8aa353d36f78813d6b369cba87013bfaa8",
+      "size": 17826
+    },
+    {
+      "path": "models/genotype_drought_atlant_vs_levit_1/enrichplot/enrichplot.manifest.json",
+      "sha256": "4543e4597d2d46701418d21af7cdb8974c0b0cf5cf7f12a2067822213e80fcef",
+      "size": 7312
+    },
+    {
+      "path": "models/genotype_drought_atlant_vs_levit_1/modern/modern_de.manifest.json",
+      "sha256": "1c5d72baccbd3970c3b6170e0fcd070a27cbacbcc54612bc145c3c49cd80f156",
+      "size": 19480
+    },
+    {
+      "path": "models/genotype_drought_atlant_vs_levit_1/modern/stages/modern_de_de.manifest.json",
+      "sha256": "a9341818b402d676b234826d88671c81ad564d4efa2caa4bca30868f86414637",
+      "size": 1350
+    },
+    {
+      "path": "models/genotype_drought_atlant_vs_levit_1/modern/stages/modern_de_design.manifest.json",
+      "sha256": "f6ce8f51cbcb6611f31cad9b866ec720e1ea6fa1b3e5e108c69ea3fd30877af4",
+      "size": 10418
+    },
+    {
+      "path": "models/genotype_drought_atlant_vs_levit_1/modern/stages/modern_de_genesets.manifest.json",
+      "sha256": "709c74a65c0493709db47f7ee33a55cb0b1c0bd735d1d53f3e3e5a16b8df4a57",
+      "size": 2785
+    },
+    {
+      "path": "models/genotype_drought_atlant_vs_levit_1/modern/stages/modern_de_plots.manifest.json",
+      "sha256": "2887a9f745c3481b36dc7d75bbd663f38d9116006bcb53033872d15e16a6ebb3",
+      "size": 1248
+    },
+    {
+      "path": "models/genotype_drought_china_1_vs_levit_1/de_comparison/de_comparison.manifest.json",
+      "sha256": "6521104a6a036e92d15f1b2cb87b46deca7239c9bd339f2a674c00746d3b46df",
+      "size": 5871
+    },
+    {
+      "path": "models/genotype_drought_china_1_vs_levit_1/de_excel/de_excel.manifest.json",
+      "sha256": "c60c73409224c1342b92fa996e42c90a8ad71fe2e7c8fe0592e5c0f39a059d12",
+      "size": 17843
+    },
+    {
+      "path": "models/genotype_drought_china_1_vs_levit_1/enrichplot/enrichplot.manifest.json",
+      "sha256": "8a25783227cca5846f07d16bc483acb8f94d6b49f246533f22861ae57fd1da57",
+      "size": 7323
+    },
+    {
+      "path": "models/genotype_drought_china_1_vs_levit_1/modern/modern_de.manifest.json",
+      "sha256": "ab3e2925cd4ca9f4d010133c596e0cfe8df16623275713fcfae41fd3fab8532e",
+      "size": 19492
+    },
+    {
+      "path": "models/genotype_drought_china_1_vs_levit_1/modern/stages/modern_de_de.manifest.json",
+      "sha256": "717f4be3aee049e8aba5441759da8578574779d9656d70da6be549df4b61ed04",
+      "size": 1357
+    },
+    {
+      "path": "models/genotype_drought_china_1_vs_levit_1/modern/stages/modern_de_design.manifest.json",
+      "sha256": "23fec278a1f4baea233b915f1d610e003f39cd2f96b465814717900c46bf8ecd",
+      "size": 10423
+    },
+    {
+      "path": "models/genotype_drought_china_1_vs_levit_1/modern/stages/modern_de_genesets.manifest.json",
+      "sha256": "7cebc47e5517b0cd9c837372b720cc81c75a4cefd787f5e05c5c073fee728780",
+      "size": 2787
+    },
+    {
+      "path": "models/genotype_drought_china_1_vs_levit_1/modern/stages/modern_de_plots.manifest.json",
+      "sha256": "dba3dbea55be12a2a5a78b526e7ad973fea1b5e7d7b710c8faf4567f3f33c69d",
+      "size": 1253
+    },
+    {
+      "path": "models/genotype_drought_hermes_vs_levit_1/de_comparison/de_comparison.manifest.json",
+      "sha256": "81ab45797798b8116d8a2d8a71048975b28bc7188c6cb39b95a2d01129c5eeb2",
+      "size": 5856
+    },
+    {
+      "path": "models/genotype_drought_hermes_vs_levit_1/de_excel/de_excel.manifest.json",
+      "sha256": "0ac31d4113628ba2833763bdb1f043db55ed138f2ed8ed72efd1c61e51469e45",
+      "size": 17826
+    },
+    {
+      "path": "models/genotype_drought_hermes_vs_levit_1/enrichplot/enrichplot.manifest.json",
+      "sha256": "5227e28eaeda1ee37a1930914330a3ba6098b972a3e1d2b5a4a5e5488c1e42b1",
+      "size": 6683
+    },
+    {
+      "path": "models/genotype_drought_hermes_vs_levit_1/modern/modern_de.manifest.json",
+      "sha256": "5ba1ba9bf829769bd68d3cb27f2a4c28e871e08712b83378fa64c738aa46681f",
+      "size": 19478
+    },
+    {
+      "path": "models/genotype_drought_hermes_vs_levit_1/modern/stages/modern_de_de.manifest.json",
+      "sha256": "a7b4cee22433adc5e2634d1b0237296ef41d886f4b62c8ee83aedc152d2e67b6",
+      "size": 1350
+    },
+    {
+      "path": "models/genotype_drought_hermes_vs_levit_1/modern/stages/modern_de_design.manifest.json",
+      "sha256": "e71c59009843164c9ed57d24137f5ecc034ef4dba944d0f8159843e2659ccbd0",
+      "size": 10418
+    },
+    {
+      "path": "models/genotype_drought_hermes_vs_levit_1/modern/stages/modern_de_genesets.manifest.json",
+      "sha256": "6f3edafd30f86b690cc6dfa5eb049ce612947f2273ab77a7f2d49dd3de49c8ce",
+      "size": 2785
+    },
+    {
+      "path": "models/genotype_drought_hermes_vs_levit_1/modern/stages/modern_de_plots.manifest.json",
+      "sha256": "941a73137282bfe32d55a3c63e7f1da23f3fb8184b3c5837076c9df2b83517f1",
+      "size": 1246
+    },
+    {
+      "path": "models/tolerance_control_resistant_vs_susceptible/de_comparison/de_comparison.manifest.json",
+      "sha256": "25c432d92b34d023c5735848e58b9d57a50f70411ddeda3d0e60b51ede692790",
+      "size": 5949
+    },
+    {
+      "path": "models/tolerance_control_resistant_vs_susceptible/de_excel/de_excel.manifest.json",
+      "sha256": "03e0738265d49966c1bc66e706695d70cb6a9c22079e5aa16e74ca58c1e65b6b",
+      "size": 18150
+    },
+    {
+      "path": "models/tolerance_control_resistant_vs_susceptible/enrichplot/enrichplot.manifest.json",
+      "sha256": "cf960d92a8e55a5999e33fe004f869f9526772785cfbc12a8d850369e60e2580",
+      "size": 6107
+    },
+    {
+      "path": "models/tolerance_control_resistant_vs_susceptible/modern/modern_de.manifest.json",
+      "sha256": "eb9a1ff36228a218ddaf945370c03c41915459a4d44028c797d2cc5db3b10666",
+      "size": 19571
+    },
+    {
+      "path": "models/tolerance_control_resistant_vs_susceptible/modern/stages/modern_de_de.manifest.json",
+      "sha256": "784eaee789b844951259483e0745c3bbb2b531abc1d4751bca3aa9280c9d79a0",
+      "size": 1406
+    },
+    {
+      "path": "models/tolerance_control_resistant_vs_susceptible/modern/stages/modern_de_design.manifest.json",
+      "sha256": "9c8204b1a892fb9628c59df7f01d578d67368706d649f7c8a4d2888ec706929b",
+      "size": 10386
+    },
+    {
+      "path": "models/tolerance_control_resistant_vs_susceptible/modern/stages/modern_de_genesets.manifest.json",
+      "sha256": "b1f26ac35b9f2e30a82723215ff7c490963eb60917411a981fad8fb2a06e20f4",
+      "size": 2801
+    },
+    {
+      "path": "models/tolerance_control_resistant_vs_susceptible/modern/stages/modern_de_plots.manifest.json",
+      "sha256": "070afc12833e852529ea100e8eae91bcbc354237b0737cfb0395da249966f109",
+      "size": 1263
+    },
+    {
+      "path": "models/tolerance_drought_resistant_vs_susceptible/de_comparison/de_comparison.manifest.json",
+      "sha256": "1468427e2ad9bdadec5d485637f30dde225c6d2aa1c042973f056c26ee467cb1",
+      "size": 5951
+    },
+    {
+      "path": "models/tolerance_drought_resistant_vs_susceptible/de_excel/de_excel.manifest.json",
+      "sha256": "c45d3ffb861e8ccaff21b3d1e99698237013ba271946d7a02a7f8971b1700d59",
+      "size": 17966
+    },
+    {
+      "path": "models/tolerance_drought_resistant_vs_susceptible/enrichplot/enrichplot.manifest.json",
+      "sha256": "38db94cd9b8e0f602ba4aad9d1abfd6f30bdb135efa631d38aff5a97d9f15095",
+      "size": 6568
+    },
+    {
+      "path": "models/tolerance_drought_resistant_vs_susceptible/modern/modern_de.manifest.json",
+      "sha256": "4a839cc6e2e554f1db2461e1d03cd990899cbe374182cf0d1259b1ac9af5e044",
+      "size": 19480
+    },
+    {
+      "path": "models/tolerance_drought_resistant_vs_susceptible/modern/stages/modern_de_de.manifest.json",
+      "sha256": "1eee3f81a73e593f5ce0d0c9e9cde226458636c51132d0fa74ce688c0a1167f8",
+      "size": 1406
+    },
+    {
+      "path": "models/tolerance_drought_resistant_vs_susceptible/modern/stages/modern_de_design.manifest.json",
+      "sha256": "323f13d5f098d2b6e767f6af505fc1ae74c00b476349c4711f019dd0d40223f2",
+      "size": 10386
+    },
+    {
+      "path": "models/tolerance_drought_resistant_vs_susceptible/modern/stages/modern_de_genesets.manifest.json",
+      "sha256": "16db7ada875a3b63b78765688837dda00d42a5a278e0d9a1691a0cdc92e2f4d0",
+      "size": 2801
+    },
+    {
+      "path": "models/tolerance_drought_resistant_vs_susceptible/modern/stages/modern_de_plots.manifest.json",
+      "sha256": "a3adda62d5cae0591da4f0ac09ea43b3ed66a37832121fab33da00ce9111d638",
+      "size": 1264
+    },
+    {
+      "path": "publication/publication.manifest.json",
+      "sha256": "2e4bf345b96046563c1553f2f3a288a0cfdb64cb6f19dfc765372c93cc375d97",
+      "size": 22114
+    },
+    {
+      "path": "qc/qc.manifest.json",
+      "sha256": "31bea92c95840e9ab42a8293ceb162b8ed3b386af77c31f3cebbcf2cce2d2978",
+      "size": 10206
+    },
+    {
+      "path": "analysis_plan.json",
+      "sha256": "5f9c2fd2bf2c0afa53a667f5d936e9ec9d8eaa8e8d574a4dc6139af16e93b0c0",
+      "size": 269115
+    },
+    {
+      "path": "run_manifest.json",
+      "sha256": "f2dea9575811ef5738afe081cb8ec2657555164117fc98d58235022ab70623fd",
+      "size": 950270
+    },
+    {
+      "path": "reports/summary_report_params.json",
+      "sha256": "8d348558346a99aba8562f90da1e32334d3959e2a4009d063a819c39db1966fd",
+      "size": 17872
+    },
+    {
+      "path": "runs/index.json",
+      "sha256": "16620923d0b95a4ff86d7d1b5ac68781bc832d6c6097bc74bda61a5e3fac9a80",
+      "size": 1936
+    }
+  ],
+  "models": [
+    {
+      "de_counts": {
+        "deseq2_apeglm": {
+          "log2fc_column": "log2FoldChange",
+          "padj_column": "padj",
+          "rows": 25210,
+          "significant": 93,
+          "status": "ok",
+          "tested": 23255
+        },
+        "limma_trend": {
+          "log2fc_column": "logFC",
+          "padj_column": "padj",
+          "rows": 25210,
+          "significant": 38,
+          "status": "ok",
+          "tested": 25210
+        },
+        "limma_voom": {
+          "log2fc_column": "logFC",
+          "padj_column": "padj",
+          "rows": 25210,
+          "significant": 67,
+          "status": "ok",
+          "tested": 25210
+        }
+      },
+      "design_formula": "~ Genotype + Organ + Stage + Condition",
+      "design_formula_used": "~Genotype + Organ + Stage + Condition",
+      "manifest_sha256": "0dc0e1267e332c049525680821728d6a1b0fcfa87a3073a436ff5a2ef0a67606",
+      "method": "deseq2/limma",
+      "n_declared_files": 31,
+      "n_genes_tested": 25210,
+      "n_samples_used": 184,
+      "name": "drought_all_adj",
+      "paired": {
+        "balanced": true,
+        "complete_paired": true,
+        "complete_repeated_measures": false,
+        "condition_column": "Condition",
+        "configured": true,
+        "design_matches_requested": true,
+        "diagnostic_warnings": [
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Genotype' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Genotype",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Tolerance' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Tolerance",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Stage' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Stage",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Organ' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Organ",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Genotype_control' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Genotype_control",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Genotype_drought' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Genotype_drought",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Tolerance_control' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Tolerance_control",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Tolerance_drought' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Tolerance_drought",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_partial_confounding",
+            "message": "Variable 'star_mapped_pct' varies within only part of the subjects (1/92 subjects have a single level).",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ star_mapped_pct",
+            "threshold": "0 < fraction < 1",
+            "value": "0.0109"
+          },
+          {
+            "code": "paired_subject_partial_confounding",
+            "message": "Variable 'pct_gc' varies within only part of the subjects (49/92 subjects have a single level).",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ pct_gc",
+            "threshold": "0 < fraction < 1",
+            "value": "0.5326"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'plant_index' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ plant_index",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          }
+        ],
+        "effect_estimable": true,
+        "issues": "",
+        "n_conditions": 2,
+        "n_duplicate_cells": 0,
+        "n_duplicate_samples": 0,
+        "n_missing_pair_cells": 0,
+        "n_subjects": 92,
+        "n_subjects_missing_pair": 0,
+        "notes": "",
+        "observed_design": "paired",
+        "paired_model": false,
+        "repeated_measures": false,
+        "requested_design": "paired",
+        "status": "ok",
+        "subject_column": "PairBlock",
+        "subject_condition_confounded": false,
+        "subject_condition_confounding_status": "none",
+        "subject_effect": "",
+        "subject_effect_supported": [
+          "fixed"
+        ],
+        "subject_included": false,
+        "subject_omitted": false,
+        "supported_designs": [
+          "paired",
+          "repeated_measures"
+        ],
+        "two_sample_supported": false
+      },
+      "slug": "drought_all_adj"
+    },
+    {
+      "de_counts": {
+        "deseq2_apeglm": {
+          "log2fc_column": "log2FoldChange",
+          "padj_column": "padj",
+          "rows": 25535,
+          "significant": 219,
+          "status": "ok",
+          "tested": 19594
+        },
+        "limma_trend": {
+          "log2fc_column": "logFC",
+          "padj_column": "padj",
+          "rows": 25535,
+          "significant": 150,
+          "status": "ok",
+          "tested": 25535
+        },
+        "limma_voom": {
+          "log2fc_column": "logFC",
+          "padj_column": "padj",
+          "rows": 25535,
+          "significant": 221,
+          "status": "ok",
+          "tested": 25535
+        }
+      },
+      "design_formula": "~ PairBlock + Condition_Atlant",
+      "design_formula_used": "~PairBlock + Condition_Atlant",
+      "manifest_sha256": "d2d572c0321b41cd80f035f7f2359e2514fe3cd93c2e9549dd6f0c9cb114fe6f",
+      "method": "deseq2/limma",
+      "n_declared_files": 31,
+      "n_genes_tested": 25535,
+      "n_samples_used": 46,
+      "name": "drought_atlant_paired",
+      "paired": {
+        "balanced": true,
+        "complete_paired": true,
+        "complete_repeated_measures": false,
+        "condition_column": "Condition",
+        "configured": true,
+        "design_matches_requested": true,
+        "diagnostic_warnings": [
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Stage' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Stage",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Organ' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Organ",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_partial_confounding",
+            "message": "Variable 'star_mapped_pct' varies within only part of the subjects (1/23 subjects have a single level).",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ star_mapped_pct",
+            "threshold": "0 < fraction < 1",
+            "value": "0.0435"
+          },
+          {
+            "code": "paired_subject_partial_confounding",
+            "message": "Variable 'pct_gc' varies within only part of the subjects (13/23 subjects have a single level).",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ pct_gc",
+            "threshold": "0 < fraction < 1",
+            "value": "0.5652"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'plant_index' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ plant_index",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          }
+        ],
+        "effect_estimable": true,
+        "issues": "",
+        "n_conditions": 2,
+        "n_duplicate_cells": 0,
+        "n_duplicate_samples": 0,
+        "n_missing_pair_cells": 0,
+        "n_subjects": 23,
+        "n_subjects_missing_pair": 0,
+        "notes": "",
+        "observed_design": "paired",
+        "paired_model": true,
+        "repeated_measures": false,
+        "requested_design": "paired",
+        "status": "ok",
+        "subject_column": "PairBlock",
+        "subject_condition_confounded": false,
+        "subject_condition_confounding_status": "none",
+        "subject_effect": "fixed",
+        "subject_effect_supported": [
+          "fixed"
+        ],
+        "subject_included": true,
+        "subject_omitted": false,
+        "supported_designs": [
+          "paired",
+          "repeated_measures"
+        ],
+        "two_sample_supported": false
+      },
+      "slug": "drought_atlant_paired"
+    },
+    {
+      "de_counts": {
+        "deseq2_apeglm": {
+          "log2fc_column": "log2FoldChange",
+          "padj_column": "padj",
+          "rows": 27605,
+          "significant": 65,
+          "status": "ok",
+          "tested": 12084
+        },
+        "limma_trend": {
+          "log2fc_column": "logFC",
+          "padj_column": "padj",
+          "rows": 27605,
+          "significant": 17,
+          "status": "ok",
+          "tested": 27605
+        },
+        "limma_voom": {
+          "log2fc_column": "logFC",
+          "padj_column": "padj",
+          "rows": 27605,
+          "significant": 24,
+          "status": "ok",
+          "tested": 27605
+        }
+      },
+      "design_formula": "~ PairBlock + Condition_China",
+      "design_formula_used": "~PairBlock + Condition_China",
+      "manifest_sha256": "320150829dd32f1ddff0a7d012fe7ab87e45da5dbf242535eb014107e4d09e79",
+      "method": "deseq2/limma",
+      "n_declared_files": 31,
+      "n_genes_tested": 27605,
+      "n_samples_used": 46,
+      "name": "drought_china_1_paired",
+      "paired": {
+        "balanced": true,
+        "complete_paired": true,
+        "complete_repeated_measures": false,
+        "condition_column": "Condition",
+        "configured": true,
+        "design_matches_requested": true,
+        "diagnostic_warnings": [
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Stage' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Stage",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Organ' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Organ",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_partial_confounding",
+            "message": "Variable 'pct_gc' varies within only part of the subjects (13/23 subjects have a single level).",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ pct_gc",
+            "threshold": "0 < fraction < 1",
+            "value": "0.5652"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'plant_index' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ plant_index",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          }
+        ],
+        "effect_estimable": true,
+        "issues": "",
+        "n_conditions": 2,
+        "n_duplicate_cells": 0,
+        "n_duplicate_samples": 0,
+        "n_missing_pair_cells": 0,
+        "n_subjects": 23,
+        "n_subjects_missing_pair": 0,
+        "notes": "",
+        "observed_design": "paired",
+        "paired_model": true,
+        "repeated_measures": false,
+        "requested_design": "paired",
+        "status": "ok",
+        "subject_column": "PairBlock",
+        "subject_condition_confounded": false,
+        "subject_condition_confounding_status": "none",
+        "subject_effect": "fixed",
+        "subject_effect_supported": [
+          "fixed"
+        ],
+        "subject_included": true,
+        "subject_omitted": false,
+        "supported_designs": [
+          "paired",
+          "repeated_measures"
+        ],
+        "two_sample_supported": false
+      },
+      "slug": "drought_china_1_paired"
+    },
+    {
+      "de_counts": {
+        "deseq2_apeglm": {
+          "log2fc_column": "log2FoldChange",
+          "padj_column": "padj",
+          "rows": 25970,
+          "significant": 33,
+          "status": "ok",
+          "tested": 11369
+        },
+        "limma_trend": {
+          "log2fc_column": "logFC",
+          "padj_column": "padj",
+          "rows": 25970,
+          "significant": 10,
+          "status": "ok",
+          "tested": 25970
+        },
+        "limma_voom": {
+          "log2fc_column": "logFC",
+          "padj_column": "padj",
+          "rows": 25970,
+          "significant": 35,
+          "status": "ok",
+          "tested": 25970
+        }
+      },
+      "design_formula": "~ PairBlock + Condition_Hermes",
+      "design_formula_used": "~PairBlock + Condition_Hermes",
+      "manifest_sha256": "d87d0cba010edb45125546c9d0a3a08d410515d15844e9e57e09d22695e37581",
+      "method": "deseq2/limma",
+      "n_declared_files": 31,
+      "n_genes_tested": 25970,
+      "n_samples_used": 46,
+      "name": "drought_hermes_paired",
+      "paired": {
+        "balanced": true,
+        "complete_paired": true,
+        "complete_repeated_measures": false,
+        "condition_column": "Condition",
+        "configured": true,
+        "design_matches_requested": true,
+        "diagnostic_warnings": [
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Stage' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Stage",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Organ' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Organ",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_partial_confounding",
+            "message": "Variable 'pct_gc' varies within only part of the subjects (12/23 subjects have a single level).",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ pct_gc",
+            "threshold": "0 < fraction < 1",
+            "value": "0.5217"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'plant_index' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ plant_index",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          }
+        ],
+        "effect_estimable": true,
+        "issues": "",
+        "n_conditions": 2,
+        "n_duplicate_cells": 0,
+        "n_duplicate_samples": 0,
+        "n_missing_pair_cells": 0,
+        "n_subjects": 23,
+        "n_subjects_missing_pair": 0,
+        "notes": "",
+        "observed_design": "paired",
+        "paired_model": true,
+        "repeated_measures": false,
+        "requested_design": "paired",
+        "status": "ok",
+        "subject_column": "PairBlock",
+        "subject_condition_confounded": false,
+        "subject_condition_confounding_status": "none",
+        "subject_effect": "fixed",
+        "subject_effect_supported": [
+          "fixed"
+        ],
+        "subject_included": true,
+        "subject_omitted": false,
+        "supported_designs": [
+          "paired",
+          "repeated_measures"
+        ],
+        "two_sample_supported": false
+      },
+      "slug": "drought_hermes_paired"
+    },
+    {
+      "de_counts": {
+        "deseq2_apeglm": {
+          "log2fc_column": "log2FoldChange",
+          "padj_column": "padj",
+          "rows": 26701,
+          "significant": 187,
+          "status": "ok",
+          "tested": 19453
+        },
+        "limma_trend": {
+          "log2fc_column": "logFC",
+          "padj_column": "padj",
+          "rows": 26701,
+          "significant": 147,
+          "status": "ok",
+          "tested": 26701
+        },
+        "limma_voom": {
+          "log2fc_column": "logFC",
+          "padj_column": "padj",
+          "rows": 26701,
+          "significant": 228,
+          "status": "ok",
+          "tested": 26701
+        }
+      },
+      "design_formula": "~ PairBlock + Condition_Levit",
+      "design_formula_used": "~PairBlock + Condition_Levit",
+      "manifest_sha256": "6f02e28b59cd36a24535d0afb669cff9ddeb548c1f69a264b3b8ba85b2a2805f",
+      "method": "deseq2/limma",
+      "n_declared_files": 31,
+      "n_genes_tested": 26701,
+      "n_samples_used": 46,
+      "name": "drought_levit_1_paired",
+      "paired": {
+        "balanced": true,
+        "complete_paired": true,
+        "complete_repeated_measures": false,
+        "condition_column": "Condition",
+        "configured": true,
+        "design_matches_requested": true,
+        "diagnostic_warnings": [
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Stage' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Stage",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Organ' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Organ",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_partial_confounding",
+            "message": "Variable 'pct_gc' varies within only part of the subjects (11/23 subjects have a single level).",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ pct_gc",
+            "threshold": "0 < fraction < 1",
+            "value": "0.4783"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'plant_index' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ plant_index",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          }
+        ],
+        "effect_estimable": true,
+        "issues": "",
+        "n_conditions": 2,
+        "n_duplicate_cells": 0,
+        "n_duplicate_samples": 0,
+        "n_missing_pair_cells": 0,
+        "n_subjects": 23,
+        "n_subjects_missing_pair": 0,
+        "notes": "",
+        "observed_design": "paired",
+        "paired_model": true,
+        "repeated_measures": false,
+        "requested_design": "paired",
+        "status": "ok",
+        "subject_column": "PairBlock",
+        "subject_condition_confounded": false,
+        "subject_condition_confounding_status": "none",
+        "subject_effect": "fixed",
+        "subject_effect_supported": [
+          "fixed"
+        ],
+        "subject_included": true,
+        "subject_omitted": false,
+        "supported_designs": [
+          "paired",
+          "repeated_measures"
+        ],
+        "two_sample_supported": false
+      },
+      "slug": "drought_levit_1_paired"
+    },
+    {
+      "de_counts": {
+        "deseq2_apeglm": {
+          "log2fc_column": "log2FoldChange",
+          "padj_column": "padj",
+          "rows": 25109,
+          "significant": 246,
+          "status": "ok",
+          "tested": 24622
+        },
+        "limma_trend": {
+          "log2fc_column": "logFC",
+          "padj_column": "padj",
+          "rows": 25109,
+          "significant": 235,
+          "status": "ok",
+          "tested": 25109
+        },
+        "limma_voom": {
+          "log2fc_column": "logFC",
+          "padj_column": "padj",
+          "rows": 25109,
+          "significant": 273,
+          "status": "ok",
+          "tested": 25109
+        }
+      },
+      "design_formula": "~ Genotype_control + Organ + Stage",
+      "design_formula_used": "~Genotype_control + Organ + Stage",
+      "manifest_sha256": "609081fc132af93576e5845599615087495b2a9f083cbbd1f75562e06d5e6ae9",
+      "method": "deseq2/limma",
+      "n_declared_files": 31,
+      "n_genes_tested": 25109,
+      "n_samples_used": 92,
+      "name": "genotype_control_atlant_vs_levit_1",
+      "paired": {
+        "balanced": true,
+        "complete_paired": false,
+        "complete_repeated_measures": false,
+        "condition_column": "Condition",
+        "configured": true,
+        "design_matches_requested": false,
+        "diagnostic_warnings": [
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Genotype' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Genotype",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Tolerance' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Tolerance",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Stage' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Stage",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Organ' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Organ",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Genotype_control' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Genotype_control",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Tolerance_control' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Tolerance_control",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'total_sequences' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ total_sequences",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'sequences_after_trim' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ sequences_after_trim",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'star_mapped_pct' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ star_mapped_pct",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'uniquely_mapped' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ uniquely_mapped",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'pct_gc' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ pct_gc",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'plant_index' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ plant_index",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_design_mismatch",
+            "message": "Requested paired design 'paired' does not match observed design 'no_repeats' (max observations per subject = 1).",
+            "metric": "observed_design",
+            "severity": "warning",
+            "target": "PairBlock",
+            "threshold": "requested paired.design = paired",
+            "value": "no_repeats"
+          }
+        ],
+        "effect_estimable": true,
+        "issues": "no_repeated_subjects;design_mismatch",
+        "n_conditions": 1,
+        "n_duplicate_cells": 0,
+        "n_duplicate_samples": 0,
+        "n_missing_pair_cells": 0,
+        "n_subjects": 92,
+        "n_subjects_missing_pair": 0,
+        "notes": "",
+        "observed_design": "no_repeats",
+        "paired_model": false,
+        "repeated_measures": false,
+        "requested_design": "paired",
+        "status": "no_repeats",
+        "subject_column": "PairBlock",
+        "subject_condition_confounded": false,
+        "subject_condition_confounding_status": "constant",
+        "subject_effect": "",
+        "subject_effect_supported": [
+          "fixed"
+        ],
+        "subject_included": false,
+        "subject_omitted": false,
+        "supported_designs": [
+          "paired",
+          "repeated_measures"
+        ],
+        "two_sample_supported": false
+      },
+      "slug": "genotype_control_atlant_vs_levit_1"
+    },
+    {
+      "de_counts": {
+        "deseq2_apeglm": {
+          "log2fc_column": "log2FoldChange",
+          "padj_column": "padj",
+          "rows": 25109,
+          "significant": 221,
+          "status": "ok",
+          "tested": 25109
+        },
+        "limma_trend": {
+          "log2fc_column": "logFC",
+          "padj_column": "padj",
+          "rows": 25109,
+          "significant": 227,
+          "status": "ok",
+          "tested": 25109
+        },
+        "limma_voom": {
+          "log2fc_column": "logFC",
+          "padj_column": "padj",
+          "rows": 25109,
+          "significant": 274,
+          "status": "ok",
+          "tested": 25109
+        }
+      },
+      "design_formula": "~ Genotype_control + Organ + Stage",
+      "design_formula_used": "~Genotype_control + Organ + Stage",
+      "manifest_sha256": "91cc53b74454f6ecdc9a8f8e5dc1cb43db7191c90e4dfce8b663089de055e30d",
+      "method": "deseq2/limma",
+      "n_declared_files": 31,
+      "n_genes_tested": 25109,
+      "n_samples_used": 92,
+      "name": "genotype_control_china_1_vs_levit_1",
+      "paired": {
+        "balanced": true,
+        "complete_paired": false,
+        "complete_repeated_measures": false,
+        "condition_column": "Condition",
+        "configured": true,
+        "design_matches_requested": false,
+        "diagnostic_warnings": [
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Genotype' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Genotype",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Tolerance' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Tolerance",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Stage' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Stage",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Organ' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Organ",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Genotype_control' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Genotype_control",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Tolerance_control' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Tolerance_control",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'total_sequences' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ total_sequences",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'sequences_after_trim' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ sequences_after_trim",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'star_mapped_pct' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ star_mapped_pct",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'uniquely_mapped' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ uniquely_mapped",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'pct_gc' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ pct_gc",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'plant_index' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ plant_index",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_design_mismatch",
+            "message": "Requested paired design 'paired' does not match observed design 'no_repeats' (max observations per subject = 1).",
+            "metric": "observed_design",
+            "severity": "warning",
+            "target": "PairBlock",
+            "threshold": "requested paired.design = paired",
+            "value": "no_repeats"
+          }
+        ],
+        "effect_estimable": true,
+        "issues": "no_repeated_subjects;design_mismatch",
+        "n_conditions": 1,
+        "n_duplicate_cells": 0,
+        "n_duplicate_samples": 0,
+        "n_missing_pair_cells": 0,
+        "n_subjects": 92,
+        "n_subjects_missing_pair": 0,
+        "notes": "",
+        "observed_design": "no_repeats",
+        "paired_model": false,
+        "repeated_measures": false,
+        "requested_design": "paired",
+        "status": "no_repeats",
+        "subject_column": "PairBlock",
+        "subject_condition_confounded": false,
+        "subject_condition_confounding_status": "constant",
+        "subject_effect": "",
+        "subject_effect_supported": [
+          "fixed"
+        ],
+        "subject_included": false,
+        "subject_omitted": false,
+        "supported_designs": [
+          "paired",
+          "repeated_measures"
+        ],
+        "two_sample_supported": false
+      },
+      "slug": "genotype_control_china_1_vs_levit_1"
+    },
+    {
+      "de_counts": {
+        "deseq2_apeglm": {
+          "log2fc_column": "log2FoldChange",
+          "padj_column": "padj",
+          "rows": 25109,
+          "significant": 174,
+          "status": "ok",
+          "tested": 25109
+        },
+        "limma_trend": {
+          "log2fc_column": "logFC",
+          "padj_column": "padj",
+          "rows": 25109,
+          "significant": 169,
+          "status": "ok",
+          "tested": 25109
+        },
+        "limma_voom": {
+          "log2fc_column": "logFC",
+          "padj_column": "padj",
+          "rows": 25109,
+          "significant": 220,
+          "status": "ok",
+          "tested": 25109
+        }
+      },
+      "design_formula": "~ Genotype_control + Organ + Stage",
+      "design_formula_used": "~Genotype_control + Organ + Stage",
+      "manifest_sha256": "e9a66c76a0d4c82e4b4a612cfd2cbddf611d67a2feb3ec3caacf073dfd10306a",
+      "method": "deseq2/limma",
+      "n_declared_files": 31,
+      "n_genes_tested": 25109,
+      "n_samples_used": 92,
+      "name": "genotype_control_hermes_vs_levit_1",
+      "paired": {
+        "balanced": true,
+        "complete_paired": false,
+        "complete_repeated_measures": false,
+        "condition_column": "Condition",
+        "configured": true,
+        "design_matches_requested": false,
+        "diagnostic_warnings": [
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Genotype' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Genotype",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Tolerance' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Tolerance",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Stage' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Stage",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Organ' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Organ",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Genotype_control' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Genotype_control",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Tolerance_control' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Tolerance_control",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'total_sequences' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ total_sequences",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'sequences_after_trim' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ sequences_after_trim",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'star_mapped_pct' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ star_mapped_pct",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'uniquely_mapped' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ uniquely_mapped",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'pct_gc' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ pct_gc",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'plant_index' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ plant_index",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_design_mismatch",
+            "message": "Requested paired design 'paired' does not match observed design 'no_repeats' (max observations per subject = 1).",
+            "metric": "observed_design",
+            "severity": "warning",
+            "target": "PairBlock",
+            "threshold": "requested paired.design = paired",
+            "value": "no_repeats"
+          }
+        ],
+        "effect_estimable": true,
+        "issues": "no_repeated_subjects;design_mismatch",
+        "n_conditions": 1,
+        "n_duplicate_cells": 0,
+        "n_duplicate_samples": 0,
+        "n_missing_pair_cells": 0,
+        "n_subjects": 92,
+        "n_subjects_missing_pair": 0,
+        "notes": "",
+        "observed_design": "no_repeats",
+        "paired_model": false,
+        "repeated_measures": false,
+        "requested_design": "paired",
+        "status": "no_repeats",
+        "subject_column": "PairBlock",
+        "subject_condition_confounded": false,
+        "subject_condition_confounding_status": "constant",
+        "subject_effect": "",
+        "subject_effect_supported": [
+          "fixed"
+        ],
+        "subject_included": false,
+        "subject_omitted": false,
+        "supported_designs": [
+          "paired",
+          "repeated_measures"
+        ],
+        "two_sample_supported": false
+      },
+      "slug": "genotype_control_hermes_vs_levit_1"
+    },
+    {
+      "de_counts": {
+        "deseq2_apeglm": {
+          "log2fc_column": "log2FoldChange",
+          "padj_column": "padj",
+          "rows": 24767,
+          "significant": 257,
+          "status": "ok",
+          "tested": 24767
+        },
+        "limma_trend": {
+          "log2fc_column": "logFC",
+          "padj_column": "padj",
+          "rows": 24767,
+          "significant": 296,
+          "status": "ok",
+          "tested": 24767
+        },
+        "limma_voom": {
+          "log2fc_column": "logFC",
+          "padj_column": "padj",
+          "rows": 24767,
+          "significant": 397,
+          "status": "ok",
+          "tested": 24767
+        }
+      },
+      "design_formula": "~ Genotype_drought + Organ + Stage",
+      "design_formula_used": "~Genotype_drought + Organ + Stage",
+      "manifest_sha256": "1c5d72baccbd3970c3b6170e0fcd070a27cbacbcc54612bc145c3c49cd80f156",
+      "method": "deseq2/limma",
+      "n_declared_files": 31,
+      "n_genes_tested": 24767,
+      "n_samples_used": 92,
+      "name": "genotype_drought_atlant_vs_levit_1",
+      "paired": {
+        "balanced": true,
+        "complete_paired": false,
+        "complete_repeated_measures": false,
+        "condition_column": "Condition",
+        "configured": true,
+        "design_matches_requested": false,
+        "diagnostic_warnings": [
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Genotype' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Genotype",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Tolerance' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Tolerance",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Stage' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Stage",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Organ' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Organ",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Genotype_drought' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Genotype_drought",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Tolerance_drought' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Tolerance_drought",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'total_sequences' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ total_sequences",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'sequences_after_trim' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ sequences_after_trim",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'star_mapped_pct' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ star_mapped_pct",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'uniquely_mapped' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ uniquely_mapped",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'pct_gc' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ pct_gc",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'plant_index' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ plant_index",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_design_mismatch",
+            "message": "Requested paired design 'paired' does not match observed design 'no_repeats' (max observations per subject = 1).",
+            "metric": "observed_design",
+            "severity": "warning",
+            "target": "PairBlock",
+            "threshold": "requested paired.design = paired",
+            "value": "no_repeats"
+          }
+        ],
+        "effect_estimable": true,
+        "issues": "no_repeated_subjects;design_mismatch",
+        "n_conditions": 1,
+        "n_duplicate_cells": 0,
+        "n_duplicate_samples": 0,
+        "n_missing_pair_cells": 0,
+        "n_subjects": 92,
+        "n_subjects_missing_pair": 0,
+        "notes": "",
+        "observed_design": "no_repeats",
+        "paired_model": false,
+        "repeated_measures": false,
+        "requested_design": "paired",
+        "status": "no_repeats",
+        "subject_column": "PairBlock",
+        "subject_condition_confounded": false,
+        "subject_condition_confounding_status": "constant",
+        "subject_effect": "",
+        "subject_effect_supported": [
+          "fixed"
+        ],
+        "subject_included": false,
+        "subject_omitted": false,
+        "supported_designs": [
+          "paired",
+          "repeated_measures"
+        ],
+        "two_sample_supported": false
+      },
+      "slug": "genotype_drought_atlant_vs_levit_1"
+    },
+    {
+      "de_counts": {
+        "deseq2_apeglm": {
+          "log2fc_column": "log2FoldChange",
+          "padj_column": "padj",
+          "rows": 24767,
+          "significant": 609,
+          "status": "ok",
+          "tested": 24767
+        },
+        "limma_trend": {
+          "log2fc_column": "logFC",
+          "padj_column": "padj",
+          "rows": 24767,
+          "significant": 725,
+          "status": "ok",
+          "tested": 24767
+        },
+        "limma_voom": {
+          "log2fc_column": "logFC",
+          "padj_column": "padj",
+          "rows": 24767,
+          "significant": 1087,
+          "status": "ok",
+          "tested": 24767
+        }
+      },
+      "design_formula": "~ Genotype_drought + Organ + Stage",
+      "design_formula_used": "~Genotype_drought + Organ + Stage",
+      "manifest_sha256": "ab3e2925cd4ca9f4d010133c596e0cfe8df16623275713fcfae41fd3fab8532e",
+      "method": "deseq2/limma",
+      "n_declared_files": 31,
+      "n_genes_tested": 24767,
+      "n_samples_used": 92,
+      "name": "genotype_drought_china_1_vs_levit_1",
+      "paired": {
+        "balanced": true,
+        "complete_paired": false,
+        "complete_repeated_measures": false,
+        "condition_column": "Condition",
+        "configured": true,
+        "design_matches_requested": false,
+        "diagnostic_warnings": [
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Genotype' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Genotype",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Tolerance' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Tolerance",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Stage' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Stage",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Organ' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Organ",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Genotype_drought' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Genotype_drought",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Tolerance_drought' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Tolerance_drought",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'total_sequences' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ total_sequences",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'sequences_after_trim' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ sequences_after_trim",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'star_mapped_pct' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ star_mapped_pct",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'uniquely_mapped' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ uniquely_mapped",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'pct_gc' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ pct_gc",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'plant_index' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ plant_index",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_design_mismatch",
+            "message": "Requested paired design 'paired' does not match observed design 'no_repeats' (max observations per subject = 1).",
+            "metric": "observed_design",
+            "severity": "warning",
+            "target": "PairBlock",
+            "threshold": "requested paired.design = paired",
+            "value": "no_repeats"
+          }
+        ],
+        "effect_estimable": true,
+        "issues": "no_repeated_subjects;design_mismatch",
+        "n_conditions": 1,
+        "n_duplicate_cells": 0,
+        "n_duplicate_samples": 0,
+        "n_missing_pair_cells": 0,
+        "n_subjects": 92,
+        "n_subjects_missing_pair": 0,
+        "notes": "",
+        "observed_design": "no_repeats",
+        "paired_model": false,
+        "repeated_measures": false,
+        "requested_design": "paired",
+        "status": "no_repeats",
+        "subject_column": "PairBlock",
+        "subject_condition_confounded": false,
+        "subject_condition_confounding_status": "constant",
+        "subject_effect": "",
+        "subject_effect_supported": [
+          "fixed"
+        ],
+        "subject_included": false,
+        "subject_omitted": false,
+        "supported_designs": [
+          "paired",
+          "repeated_measures"
+        ],
+        "two_sample_supported": false
+      },
+      "slug": "genotype_drought_china_1_vs_levit_1"
+    },
+    {
+      "de_counts": {
+        "deseq2_apeglm": {
+          "log2fc_column": "log2FoldChange",
+          "padj_column": "padj",
+          "rows": 24767,
+          "significant": 284,
+          "status": "ok",
+          "tested": 24767
+        },
+        "limma_trend": {
+          "log2fc_column": "logFC",
+          "padj_column": "padj",
+          "rows": 24767,
+          "significant": 292,
+          "status": "ok",
+          "tested": 24767
+        },
+        "limma_voom": {
+          "log2fc_column": "logFC",
+          "padj_column": "padj",
+          "rows": 24767,
+          "significant": 401,
+          "status": "ok",
+          "tested": 24767
+        }
+      },
+      "design_formula": "~ Genotype_drought + Organ + Stage",
+      "design_formula_used": "~Genotype_drought + Organ + Stage",
+      "manifest_sha256": "5ba1ba9bf829769bd68d3cb27f2a4c28e871e08712b83378fa64c738aa46681f",
+      "method": "deseq2/limma",
+      "n_declared_files": 31,
+      "n_genes_tested": 24767,
+      "n_samples_used": 92,
+      "name": "genotype_drought_hermes_vs_levit_1",
+      "paired": {
+        "balanced": true,
+        "complete_paired": false,
+        "complete_repeated_measures": false,
+        "condition_column": "Condition",
+        "configured": true,
+        "design_matches_requested": false,
+        "diagnostic_warnings": [
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Genotype' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Genotype",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Tolerance' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Tolerance",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Stage' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Stage",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Organ' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Organ",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Genotype_drought' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Genotype_drought",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Tolerance_drought' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Tolerance_drought",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'total_sequences' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ total_sequences",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'sequences_after_trim' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ sequences_after_trim",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'star_mapped_pct' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ star_mapped_pct",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'uniquely_mapped' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ uniquely_mapped",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'pct_gc' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ pct_gc",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'plant_index' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ plant_index",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_design_mismatch",
+            "message": "Requested paired design 'paired' does not match observed design 'no_repeats' (max observations per subject = 1).",
+            "metric": "observed_design",
+            "severity": "warning",
+            "target": "PairBlock",
+            "threshold": "requested paired.design = paired",
+            "value": "no_repeats"
+          }
+        ],
+        "effect_estimable": true,
+        "issues": "no_repeated_subjects;design_mismatch",
+        "n_conditions": 1,
+        "n_duplicate_cells": 0,
+        "n_duplicate_samples": 0,
+        "n_missing_pair_cells": 0,
+        "n_subjects": 92,
+        "n_subjects_missing_pair": 0,
+        "notes": "",
+        "observed_design": "no_repeats",
+        "paired_model": false,
+        "repeated_measures": false,
+        "requested_design": "paired",
+        "status": "no_repeats",
+        "subject_column": "PairBlock",
+        "subject_condition_confounded": false,
+        "subject_condition_confounding_status": "constant",
+        "subject_effect": "",
+        "subject_effect_supported": [
+          "fixed"
+        ],
+        "subject_included": false,
+        "subject_omitted": false,
+        "supported_designs": [
+          "paired",
+          "repeated_measures"
+        ],
+        "two_sample_supported": false
+      },
+      "slug": "genotype_drought_hermes_vs_levit_1"
+    },
+    {
+      "de_counts": {
+        "deseq2_apeglm": {
+          "log2fc_column": "log2FoldChange",
+          "padj_column": "padj",
+          "rows": 24551,
+          "significant": 134,
+          "status": "ok",
+          "tested": 24551
+        },
+        "limma_trend": {
+          "log2fc_column": "logFC",
+          "padj_column": "padj",
+          "rows": 24551,
+          "significant": 119,
+          "status": "ok",
+          "tested": 24551
+        },
+        "limma_voom": {
+          "log2fc_column": "logFC",
+          "padj_column": "padj",
+          "rows": 24551,
+          "significant": 205,
+          "status": "ok",
+          "tested": 24551
+        }
+      },
+      "design_formula": "~ Tolerance_control + Organ + Stage",
+      "design_formula_used": "~Tolerance_control + Organ + Stage",
+      "manifest_sha256": "eb9a1ff36228a218ddaf945370c03c41915459a4d44028c797d2cc5db3b10666",
+      "method": "deseq2/limma",
+      "n_declared_files": 31,
+      "n_genes_tested": 24551,
+      "n_samples_used": 92,
+      "name": "tolerance_control_resistant_vs_susceptible",
+      "paired": {
+        "balanced": true,
+        "complete_paired": false,
+        "complete_repeated_measures": false,
+        "condition_column": "Condition",
+        "configured": true,
+        "design_matches_requested": false,
+        "diagnostic_warnings": [
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Genotype' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Genotype",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Tolerance' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Tolerance",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Stage' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Stage",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Organ' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Organ",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Genotype_control' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Genotype_control",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Tolerance_control' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Tolerance_control",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'total_sequences' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ total_sequences",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'sequences_after_trim' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ sequences_after_trim",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'star_mapped_pct' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ star_mapped_pct",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'uniquely_mapped' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ uniquely_mapped",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'pct_gc' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ pct_gc",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'plant_index' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ plant_index",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_design_mismatch",
+            "message": "Requested paired design 'paired' does not match observed design 'no_repeats' (max observations per subject = 1).",
+            "metric": "observed_design",
+            "severity": "warning",
+            "target": "PairBlock",
+            "threshold": "requested paired.design = paired",
+            "value": "no_repeats"
+          }
+        ],
+        "effect_estimable": true,
+        "issues": "no_repeated_subjects;design_mismatch",
+        "n_conditions": 1,
+        "n_duplicate_cells": 0,
+        "n_duplicate_samples": 0,
+        "n_missing_pair_cells": 0,
+        "n_subjects": 92,
+        "n_subjects_missing_pair": 0,
+        "notes": "",
+        "observed_design": "no_repeats",
+        "paired_model": false,
+        "repeated_measures": false,
+        "requested_design": "paired",
+        "status": "no_repeats",
+        "subject_column": "PairBlock",
+        "subject_condition_confounded": false,
+        "subject_condition_confounding_status": "constant",
+        "subject_effect": "",
+        "subject_effect_supported": [
+          "fixed"
+        ],
+        "subject_included": false,
+        "subject_omitted": false,
+        "supported_designs": [
+          "paired",
+          "repeated_measures"
+        ],
+        "two_sample_supported": false
+      },
+      "slug": "tolerance_control_resistant_vs_susceptible"
+    },
+    {
+      "de_counts": {
+        "deseq2_apeglm": {
+          "log2fc_column": "log2FoldChange",
+          "padj_column": "padj",
+          "rows": 24129,
+          "significant": 172,
+          "status": "ok",
+          "tested": 24129
+        },
+        "limma_trend": {
+          "log2fc_column": "logFC",
+          "padj_column": "padj",
+          "rows": 24129,
+          "significant": 136,
+          "status": "ok",
+          "tested": 24129
+        },
+        "limma_voom": {
+          "log2fc_column": "logFC",
+          "padj_column": "padj",
+          "rows": 24129,
+          "significant": 273,
+          "status": "ok",
+          "tested": 24129
+        }
+      },
+      "design_formula": "~ Tolerance_drought + Organ + Stage",
+      "design_formula_used": "~Tolerance_drought + Organ + Stage",
+      "manifest_sha256": "4a839cc6e2e554f1db2461e1d03cd990899cbe374182cf0d1259b1ac9af5e044",
+      "method": "deseq2/limma",
+      "n_declared_files": 31,
+      "n_genes_tested": 24129,
+      "n_samples_used": 92,
+      "name": "tolerance_drought_resistant_vs_susceptible",
+      "paired": {
+        "balanced": true,
+        "complete_paired": false,
+        "complete_repeated_measures": false,
+        "condition_column": "Condition",
+        "configured": true,
+        "design_matches_requested": false,
+        "diagnostic_warnings": [
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Genotype' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Genotype",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Tolerance' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Tolerance",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Stage' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Stage",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Organ' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Organ",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Genotype_drought' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Genotype_drought",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'Tolerance_drought' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ Tolerance_drought",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'total_sequences' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ total_sequences",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'sequences_after_trim' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ sequences_after_trim",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'star_mapped_pct' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ star_mapped_pct",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'uniquely_mapped' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ uniquely_mapped",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'pct_gc' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ pct_gc",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_subject_variable_nested",
+            "message": "Variable 'plant_index' is constant within every subject (between-subject variable); with subject fixed effects it is aliased with the subject terms.",
+            "metric": "fraction_subjects_single_level",
+            "severity": "info",
+            "target": "PairBlock ~ plant_index",
+            "threshold": "== 1 (variable constant within every subject)",
+            "value": "1"
+          },
+          {
+            "code": "paired_design_mismatch",
+            "message": "Requested paired design 'paired' does not match observed design 'no_repeats' (max observations per subject = 1).",
+            "metric": "observed_design",
+            "severity": "warning",
+            "target": "PairBlock",
+            "threshold": "requested paired.design = paired",
+            "value": "no_repeats"
+          }
+        ],
+        "effect_estimable": true,
+        "issues": "no_repeated_subjects;design_mismatch",
+        "n_conditions": 1,
+        "n_duplicate_cells": 0,
+        "n_duplicate_samples": 0,
+        "n_missing_pair_cells": 0,
+        "n_subjects": 92,
+        "n_subjects_missing_pair": 0,
+        "notes": "",
+        "observed_design": "no_repeats",
+        "paired_model": false,
+        "repeated_measures": false,
+        "requested_design": "paired",
+        "status": "no_repeats",
+        "subject_column": "PairBlock",
+        "subject_condition_confounded": false,
+        "subject_condition_confounding_status": "constant",
+        "subject_effect": "",
+        "subject_effect_supported": [
+          "fixed"
+        ],
+        "subject_included": false,
+        "subject_omitted": false,
+        "supported_designs": [
+          "paired",
+          "repeated_measures"
+        ],
+        "two_sample_supported": false
+      },
+      "slug": "tolerance_drought_resistant_vs_susceptible"
+    }
+  ],
+  "provenance": {
+    "code_commit": "1997732e9b9410c8d161de70e4e64cdc59ccf995",
+    "config_path": "tests/reference/real_atlant_2026/config.yaml",
+    "config_sha256": "158bfe4c1694e727a8a9c3ed243df9254b7cc833cedca80f7b13c7b10e507220",
+    "generated_at_utc": "2026-12-20T11:19:55Z",
+    "server_project_dir": "/local/klimovKA/rtrans_trials/atlant_clean_2026_ref_issue42",
+    "workflow_runner": "Snakemake all --cores 16 in clean pinned environment"
+  },
+  "run_manifest": {
+    "analysis_plan_sha256": "5c90241ef0f7ee2246aeaee31c573cbe7ce3274d073171e9c2ee8db731101544",
+    "artifact_count": 1337,
+    "experiment_fingerprint": "db5ea0198e1995186c54840b4423f19b77f2472ad212e94a5a967b8a2b5cf086",
+    "fallback_count": 1,
+    "resolved_config_sha256": "4d48129cea095021186bd7959ef433329d544e1b16b94074ef4c19f39919829f",
+    "status": "completed",
+    "warning_count": 514
+  },
+  "schema_version": 1,
+  "steps": {
+    "enabled": [
+      "annotation_resources",
+      "qc",
+      "annotation_coverage",
+      "modern_de_design",
+      "modern_de_de",
+      "modern_de_genesets",
+      "modern_de_plots",
+      "modern_de",
+      "de_comparison",
+      "de_excel",
+      "enrichplot_viz",
+      "cross_model",
+      "gene_lookup",
+      "reports",
+      "dashboard",
+      "run_manifest",
+      "publication"
+    ],
+    "optional_steps": {
+      "de": {
+        "enabled": false,
+        "reason": {
+          "code": "not_applicable_for_organism",
+          "detail": "not applicable for organism 'custom' (code='atlant', legacy=false)"
+        }
+      },
+      "prepare": {
+        "enabled": false,
+        "reason": {
+          "code": "not_applicable_for_organism",
+          "detail": "not applicable for organism 'custom' (code='atlant', legacy=false)"
+        }
+      },
+      "survival": {
+        "enabled": false,
+        "reason": {
+          "code": "disabled_by_config",
+          "detail": "survival=false (config)"
+        }
+      },
+      "time_course": {
+        "enabled": false,
+        "reason": {
+          "code": "disabled_by_config",
+          "detail": "time_course=false (config)"
+        }
+      },
+      "wgcna": {
+        "enabled": false,
+        "reason": {
+          "code": "disabled_by_config",
+          "detail": "wgcna=false (config)"
+        }
+      }
+    }
+  },
+  "summaries": {
+    "annotation_coverage": {
+      "input_universe_genes": 37184,
+      "n_annotation_genes": 37172,
+      "n_annotation_rows": 37172,
+      "profile_gene_sets": [
+        "interpro",
+        "lus_go_bp",
+        "lus_go_cc",
+        "lus_go_mf",
+        "lus_kegg"
+      ]
+    },
+    "cross_model": {
+      "comparability_policy": "warn_and_retain",
+      "comparability_schema": null,
+      "n_models_configured": 13,
+      "n_models_descriptive": 0,
+      "n_models_inferential": 13,
+      "n_models_unavailable": 0,
+      "status": "ok"
+    },
+    "dashboard": {
+      "n_descriptive": 0,
+      "n_gene_search_genes": 29001,
+      "n_inferential": 13,
+      "n_models": 13,
+      "n_tables": 481,
+      "status": "ok"
+    },
+    "de_excel": {
+      "files": [
+        "de_excel.xlsx"
+      ],
+      "models_configured": [
+        "drought_all_adj",
+        "drought_atlant_paired",
+        "drought_levit_1_paired",
+        "drought_hermes_paired",
+        "drought_china_1_paired",
+        "genotype_control_atlant_vs_levit_1",
+        "genotype_control_hermes_vs_levit_1",
+        "genotype_control_china_1_vs_levit_1",
+        "genotype_drought_atlant_vs_levit_1",
+        "genotype_drought_hermes_vs_levit_1",
+        "genotype_drought_china_1_vs_levit_1",
+        "tolerance_control_resistant_vs_susceptible",
+        "tolerance_drought_resistant_vs_susceptible"
+      ],
+      "models_included": [
+        "drought_all_adj",
+        "drought_atlant_paired",
+        "drought_levit_1_paired",
+        "drought_hermes_paired",
+        "drought_china_1_paired",
+        "genotype_control_atlant_vs_levit_1",
+        "genotype_control_hermes_vs_levit_1",
+        "genotype_control_china_1_vs_levit_1",
+        "genotype_drought_atlant_vs_levit_1",
+        "genotype_drought_hermes_vs_levit_1",
+        "genotype_drought_china_1_vs_levit_1",
+        "tolerance_control_resistant_vs_susceptible",
+        "tolerance_drought_resistant_vs_susceptible"
+      ],
+      "ranking_counts": {
+        "genes_excluded_no_valid_pvalue": 0,
+        "genes_inferential_seen": 29001,
+        "genes_significant_ranked": 2327,
+        "genes_valid_not_significant": 26674,
+        "genes_with_valid_inferential_pvalue": 29001
+      },
+      "status": "ok"
+    },
+    "gene_lookup": {
+      "n_genes": 37176,
+      "n_genes_with_any_de": 29001,
+      "n_models": 13,
+      "status": "ok"
+    },
+    "publication": {
+      "files": [
+        "methods.docx",
+        "methods.md",
+        "references.bib",
+        "software_versions.tsv",
+        "supplementary_tables/de_comparison.tsv",
+        "supplementary_tables/de_methods.tsv",
+        "supplementary_tables/models_design.tsv",
+        "supplementary_tables/qc_summary.tsv",
+        "supplementary_tables/resources_timings.tsv",
+        "supplementary_tables/sample_groups.tsv",
+        "supplementary_tables/samples.tsv",
+        "supplementary_tables/skipped_fallbacks.tsv"
+      ],
+      "status": "ok"
+    },
+    "qc": {
+      "n_genes": 37184,
+      "n_genes_selected": 500,
+      "n_samples_flagged": 184,
+      "n_samples_preserved": 184,
+      "n_samples_total": 184,
+      "n_variable_genes": 35566,
+      "paired": {
+        "balanced": true,
+        "complete_paired": true,
+        "complete_repeated_measures": false,
+        "condition_column": "Condition",
+        "condition_column_inferred": false,
+        "configured": true,
+        "design_matches_requested": true,
+        "issues": "",
+        "n_conditions": 2,
+        "n_duplicate_cells": 0,
+        "n_duplicate_samples": 0,
+        "n_missing_pair_cells": 0,
+        "n_missing_subject_ids": 0,
+        "n_subjects": 92,
+        "n_subjects_missing_pair": 0,
+        "notes": "",
+        "observed_design": "paired",
+        "repeated_measures": false,
+        "requested_design": "paired",
+        "status": "ok",
+        "subject_column": "PairBlock",
+        "subject_condition_confounded": false,
+        "subject_condition_confounding_status": "none",
+        "subject_effect": "fixed",
+        "subject_effect_supported": [
+          "fixed"
+        ],
+        "supported_designs": [
+          "paired",
+          "repeated_measures"
+        ],
+        "warning_codes": [
+          "paired_subject_variable_nested",
+          "paired_subject_partial_confounding"
+        ]
+      },
+      "warning_count": 434
+    },
+    "summary_report": {
+      "n_models": 13,
+      "schema_version": 1
+    }
+  }
+}

@@ -4,12 +4,14 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 import yaml
 
 from helpers import ROOT
 
 sys.path.insert(0, str(ROOT / "workflow" / "scripts"))
+import run_manifest as run_manifest_module  # noqa: E402
 from run_manifest import (  # noqa: E402
     RUN_MANIFEST_FILENAME,
     RUN_MANIFEST_KIND,
@@ -318,6 +320,35 @@ class RunManifestProvenanceTests(unittest.TestCase):
             self.assertEqual(info["status"], "unavailable")
             self.assertTrue(info["reason"])
             self.assertIsNone(info["sha"])
+
+    def test_collect_r_versions_parses_versions_and_balanced_r_code(self):
+        captured = {}
+
+        def fake_run(cmd, **kwargs):
+            captured["code"] = cmd[-1]
+            return SimpleNamespace(
+                returncode=0,
+                stdout="R\t4.5.3\nPKG\tDESeq2\t1.50.2\nPKG\tWGCNA\tNOT_INSTALLED\n",
+                stderr="",
+            )
+
+        orig_which = run_manifest_module.shutil.which
+        orig_run = run_manifest_module.subprocess.run
+        try:
+            run_manifest_module.shutil.which = lambda name: "Rscript"
+            run_manifest_module.subprocess.run = fake_run
+            r_info, packages = run_manifest_module._collect_r_versions()
+        finally:
+            run_manifest_module.shutil.which = orig_which
+            run_manifest_module.subprocess.run = orig_run
+        code = captured["code"]
+        self.assertEqual(code.count("{"), code.count("}"))
+        self.assertEqual(r_info, {"status": "available", "version": "4.5.3", "reason": None})
+        self.assertEqual(packages["status"], "available")
+        self.assertEqual(packages["packages"]["DESeq2"],
+                         {"status": "available", "version": "1.50.2"})
+        self.assertEqual(packages["packages"]["WGCNA"],
+                         {"status": "not_installed", "version": None})
 
     def test_environment_missing_lock_is_explicit_not_silent(self):
         with tempfile.TemporaryDirectory() as td:
