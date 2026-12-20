@@ -11,7 +11,9 @@ annotation downloads.
 Profiles (see ``benchmarks/profiles/*.yaml``):
   * ``descriptive`` - two-sample log2FC-only, 2 samples, 2 small models;
   * ``replicated``  - inferential 4v4, 8 samples, 2 models (DESeq2/limma/gene sets);
-  * ``many_model``  - 8 samples, 9 balanced models to show scaling with models.
+  * ``many_model``  - 8 samples, 9 balanced models to show scaling with models;
+  * ``ci_smoke``    - tiny offline CI smoke fixture (2 samples, features [plots];
+                      legacy-disabled custom organism with cached annotation).
 
 Typical server use::
 

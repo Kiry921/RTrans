@@ -85,13 +85,15 @@ workflow targets, `analysis_plan.json` or `check_results.py` contracts.
 
 ## Fixture profiles
 
-`benchmarks/profiles/*.yaml` define three deterministic, offline workloads:
+`benchmarks/profiles/*.yaml` define three deterministic, offline benchmark
+workloads plus the tiny end-to-end CI smoke fixture:
 
 | Profile | Samples | Models | Workload |
 |---|---|---|---|
 | `descriptive` | 2 (1 vs 1) | 2 (`Condition`, `Contrast2`) | two-sample log2FC-only, 120 synthetic genes |
 | `replicated` | 8 (4 vs 4) | 2 (`Condition`, balanced `Batch`) | inferential DESeq2/limma-voom/limma-trend, fgsea/GSVA/ssGSEA, gene sets |
 | `many_model` | 8 (4 vs 4) | 9 balanced predictors | same inferential stack per model, scaling with model count |
+| `ci_smoke` | 2 (1 vs 1) | 2 (`Condition`, `Batch`) | offline CI smoke fixture: 80 genes, features `[plots]`, legacy-disabled custom organism |
 
 `run_fixture.py` generates a temporary project directory by linking (or
 copying) the real `Snakefile`, `workflow/` and `reports/`, writing synthetic
@@ -146,6 +148,36 @@ Notes for server runs:
   `--benchmark-extended`, then `snakemake benchmarks_all --cores 1` and
   `python workflow/scripts/summarize_benchmarks.py ...`.
 - See also `docs/architecture.md` section 18 and `benchmarks/README.md`.
+
+### Offline end-to-end CI smoke fixture (issue #32)
+
+The `ci_smoke` profile is a minimal, network-free fixture for the CI job
+`e2e-fixture` and for local verification (`workflow/envs/rtrans-e2e-ci.yaml`).
+It keeps `modern_de` in the explicit two-sample log2FC-only mode, uses only
+cached synthetic annotation/gene sets and features `[plots]`, while still
+running the real Snakemake DAG (`annotation cache -> modern_de stages -> QC ->
+de_comparison/enrichplot skips -> de_excel -> cross_model -> gene_lookup ->
+reports -> dashboard -> run_manifest -> publication`) with a legacy-disabled
+custom organism (`legacy: false`).
+
+```bash
+# In workflow/envs/rtrans-e2e-ci.yaml (after bin/postinstall-quarto-fix.sh):
+rm -rf /tmp/rtrans_e2e_ci && mkdir -p /tmp/rtrans_e2e_ci
+python benchmarks/run_fixture.py generate --profile ci_smoke \
+  --out-dir /tmp/rtrans_e2e_ci --link-mode copy
+(cd /tmp/rtrans_e2e_ci && snakemake all --cores 2)
+python bin/check_results.py --results /tmp/rtrans_e2e_ci/results \
+  --config /tmp/rtrans_e2e_ci/config/config.yaml
+python bin/check_run.py --results /tmp/rtrans_e2e_ci/results
+python bin/check_e2e_fixture.py --project /tmp/rtrans_e2e_ci --profile ci_smoke
+```
+
+`bin/check_e2e_fixture.py` verifies the key manifests/reports, explicit
+`skipped` statuses for descriptive-only steps, the legacy-disabled skip reasons
+(`not_applicable_for_organism`) and outputs of Snakemake `run:` rules
+(`analysis_plan`, `report_params`, `summary_report_params`, `dashboard`,
+`run_manifest`). CI archives `snakemake.log`, `config/`, `logs/` and `results/`
+with `if: always()`.
 
 ### Recorded server measurement (2026-12-18)
 

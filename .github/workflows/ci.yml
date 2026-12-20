@@ -126,3 +126,61 @@ jobs:
           path: bioc-integration-artifacts/
           if-no-files-found: warn
           retention-days: 14
+
+  e2e-fixture:
+    name: End-to-end offline Snakemake fixture (issue #32)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mamba-org/setup-micromamba@v2
+        with:
+          micromamba-version: "2.10.0-0"
+          environment-file: workflow/envs/rtrans-e2e-ci.yaml
+          init-shell: bash
+          cache-environment: true
+          cache-downloads: true
+          post-cleanup: environment
+      - name: Fix Quarto helper links
+        shell: bash -el {0}
+        run: |
+          ENV_PREFIX="${CONDA_PREFIX:-$(cd "$(dirname "$(command -v Rscript)")/.." && pwd)}"
+          bash bin/postinstall-quarto-fix.sh "$ENV_PREFIX"
+      - name: Generate tiny offline fixture and run the real DAG
+        shell: bash -el {0}
+        run: |
+          set -euo pipefail
+          rm -rf e2e-fixture-work
+          mkdir -p e2e-fixture-work
+          python benchmarks/run_fixture.py generate \
+            --profile ci_smoke \
+            --out-dir e2e-fixture-work \
+            --link-mode copy
+          cd e2e-fixture-work
+          snakemake all --cores 2 2>&1 | tee snakemake.log
+      - name: Verify canonical results against config
+        shell: bash -el {0}
+        run: |
+          python bin/check_results.py \
+            --results e2e-fixture-work/results \
+            --config e2e-fixture-work/config/config.yaml
+      - name: Verify run manifest integrity
+        shell: bash -el {0}
+        run: python bin/check_run.py --results e2e-fixture-work/results
+      - name: Verify key manifests, reports, run rules and legacy-disabled path
+        shell: bash -el {0}
+        run: python bin/check_e2e_fixture.py --project e2e-fixture-work --profile ci_smoke
+      - name: Archive fixture logs and artifacts (always)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-fixture-artifacts-${{ github.run_attempt }}
+          path: |
+            e2e-fixture-work/snakemake.log
+            e2e-fixture-work/benchmark_fixture.json
+            e2e-fixture-work/config/
+            e2e-fixture-work/logs/
+            e2e-fixture-work/results/
+            e2e-fixture-work/.snakemake/log/
+          if-no-files-found: warn
+          retention-days: 14

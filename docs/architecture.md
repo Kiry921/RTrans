@@ -2675,3 +2675,64 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
 - **Документация.** README и `docs/architecture.md` уточняют, что канонический
   путь — `results/analysis_plan.json`, а `config/analysis_plan.json` больше не
   отслеживается; ссылки на прежний снимок обновлены на фикстуру.
+
+## 33. Issue #32: офлайн end-to-end Snakemake CI на маленькой фикстуре
+
+- **Проблема:** прежний CI проверял только `snakemake -n --cores 1` (dry-run),
+  а Bioconductor job запускал R-скрипты и Quarto напрямую, не через реальный
+  DAG; большинство wiring-тестов проверяли только исходные строки. Ошибки
+  проводки правил/манифестов/отчётов в исполнении могли не проявиться до
+  серверного запуска.
+- **Новый job `e2e-fixture`** (`.github/workflows/ci.yml`, `ubuntu-24.04`,
+  `timeout-minutes: 30`, сеть в самом прогоне не используется):
+  - генерирует фикстуру `benchmarks/run_fixture.py generate --profile ci_smoke
+    --out-dir e2e-fixture-work --link-mode copy`;
+  - выполняет реальный DAG `snakemake all --cores 2`;
+  - проверяет результаты тремя командами:
+    `bin/check_results.py --config` (полный список манифестов/отчётов и
+    размеры файлов), `bin/check_run.py` (SHA-256 целостность run manifest) и
+    `bin/check_e2e_fixture.py` (семантические ожидания фикстуры);
+  - архивирует `e2e-fixture-work/{snakemake.log,benchmark_fixture.json,config,logs,results}`
+    через `actions/upload-artifact` с `if: always()`.
+- **Фикстура `ci_smoke`** (`benchmarks/profiles/ci_smoke.yaml`): 2 образца
+  (1 vs 1), 2 описательные модели (`Condition`, `Batch`), 80 синтетических
+  генов, `features: [plots]`, синтетический кэш аннотаций/генных наборов
+  (`resources/annotation_cache/bench`, без сети), `organism.profile: custom`,
+  `legacy: false`. `modern_de` остаётся в явном
+  `two_sample_log2fc_only`-режиме; inferential-шаги не симулируются.
+- **Legacy-disabled путь**: `analysis_plan.json` фиксирует шаги `prepare`,
+  `de`, `heatmaps`, `indetails`, `kegg_viz`, `enrichment_*`, `profile_*`,
+  `summaries` как `not_applicable_for_organism` (`legacy=false`), а
+  `bin/check_e2e_fixture.py` дополнительно проверяет отсутствие legacy
+  артефактов (`results/prepare.manifest.json`, `CPMs.tsv`,
+  `results/models/*/de/de.manifest.json` и т. п.).
+- **Проверка `run:`-правил:** verifier требует наличия валидных результатов
+  правил, реализованных через Snakemake `run:` (а не `shell:`):
+  `analysis_plan` (`results/analysis_plan.json`), `report_params`
+  (`report_params.json`), `summary_report_params`
+  (`summary_report_params.json`), `dashboard` (`dashboard.manifest.json` +
+  `logs/dashboard.log`) и `run_manifest` (`results/run_manifest.json` +
+  `logs/run_manifest.log`). Также проверяются ключевые манифесты/HTML/Excel
+  (`modern_de` и stage-манифесты, `de_comparison`/`enrichplot` со статусом
+  `skipped (descriptive ...)`, `de_excel`, QC, `cross_model`, `gene_lookup`,
+  `publication`, модельные и сводный Quarto-отчёты).
+- **Окружение:** отдельное минимальное pinned окружение
+  `workflow/envs/rtrans-e2e-ci.yaml` (Snakemake 9.27.2, Quarto 1.11.9 +
+  dart-sass 1.101.0/Deno 2.9.8/Pandoc 3.10/esbuild 0.28.1, R 4.5.3,
+  `data.table`/`ggplot2`/`ggrepel`/`jsonlite`/`yaml`/`base64enc`/`digest`/
+  `knitr`/`rmarkdown`, Python-утилиты; без Bioconductor inference-пакетов,
+  которые остаются в `rtrans-bioc-ci.yaml`). Micromamba-окружение кэшируется
+  (`cache-environment`, `cache-downloads`), Quarto-раскладка чинится
+  `bin/postinstall-quarto-fix.sh`.
+- **Локальный запуск:** тот же набор команд описан в `README.md` и
+  `benchmarks/README.md`:
+  `python benchmarks/run_fixture.py generate --profile ci_smoke ...` →
+  `(cd ... && snakemake all --cores 2)` →
+  `python bin/check_results.py --results ... --config ...` →
+  `python bin/check_run.py --results ...` →
+  `python bin/check_e2e_fixture.py --project ... --profile ci_smoke`.
+- **Тесты проводки:** `tests/test_e2e_ci.py` проверяет job/окружение/шаги/
+  артефакты CI, профиль `ci_smoke` (генерация, legacy-disabled план,
+  валидность конфигурации), наличие `run:`-блоков у проверяемых правил,
+  документацию и fail-fast verifier; `tests/test_benchmark_fixtures.py`
+  продолжает покрывать три измерительных профиля.

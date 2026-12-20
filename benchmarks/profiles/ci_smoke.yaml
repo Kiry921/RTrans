@@ -1,0 +1,24 @@
+# Minimal runnable fixture profile for the offline end-to-end CI job (#32).
+# Two samples (1 vs 1), two descriptive models, synthetic cached annotation
+# and features limited to the packages available in the pinned e2e CI env.
+# Two samples keep modern_de in the explicitly supported two-sample
+# log2FC-only mode (no DESeq2/limma/GSVA inference), while the DAG still
+# exercises annotation cache reuse, modern_de stages, QC, de_comparison,
+# enrichplot skip path, cross_model, gene_lookup, de_excel, reports,
+# dashboard, publication and run_manifest.
+schema_version: 1
+name: ci_smoke
+description: >-
+  Offline CI smoke fixture: 2 samples (1 vs 1), 2 descriptive models,
+  80 synthetic genes, features limited to [plots] (no Bioconductor inference).
+seed: 20261218
+n_genes: 80
+n_sets: 2
+set_size: 5
+samples:
+  - {sample: ci_ctrl, Condition: control, Batch: low}
+  - {sample: ci_treat, Condition: treatment, Batch: high}
+models:
+  - {name: Condition, slug: condition}
+  - {name: Batch, slug: batch}
+features: [plots]

@@ -19,7 +19,9 @@ Snakemake и современный стек R/Bioconductor.
 - [micromamba](https://mamba.readthedocs.io/) или conda/mamba для окружения из
   `workflow/envs/rtrans.yaml` (R 4.5, Bioconductor 3.22, Snakemake 9);
   для Bioconductor-интеграции/Quarto-тестов CI использует отдельное pinned
-  окружение `workflow/envs/rtrans-bioc-ci.yaml`.
+  окружение `workflow/envs/rtrans-bioc-ci.yaml`, а для офлайн
+  end-to-end Snakemake-прогона — минимальное pinned окружение
+  `workflow/envs/rtrans-e2e-ci.yaml`.
 
 ## Быстрый старт
 
@@ -1972,6 +1974,18 @@ never credited», missing/partial манифестов и версий, план
   обновление эталонов — `tests/bioc/update_baselines.R` (только после ревью
   diff, см. `tests/bioc/README.md`); статическая проводка проверяется
   `tests/test_bioc_ci.py`;
+- **офлайн end-to-end Snakemake-фикстура (issue #32)**: job `e2e-fixture`
+  генерирует маленький сетевой-независимый проект через
+  `benchmarks/run_fixture.py generate --profile ci_smoke` (2 образца 1 vs 1,
+  2 модели, 80 синтетических генов, кэш аннотаций/генных наборов без сети,
+  `organism.profile: custom`, `legacy: false`), выполняет реальный DAG
+  `snakemake all --cores 2`, затем проверяет результаты
+  `bin/check_results.py --config`, `bin/check_run.py` и
+  `bin/check_e2e_fixture.py` (ключевые манифесты/отчёты, выводы правил с
+  `run:`, включая `analysis_plan`/`report_params`/`summary_report_params`/
+  `dashboard`/`run_manifest`, и legacy-disabled путь для не-legacy организма).
+  Статическая проводка профиля/окружения/CI проверяется
+  `tests/test_e2e_ci.py`;
 - **dry-run** Snakemake (`snakemake -n --cores 1`) на конфигурации примера.
 
 Локальный/серверный запуск:
@@ -1990,6 +2004,20 @@ Rscript tests/test_cross_model.R
 # в окружении workflow/envs/rtrans-bioc-ci.yaml (Linux, R/Bioc/Quarto):
 Rscript tests/test_bioc_integration.R
 Rscript tests/bioc/update_baselines.R   # только при намеренном обновлении эталонов
+```
+
+Локально тот же офлайн end-to-end прогон, что и в CI (Linux, окружение
+`workflow/envs/rtrans-e2e-ci.yaml`, после `bin/postinstall-quarto-fix.sh`):
+
+```bash
+rm -rf /tmp/rtrans_e2e_ci && mkdir -p /tmp/rtrans_e2e_ci
+python benchmarks/run_fixture.py generate --profile ci_smoke \
+  --out-dir /tmp/rtrans_e2e_ci --link-mode copy
+(cd /tmp/rtrans_e2e_ci && snakemake all --cores 2)
+python bin/check_results.py --results /tmp/rtrans_e2e_ci/results \
+  --config /tmp/rtrans_e2e_ci/config/config.yaml
+python bin/check_run.py --results /tmp/rtrans_e2e_ci/results
+python bin/check_e2e_fixture.py --project /tmp/rtrans_e2e_ci --profile ci_smoke
 ```
 
 CI-job `python-tests` устанавливает `pyyaml openpyxl pandas jsonschema` и
@@ -2012,6 +2040,15 @@ R.utils для gzip-TSV) чинит раскладку Quarto
 `bioc-integration-artifacts/` (логи, результаты, diff метрик, диагностика)
 публикуется артефактом `actions/upload-artifact` с `if: always()` даже при
 падении.
+Отдельный job `e2e-fixture` (`ubuntu-24.04`, `timeout-minutes: 30`)
+использует минимальное pinned окружение `workflow/envs/rtrans-e2e-ci.yaml`
+(Snakemake 9.27.2, Quarto 1.11.9 + dart-sass/Deno/Pandoc/esbuild, R 4.5.3 и
+только нужные для `ci_smoke` R-пакеты без Bioconductor-inference), кэширует
+micromamba-окружение, чинит раскладку Quarto, запускает офлайн-фикстуру
+`ci_smoke` через `benchmarks/run_fixture.py` и `snakemake all --cores 2`,
+выполняет `bin/check_results.py --config`, `bin/check_run.py` и
+`bin/check_e2e_fixture.py`, а `e2e-fixture-work/{snakemake.log,config,logs,results}`
+архивирует `actions/upload-artifact` с `if: always()`.
 
 ## Структура репозитория
 
@@ -2021,12 +2058,14 @@ workflow/rules/                правила (*.smk)
 workflow/scripts/              CLI-скрипты шагов и общие R-хелперы
 workflow/envs/rtrans.yaml      закреплённое окружение
 workflow/envs/rtrans-bioc-ci.yaml  pinned-окружение CI для Bioconductor/Quarto (issue #8)
+workflow/envs/rtrans-e2e-ci.yaml   минимальное pinned-окружение CI для офлайн e2e-фикстуры (issue #32)
 workflow/schemas/              JSON-схема config.yaml
 config/                        сконвертированная конфигурация примера
 bin/rtrans-params-to-yaml.py   конвертер Excel → config/
 bin/check_config.py            проверка config.yaml (схема, модели, consistency; --configfile/--json)
 bin/check_results.py           проверка манифестов/файлов/отчётов (--config, включая run_manifest)
 bin/check_run.py               проверка целостности run_manifest (SHA-256, same-size) и RO-Crate экспорт
+bin/check_e2e_fixture.py       проверка ключевых артефактов/run:-правил офлайн e2e-фикстуры (issue #32)
 bin/rtrans                     исполняемый POSIX-лаунчер CLI (rtrans compare, issue #20)
 bin/rtrans.py                  CLI rtrans: подкоманда compare (issue #20)
 workflow/scripts/compare_runs.py  сравнение двух запусков: metadata/design/effects/корреляции/HTML (issue #20)
@@ -2068,14 +2107,14 @@ workflow/rules/dashboard.smk  правило dashboard (results/dashboard/*)
 workflow/scripts/summarize_benchmarks.py  суммаризация benchmark TSV → TSV/HTML/манифест (#11)
 workflow/rules/benchmarks.smk  опциональная цель benchmark_summary/benchmarks_all (#11)
 benchmarks/                    фикстуры/профили нагрузки, runner, сравнение, snapshot дефолтов (#11)
-benchmarks/profiles/           описания профилей descriptive/replicated/many_model
+benchmarks/profiles/           описания профилей descriptive/replicated/many_model + ci_smoke (#32)
 benchmarks/baselines/          шаблон для серверных измерений (unmeasured)
 tests/                         Python unit-тесты и R-интеграционные тесты
 tests/fixtures/bioc/           детерминированный фикстур 80 генов × 8 образцов (issue #8)
 tests/reference/bioc/baseline.json  reviewed-эталоны и допуски численной регрессии
 tests/bioc/README.md           обновление baseline и диагностика CI (issue #8)
 tests/bioc/update_baselines.R  обновление эталонов после ревью
-.github/workflows/ci.yml       CI: тесты, check_config, Snakemake dry-run, bioc-integration
+.github/workflows/ci.yml       CI: тесты, check_config, Snakemake dry-run, bioc-integration, e2e-fixture (#32)
 legacy/                        оригинальный код RTrans (справочник)
 examples/                      пример книги параметров
 counts_data/                   пример данных (84 образца, человек)
