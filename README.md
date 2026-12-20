@@ -204,6 +204,20 @@ self-contained inline pages. Reproducible benchmarks and recommended limits:
 (see `benchmarks/README.md`).
 
 
+## Prospective power and sample size
+
+The opt-in standalone tool `python bin/rtrans-power.py` (stdlib only, plus
+PyYAML for YAML configs; `workflow/scripts/power_analysis.py`) performs
+deterministic negative-binomial (NB2) power and sample-size calculations for
+`two_group`, `paired` and `multi_group` designs with explicit contrasts,
+dispersion/BCV or pilot-count method-of-moments estimates, and mandatory
+explicit effect sizes (never guessed). It writes a reproducible Markdown
+report, TSV results and a manifest with parameters/assumptions/software
+versions/SHA-256 inputs; it is not part of the default DAG or config schema.
+See [docs/power_analysis.md](docs/power_analysis.md) and
+`examples/power_analysis/example_config.yaml`.
+
+
 ```bash
 python bin/check_config.py config/config.yaml
 python -m unittest discover -s tests -p "test_*.py" -v
