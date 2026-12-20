@@ -42,6 +42,16 @@ Raw benchmark files live under `logs/` (ignored by git), **not** under
 `bin/check_results.py` expectations or `results/run_manifest.json` artifact
 lists.  Snakemake rewrites a benchmark file whenever the rule executes.
 
+**External-process attribution (issue #33).**  Snakemake benchmarks a `run:`
+block against the long-lived controller process, so CPU/memory of those rows
+is not attributable to the job (previously `run_manifest` showed 15.05 s CPU
+for 0.31 s wall at `threads: 1`).  Every benchmarked rule therefore executes
+in a dedicated external process: `shell:` CLI scripts or `script:` wrappers
+(`workflow/scripts/rule_analysis_plan.py`, `rule_report_params.py`,
+`rule_summary_report_params.py`, `rule_run_manifest.py`, `rule_dashboard.py`,
+`rule_de_excel.py`).  `tests/test_benchmarks_wiring.py` rejects any rule that
+has both `benchmark:` and an in-process `run:` block.
+
 `--benchmark-extended` adds extra columns (for example `job`, `rule`,
 `wildcards`, `params`, `log`, `threads`); the summarizer accepts both the
 standard and extended formats and never treats missing columns as zero.
@@ -62,7 +72,8 @@ python workflow/scripts/summarize_benchmarks.py \
 
 Outputs (all in `logs/benchmarks/summary/`):
 
-- `benchmark_jobs.tsv` — one normalized row per benchmark job;
+- `benchmark_jobs.tsv` — one normalized row per benchmark job (including
+  `status` = `ok` / `error` / `unattributable`, `cpu_wall_ratio` and `error`);
 - `benchmark_summary.tsv` — aggregation by rule + model (elapsed wall time,
   CPU time, peak RSS/VMS/USS/PSS, I/O, mean load, threads, job counts,
   share of total elapsed, explicit `n_missing_*` counters);
@@ -71,13 +82,28 @@ Outputs (all in `logs/benchmarks/summary/`):
   by elapsed share, per-rule/model table, issues and configured resources;
 - `benchmark_summary.manifest.json` — `files`, `file_sizes`, `status`
   (`ok` / `partial` / `failed` / `empty`), parsed file details, explicit
-  issues (missing/empty/broken files or columns) and the effective
-  `resources:` block from config.
+  issues (missing/empty/broken files or columns), attribution policy,
+  `unattributable_job_count`, `excluded_job_count`, `unattributable_jobs`
+  details and the effective `resources:` block from config.
 
 Missing values are written as `NA` and counted; a broken/empty benchmark file
 is recorded as an error.  `--strict` makes the CLI exit non-zero when status
 is not `ok` (the Snakemake rule intentionally still writes the report and
 records the status).
+
+**Impossible/unattributable rows are rejected, never summed.**  When a row
+reports `threads` (Snakemake `--benchmark-extended`), its `cpu_time` must be
+plausible for that thread count and wall time (`cpu_time <= elapsed *
+max(1, threads) * 1.25 + 0.05 s`) and `mean_load <= threads * 100% * 1.25`.
+Rows exceeding these limits (for example a 15 s controller CPU on a 0.3 s
+single-threaded job) are marked `status=unattributable` with an error issue,
+excluded from `benchmark_summary.tsv`/`benchmark_by_rule.tsv`/HTML totals,
+and make the summary `partial` (or `failed` if no valid rows remain).
+Rows without a `threads` column are not judged by the tight per-thread limit
+because multi-core CPU > wall is legitimate there; only extreme ratios
+(`cpu/wall > 32x` or `mean_load > 3200%`) are rejected as unattributable.
+Short jobs that finish before Snakemake can sample CPU/memory remain explicit
+`NA` (never zero and never replaced by controller values).
 
 The `benchmark_summary`/`benchmarks_all` target is **not** part of `all`:
 benchmarking is optional telemetry and does not alter existing default
@@ -181,23 +207,33 @@ with `if: always()`.
 
 ### Recorded server measurement (2026-12-18)
 
-First server run on `eimb2-internal` (`--cores 4`, Snakemake 9.27.2, R 4.5.3,
+### Recorded server measurement (2026-12-20, issue #33 attribution fix)
+
+Server run on `eimb2-internal` (`--cores 4`, Snakemake 9.27.2, R 4.5.3,
 Python 3.12.16, Quarto 1.11.9, environment `workflow/envs/rtrans.yaml` +
-`bin/postinstall-quarto-fix.sh`) completed all three profiles with summary
-status `ok` (0 issues).  Raw comparison artifacts are on the server under
-`/local/klimovKA/rtrans_trials/benchmark_issue11/comparison/`; the reviewed
-per-rule snapshot is committed as
-`benchmarks/baselines/measured_baseline.yaml` (`status: measured`):
+`bin/postinstall-quarto-fix.sh`) with the issue #33 fix (code copied to
+`/tmp/rtrans_issue33_code`) completed all three profiles with summary status
+`ok` (0 issues, `unattributable_job_count=0`).  Raw artifacts and regenerated
+summaries/comparison are under
+`/local/klimovKA/rtrans_trials/benchmark_issue33/`; the reviewed per-rule
+snapshot is committed as `benchmarks/baselines/measured_baseline.yaml`
+(`status: measured`):
 
 | Profile | Rules / jobs | Elapsed (s) | CPU (s) | Peak RSS (MB) | Top rule |
 |---|---|---|---|---|---|
-| `descriptive` | 11 / 16 | 35.43 | 103.52 | 950.24 | `modern_de` (18.15 s) |
-| `replicated` | 11 / 16 | 68.10 | 137.24 | 1197.51 | `modern_de` (32.48 s) |
-| `many_model` | 11 / 51 | 276.06 | 438.17 | 1201.04 | `modern_de` (146.44 s for 9 models) |
+| `descriptive` | 20 / 30 | 45.35 | 32.30 | 718.40 | `modern_de_genesets` (16.43 s) |
+| `replicated` | 20 / 30 | 82.99 | 69.62 | 866.76 | `modern_de_genesets` (22.39 s) |
+| `many_model` | 20 / 100 | 338.93 | 293.65 | 866.70 | `modern_de_genesets` (100.64 s for 9 models) |
 
-These are synthetic-fixture observations for relative scaling, not real-study
-resource requirements; requested `resources:` defaults were kept unchanged.
-The empty template `measured_baseline.template.yaml` remains for future runs.
+The previous 2026-12-18 run (`/local/klimovKA/rtrans_trials/benchmark_issue11/`)
+included ~74.8 s of Snakemake-controller CPU in `descriptive` because four
+rules ran in-process via `run:` (e.g. `run_manifest` 15.05 s CPU for 0.31 s
+wall); those numbers are superseded and must not be used to tune defaults.
+Short jobs that finished before Snakemake could sample CPU/memory are explicit
+`null`/`NA` in the baseline (never zero-imputed).  These are synthetic-fixture
+observations for relative scaling, not real-study resource requirements;
+requested `resources:` defaults were kept unchanged.  The empty template
+`measured_baseline.template.yaml` remains for future runs.
 
 ## Counts cache benchmark: overlapping vs disjoint models (issue #10)
 
@@ -266,12 +302,17 @@ does not change `resources:` defaults (issue #11 policy).
 1. Run the three profiles on the server with a fixed `--cores` value (start
    with `--cores 4`; also run `--cores 1` if thread scaling is being studied).
 2. Inspect `<project>/logs/benchmarks/summary/benchmark_summary.manifest.json`
-   for status (`ok` expected; investigate any `partial`/`failed` issues) and
+   for status (`ok` expected; investigate any `partial`/`failed` issues),
+   `unattributable_job_count` (`0` expected; non-zero means a row had
+   impossible CPU/wall attribution and was excluded from totals) and
    `<project>/logs/benchmarks/summary/benchmark_summary.html` /
    `benchmark_by_rule.tsv` for per-rule timings, CPU, peak RSS/USS/PSS and I/O.
+   Explicit `NA` CPU/memory for short jobs is expected and must stay `null` in
+   the baseline, never zero-filled.
 3. Copy `benchmarks/baselines/measured_baseline.template.yaml` to
    `benchmarks/baselines/measured_baseline.yaml`, fill host/versions/cores/
-   command and the observed per-profile metrics, and commit it with the
+   command and the observed per-profile metrics (keep `unattributable_job_count`
+   and `excluded_job_count` from each profile manifest), and commit it with the
    reviewable measurement artifacts (or attach artifacts to the PR).
 4. Only after reviewing those measurements, update:
    - the measured-resources table in `docs/architecture.md` section 18 and

@@ -83,6 +83,7 @@ rule report_params:
         config = os.path.join(ROOT, "config", "config.yaml"),
         script = os.path.join(SCRIPTS_DIR, "report_params.py"),
         plan_script = os.path.join(SCRIPTS_DIR, "analysis_plan.py"),
+        rule_script = os.path.join(SCRIPTS_DIR, "rule_report_params.py"),
     output:
         params_file = os.path.join(RESULTS, "models", "{model}", "report", "report_params.json"),
     params:
@@ -91,22 +92,14 @@ rule report_params:
         model_name = lambda wildcards: SLUG_TO_MODEL[wildcards.model],
         organism_label = "{} ({})".format(ORGANISM.get("name", ORGANISM_KEY), ORGANISM_KEY),
         manifests = lambda wildcards: model_manifests_map(wildcards.model),
+        analysis_plan = lambda wildcards: plan_report_summary(ANALYSIS_PLAN, slug=wildcards.model),
     threads: 1
     resources:
         mem_mb = 200,
     benchmark:
         os.path.join(LOGS, "benchmarks", "models", "{model}", "report_params.tsv")
-    run:
-        write_model_report_params(
-            output.params_file,
-            root=params.root,
-            results_dir=params.results_dir,
-            slug=wildcards.model,
-            model=params.model_name,
-            organism=params.organism_label,
-            manifests=params.manifests,
-            analysis_plan=plan_report_summary(ANALYSIS_PLAN, slug=wildcards.model),
-        )
+    script:
+        os.path.join(SCRIPTS_DIR, "rule_report_params.py")
 
 
 rule report:
@@ -148,6 +141,7 @@ rule summary_report_params:
         config = os.path.join(ROOT, "config", "config.yaml"),
         script = os.path.join(SCRIPTS_DIR, "report_params.py"),
         plan_script = os.path.join(SCRIPTS_DIR, "analysis_plan.py"),
+        rule_script = os.path.join(SCRIPTS_DIR, "rule_summary_report_params.py"),
     output:
         params_file = os.path.join(RESULTS, "reports", "summary_report_params.json"),
     params:
@@ -155,20 +149,14 @@ rule summary_report_params:
         results_dir = RESULTS,
         models = MODELS,
         manifests = summary_manifests_map(),
+        analysis_plan = plan_report_summary(ANALYSIS_PLAN),
     threads: 1
     resources:
         mem_mb = 200,
     benchmark:
         os.path.join(LOGS, "benchmarks", "summary_report_params.tsv")
-    run:
-        write_summary_report_params(
-            output.params_file,
-            root=params.root,
-            results_dir=params.results_dir,
-            models=params.models,
-            manifests=params.manifests,
-            analysis_plan=plan_report_summary(ANALYSIS_PLAN),
-        )
+    script:
+        os.path.join(SCRIPTS_DIR, "rule_summary_report_params.py")
 
 
 rule summary_report:

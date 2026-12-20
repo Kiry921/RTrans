@@ -53,6 +53,7 @@ def analysis_plan_rule_inputs(wildcards=None):
         "config": os.path.join(ROOT, "config", "config.yaml"),
         "organisms": profile_file,
         "script": os.path.join(SCRIPTS_DIR, "analysis_plan.py"),
+        "rule_script": os.path.join(SCRIPTS_DIR, "rule_analysis_plan.py"),
     }
 
 
@@ -63,14 +64,14 @@ rule analysis_plan:
         plan = ANALYSIS_PLAN_TARGET,
     params:
         root = ROOT,
+        plan = ANALYSIS_PLAN,
     threads: 1
     resources:
         mem_mb = 200,
     benchmark:
         os.path.join(LOGS, "benchmarks", "analysis_plan.tsv")
-    run:
-        from analysis_plan import write_analysis_plan
-        write_analysis_plan(output.plan, ANALYSIS_PLAN)
+    script:
+        os.path.join(SCRIPTS_DIR, "rule_analysis_plan.py")
 
 
 rule annotations_all:

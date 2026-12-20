@@ -19,6 +19,15 @@ empty, malformed or unreadable benchmark files are reported explicitly in the
 manifest ``issues`` and ``files_detail``; the summary status is one of
 ``ok``, ``partial``, ``failed`` or ``empty``.
 
+Impossible benchmark attributions (issue #33) are detected per row: when a
+row reports ``threads`` and its ``cpu_time`` (or ``mean_load``) is physically
+implausible for that thread count and wall time (for example, a long-lived
+Snakemake process measured for an in-process ``run:`` block), the row is
+marked ``unattributable`` with an explicit error issue and excluded from all
+aggregates instead of being silently summed.  ``benchmark_summary.manifest.json``
+records ``unattributable_job_count``, ``excluded_job_count`` and the
+``unattributable_jobs`` details.
+
 Units follow Snakemake's benchmark file conventions:
   * elapsed time: ``s`` (seconds) and/or ``h:m:s``;
   * ``max_rss``/``max_vms``/``max_uss``/``max_pss``: MB;
@@ -52,9 +61,26 @@ JOB_COLUMNS = [
     "file", "row", "rule", "model", "category", "status",
     "elapsed_s", "cpu_time_s", "mean_load",
     "max_rss_mb", "max_vms_mb", "max_uss_mb", "max_pss_mb",
-    "io_in_bytes", "io_out_bytes", "threads",
+    "io_in_bytes", "io_out_bytes", "threads", "cpu_wall_ratio",
     "missing_columns", "error",
 ]
+
+# Plausibility limits for benchmark attribution (issue #33).  Snakemake
+# ``benchmark:`` measures CPU time of a job's process tree; with declared
+# ``threads=T`` the summed CPU time cannot exceed roughly T * wall time.  A
+# much larger ratio indicates that a long-lived parent process (e.g. the
+# Snakemake controller for ``run:`` blocks) was measured instead of the job,
+# or that threads were misdeclared.  Small tolerances cover timer/rounding
+# noise for very short jobs.
+CPU_WALL_TOLERANCE_FACTOR = 1.25
+CPU_WALL_TOLERANCE_SLACK_S = 0.05
+MEAN_LOAD_PERCENT_PER_THREAD = 100.0
+# Standard-format benchmark TSVs lack the written ``threads`` column.  Ratios
+# above this (or mean_load above 100% per thread) are still not plausible for
+# RTrans rules (max declared threads is 4); reject them explicitly instead of
+# silently summing them into totals.
+UNKNOWN_THREADS_MAX_CPU_WALL_RATIO = 32.0
+UNKNOWN_THREADS_MAX_MEAN_LOAD_PERCENT = UNKNOWN_THREADS_MAX_CPU_WALL_RATIO * MEAN_LOAD_PERCENT_PER_THREAD
 
 AGGREGATE_COLUMNS = [
     "job_count",
@@ -80,7 +106,7 @@ COLUMN_ALIASES = {
     "mean_load": ("mean_load", "mean_load_pct"),
     "cpu_time_s": ("cpu_time", "cpu_time_s"),
     "threads": ("threads",),
-    "rule": ("rule",),
+    "rule": ("rule", "rule_name"),
     "model": ("model",),
     "wildcards": ("wildcards",),
 }
@@ -264,6 +290,93 @@ def _default_multiplier_for_column(col_norm, kind):
     return 1.0
 
 
+def _cpu_wall_ratio(values):
+    elapsed = values.get("elapsed_s")
+    cpu = values.get("cpu_time_s")
+    if elapsed is None or cpu is None:
+        return None
+    try:
+        elapsed = float(elapsed)
+        cpu = float(cpu)
+    except (TypeError, ValueError):
+        return None
+    if not (math.isfinite(elapsed) and math.isfinite(cpu)) or elapsed <= 0:
+        return None
+    return cpu / elapsed
+
+
+def benchmark_attribution_error(values):
+    """Return an explicit reason when a row's CPU/load metrics are impossible.
+
+    Rows with known threads are validated against the per-thread CPU/wall and
+    mean_load limits.  Rows without a parsed ``threads`` column cannot be
+    judged tightly (multi-core jobs can legitimately have CPU > wall time), so
+    only extreme ratios/loads above the unknown-threads limits are rejected.
+    Returns ``None`` for plausible rows.  Impossible rows are never folded
+    into aggregates.
+    """
+    elapsed = values.get("elapsed_s")
+    cpu = values.get("cpu_time_s")
+    mean_load = values.get("mean_load")
+    threads = values.get("threads")
+    if threads is None:
+        if elapsed is not None and elapsed > 0:
+            if cpu is not None and cpu > elapsed * UNKNOWN_THREADS_MAX_CPU_WALL_RATIO:
+                ratio = cpu / elapsed
+                return (
+                    f"impossible benchmark attribution (unattributable): cpu_time {cpu:g}s is "
+                    f"{ratio:.1f}x elapsed {elapsed:g}s with unknown threads "
+                    f"(limit {UNKNOWN_THREADS_MAX_CPU_WALL_RATIO:g}x); refusing "
+                    "to sum attributed controller-process CPU"
+                )
+            if mean_load is not None and math.isfinite(float(mean_load)) and (
+                float(mean_load) > UNKNOWN_THREADS_MAX_MEAN_LOAD_PERCENT
+            ):
+                return (
+                    f"impossible benchmark attribution (unattributable): mean_load {float(mean_load):g}% "
+                    f"with unknown threads exceeds "
+                    f"{UNKNOWN_THREADS_MAX_MEAN_LOAD_PERCENT:g}%"
+                )
+        return None
+    t = max(1, int(threads))
+    if elapsed is not None:
+        try:
+            elapsed = float(elapsed)
+        except (TypeError, ValueError):
+            return None
+        if elapsed <= 0:
+            if cpu is not None and float(cpu) > 0:
+                return (
+                    f"impossible benchmark attribution (unattributable): cpu_time={float(cpu):g}s "
+                    f"with non-positive elapsed time ({elapsed:g}s) for threads={t}"
+                )
+        elif cpu is not None:
+            cpu = float(cpu)
+            limit = elapsed * t * CPU_WALL_TOLERANCE_FACTOR + CPU_WALL_TOLERANCE_SLACK_S
+            if cpu > limit:
+                ratio = cpu / elapsed
+                return (
+                    f"impossible benchmark attribution (unattributable): cpu_time {cpu:g}s is "
+                    f"{ratio:.1f}x elapsed {elapsed:g}s with threads={t} "
+                    f"(plausible limit {limit:.3g}s); likely measured a long-lived "
+                    "parent process (in-process run: rule) or threads are misdeclared"
+                )
+    if mean_load is not None and elapsed is not None and elapsed > 0:
+        try:
+            load = float(mean_load)
+        except (TypeError, ValueError):
+            load = None
+        load_limit = (
+            t * MEAN_LOAD_PERCENT_PER_THREAD * CPU_WALL_TOLERANCE_FACTOR + 1.0
+        )
+        if load is not None and math.isfinite(load) and load > load_limit:
+            return (
+                f"impossible benchmark attribution (unattributable): mean_load {load:g}% exceeds "
+                f"plausible limit {load_limit:.3g}% for threads={t}"
+            )
+    return None
+
+
 def _parse_row_values(raw_row, header_map, detected):
     values = {}
     errors = []
@@ -347,6 +460,7 @@ def parse_benchmark_file(path, rel_path=None):
         "status": "ok",
         "rows_expected": 0,
         "rows_parsed": 0,
+        "rows_unattributable": 0,
         "missing_columns": [],
         "error": None,
     }
@@ -430,13 +544,23 @@ def parse_benchmark_file(path, rel_path=None):
         wildcard_model = _extract_wildcard_value(row_text("wildcards"))
         model = col_model or path_model or wildcard_model or "(global)"
 
-        if errors:
-            msg = f"row {idx}: " + "; ".join(errors)
+        attribution_error = None
+        if not errors:
+            attribution_error = benchmark_attribution_error(values)
+
+        if errors or attribution_error:
+            row_problems = list(errors)
+            if attribution_error:
+                row_problems.append(attribution_error)
+            status = "error" if errors else "unattributable"
+            if attribution_error and not errors:
+                detail["rows_unattributable"] += 1
+            msg = f"row {idx}: " + "; ".join(row_problems)
             row_errors.append(msg)
             issues.append({"severity": "error", "file": rel, "message": msg})
             jobs.append({
                 "file": rel, "row": idx, "rule": rule, "model": model,
-                "category": rule_category(rule), "status": "error",
+                "category": rule_category(rule), "status": status,
                 "elapsed_s": values.get("elapsed_s"),
                 "cpu_time_s": values.get("cpu_time_s"),
                 "mean_load": values.get("mean_load"),
@@ -447,8 +571,9 @@ def parse_benchmark_file(path, rel_path=None):
                 "io_in_bytes": values.get("io_in_bytes"),
                 "io_out_bytes": values.get("io_out_bytes"),
                 "threads": values.get("threads"),
+                "cpu_wall_ratio": _cpu_wall_ratio(values),
                 "missing_columns": ";".join(missing_columns),
-                "error": "; ".join(errors),
+                "error": "; ".join(row_problems),
             })
             continue
 
@@ -465,6 +590,7 @@ def parse_benchmark_file(path, rel_path=None):
             "io_in_bytes": values.get("io_in_bytes"),
             "io_out_bytes": values.get("io_out_bytes"),
             "threads": values.get("threads"),
+            "cpu_wall_ratio": _cpu_wall_ratio(values),
             "missing_columns": ";".join(missing_columns),
             "error": "",
         })
@@ -649,14 +775,16 @@ def render_html(summary_rows, rule_rows, jobs, issues, resources_config,
                 status, generated_at):
     error_count = sum(1 for i in issues if i.get("severity") == "error")
     warning_count = sum(1 for i in issues if i.get("severity") == "warning")
-    elapsed_vals = [j["elapsed_s"] for j in jobs if j.get("elapsed_s") is not None]
+    valid_jobs = [j for j in jobs if j.get("status") == "ok" and j.get("elapsed_s") is not None]
+    excluded_jobs = [j for j in jobs if j.get("status") not in ("ok", "error")]
+    elapsed_vals = [j["elapsed_s"] for j in valid_jobs if j.get("elapsed_s") is not None]
     total_elapsed = sum(elapsed_vals) if elapsed_vals else None
-    cpu_vals = [j["cpu_time_s"] for j in jobs if j.get("cpu_time_s") is not None]
+    cpu_vals = [j["cpu_time_s"] for j in valid_jobs if j.get("cpu_time_s") is not None]
     total_cpu = sum(cpu_vals) if cpu_vals else None
-    rss_vals = [j["max_rss_mb"] for j in jobs if j.get("max_rss_mb") is not None]
+    rss_vals = [j["max_rss_mb"] for j in valid_jobs if j.get("max_rss_mb") is not None]
     peak_rss = max(rss_vals) if rss_vals else None
     io_vals = [
-        v for j in jobs for v in (j.get("io_in_bytes"), j.get("io_out_bytes"))
+        v for j in valid_jobs for v in (j.get("io_in_bytes"), j.get("io_out_bytes"))
         if v is not None
     ]
     total_io = sum(io_vals) if io_vals else None
@@ -693,7 +821,8 @@ def render_html(summary_rows, rule_rows, jobs, issues, resources_config,
         f'<div class="meta">Generated at {html.escape(str(generated_at))} · '
         f'status <span class="badge {html.escape(status)}">{html.escape(status)}</span></div>',
         "<div class=\"cards\">",
-        f'<div class="card"><div class="label">Jobs</div><div class="value">{len(jobs)}</div></div>',
+        f'<div class="card"><div class="label">Jobs (valid / total)</div>'
+        f'<div class="value">{len(valid_jobs)} / {len(jobs)}</div></div>',
         f'<div class="card"><div class="label">Elapsed (wall)</div>'
         f'<div class="value">{_html_escape(total_elapsed)} s</div></div>',
         f'<div class="card"><div class="label">CPU time</div>'
@@ -702,13 +831,18 @@ def render_html(summary_rows, rule_rows, jobs, issues, resources_config,
         f'<div class="value">{_html_escape(peak_rss)} MB</div></div>',
         f'<div class="card"><div class="label">I/O total</div>'
         f'<div class="value">{html.escape(_format_bytes(total_io))}</div></div>',
+        f'<div class="card"><div class="label">Unattributable rows (excluded)</div>'
+        f'<div class="value">{len(excluded_jobs)}</div></div>',
         f'<div class="card"><div class="label">Errors / warnings</div>'
         f'<div class="value">{error_count} / {warning_count}</div></div>',
         "</div>",
         "<p>Units: elapsed/CPU in seconds; memory in MB (Snakemake benchmark "
         "convention); I/O in bytes. Missing values are shown as <code>NA</code> "
         "and counted explicitly; they are never imputed as zero. Shares are "
-        "percentages of total elapsed time across all parsed jobs.</p>",
+        "percentages of total elapsed time across valid jobs. Rows whose CPU "
+        "time is impossible for their declared threads/wall time are marked "
+        "<code>unattributable</code> in <code>benchmark_jobs.tsv</code>, "
+        "reported below and excluded from all aggregates.</p>",
     ]
     parts.append("<h2>Top rules by elapsed time (all models)</h2>")
     top_headers = [
@@ -771,15 +905,17 @@ def render_html(summary_rows, rule_rows, jobs, issues, resources_config,
         parts.append("<h2>All parsed jobs</h2>")
         job_headers = [
             "file", "row", "rule", "model", "status", "elapsed (s)",
-            "CPU (s)", "mean load", "max RSS (MB)", "max USS (MB)",
+            "CPU (s)", "CPU/wall", "mean load", "max RSS (MB)", "max USS (MB)",
             "max PSS (MB)", "I/O in (bytes)", "I/O out (bytes)", "threads",
+            "error",
         ]
         job_rows = [
             [
                 j["file"], j["row"], j["rule"], j["model"], j["status"],
-                j["elapsed_s"], j["cpu_time_s"], j["mean_load"],
-                j["max_rss_mb"], j["max_uss_mb"], j["max_pss_mb"],
-                j["io_in_bytes"], j["io_out_bytes"], j["threads"],
+                j["elapsed_s"], j["cpu_time_s"], j.get("cpu_wall_ratio"),
+                j["mean_load"], j["max_rss_mb"], j["max_uss_mb"],
+                j["max_pss_mb"], j["io_in_bytes"], j["io_out_bytes"],
+                j["threads"], j.get("error", ""),
             ]
             for j in jobs
         ]
@@ -860,6 +996,8 @@ def write_benchmark_summary(out_dir, benchmarks_dir, resources_config=None,
     error_count = sum(1 for i in issues if i.get("severity") == "error")
     warning_count = sum(1 for i in issues if i.get("severity") == "warning")
     valid_jobs = [j for j in jobs if j.get("status") == "ok" and j.get("elapsed_s") is not None]
+    unattributable_jobs = [j for j in jobs if j.get("status") == "unattributable"]
+    excluded_jobs = [j for j in jobs if j.get("status") != "ok"]
     if error_count and valid_jobs:
         status = "partial"
     elif error_count and not valid_jobs:
@@ -897,6 +1035,38 @@ def write_benchmark_summary(out_dir, benchmarks_dir, resources_config=None,
         "valid_file_count": sum(1 for d in details if d.get("status") in ("ok", "partial") and d.get("rows_parsed", 0) > 0),
         "job_count": len(valid_jobs),
         "total_job_rows": len(jobs),
+        "excluded_job_count": len(excluded_jobs),
+        "unattributable_job_count": len(unattributable_jobs),
+        "attribution_policy": {
+            "cpu_wall_tolerance_factor": CPU_WALL_TOLERANCE_FACTOR,
+            "cpu_wall_tolerance_slack_s": CPU_WALL_TOLERANCE_SLACK_S,
+            "mean_load_percent_per_thread": MEAN_LOAD_PERCENT_PER_THREAD,
+            "unknown_threads_max_cpu_wall_ratio": UNKNOWN_THREADS_MAX_CPU_WALL_RATIO,
+            "unknown_threads_max_mean_load_percent": UNKNOWN_THREADS_MAX_MEAN_LOAD_PERCENT,
+            "description": (
+                "Rows with known threads whose cpu_time exceeds "
+                "elapsed * max(1, threads) * tolerance + slack (or whose "
+                "mean_load exceeds 100% * threads * tolerance) are marked "
+                "unattributable and excluded from aggregation. Standard-format "
+                "rows without a threads column are rejected when cpu/wall "
+                "exceeds the unknown-threads ratio limit or mean_load is "
+                "physically implausible."
+            ),
+        },
+        "unattributable_jobs": [
+            {
+                "file": j.get("file"),
+                "row": j.get("row"),
+                "rule": j.get("rule"),
+                "model": j.get("model"),
+                "elapsed_s": j.get("elapsed_s"),
+                "cpu_time_s": j.get("cpu_time_s"),
+                "threads": j.get("threads"),
+                "cpu_wall_ratio": j.get("cpu_wall_ratio"),
+                "error": j.get("error"),
+            }
+            for j in unattributable_jobs
+        ],
         "issue_count": len(issues),
         "error_count": error_count,
         "warning_count": warning_count,
@@ -978,9 +1148,13 @@ def main(argv=None):
     else:
         print(
             "Benchmark summary status={status}: jobs={jobs}, files={files}, "
+            "excluded={excluded}, unattributable={unattributable}, "
             "issues={issues} (errors={errors}, warnings={warnings})".format(
                 status=manifest["status"], jobs=manifest["job_count"],
-                files=manifest["scanned_file_count"], issues=manifest["issue_count"],
+                files=manifest["scanned_file_count"],
+                excluded=manifest["excluded_job_count"],
+                unattributable=manifest["unattributable_job_count"],
+                issues=manifest["issue_count"],
                 errors=manifest["error_count"], warnings=manifest["warning_count"],
             )
         )

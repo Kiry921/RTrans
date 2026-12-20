@@ -30,28 +30,5 @@ rule run_manifest:
         mem_mb = config.get("resources", {}).get("run_manifest_mem_mb", 500),
     benchmark:
         os.path.join(LOGS, "benchmarks", "run_manifest.tsv")
-    run:
-        import os as _os
-        from run_manifest import write_run_manifest
-
-        result = write_run_manifest(
-            root=params.root,
-            config=config,
-            results_dir=params.results_dir,
-            validation_report=params.validation_report,
-            config_files=params.config_files,
-            mode="auto",
-            status="completed",
-            output_path=output.manifest,
-            options=params.options,
-        )
-        _os.makedirs(_os.path.dirname(params.log_file), exist_ok=True)
-        with open(params.log_file, "w", encoding="utf-8", newline="\n") as _fh:
-            m = result["manifest"]
-            _fh.write(
-                f"run_id={m['run_id']} mode={m['mode']} status={m['status']} "
-                f"parent={m.get('parent_run_id')} artifacts={m['artifacts']['count']} "
-                f"warnings={m['warning_count']} fallbacks={m['fallback_count']}\n"
-                f"archive={result['archive_dir']}\n"
-                f"manifest={result['output_path']}\n"
-            )
+    script:
+        os.path.join(SCRIPTS_DIR, "rule_run_manifest.py")

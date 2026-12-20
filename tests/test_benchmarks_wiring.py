@@ -51,6 +51,43 @@ class BenchmarksWiringTests(unittest.TestCase):
                                   common.index("def run_manifest_inputs(")]
         self.assertNotIn("benchmark", all_block_common)
 
+    def test_benchmarked_rules_do_not_use_in_process_run_blocks(self):
+        """Issue #33: Snakemake benchmarks ``run:`` blocks as the long-lived
+        controller process; every rule that declares ``benchmark:`` must
+        execute in an external process (``shell:`` or ``script:``)."""
+        rule_files = [ROOT / "Snakefile"] + sorted(
+            (ROOT / "workflow" / "rules").glob("*.smk")
+        )
+        offenders = []
+        benchmarked = {}
+        for rf in rule_files:
+            text = rf.read_text(encoding="utf-8")
+            for m in re.finditer(
+                r"^rule\s+([A-Za-z0-9_]+)\s*:\s*$.*?(?=^rule\s+|\Z)",
+                text, re.MULTILINE | re.DOTALL,
+            ):
+                name = m.group(1)
+                block = m.group(0)
+                if not re.search(r"^\s+benchmark:\s*\n", block, re.MULTILINE):
+                    continue
+                benchmarked[name] = block
+                if re.search(r"^\s+run:\s*$", block, re.MULTILINE):
+                    offenders.append(name)
+                if not re.search(
+                    r"^\s+(script|shell):", block, re.MULTILINE
+                ):
+                    offenders.append(name + " (no external script/shell)")
+        self.assertEqual(offenders, [])
+        for rule in (
+            "analysis_plan", "report_params", "summary_report_params",
+            "run_manifest", "dashboard", "de_excel", "de_excel_joint",
+        ):
+            self.assertIn(rule, benchmarked)
+            self.assertIsNotNone(
+                re.search(r"^\s+script:", benchmarked[rule], re.MULTILINE),
+                msg=rule,
+            )
+
     def test_rule_benchmarks_exist_under_logs_not_results(self):
         rule_dir = ROOT / "workflow" / "rules"
         snakefile = (ROOT / "Snakefile").read_text(encoding="utf-8")
@@ -185,6 +222,25 @@ class BenchmarksWiringTests(unittest.TestCase):
         for prof in ("descriptive", "replicated", "many_model"):
             self.assertIsInstance(data["profiles"][prof], dict)
             self.assertEqual(data["profiles"][prof]["summary_status"], "ok")
+            self.assertEqual(
+                data["profiles"][prof].get("unattributable_job_count", 0), 0,
+                f"{prof} baseline contains unattributable rows",
+            )
+            # Issue #33: formerly in-process run: rules must not report
+            # controller-process CPU above their single-thread wall time.
+            for rule in ("analysis_plan", "report_params",
+                         "summary_report_params", "run_manifest"):
+                entry = (data["profiles"][prof].get("rules") or {}).get(rule)
+                if not entry:
+                    continue
+                cpu = entry.get("cpu_s")
+                elapsed = entry.get("elapsed_s")
+                if cpu is None or elapsed is None:
+                    continue
+                self.assertLessEqual(
+                    float(cpu), float(elapsed) * 1.25 + 0.05,
+                    f"{prof}/{rule} has impossible CPU attribution in baseline",
+                )
 
     def test_defaults_not_changed_without_measurements(self):
         # Issue #11 requires measurements before changing scheduling defaults:

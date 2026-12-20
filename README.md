@@ -1698,7 +1698,12 @@ dashboard:
 `logs/benchmarks/models/<slug>/<rule>.tsv` для per-model правил и
 `logs/benchmarks/<rule>.tsv` для глобальных. Snakemake перезаписывает файл
 при каждом выполнении правила; поддерживаются стандартный формат и
-`--benchmark-extended`.
+`--benchmark-extended`. Все правила с `benchmark:` выполняются во внешнем
+процессе (`shell:`/`script:`); бывшие in-process `run:` правила
+(`analysis_plan`, `report_params`, `summary_report_params`, `run_manifest`,
+`dashboard`, `de_excel`, `de_excel_joint`) перенесены в
+`workflow/scripts/rule_*.py`, чтобы CPU/память не приписывались
+долгоживущему процессу Snakemake (issue #33).
 
 Суммаризация — отдельная опциональная цель (не входит в `all`, чтобы не
 менять существующий DAG/тесты):
@@ -1726,6 +1731,11 @@ python workflow/scripts/summarize_benchmarks.py \
   (`ok`/`partial`/`failed`/`empty`), детали файлов и явные `issues`.
   Пропущенные значения записываются как `NA` и считаются, а не заменяются
   нулём; `--strict` завершает CLI с ошибкой при статусе не `ok`.
+  Невозможная атрибуция CPU/памяти (например `cpu_time > elapsed` при
+  `threads: 1`, характерная для `run:`-блоков) помечается
+  `status=unattributable`, попадает в `issues`/`unattributable_jobs` и
+  исключается из всех агрегатов (`unattributable_job_count`,
+  `excluded_job_count`), а не суммируется молча (issue #33).
 
 Воспроизводимые фикстуры для трёх профилей нагрузки лежат в `benchmarks/`:
 
@@ -1756,11 +1766,17 @@ python benchmarks/compare_fixtures.py \
 
 Методика, ограничения и порядок обновления эталонов:
 `benchmarks/README.md` и `docs/architecture.md` раздел 18. Замеры выполнены
-на `eimb2-internal` (2026-12-18, `--cores 4`, Snakemake 9.27.2, R 4.5.3,
-Quarto 1.11.9): все три профиля (`descriptive`, `replicated`, `many_model`)
-завершились `ok`; сводка и per-rule метрики сохранены в
-`benchmarks/baselines/measured_baseline.yaml` (`status: measured`), таблица —
-в разделе 18. Шаблон для будущих замеров остаётся
+на `eimb2-internal` (2026-12-20, `--cores 4`, Snakemake 9.27.2, R 4.5.3,
+Quarto 1.11.9, после исправления атрибуции issue #33): все три профиля
+(`descriptive`, `replicated`, `many_model`) завершились `ok`,
+`unattributable_job_count=0`; итоги — `descriptive` 45.35 с elapsed / 32.30 с
+CPU, `replicated` 82.99 / 69.62, `many_model` 338.93 / 293.65; сводка и
+per-rule метрики сохранены в `benchmarks/baselines/measured_baseline.yaml`
+(`status: measured`), таблица — в разделе 18, сырые артефакты —
+`/local/klimovKA/rtrans_trials/benchmark_issue33/`. Прежние значения
+2026-12-18 для `run:`-правил (`analysis_plan`, `report_params`,
+`summary_report_params`, `run_manifest`) включали CPU процесса Snakemake и
+заменены. Шаблон для будущих замеров остаётся
 `benchmarks/baselines/measured_baseline.template.yaml` (`status: unmeasured`);
 дефолты `resources:` не изменялись до ревью измерений на реальных данных.
 

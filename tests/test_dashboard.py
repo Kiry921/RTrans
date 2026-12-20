@@ -397,11 +397,16 @@ class DashboardPlanAndWiringTests(unittest.TestCase):
             'os.path.join(RESULTS, "dashboard", "dashboard.manifest.json")',
             'os.path.join(RESULTS, "dashboard", "dashboard.html")',
             'os.path.join(RESULTS, "dashboard", "dashboard_data.json")',
-            "from dashboard import write_dashboard",
+            'os.path.join(SCRIPTS_DIR, "rule_dashboard.py")',
             'os.path.join(LOGS, "benchmarks", "dashboard.tsv")',
             'get("dashboard_mem_mb", 2000)',
         ):
             self.assertIn(needle, smk)
+        self.assertNotIn("    run:\n", smk)
+        wrapper = (ROOT / "workflow" / "scripts" / "rule_dashboard.py").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("from dashboard import write_dashboard", wrapper)
         common = (ROOT / "workflow" / "rules" / "common.smk").read_text(encoding="utf-8")
         self.assertIn("def dashboard_targets():", common)
         self.assertIn("def dashboard_inputs(wildcards=None):", common)

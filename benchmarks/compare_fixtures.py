@@ -70,6 +70,8 @@ def load_project(name, path):
         "project_path": str(path),
         "summary_dir": str(summary_dir) if summary_dir else None,
         "status": "missing_summary",
+        "unattributable_job_count": None,
+        "excluded_job_count": None,
         "rules": [],
         "note": "",
     }
@@ -81,6 +83,14 @@ def load_project(name, path):
         try:
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             record["status"] = str(manifest.get("status", "unknown"))
+            if "unattributable_job_count" in manifest:
+                record["unattributable_job_count"] = _parse_num(
+                    manifest.get("unattributable_job_count")
+                )
+            if "excluded_job_count" in manifest:
+                record["excluded_job_count"] = _parse_num(
+                    manifest.get("excluded_job_count")
+                )
         except Exception as exc:
             record["status"] = "invalid_manifest"
             record["note"] = f"cannot parse manifest: {exc}"
@@ -147,12 +157,14 @@ def summarize_profile(project):
         "cpu_total_s": sum(cpu) if cpu else None,
         "peak_rss_mb": max(rss) if rss else None,
         "elapsed_top_rule": top[0] if top else None,
+        "unattributable_job_count": project.get("unattributable_job_count"),
     }
 
 
 PROFILE_COLUMNS = [
     "profile", "status", "summary_dir", "n_rules", "job_count",
     "elapsed_total_s", "cpu_total_s", "peak_rss_mb", "elapsed_top_rule",
+    "unattributable_job_count",
 ]
 RULE_COLUMNS = [
     "profile", "status", "rule", "category", "model_count", "job_count",
@@ -214,7 +226,8 @@ def write_comparison(projects, out_dir):
     )
     lines.extend(["", "## Profile totals", ""])
     headers = ["profile", "status", "n_rules", "job_count", "elapsed_total_s",
-               "cpu_total_s", "peak_rss_mb", "elapsed_top_rule"]
+               "cpu_total_s", "peak_rss_mb", "elapsed_top_rule",
+               "unattributable_job_count"]
     lines.append("| " + " | ".join(headers) + " |")
     lines.append("| " + " | ".join("---" for _ in headers) + " |")
     for row in profile_rows:

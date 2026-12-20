@@ -245,13 +245,19 @@ class DeExcelWiringTests(unittest.TestCase):
         rule = (ROOT / "workflow" / "rules" / "de_excel.smk").read_text(encoding="utf-8")
         for needle in (
             "rule de_excel:", "rule de_excel_joint:", "de_excel_inputs",
-            "de_excel_joint_inputs", "step_de_excel", "run_model_step",
-            "run_joint_step", "de_excel.xlsx", "de_excel.manifest.json",
+            "de_excel_joint_inputs", 'os.path.join(SCRIPTS_DIR, "rule_de_excel.py")',
+            "de_excel.xlsx", "de_excel.manifest.json",
             "de_excel_mem_mb", "de_excel_joint_mem_mb",
         ):
             self.assertIn(needle, rule)
+        self.assertNotIn("    run:\n", rule)
         self.assertTrue((ROOT / "workflow" / "scripts" / "de_excel.py").exists())
         self.assertTrue((ROOT / "workflow" / "scripts" / "step_de_excel.py").exists())
+        wrapper = (ROOT / "workflow" / "scripts" / "rule_de_excel.py").read_text(
+            encoding="utf-8"
+        )
+        for needle in ("step_de_excel", "run_model_step", "run_joint_step"):
+            self.assertIn(needle, wrapper)
         reports = (ROOT / "workflow" / "rules" / "reports.smk").read_text(encoding="utf-8")
         self.assertIn("de_excel_manifest", reports)
         model_qmd = (ROOT / "reports" / "model_report.qmd").read_text(encoding="utf-8")

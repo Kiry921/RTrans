@@ -232,7 +232,12 @@ class BenchmarkFixtureTests(unittest.TestCase):
             sdir = proj / "logs" / "benchmarks" / "summary"
             sdir.mkdir(parents=True)
             (sdir / "benchmark_summary.manifest.json").write_text(
-                json.dumps({"status": "ok"}), encoding="utf-8"
+                json.dumps({
+                    "status": "ok",
+                    "unattributable_job_count": 0,
+                    "excluded_job_count": 0,
+                }),
+                encoding="utf-8",
             )
             with open(sdir / "benchmark_by_rule.tsv", "w", encoding="utf-8", newline="") as fh:
                 writer = csv.writer(fh, delimiter="\t", lineterminator="\n")
@@ -259,8 +264,10 @@ class BenchmarkFixtureTests(unittest.TestCase):
             self.assertEqual(profiles["replicated"]["n_rules"], 2)
             self.assertAlmostEqual(profiles["replicated"]["elapsed_total_s"], 16.0)
             self.assertEqual(profiles["replicated"]["peak_rss_mb"], 500.0)
+            self.assertEqual(profiles["replicated"]["unattributable_job_count"], 0)
             self.assertEqual(profiles["descriptive"]["status"], "missing_summary")
             self.assertIsNone(profiles["descriptive"]["elapsed_total_s"])
+            self.assertIsNone(profiles["descriptive"]["unattributable_job_count"])
             md = (out / "comparison.md").read_text(encoding="utf-8")
             self.assertIn("replicated", md)
             self.assertIn("missing_summary", md)

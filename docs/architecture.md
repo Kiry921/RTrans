@@ -1206,6 +1206,14 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   (`s`, `h:m:s`, `max_rss`, `max_vms`, `max_uss`, `max_pss`, `io_in`,
   `io_out`, `mean_load`, `cpu_time`) и `--benchmark-extended`
   (`job`, `rule`, `wildcards`, `threads`, ...).
+- **Атрибуция CPU (issue #33)**: benchmarking `run:`-блоков в Snakemake
+  измеряет долгоживущий процесс контроллера, поэтому все правила с
+  `benchmark:` выполняются только во внешних процессах (`shell:`/`script:`).
+  Бывшие in-process правила `analysis_plan`, `report_params`,
+  `summary_report_params`, `run_manifest`, `dashboard`, `de_excel`,
+  `de_excel_joint` перенесены в отдельные `workflow/scripts/rule_*.py`
+  (`script:`), входы правил включают эти wrapper-скрипты; `tests/
+  test_benchmarks_wiring.py` запрещает сочетание `benchmark:` и `run:`.
 - **Суммаризация**: `workflow/scripts/summarize_benchmarks.py` (stdlib) читает
   `logs/benchmarks/**/*.tsv`, определяет правило/модель по пути
   (`models/<slug>/<rule>.tsv`) или extended-колонкам `rule`/`wildcards`,
@@ -1221,7 +1229,19 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   карточками, таблицами, issues и действующим `resources:` из конфига) и
   `benchmark_summary.manifest.json` (`schema_version`, `kind`,
   `status` = `ok|partial|failed|empty`, `files`, `file_sizes`, `issues`,
-  `files_detail`, счётчики, `resources_config`). CLI:
+  `files_detail`, счётчики, `resources_config`). Невозможная/неатрибутируемая
+  строка (issue #33) детектируется по `threads` из extended-формата:
+  `cpu_time <= elapsed * max(1, threads) * 1.25 + 0.05 s` и
+  `mean_load <= threads * 100% * 1.25`; нарушение помечается
+  `status=unattributable` с явной ошибкой в `issues`, исключается из
+  `benchmark_summary.tsv`/`benchmark_by_rule.tsv`/HTML-итогов, а манифест
+  содержит `unattributable_job_count`, `excluded_job_count`,
+  `unattributable_jobs` и `attribution_policy` (статус `partial`, либо
+  `failed` без валидных строк). Строки без `threads` не судятся по строгому
+  лимиту потоков (многоядерный CPU > wall допустим), но экстремальные
+  отношения (`cpu/wall > 32x` или `mean_load > 3200%`) также отклоняются;
+  короткие job'ы, успевшие завершиться до замера Snakemake, остаются явными
+  `NA`. CLI:
   `python workflow/scripts/summarize_benchmarks.py [--benchmarks-dir ...]
   [--out-dir ...] [--config ...] [--strict] [--json]`; `--strict` возвращает
   код 2 при статусе не `ok`. Правило Snakemake `benchmark_summary`
@@ -1269,38 +1289,48 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   и затем `snakemake benchmarks_all --cores 1`). Единицы: elapsed/CPU — s,
   память — MB, I/O — bytes; доля (`elapsed_share_pct`) считается от суммы
   elapsed всех валидных job'ов.
-- **Измеренные значения (сервер `eimb2-internal`, 2026-12-18, `--cores 4`)**:
-  снимок сохранён в `benchmarks/baselines/measured_baseline.yaml`
+- **Измеренные значения (сервер `eimb2-internal`, 2026-12-20, `--cores 4`,
+  issue #33)**: снимок сохранён в `benchmarks/baselines/measured_baseline.yaml`
   (`status: measured`; Snakemake 9.27.2, R 4.5.3, Python 3.12.16,
   Quarto 1.11.9, окружение `workflow/envs/rtrans.yaml` +
-  `bin/postinstall-quarto-fix.sh`); сырые артефакты сравнения —
-  `/local/klimovKA/rtrans_trials/benchmark_issue11/comparison/`
-  (`profiles_summary.tsv`, `comparison.tsv`, `comparison.md`), сводки —
-  `/local/klimovKA/rtrans_trials/benchmark_issue11/<profile>/logs/benchmarks/summary/`.
-  Все три профиля завершились со статусом `ok` (0 issues). Таблица ниже —
-  фактические наблюдения (`I/O` = in/out bytes; `Peak USS/PSS` — MB):
+  `bin/postinstall-quarto-fix.sh`); сырые артефакты, сводки и сравнение —
+  `/local/klimovKA/rtrans_trials/benchmark_issue33/`
+  (`comparison/profiles_summary.tsv`, `comparison/comparison.{tsv,md}`,
+  `<profile>/logs/benchmarks/summary/`). Все три профиля завершились со
+  статусом `ok` (0 issues, `unattributable_job_count=0`). Таблица ниже —
+  фактические наблюдения (`I/O` = in/out из benchmark TSV; `Peak USS/PSS` — MB;
+  `NA` — явно не измерено из-за короткого job'а):
 
-  | Профиль | Правило (job'ов) | Elapsed (s) | CPU (s) | Peak RSS (MB) | Peak USS/PSS (MB) | I/O (bytes in/out) | Статус |
+  | Профиль | Правило (job'ов) | Elapsed (s) | CPU (s) | Peak RSS (MB) | Peak USS/PSS (MB) | I/O (in/out) | Статус |
   |---|---|---|---|---|---|---|---|
-  | descriptive (всего) | 11 правил, 16 jobs | 35.43 | 103.52 | 950.24 | — | — | ok |
-  | descriptive | modern_de (2) | 18.15 | 17.10 | 950.24 | 918.53 / 929.35 | 0 / 0.09 | ok |
-  | descriptive | report Quarto (2) | 8.21 | 7.31 | 377.68 | 334.07 / 340.20 | 0 / 9.09 | ok |
-  | replicated (всего) | 11 правил, 16 jobs | 68.10 | 137.24 | 1197.51 | — | — | ok |
-  | replicated | modern_de (2) | 32.48 | 30.99 | 1197.51 | 1172.74 / 1178.93 | 0 / 1.09 | ok |
-  | replicated | enrichplot_viz (2) | 11.78 | 10.78 | 585.33 | 561.00 / 568.54 | 0 / 0.27 | ok |
-  | replicated | report Quarto (2) | 14.09 | 13.82 | 477.20 | 466.38 / 466.92 | 0 / 16.41 | ok |
-  | many_model (всего) | 11 правил, 51 job | 276.06 | 438.17 | 1201.04 | — | — | ok |
-  | many_model | modern_de (9; ~16.3 с и ~15.7 CPU с на модель при 4 cores) | 146.44 | 140.89 | 1201.04 | 1179.18 / 1184.08 | 0 / 8.88 | ok |
-  | many_model | cross_model (1) / report Quarto (9) / summary_report (1) | 1.03 / 61.88 / 4.32 | 0.47 / 59.55 / 4.73 | 542.47 (report) | 520.12 / 520.69 (report) | 0 / 68.33 (report) | ok |
+  | descriptive (всего) | 20 правил, 30 jobs | 45.35 | 32.30 | 718.40 | — | — | ok |
+  | descriptive | modern_de_genesets (2) | 16.43 | 15.05 | 718.40 | 684.11 / 695.99 | 5.36 / 0 | ok |
+  | descriptive | report Quarto (2) | 8.52 | 8.75 | 519.54 | 452.45 / 471.44 | 10.84 / 9.12 | ok |
+  | descriptive | summary_report (1) | 3.79 | 4.18 | 388.76 | 252.71 / 284.86 | 0 / 0 | ok |
+  | descriptive | analysis_plan / report_params / summary_report_params / run_manifest | 0.53 / 0.68 / 0.08 / 0.36 | NA / NA / 0.05 / 0.06 | NA / NA / 27.87 / 32.96 | — | — | ok |
+  | replicated (всего) | 20 правил, 30 jobs | 82.99 | 69.62 | 866.76 | — | — | ok |
+  | replicated | modern_de_genesets (2) | 22.39 | 21.26 | 866.76 | 819.90 / 838.16 | 0.05 / 0 | ok |
+  | replicated | modern_de_de (2) | 14.66 | 13.65 | 795.44 | 767.80 / 777.21 | 0 / 0 | ok |
+  | replicated | report Quarto (2) | 13.75 | 13.17 | 533.45 | 425.61 / 454.61 | 0.02 / 0.12 | ok |
+  | replicated | enrichplot_viz (2) | 11.30 | 10.03 | 687.36 | 643.31 / 660.18 | 0 / 0 | ok |
+  | many_model (всего) | 20 правил, 100 jobs | 338.93 | 293.65 | 866.70 | — | — | ok |
+  | many_model | modern_de_genesets (9; ~11.2 с и ~10.5 CPU с на модель) | 100.64 | 94.61 | 866.70 | 849.84 / 853.92 | 0 / 0 | ok |
+  | many_model | modern_de_de (9) / report Quarto (9) / enrichplot_viz (9) | 65.87 / 60.73 / 50.51 | 59.65 / 58.58 / 46.47 | 805.59 / 519.70 / 687.72 | — | — | ok |
 
-  Вывод: на синтетических фикстурах `modern_de` доминирует по времени
-  (51–53% в descriptive/replicated, 53% в many_model), Quarto `report` —
-  23%/21%/22%, `enrichplot_viz` — 3.8%/17.3%/19.3%; пиковый RSS всех
-  профилей ≤1.21 ГБ (включая Quarto/DE), что ниже запрошенных fallback
-  `modern_de_mem_mb=16000`/`enrichplot_mem_mb=12000`, однако фикстуры
-  синтетические (120–300 генов) и не заменяют замеры на реальных данных;
-  дефолты `resources:` не изменялись до реальных измерений и ревью.
-  Шаблон для будущих прогонов: `benchmarks/baselines/measured_baseline.template.yaml`
+  Вывод: после исправления атрибуции CPU-итоги существенно ниже прежних
+  (ранее контроллерный процесс Snakemake добавлял ~74.8 с в `descriptive`:
+  `run_manifest` 15.05 с CPU при 0.31 с wall, `report_params` 29.80/0.16,
+  `analysis_plan` 14.92/0.07, `summary_report_params` 15.04/0.07); значения
+  2026-12-18 для этих правил недействительны и заменены. На синтетических
+  фикстурах доминируют стадии `modern_de_genesets` (36%/27%/30% elapsed),
+  `modern_de_de` (2%/18%/19%), Quarto `report` (19%/17%/18%) и
+  `enrichplot_viz` (3%/14%/15%); пиковый RSS всех профилей ≤0.87 ГБ, что
+  ниже запрошенных fallback `modern_de_mem_mb=16000`/`enrichplot_mem_mb=12000`,
+  однако фикстуры синтетические (120–300 генов) и не заменяют замеры на
+  реальных данных. Явные `null`/`NA` CPU/памяти у коротких job'ов сохранены
+  как пропуски (не ноль). Дефолты `resources:` не изменялись до реальных
+  измерений и ревью. Шаблон для будущих прогонов:
+  `benchmarks/baselines/measured_baseline.template.yaml`
   (`status: unmeasured`, все профили `null`).
 
   Команды серверного прогона (Linux, `eimb2-internal`):
@@ -1363,12 +1393,19 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   `tests/test_benchmark_fixtures.py` (валидность и воспроизводимость трёх
   профилей, генерация проекта и валидация `config.yaml`/`analysis_plan`,
   headerless counts, офлайн-кэш аннотаций, аргументы Snakemake, сравнение
-  профилей с явными `missing_summary`/`NA`, шаблон baseline остаётся
-  `unmeasured`). R-код не менялся, новые R-тесты не требуются. Локально
-  (Windows, без R/Snakemake) выполнены `python -m unittest discover -s tests
-  -p "test_*.py" -v`, `python -m py_compile ...`, `python bin/check_config.py
-  config/config.yaml`; реальные benchmark-прогоны, `snakemake -n --cores 1`
-  и серверные замеры требуются на `eimb2-internal`.
+  профилей с явными `missing_summary`/`NA` и `unattributable_job_count`,
+  шаблон baseline остаётся `unmeasured`). Для issue #33 добавлены проверки:
+  запрет `run:` у правил с `benchmark:` (`test_benchmarks_wiring.py`),
+  детекция невозможной атрибуции CPU/mean_load по `threads`, исключение
+  таких строк из агрегатов и явные поля манифеста/HTML/CLI
+  (`test_summarize_benchmarks.py`); baseline перегенерирован реальным
+  серверным прогоном 2026-12-20 (`status: ok`, `unattributable_job_count=0`).
+  R-код не менялся, новые R-тесты не требуются. Локально (Windows, без
+  R/Snakemake) выполнены `python -m unittest discover -s tests -p "test_*.py"
+  -v`, `python -m py_compile ...`, `python bin/check_config.py
+  config/config.yaml`; серверные benchmark-прогоны выполнены в
+  `/tmp/rtrans_issue33_bench` (копия ветки в `/tmp/rtrans_issue33_code`,
+  артефакты — `/local/klimovKA/rtrans_trials/benchmark_issue33/`).
 
 ## 19. P1 issue #9: стадии `modern_de` с независимым перезапуском
 

@@ -15,9 +15,14 @@ class RunManifestWiringTests(unittest.TestCase):
         self.assertIn("rule run_manifest:", rule)
         self.assertIn("unpack(run_manifest_inputs)", rule)
         self.assertIn('os.path.join(RESULTS, "run_manifest.json")', rule)
-        self.assertIn("write_run_manifest", rule)
         self.assertIn("validation_report", rule)
-        self.assertIn('status="completed"', rule)
+        self.assertIn('os.path.join(SCRIPTS_DIR, "rule_run_manifest.py")', rule)
+        self.assertNotIn("    run:\n", rule)
+        wrapper = (ROOT / "workflow" / "scripts" / "rule_run_manifest.py").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("write_run_manifest", wrapper)
+        self.assertIn('status="completed"', wrapper)
 
     def test_common_helpers_expose_run_manifest_targets_and_inputs(self):
         common = (ROOT / "workflow" / "rules" / "common.smk").read_text(encoding="utf-8")

@@ -350,6 +350,170 @@ class SummarizeBenchmarksTests(unittest.TestCase):
                              {"de_threads": 2, "de_mem_mb": 9000})
             self.assertIn("de_threads", (out / sb.HTML_REPORT).read_text(encoding="utf-8"))
 
+    def test_impossible_cpu_wall_rows_are_reported_and_excluded(self):
+        """Issue #33: long-lived Snakemake process CPU must not be summed."""
+        extended_header = [
+            "s", "h:m:s", "max_rss", "max_vms", "max_uss", "max_pss",
+            "io_in", "io_out", "mean_load", "cpu_time",
+            "jobid", "rule_name", "wildcards", "params", "threads",
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            bench = tmp / "benchmarks"
+            out = tmp / "summary"
+            write_bench(
+                bench / "run_manifest.tsv", extended_header,
+                [["0.31", "0:00:00.31", "130.89", "200", "93.29", "109.59",
+                  "0", "0.01", "4855.0", "15.05",
+                  "1", "run_manifest", "", "", "1"]],
+            )
+            write_bench(
+                bench / "models" / "m1" / "qc.tsv", extended_header,
+                [["2.0", "0:00:02", "95.59", "150", "73.66", "77.95",
+                  "0", "0.06", "50.0", "1.0",
+                  "2", "qc", "model=m1", "", "1"]],
+            )
+            result = sb.write_benchmark_summary(out, bench, now="2026-01-01T00:00:00+00:00")
+            manifest = result["manifest"]
+            self.assertEqual(manifest["status"], "partial")
+            self.assertEqual(manifest["job_count"], 1)
+            self.assertEqual(manifest["total_job_rows"], 2)
+            self.assertEqual(manifest["unattributable_job_count"], 1)
+            self.assertEqual(manifest["excluded_job_count"], 1)
+            self.assertGreaterEqual(manifest["error_count"], 1)
+            attr_issues = [
+                i for i in manifest["issues"]
+                if "impossible benchmark attribution" in i["message"]
+            ]
+            self.assertEqual(len(attr_issues), 1)
+            self.assertIn("run_manifest.tsv", attr_issues[0]["file"])
+            self.assertEqual(len(manifest["unattributable_jobs"]), 1)
+            bad = manifest["unattributable_jobs"][0]
+            self.assertEqual(bad["rule"], "run_manifest")
+            self.assertAlmostEqual(bad["cpu_wall_ratio"], 15.05 / 0.31, places=3)
+            self.assertIn("threads=1", bad["error"])
+            self.assertEqual(manifest["attribution_policy"]["cpu_wall_tolerance_factor"],
+                             sb.CPU_WALL_TOLERANCE_FACTOR)
+
+            # Aggregates contain only the valid qc row; 15.05 CPU is never summed.
+            by_rule = read_tsv(out / sb.BY_RULE_TSV)
+            self.assertEqual([r["rule"] for r in by_rule], ["qc"])
+            qc = by_rule[0]
+            self.assertAlmostEqual(float(qc["elapsed_total_s"]), 2.0)
+            self.assertAlmostEqual(float(qc["cpu_total_s"]), 1.0)
+            self.assertAlmostEqual(float(qc["elapsed_share_pct"]), 100.0)
+            summary = read_tsv(out / sb.SUMMARY_TSV)
+            self.assertEqual([r["rule"] for r in summary], ["qc"])
+
+            jobs = read_tsv(out / sb.JOBS_TSV)
+            self.assertEqual(len(jobs), 2)
+            jobs_by_rule = {j["rule"]: j for j in jobs}
+            self.assertEqual(jobs_by_rule["run_manifest"]["status"], "unattributable")
+            self.assertIn("impossible benchmark attribution",
+                          jobs_by_rule["run_manifest"]["error"])
+            self.assertEqual(jobs_by_rule["qc"]["status"], "ok")
+            self.assertIn("cpu_wall_ratio", jobs[0])
+
+            details = {d["file"]: d for d in manifest["files_detail"]}
+            self.assertEqual(details["run_manifest.tsv"]["rows_unattributable"], 1)
+            self.assertEqual(details["run_manifest.tsv"]["rows_parsed"], 0)
+            self.assertEqual(details["run_manifest.tsv"]["status"], "error")
+
+            html_text = (out / sb.HTML_REPORT).read_text(encoding="utf-8")
+            self.assertIn("Unattributable rows (excluded)", html_text)
+            self.assertIn("impossible benchmark attribution", html_text)
+            # HTML totals exclude the unattributable 15.05 CPU / 0.31 elapsed.
+            self.assertIn('<div class="value">1 s</div>', html_text)
+            self.assertIn('<div class="value">2 s</div>', html_text)
+
+            # --strict treats impossible attribution as a non-ok summary.
+            rc = sb.main([
+                "--benchmarks-dir", str(bench),
+                "--out-dir", str(tmp / "summary_strict"),
+                "--strict",
+            ])
+            self.assertEqual(rc, 2)
+
+    def test_attribution_validation_respects_threads_and_mean_load(self):
+        extended_header = [
+            "s", "h:m:s", "max_rss", "max_vms", "max_uss", "max_pss",
+            "io_in", "io_out", "mean_load", "cpu_time",
+            "jobid", "rule_name", "wildcards", "params", "threads",
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            bench = tmp / "benchmarks"
+            out = tmp / "summary"
+            # Multi-threaded CPU > wall is plausible within declared threads.
+            write_bench(
+                bench / "models" / "m1" / "modern_de.tsv", extended_header,
+                [
+                    ["10.0", "0:00:10", "500", "700", "450", "410",
+                     "0", "0", "150.0", "15.0",
+                     "1", "modern_de", "model=m1", "", "2"],
+                    ["10.0", "0:00:10", "500", "700", "450", "410",
+                     "0", "0", "150.0", "30.0",
+                     "2", "modern_de", "model=m1", "", "4"],
+                ],
+            )
+            # Exceeds 2 threads * wall time -> impossible.
+            write_bench(
+                bench / "models" / "m2" / "modern_de.tsv", extended_header,
+                [["10.0", "0:00:10", "500", "700", "450", "410",
+                  "0", "0", "400.0", "40.0",
+                  "3", "modern_de", "model=m2", "", "2"]],
+            )
+            # Plausible CPU but impossible mean_load (100% per thread).
+            write_bench(
+                bench / "models" / "m3" / "qc.tsv", extended_header,
+                [["2.0", "0:00:02", "50", "60", "40", "30",
+                  "0", "0", "1500.0", "1.0",
+                  "4", "qc", "model=m3", "", "1"]],
+            )
+            result = sb.write_benchmark_summary(out, bench, now="2026-01-01T00:00:00+00:00")
+            jobs = { (j["rule"], j["model"]): j for j in result["jobs"] }
+            self.assertEqual(jobs[("modern_de", "m1")]["status"], "ok")
+            self.assertEqual(jobs[("modern_de", "m2")]["status"], "unattributable")
+            self.assertEqual(jobs[("qc", "m3")]["status"], "unattributable")
+            self.assertIn("mean_load", jobs[("qc", "m3")]["error"])
+            manifest = result["manifest"]
+            self.assertEqual(manifest["job_count"], 2)
+            self.assertEqual(manifest["unattributable_job_count"], 2)
+            # Rows with CPU > wall but no threads column stay accepted when
+            # plausible for multi-core (multi-core jobs are legitimate without
+            # a thread declaration); extreme ratios are still rejected.
+            values = {"elapsed_s": 1.0, "cpu_time_s": 4.0, "mean_load": 400.0,
+                      "threads": None}
+            self.assertIsNone(sb.benchmark_attribution_error(values))
+            extreme = {"elapsed_s": 0.31, "cpu_time_s": 15.05,
+                       "mean_load": 4855.0, "threads": None}
+            self.assertIn(
+                "impossible benchmark attribution",
+                sb.benchmark_attribution_error(extreme) or "",
+            )
+
+    def test_all_unattributable_rows_fail_summary(self):
+        extended_header = [
+            "s", "h:m:s", "max_rss", "max_vms", "max_uss", "max_pss",
+            "io_in", "io_out", "mean_load", "cpu_time", "threads",
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            bench = tmp / "benchmarks"
+            out = tmp / "summary"
+            write_bench(
+                bench / "analysis_plan.tsv", extended_header,
+                [["0.07", "0:00:00", "130.77", "200", "93.15", "101.28",
+                  "0", "0", "21314.0", "14.92", "1"]],
+            )
+            result = sb.write_benchmark_summary(out, bench, now="2026-01-01T00:00:00+00:00")
+            manifest = result["manifest"]
+            self.assertEqual(manifest["status"], "failed")
+            self.assertEqual(manifest["job_count"], 0)
+            self.assertEqual(manifest["unattributable_job_count"], 1)
+            self.assertEqual(read_tsv(out / sb.SUMMARY_TSV), [])
+            self.assertEqual(read_tsv(out / sb.BY_RULE_TSV), [])
+
     def test_infer_rule_model_paths(self):
         self.assertEqual(sb.infer_rule_model("models/m1/modern_de.tsv"),
                          ("modern_de", "m1"))

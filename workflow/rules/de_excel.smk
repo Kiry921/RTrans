@@ -35,6 +35,7 @@ rule de_excel:
         out_dir = lambda wildcards: os.path.join(RESULTS, "models", wildcards.model, "de_excel"),
         plan = ANALYSIS_PLAN_TARGET,
         de_excel_b64 = de_excel_config_b64(),
+        mode = "model",
         logs = os.path.join(LOGS, "models", "{model}"),
         log_file = os.path.join(LOGS, "models", "{model}", "de_excel.log"),
     threads: 1
@@ -44,42 +45,8 @@ rule de_excel:
         os.path.join(LOGS, "benchmarks", "models", "{model}", "de_excel.tsv")
     log:
         os.path.join(LOGS, "models", "{model}", "de_excel.log"),
-    run:
-        import base64 as _base64
-        import json as _json
-        import os as _os
-        from step_de_excel import run_model_step
-
-        _opts = None
-        if params.de_excel_b64:
-            _opts = _json.loads(_base64.b64decode(params.de_excel_b64).decode("utf-8"))
-        _legacy_cpm = getattr(input, "legacy_cpm", None)
-        _legacy_prepare = getattr(input, "legacy_prepare_manifest", None)
-        result = run_model_step(
-            root=params.root,
-            results_dir=params.results_dir,
-            config_path=params.config,
-            samples_path=params.samples,
-            slug=params.slug,
-            model=params.model_name,
-            organism=params.organism,
-            manifest_path=str(input.modern),
-            out_dir=params.out_dir,
-            plan_path=str(input.plan),
-            legacy_cpm=_legacy_cpm,
-            legacy_prepare_manifest=_legacy_prepare,
-            options=_opts,
-        )
-        _os.makedirs(params.logs, exist_ok=True)
-        with open(params.log_file, "w", encoding="utf-8", newline="\n") as _fh:
-            m = result["manifest"]
-            _fh.write(
-                f"step=de_excel scope=model model={m.get('model')} slug={m.get('slug')} "
-                f"status={m.get('status')} status_detail={m.get('status_detail')} "
-                f"files={len(m.get('files') or [])}\n"
-                f"workbook={result['workbook_path']}\n"
-                f"manifest={result['manifest_path']}\n"
-            )
+    script:
+        os.path.join(SCRIPTS_DIR, "rule_de_excel.py")
 
 
 rule de_excel_joint:
@@ -98,6 +65,7 @@ rule de_excel_joint:
         out_dir = os.path.join(RESULTS, "de_excel"),
         plan = ANALYSIS_PLAN_TARGET,
         de_excel_b64 = de_excel_config_b64(),
+        mode = "joint",
         logs = LOGS,
         log_file = os.path.join(LOGS, "de_excel_joint.log"),
     threads: 1
@@ -107,37 +75,5 @@ rule de_excel_joint:
         os.path.join(LOGS, "benchmarks", "de_excel_joint.tsv")
     log:
         os.path.join(LOGS, "de_excel_joint.log"),
-    run:
-        import base64 as _base64
-        import json as _json
-        import os as _os
-        from step_de_excel import run_joint_step
-
-        _opts = None
-        if params.de_excel_b64:
-            _opts = _json.loads(_base64.b64decode(params.de_excel_b64).decode("utf-8"))
-        _legacy_cpm = getattr(input, "legacy_cpm", None)
-        _legacy_prepare = getattr(input, "legacy_prepare_manifest", None)
-        result = run_joint_step(
-            root=params.root,
-            results_dir=params.results_dir,
-            config_path=params.config,
-            samples_path=params.samples,
-            models=params.models,
-            organism=params.organism,
-            out_dir=params.out_dir,
-            plan_path=str(input.plan),
-            legacy_cpm=_legacy_cpm,
-            legacy_prepare_manifest=_legacy_prepare,
-            options=_opts,
-        )
-        _os.makedirs(params.logs, exist_ok=True)
-        with open(params.log_file, "w", encoding="utf-8", newline="\n") as _fh:
-            m = result["manifest"]
-            _fh.write(
-                f"step=de_excel scope=joint status={m.get('status')} "
-                f"status_detail={m.get('status_detail')} "
-                f"files={len(m.get('files') or [])}\n"
-                f"workbook={result['workbook_path']}\n"
-                f"manifest={result['manifest_path']}\n"
-            )
+    script:
+        os.path.join(SCRIPTS_DIR, "rule_de_excel.py")

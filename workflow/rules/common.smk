@@ -386,7 +386,9 @@ def de_excel_inputs(wildcards):
         "modern": norm_smk_path(os.path.join(
             RESULTS, "models", slug, "modern", "modern_de.manifest.json"
         )),
-        "scripts": norm_smk_paths(script_list("step_de_excel.py", "de_excel.py")),
+        "scripts": norm_smk_paths(script_list(
+            "step_de_excel.py", "de_excel.py", "rule_de_excel.py"
+        )),
     }
     inputs.update(de_excel_legacy_inputs())
     return inputs
@@ -398,7 +400,9 @@ def de_excel_joint_inputs(wildcards=None):
         "config": norm_smk_path(os.path.join(ROOT, "config", "config.yaml")),
         "samples": norm_smk_path(os.path.join(ROOT, config["samples"])),
         "plan": norm_smk_path(ANALYSIS_PLAN_TARGET),
-        "scripts": norm_smk_paths(script_list("step_de_excel.py", "de_excel.py")),
+        "scripts": norm_smk_paths(script_list(
+            "step_de_excel.py", "de_excel.py", "rule_de_excel.py"
+        )),
     }
     for m in MODELS:
         inputs["modern_" + m["slug"]] = norm_smk_path(os.path.join(
@@ -516,7 +520,8 @@ def dashboard_inputs(wildcards=None):
     inputs = {
         "config": os.path.join(ROOT, "config", "config.yaml"),
         "scripts": script_list(
-            "dashboard.py", "dashboard_template.html", "analysis_plan.py"
+            "dashboard.py", "dashboard_template.html", "analysis_plan.py",
+            "rule_dashboard.py"
         ),
     }
     samples = config.get("samples")
@@ -811,7 +816,8 @@ def run_manifest_inputs(wildcards=None):
         "plan": ANALYSIS_PLAN_TARGET,
         "config": os.path.join(ROOT, "config", "config.yaml"),
         "scripts": script_list(
-            "run_manifest.py", "analysis_plan.py", "config_validation.py"
+            "run_manifest.py", "analysis_plan.py", "config_validation.py",
+            "rule_run_manifest.py"
         ),
     }
     base_config = os.path.abspath(os.path.join(ROOT, "config", "config.yaml"))
