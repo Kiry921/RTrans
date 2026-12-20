@@ -1,5 +1,4 @@
 import json
-import os
 import subprocess
 import sys
 import tempfile
@@ -331,6 +330,63 @@ class RunManifestProvenanceTests(unittest.TestCase):
             self.assertIsNone(lock["sha256"])
             self.assertTrue(lock["reason"])
             self.assertEqual(m["environment"]["status"], "partial (lock unavailable)")
+
+    def test_pinned_lockfile_is_recorded_archived_and_exported(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            root, cfg, _ = make_project(tmp)
+            lock_text = (
+                "# platform: linux-64\n"
+                "@EXPLICIT\n"
+                "https://conda.anaconda.org/conda-forge/linux-64/"
+                "python-3.12.1-h0_0.conda\n"
+                "https://conda.anaconda.org/bioconda/noarch/"
+                "diamond-2.1.11-h0_0.conda\n"
+            )
+            lock_path = (
+                root / "workflow" / "envs" / "rtrans.lock.linux-64.txt"
+            )
+            lock_path.write_text(lock_text, encoding="utf-8")
+            plan = make_plan()
+            m = write_run(root, cfg, plan)["manifest"]
+            pinned = m["environment"]["pinned_lock"]
+            self.assertTrue(pinned["available"])
+            self.assertEqual(
+                pinned["path"], "workflow/envs/rtrans.lock.linux-64.txt"
+            )
+            self.assertEqual(pinned["sha256"], sha256_file(lock_path))
+            self.assertEqual(pinned["format"], "conda-explicit")
+            self.assertEqual(pinned["platform"], "linux-64")
+            self.assertEqual(pinned["package_count"], 2)
+            self.assertEqual(pinned["errors"], [])
+            self.assertIsNone(pinned["reason"])
+            self.assertIn("@EXPLICIT", pinned["content"])
+            archive = root / "results" / "runs" / m["run_id"]
+            archived = archive / "environment.pinned.lock.txt"
+            self.assertTrue(archived.is_file())
+            self.assertEqual(archived.read_text(encoding="utf-8"), lock_text)
+            self.assertEqual(
+                pinned["archived_snapshot"],
+                f"runs/{m['run_id']}/environment.pinned.lock.txt",
+            )
+            self.assertEqual(
+                m["archive"]["pinned_lock"],
+                f"runs/{m['run_id']}/environment.pinned.lock.txt",
+            )
+            # The explicit lock is part of the workflow code hash inventory.
+            code_paths = {f["path"] for f in m["software"]["workflow_code"]}
+            self.assertIn(
+                "workflow/envs/rtrans.lock.linux-64.txt", code_paths
+            )
+            out = root / "rocrate-lock"
+            exp = export_rocrate(
+                m, root / "results", out, include_artifacts=False
+            )
+            self.assertIn("environment.pinned.lock.txt", exp["files"])
+            self.assertEqual(
+                (out / "environment.pinned.lock.txt").read_text(encoding="utf-8"),
+                lock_text,
+            )
 
 
 class RunManifestLifecycleTests(unittest.TestCase):

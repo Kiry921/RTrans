@@ -89,7 +89,7 @@ dependencies:
   - bioconductor-keggrest
   - bioconductor-pathview
   - bioconductor-rgraphviz
-  - bioconductor-wgcna
+  - r-wgcna
   - bioconductor-fgsea
   - bioconductor-gsva
   - bioconductor-complexheatmap

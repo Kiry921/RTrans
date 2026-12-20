@@ -102,6 +102,12 @@ docs/                             эта документация
   `enrichment_all`, …), запуск одной цели по пути к манифесту, `--forcerun`,
   `--rerun-triggers params`, `--until`, `--keep-going`.
 - **Окружение.** Зависимости фиксируются в `workflow/envs/rtrans.yaml`;
+  точные linux-64 сборки — в explicit lockfile
+  `workflow/envs/rtrans.lock.linux-64.txt` (SHA-256 и путь записываются в
+  `run_manifest.json` → `environment.pinned_lock`, архив
+  `runs/<run_id>/environment.pinned.lock.txt`; CI сверяет спецификацию с
+  lockfile в `lockfile-check` и прогоняет офлайн e2e из lockfile в
+  `lockfile-e2e`);
   рантайм-установка пакетов удаляется по мере миграции (в legacy-коде уже убраны
   `install.packages` для `readxl`/`rstudioapi`/`magrittr`).
 
@@ -2776,3 +2782,41 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   валидность конфигурации), наличие внешних `script:`-wrapper'ов у проверяемых
   правил, документацию и fail-fast verifier; `tests/test_benchmark_fixtures.py`
   продолжает покрывать три измерительных профиля.
+
+## 34. P1 issue #36: explicit lockfile производственного окружения и CI-проверка
+
+- **Проблема/цель.** `workflow/envs/rtrans.yaml` задавал версии частично
+  (`python=3.12`, `r-base>=4.5`, большинство пакетов без версии/сборки), а
+  `run_manifest` фиксировал только YAML-спецификацию; воспроизвести точный
+  набор пакетов на другой машине было нельзя. Кроме того, в спецификации
+  числился несуществующий пакет `bioconductor-wgcna` — исправлено на `r-wgcna`
+  (как в `rtrans-bioc-ci.yaml`).
+- **Lockfile.** Добавлен `workflow/envs/rtrans.lock.linux-64.txt` — полный
+  explicit-lock (`@EXPLICIT`, точные URL conda-пакетов linux-64/noarch,
+  включая `diamond`, версии Python/R/Bioc/Quarto/сборки). Создан из чистого
+  окружения по `rtrans.yaml` (`conda list --explicit`).
+- **Валидация.** `workflow/scripts/env_lock.py` + `bin/check_env_lock.py`
+  проверяют формат `@EXPLICIT`, платформу `linux-64`, допустимые subdir
+  (`linux-64`/`noarch`) и каналы, отсутствие дублей, наличие и совместимость
+  версий всех зависимостей из `rtrans.yaml` (с учётом `=`, `==`, `>=`, `<=`,
+  `>`, `<`, `!=`, wildcard `.*`), печатают SHA-256 lockfile; `--json` — для
+  машинного использования. Exit code 1 при любом расхождении.
+- **CI.** Новые джобы `.github/workflows/ci.yml`: `lockfile-check` (быстрая
+  сверка YAML/lockfile) и `lockfile-e2e` (создаёт окружение из explicit
+  lockfile, проверяет `check_env_lock.py`, версии Python/R/Quarto/Snakemake/
+  DIAMOND и ключевые R/Python-пакеты, затем реально прогоняет офлайн
+  `ci_smoke`-фикстуру: `snakemake all --cores 2`, `check_results`,
+  `check_run`, `check_e2e_fixture`; артефакты сохраняются `if: always()`).
+  `tests/test_env_lock.py` покрывает парсер, валидацию, CLI и проводку CI.
+- **Провенанс.** `run_manifest.py` (`collect_environment`) записывает в
+  `environment.pinned_lock` путь, доступность, формат, платформу, число
+  пакетов/каналов/subdir, SHA-256, размер, ошибки и содержимое; `pinned_lock`
+  входит в `experiment_fingerprint` (через `environment_sha256`) и в
+  `software.workflow_code` (glob `workflow/envs/*.txt`). Полный lockfile
+  архивируется в `runs/<run_id>/environment.pinned.lock.txt`, экспортируется
+  в RO-Crate (`export_rocrate`) и отражается в `archive.pinned_lock`.
+- **Обновление.** После намеренного изменения `workflow/envs/rtrans.yaml`
+  пересоздать окружение в чистом Linux-окружении и экспортировать explicit
+  lock (`micromamba list -p <env> --explicit > workflow/envs/rtrans.lock.linux-64.txt`),
+  затем запустить `python bin/check_env_lock.py` и закоммитить оба файла;
+  менять lock вручную не следует.

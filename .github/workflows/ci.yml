@@ -19,6 +19,19 @@ jobs:
       - name: Python unit tests
         run: python -m unittest discover -s tests -p "test_*.py" -v
 
+  lockfile-check:
+    name: Production environment lockfile validation (issue #36)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install lockfile validation dependency
+        run: pip install pyyaml
+      - name: Validate environment spec matches explicit lockfile
+        run: python bin/check_env_lock.py
+
   snakemake-dry-run:
     runs-on: ubuntu-latest
     steps:
@@ -124,6 +137,73 @@ jobs:
         with:
           name: bioc-integration-diagnostics-${{ github.run_attempt }}
           path: bioc-integration-artifacts/
+          if-no-files-found: warn
+          retention-days: 14
+
+  lockfile-e2e:
+    name: Pinned production environment e2e smoke (issue #36)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      # Bioconductor data-package post-link scripts download from bioconductor.org;
+      # the Posit mirror is faster and avoids stalls during the explicit-lock build.
+      BIOCONDUCTOR_MIRROR: https://bioconductor.posit.co
+      GALAXY_BIOARCHIVE_MIRROR: https://bioarchive.galaxyproject.org
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mamba-org/setup-micromamba@v2
+        with:
+          micromamba-version: "2.10.0-0"
+          environment-file: workflow/envs/rtrans.lock.linux-64.txt
+          init-shell: bash
+          cache-environment: true
+          cache-downloads: true
+          post-cleanup: environment
+      - name: Fix Quarto helper links
+        shell: bash -el {0}
+        run: |
+          ENV_PREFIX="${CONDA_PREFIX:-$(cd "$(dirname "$(command -v Rscript)")/.." && pwd)}"
+          bash bin/postinstall-quarto-fix.sh "$ENV_PREFIX"
+      - name: Validate environment spec matches lockfile and show versions
+        shell: bash -el {0}
+        run: |
+          python bin/check_env_lock.py
+          python --version
+          Rscript --version
+          snakemake --version
+          quarto --version
+          diamond version
+          Rscript -e 'pkgs <- c("DESeq2", "apeglm", "limma", "edgeR", "WGCNA", "fgsea", "GSVA", "survival", "tximport", "sva", "clusterProfiler", "enrichplot", "ComplexHeatmap", "data.table", "ggplot2"); miss <- pkgs[!vapply(pkgs, requireNamespace, logical(1), quietly = TRUE)]; if (length(miss)) stop("missing R packages: ", paste(miss, collapse = ", ")); cat("R packages ok\n")'
+          python -c 'import snakemake, pandas, numpy, openpyxl, xlsxwriter, yaml, jsonschema, psutil; print("Python packages ok")'
+      - name: Run offline e2e fixture from the pinned lockfile
+        shell: bash -el {0}
+        run: |
+          set -euo pipefail
+          rm -rf lock-e2e-work && mkdir -p lock-e2e-work
+          python benchmarks/run_fixture.py generate \
+            --profile ci_smoke \
+            --out-dir lock-e2e-work \
+            --link-mode copy
+          cd lock-e2e-work
+          snakemake all --cores 2 2>&1 | tee snakemake.log
+      - name: Verify locked-environment fixture results
+        shell: bash -el {0}
+        run: |
+          python bin/check_results.py \
+            --results lock-e2e-work/results \
+            --config lock-e2e-work/config/config.yaml
+          python bin/check_run.py --results lock-e2e-work/results
+          python bin/check_e2e_fixture.py --project lock-e2e-work --profile ci_smoke
+      - name: Archive locked-environment smoke artifacts (always)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lockfile-e2e-artifacts-${{ github.run_attempt }}
+          path: |
+            lock-e2e-work/snakemake.log
+            lock-e2e-work/config/
+            lock-e2e-work/logs/
+            lock-e2e-work/results/
           if-no-files-found: warn
           retention-days: 14
 

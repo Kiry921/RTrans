@@ -7,7 +7,8 @@ Snakemake run after inputs, software or annotation resources change:
 * the resolved effective configuration and its SHA-256,
 * the analysis plan reference/SHA-256 and an archived snapshot,
 * Git SHA and dirty state (or an explicit ``unavailable`` status),
-* the environment lock (path, SHA-256, content) and runtime versions
+* the environment lock (path, SHA-256, content), the pinned explicit conda
+  lockfile (path, SHA-256, package/platform summary) and runtime versions
   (Python/R/package versions with explicit unavailable/not-installed status),
 * input checksums and annotation/package versions,
 * SHA-256 checksums for every artifact under ``results_dir``,
@@ -60,7 +61,9 @@ ACTIVE_RUN_FILENAME = "active_run.json"
 ARCHIVED_PLAN_FILENAME = "analysis_plan.json"
 ARCHIVED_CONFIG_FILENAME = "resolved_config.json"
 ARCHIVED_ENV_FILENAME = "environment.lock.yaml"
+ARCHIVED_PINNED_LOCK_FILENAME = "environment.pinned.lock.txt"
 DEFAULT_ENV_REL = "workflow/envs/rtrans.yaml"
+DEFAULT_PINNED_LOCK_REL = "workflow/envs/rtrans.lock.linux-64.txt"
 
 # Key R packages used by workflow scripts.  Versions are queried through
 # packageVersion(); missing packages / missing R are recorded with an explicit
@@ -403,8 +406,11 @@ def _collect_r_versions(timeout: float = 60.0) -> tuple[dict, dict]:
 def collect_environment(root, env_rel: str = DEFAULT_ENV_REL,
                         collect_r_packages: bool = True,
                         rscript_timeout: float = 60.0,
-                        include_content: bool = True) -> dict:
-    """Capture the environment lock and runtime/package versions."""
+                        include_content: bool = True,
+                        pinned_lock_rel: str = DEFAULT_PINNED_LOCK_REL) -> dict:
+    """Capture environment spec, explicit conda lockfile and runtime versions."""
+    from env_lock import parse_explicit_lock
+
     root = Path(root)
     env_path = _abs_path(env_rel, root)
     lock = {
@@ -429,6 +435,44 @@ def collect_environment(root, env_rel: str = DEFAULT_ENV_REL,
         })
     else:
         lock["reason"] = f"environment lock file not found: {lock['path']}"
+
+    pinned_path = _abs_path(pinned_lock_rel, root)
+    pinned = {
+        "path": _rel_path(pinned_path, root),
+        "available": False,
+        "format": None,
+        "platform": None,
+        "package_count": 0,
+        "channels": [],
+        "subdirs": [],
+        "sha256": None,
+        "size": None,
+        "content": None,
+        "errors": [],
+        "reason": None,
+    }
+    if pinned_path.exists() and pinned_path.is_file():
+        raw_pinned = pinned_path.read_bytes()
+        text_pinned = raw_pinned.decode("utf-8", errors="replace")
+        parsed = parse_explicit_lock(text_pinned)
+        pinned.update({
+            "available": True,
+            "format": parsed.get("format"),
+            "platform": parsed.get("platform"),
+            "package_count": parsed.get("package_count", 0),
+            "channels": parsed.get("channels", []),
+            "subdirs": parsed.get("subdirs", []),
+            "sha256": sha256_bytes(raw_pinned),
+            "size": len(raw_pinned),
+            "content": text_pinned if include_content else None,
+            "errors": parsed.get("errors", []),
+            "reason": (
+                "; ".join(parsed.get("errors", []))
+                if parsed.get("errors") else None
+            ),
+        })
+    else:
+        pinned["reason"] = f"pinned lockfile not found: {pinned['path']}"
 
     python_info = {
         "status": "available",
@@ -459,6 +503,7 @@ def collect_environment(root, env_rel: str = DEFAULT_ENV_REL,
     }
     return {
         "lock": lock,
+        "pinned_lock": pinned,
         "runtime": runtime,
         "status": "ok" if lock["available"] else "partial (lock unavailable)",
     }
@@ -474,6 +519,7 @@ _WORKFLOW_CODE_GLOBS = [
     "workflow/scripts/*.R",
     "workflow/schemas/*.yaml",
     "workflow/envs/*.yaml",
+    "workflow/envs/*.txt",
     "workflow/organisms.yaml",
     "config/organisms.yaml",
     "reports/*.qmd",
@@ -1496,6 +1542,7 @@ def build_run_manifest(root, config=None, results_dir=None, plan=None,
         collect_r_packages=bool(collect_r_packages),
         rscript_timeout=float(rscript_timeout),
         include_content=True,
+        pinned_lock_rel=options.get("pinned_lock_file", DEFAULT_PINNED_LOCK_REL),
     )
     git = collect_git_info(root)
     code = collect_workflow_code(root)
@@ -1507,6 +1554,7 @@ def build_run_manifest(root, config=None, results_dir=None, plan=None,
     inputs_sha = sha256_text(canonical_json(inputs.get("files") or []))
     env_sha = sha256_text(canonical_json({
         "lock_sha256": env["lock"].get("sha256"),
+        "pinned_lock_sha256": (env.get("pinned_lock") or {}).get("sha256"),
         "runtime": _runtime_fingerprint(env.get("runtime") or {}),
     }))
     components = {
@@ -1581,6 +1629,11 @@ def write_run_manifest(root, config=None, results_dir=None, plan=None,
     env_lock = ctx["env"]["lock"]
     if env_lock.get("available") and env_lock.get("content") is not None:
         _write_text_atomic(archive_dir / ARCHIVED_ENV_FILENAME, env_lock["content"])
+    pinned_lock = ctx["env"].get("pinned_lock") or {}
+    if pinned_lock.get("available") and pinned_lock.get("content") is not None:
+        _write_text_atomic(
+            archive_dir / ARCHIVED_PINNED_LOCK_FILENAME, pinned_lock["content"]
+        )
 
     env_view = copy.deepcopy(ctx["env"])
     # Content is included in the manifest itself and the archive snapshot; keep
@@ -1589,6 +1642,12 @@ def write_run_manifest(root, config=None, results_dir=None, plan=None,
         f"{RUNS_DIRNAME}/{sid}/{ARCHIVED_ENV_FILENAME}"
         if env_lock.get("available") and env_lock.get("content") is not None else None
     )
+    if "pinned_lock" in env_view:
+        env_view["pinned_lock"]["archived_snapshot"] = (
+            f"{RUNS_DIRNAME}/{sid}/{ARCHIVED_PINNED_LOCK_FILENAME}"
+            if pinned_lock.get("available") and pinned_lock.get("content") is not None
+            else None
+        )
 
     timings = collect_timings(
         root_abs, results_abs, started_at, completed_at or _now_iso(),
@@ -1671,6 +1730,12 @@ def write_run_manifest(root, config=None, results_dir=None, plan=None,
             "environment_lock": (
                 f"{RUNS_DIRNAME}/{sid}/{ARCHIVED_ENV_FILENAME}"
                 if env_lock.get("available") and env_lock.get("content") is not None
+                else None
+            ),
+            "pinned_lock": (
+                f"{RUNS_DIRNAME}/{sid}/{ARCHIVED_PINNED_LOCK_FILENAME}"
+                if pinned_lock.get("available")
+                and pinned_lock.get("content") is not None
                 else None
             ),
         },
@@ -1936,7 +2001,8 @@ def export_rocrate(manifest: dict, results_dir, out_dir,
 
     No external dependencies are required.  The output directory contains
     ``ro-crate-metadata.json``, provenance files (run_manifest.json,
-    resolved_config.json, analysis_plan.json, environment.lock.yaml) and,
+    resolved_config.json, analysis_plan.json, environment.lock.yaml,
+    environment.pinned.lock.txt) and,
     unless ``include_artifacts=False``, existing artifacts copied under
     ``artifacts/<relative path>``.  Missing artifacts are recorded as warnings
     rather than silently dropped.
@@ -1980,6 +2046,12 @@ def export_rocrate(manifest: dict, results_dir, out_dir,
     if env_lock.get("content"):
         _write_text_atomic(out_dir / "environment.lock.yaml", env_lock["content"])
         exported.append("environment.lock.yaml")
+    pinned_lock = ((manifest.get("environment") or {}).get("pinned_lock") or {})
+    if pinned_lock.get("content"):
+        _write_text_atomic(
+            out_dir / ARCHIVED_PINNED_LOCK_FILENAME, pinned_lock["content"]
+        )
+        exported.append(ARCHIVED_PINNED_LOCK_FILENAME)
 
     # Artifact payload.
     if include_artifacts:

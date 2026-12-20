@@ -18,6 +18,11 @@ Snakemake и современный стек R/Bioconductor.
   не работает).
 - [micromamba](https://mamba.readthedocs.io/) или conda/mamba для окружения из
   `workflow/envs/rtrans.yaml` (R 4.5, Bioconductor 3.22, Snakemake 9);
+  точные linux-64 сборки закреплены explicit-lockfile
+  `workflow/envs/rtrans.lock.linux-64.txt` (проверяется
+  `python bin/check_env_lock.py`, используется в CI-джобе `lockfile-e2e` и
+  фиксируется в `run_manifest.json` → `environment.pinned_lock` + архив
+  `runs/<run_id>/environment.pinned.lock.txt`);
   для Bioconductor-интеграции/Quarto-тестов CI использует отдельное pinned
   окружение `workflow/envs/rtrans-bioc-ci.yaml`, а для офлайн
   end-to-end Snakemake-прогона — минимальное pinned окружение
@@ -31,7 +36,16 @@ cd RTrans
 git checkout snakemake
 
 # 1. Окружение (один раз)
-micromamba create -y -p /local/klimovKA/envs/rtrans -f workflow/envs/rtrans.yaml
+# Воспроизводимо по точным сборкам (explicit lockfile, linux-64):
+micromamba create -y -p /local/klimovKA/envs/rtrans -f workflow/envs/rtrans.lock.linux-64.txt
+# или из спецификации:
+#   BIOCONDUCTOR_MIRROR=https://bioconductor.posit.co micromamba create -y -p /local/klimovKA/envs/rtrans -f workflow/envs/rtrans.yaml
+# Проверка соответствия спецификации и lockfile (выполняется и в CI):
+python bin/check_env_lock.py
+# Обновление lockfile после намеренного изменения workflow/envs/rtrans.yaml:
+#   micromamba create -y -p /tmp/rtrans-lock -f workflow/envs/rtrans.yaml
+#   micromamba list -p /tmp/rtrans-lock --explicit > workflow/envs/rtrans.lock.linux-64.txt
+#   python bin/check_env_lock.py
 # При медленном доступе к bioconductor.org:
 #   BIOCONDUCTOR_MIRROR=https://bioconductor.posit.co micromamba create ...
 # Пост-фикс раскладки утилит для conda-пакета quarto (отчёты):
@@ -2074,6 +2088,8 @@ Snakefile                      точка входа Snakemake
 workflow/rules/                правила (*.smk)
 workflow/scripts/              CLI-скрипты шагов и общие R-хелперы
 workflow/envs/rtrans.yaml      закреплённое окружение
+workflow/envs/rtrans.lock.linux-64.txt  explicit lockfile точных сборок (issue #36)
+bin/check_env_lock.py          проверка соответствия rtrans.yaml и lockfile (issue #36)
 workflow/envs/rtrans-bioc-ci.yaml  pinned-окружение CI для Bioconductor/Quarto (issue #8)
 workflow/envs/rtrans-e2e-ci.yaml   минимальное pinned-окружение CI для офлайн e2e-фикстуры (issue #32)
 workflow/schemas/              JSON-схема config.yaml
