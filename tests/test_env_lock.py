@@ -248,6 +248,7 @@ class EnvLockCiWiringTests(unittest.TestCase):
         self.assertEqual(len(mm), 1)
         with_mm = mm[0]["with"]
         self.assertEqual(with_mm.get("environment-file"), DEFAULT_LOCK_REL)
+        self.assertEqual(with_mm.get("environment-name"), "rtrans-lock")
         self.assertTrue(with_mm.get("cache-environment"))
         runs = "\n".join(str(s.get("run", "")) for s in steps)
         self.assertIn("bin/check_env_lock.py", runs)

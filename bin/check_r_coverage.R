@@ -16,27 +16,50 @@ if (!requireNamespace("covr", quietly = TRUE)) {
 }
 
 targets <- list(
-  list(source = "workflow/scripts/cross_model.R",
-       tests = "tests/test_cross_model.R", threshold = 20),
-  list(source = "workflow/scripts/annotation_coverage.R",
-       tests = "tests/test_annotation_coverage.R", threshold = 20)
+  list(
+    sources = c("workflow/scripts/common.R", "workflow/scripts/annotation_coverage.R"),
+    tests = "tests/test_annotation_coverage.R",
+    threshold = 30
+  )
 )
 
+escape_regex <- function(x) gsub("([][{}()+*^$|\\\\?.])", "\\\\\\1", x)
 failed <- FALSE
 for (target in targets) {
-  if (!file.exists(target$source) || !file.exists(target$tests)) {
-    cat(sprintf("FAILED: missing %s or %s\n", target$source, target$tests), file = stderr())
+  for (src in target$sources) {
+    if (!file.exists(src)) {
+      cat(sprintf("FAILED: missing %s\n", src), file = stderr())
+      failed <- TRUE
+      next
+    }
+  }
+  if (!file.exists(target$tests)) {
+    cat(sprintf("FAILED: missing %s\n", target$tests), file = stderr())
     failed <- TRUE
     next
   }
+  # covr loads `sources` into an instrumented environment before executing the
+  # test file.  The standalone RTrans tests normally `source()` the same files
+  # into the global environment, which would replace the instrumented copies;
+  # comment those source() calls in a temporary test copy.
+  test_lines <- readLines(target$tests, warn = FALSE)
+  for (src in target$sources) {
+    pat <- sprintf("source\\s*\\(.*%s.*\\)", escape_regex(basename(src)))
+    test_lines <- test_lines[!grepl(pat, test_lines)]
+  }
+  temp_test <- tempfile(fileext = ".R")
+  on.exit(unlink(temp_test), add = TRUE)
+  writeLines(test_lines, temp_test)
+
   coverage <- tryCatch(
     covr::file_coverage(
-      source_files = target$source,
-      test_files = target$tests
+      source_files = target$sources,
+      test_files = temp_test
     ),
     error = function(e) {
-      cat(sprintf("FAILED: covr error for %s: %s\n", target$source, conditionMessage(e)),
-          file = stderr())
+      cat(sprintf("FAILED: covr error for %s: %s\n",
+                  paste(target$sources, collapse = ", "),
+                  conditionMessage(e)), file = stderr())
       NULL
     }
   )
@@ -46,10 +69,11 @@ for (target in targets) {
   }
   pct <- covr::percent_coverage(coverage)
   cat(sprintf("R coverage %s: %.1f%% (threshold %.0f%%)\n",
-              target$source, pct, target$threshold))
+              paste(target$sources, collapse = " + "), pct, target$threshold))
   if (!is.finite(pct) || pct < target$threshold) {
     cat(sprintf("FAILED: %s coverage %.1f%% below ratcheted threshold %.0f%%\n",
-                target$source, pct, target$threshold), file = stderr())
+                paste(target$sources, collapse = " + "), pct,
+                target$threshold), file = stderr())
     failed <- TRUE
   }
 }

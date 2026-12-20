@@ -2854,7 +2854,7 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
 - **R syntax/lint + coverage.** `Rscript bin/check_r_syntax.R` парсит все
   `workflow/scripts`, `tests`, `reports` `*.R` (шаг `r-tests`); при наличии
   `covr` (CI r-tests) `Rscript bin/check_r_coverage.R` измеряет line coverage
-  core-модулей `cross_model.R` и `annotation_coverage.R` с порогом 20%
+  core-модулей `common.R` + `annotation_coverage.R` с порогом 30%
   (ratchet; без `covr` — явный SKIP). В CI-джобе `r-tests` также
   устанавливается `any::covr`.
 - **Python coverage.** `python-tests` запускает
