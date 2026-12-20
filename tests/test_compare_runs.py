@@ -1026,6 +1026,86 @@ class CompareIntegrationTests(unittest.TestCase):
             self.assertTrue(any("legacy" in n.lower() for n in report["limitations"]))
 
 
+    def test_export_limits_truncation_and_streamed_writes(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            snap_a = build_snapshot(base, name="a")
+            snap_b = build_snapshot(base, name="b")
+            result = cr.run_comparison(
+                str(snap_a["archive_dir"]), str(snap_b["archive_dir"])
+            )
+            self.assertGreater(len(result["gene_rows"]), 1)
+            self.assertEqual(
+                result["report"]["limits"]["html_diff_table_max_rows"],
+                cr.DEFAULT_HTML_MAX_ROWS,
+            )
+            out = base / "out"
+            exported = cr.write_comparison_outputs(
+                result, out, overwrite=True, html_max_rows=1,
+                html_max_gene_list=1, max_gene_rows=1,
+            )
+            manifest = exported["manifest"]
+            self.assertEqual(manifest["limits"]["html_diff_table_max_rows"], 1)
+            self.assertEqual(
+                manifest["limits"]["effect_gene_rows_total"],
+                len(result["gene_rows"]),
+            )
+            self.assertEqual(manifest["limits"]["effect_gene_rows_written"], 1)
+            self.assertEqual(manifest["limits"]["effect_gene_rows_limit"], 1)
+            self.assertEqual(manifest["limits"]["tsv_export"], "streamed_rows")
+            gene_tsv = (out / "effect_gene_changes.tsv").read_text(
+                encoding="utf-8"
+            ).splitlines()
+            self.assertEqual(len(gene_tsv), 2)  # header + 1 capped row
+            trunc = manifest["truncation"]
+            self.assertTrue(trunc["any_truncated"])
+            self.assertTrue(trunc["effect_gene_changes"]["truncated"])
+            self.assertEqual(trunc["effect_gene_changes"]["total_rows"],
+                             len(result["gene_rows"]))
+            self.assertEqual(trunc["effect_gene_changes"]["rows_written"], 1)
+            self.assertEqual(trunc["effect_gene_changes"]["omitted_rows"],
+                             len(result["gene_rows"]) - 1)
+            self.assertTrue(trunc["html"])
+            self.assertTrue(all(item["max_rows"] == 1 for item in trunc["html"]))
+            report_json = json.loads(
+                (out / "compare_report.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(report_json["limits"]["effect_gene_rows_limit"], 1)
+            self.assertEqual(report_json["limits"]["effect_gene_rows_truncated"], True)
+            self.assertEqual(exported["report"], report_json)
+            html_text = (out / "compare_report.html").read_text(encoding="utf-8")
+            for needle in (
+                'id="html-limits"', "HTML display limits and truncation",
+                "limited to the first 1 row(s)", 'id="html-truncation-list"',
+                "effect_gene_changes.tsv", "omitted",
+            ):
+                self.assertIn(needle, html_text)
+            self.assertNotIn("http://", html_text)
+            self.assertNotIn("https://", html_text)
+            # Manifest size/hash records remain accurate after streamed writes.
+            for name in manifest["files"]:
+                path = out / name
+                self.assertEqual(manifest["file_sizes"][name], path.stat().st_size)
+                self.assertEqual(manifest["file_sha256"][name], sha256_file(path))
+
+            # CLI flags wire the same caps and explicit manifest fields.
+            cli_out = base / "cli_out"
+            proc = subprocess.run(
+                [sys.executable, str(RTRANS_PY), "compare",
+                 str(snap_a["archive_dir"]), str(snap_b["archive_dir"]),
+                 "--out-dir", str(cli_out), "--max-gene-rows", "1",
+                 "--html-max-rows", "1", "--json"],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+            cli_manifest = json.loads(
+                (cli_out / "compare_manifest.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(cli_manifest["limits"]["effect_gene_rows_limit"], 1)
+            self.assertEqual(cli_manifest["limits"]["html_diff_table_max_rows"], 1)
+            self.assertTrue(cli_manifest["truncation"]["effect_gene_changes"]["truncated"])
+
+
 class CompareHelperTests(unittest.TestCase):
     def test_rtrans_launcher_is_python_with_shebang(self):
         text = RTRANS_LAUNCHER.read_text(encoding="utf-8")

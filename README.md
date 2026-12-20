@@ -191,6 +191,19 @@ descriptions are in the generated
 Local checks used by CI (Python dependencies: `pyyaml openpyxl pandas
 jsonschema xlsxwriter coverage`, plus `ruff` and `mypy`):
 
+## Scaling large offline reports
+
+Offline HTML/JSON reports record explicit limits and truncation in both the UI
+and manifests (`dashboard`, `gene_lookup`, `compare`, `de_excel`). Very large
+studies can use the optional split-file mode (`--split-files` on
+`dashboard.py` / `gene_lookup.py`, or `split_files=True`) to stage table
+chunks into external JavaScript files loadable from `file://` and avoid
+duplicated embedded payloads, while the default Snakemake outputs remain
+self-contained inline pages. Reproducible benchmarks and recommended limits:
+`python benchmarks/offline_reports_benchmark.py run --profile smoke --split-files --out-dir /tmp/rtrans_offline_bench`
+(see `benchmarks/README.md`).
+
+
 ```bash
 python bin/check_config.py config/config.yaml
 python -m unittest discover -s tests -p "test_*.py" -v

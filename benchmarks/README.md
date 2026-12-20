@@ -424,3 +424,29 @@ python bin/check_config.py config/config.yaml \
   override files under `config/presets/` (or exercise them from
   `benchmarks/baselines/measured_baseline.yaml`) and document them in
   `docs/architecture.md`.
+
+## Offline report scaling benchmark (issue #53)
+
+`benchmarks/offline_reports_benchmark.py` generates a deterministic synthetic
+multi-model study and benchmarks offline report generation (dashboard inline
+and split-file, gene lookup inline and split-file, compare export, per-model
+de_excel) plus browser-equivalent payload decode/parse (Python gzip+JSON and
+Node/V8/zlib when `node` is on PATH).  Measurements include elapsed time,
+peak traced memory, peak RSS (when available), output file sizes, explicit
+caps/truncation and any missing-tool statuses (`unavailable`/`None` are never
+replaced with fabricated numbers).
+
+```bash
+python benchmarks/offline_reports_benchmark.py run \
+  --profile smoke --split-files --out-dir /tmp/rtrans_offline_bench
+python benchmarks/offline_reports_benchmark.py run \
+  --profile scaled --models 24 --genes 500 --samples 6 --split-files \
+  --out-dir /tmp/rtrans_offline_bench_scaled
+```
+
+Outputs in `--out-dir`: `offline_reports_benchmark.tsv`,
+`offline_reports_benchmark.json` and
+`offline_reports_benchmark.manifest.json` (`files`/`file_sizes`/`status`/
+`settings`/`issues`).  Recommended caps and the optional split-file/export mode
+are documented in README (section «Масштабирование офлайн-отчётов») and
+`docs/architecture.md` section 38.  Regression: `tests/test_offline_reports_benchmark.py`.

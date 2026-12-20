@@ -51,6 +51,7 @@ import html
 import io
 import json
 import math
+import os
 import re
 import sys
 from collections import Counter
@@ -87,6 +88,9 @@ DEFAULT_PADJ_CUTOFF = 0.05
 DEFAULT_LFC_CUTOFF = 1.0
 MIN_CORRELATION_GENES = 3
 ESTIMATE_TOLERANCE = 1e-12
+DEFAULT_HTML_MAX_ROWS = 200
+DEFAULT_HTML_GENE_LIST_ROWS = 100
+DEFAULT_HTML_PROBLEM_ROWS = 50
 
 METHOD_SPECS = {
     "deseq2_apeglm": {
@@ -187,6 +191,51 @@ def _write_text_atomic(path, text: str) -> Path:
 
 def _write_json_atomic(path, payload) -> Path:
     return _atomic_write_json_core(path, payload, indent=2, default=str)
+
+
+def _write_json_stream_atomic(path, payload, *, indent: int | None = 2) -> Path:
+    """Stream JSON to a temp file and atomically replace (no giant string copy)."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}")
+    try:
+        with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+            json.dump(payload, fh, ensure_ascii=False, indent=indent, default=str)
+            fh.write("\n")
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+    return path
+
+
+def _write_tsv_stream_atomic(path, header: list, rows) -> Path:
+    """Stream TSV rows (mapping or sequence) to an atomic output file."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}")
+    try:
+        with open(tmp, "w", encoding="utf-8", newline="") as fh:
+            writer = csv.writer(fh, delimiter="\t", lineterminator="\n")
+            writer.writerow([str(h) for h in header])
+            for row in rows:
+                if isinstance(row, dict):
+                    values = [row.get(h) for h in header]
+                else:
+                    seq = list(row)
+                    values = seq[:len(header)] + [None] * max(0, len(header) - len(seq))
+                writer.writerow([_tsv_value(v) for v in values])
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+    return path
 
 
 def _read_json_file(path: Path, what: str):
@@ -3177,7 +3226,19 @@ def run_comparison(run_a: str, run_b: str, *, results=None, results_a=None,
             "Legacy de/ results are detected and listed but not compared.",
             "Descriptive two-sample log2FC-only mode has no p-values; no significance is inferred.",
             "Correlations/overlap between runs are not independent validation.",
+            "HTML report tables/lists are capped for browser usability (limits recorded in "
+            "compare_manifest.json and shown in the HTML); full details remain in "
+            "compare_report.json and TSV exports.",
         ],
+        "limits": {
+            "html_diff_table_max_rows": DEFAULT_HTML_MAX_ROWS,
+            "html_gene_list_max_rows": DEFAULT_HTML_GENE_LIST_ROWS,
+            "html_problem_rows": DEFAULT_HTML_PROBLEM_ROWS,
+            "effect_gene_rows_total": len(effects["gene_rows"]),
+            "effect_gene_rows_limit": None,
+            "report_json": "full",
+            "tsv_export": "streamed_rows",
+        },
     }
     metadata_rows = _build_metadata_rows(report)
     effect_rows = _build_effect_rows(report)
@@ -3505,7 +3566,10 @@ def _e(value) -> str:
 
 
 def _diff_table_html(rows: list, *, total_count: int | None = None, full_file: str = "",
-                     max_rows: int = 200, headers=("path", "change", "a", "b", "note")) -> str:
+                     max_rows: int = DEFAULT_HTML_MAX_ROWS,
+                     headers=("path", "change", "a", "b", "note"),
+                     truncation_log: list | None = None,
+                     table_label: str | None = None) -> str:
     if not rows:
         return '<p class="muted">No differences.</p>'
     shown = rows[:max_rows]
@@ -3528,9 +3592,19 @@ def _diff_table_html(rows: list, *, total_count: int | None = None, full_file: s
     parts.append("</tbody></table>")
     total = total_count if total_count is not None else len(rows)
     if total > len(shown):
+        if truncation_log is not None:
+            truncation_log.append({
+                "kind": "html_table",
+                "table": table_label or full_file or "table",
+                "total_rows": int(total),
+                "shown_rows": len(shown),
+                "omitted_rows": int(total) - len(shown),
+                "max_rows": int(max_rows),
+                "full_file": full_file or None,
+            })
         parts.append(
             f'<p class="note">Showing first {len(shown)} of {total} row(s); full data in '
-            f'<code>{html.escape(full_file)}</code>.</p>'
+            f'<code>{html.escape(full_file or "compare_report.json")}</code>.</p>'
         )
     return "".join(parts)
 
@@ -3554,7 +3628,8 @@ def _diff_records_to_rows(records: list, path_prefix: str = "") -> list:
     return rows
 
 
-def _render_effect_details(c: dict) -> str:
+def _render_effect_details(c: dict, *, truncation_log: list | None = None,
+                           max_gene_list: int = DEFAULT_HTML_GENE_LIST_ROWS) -> str:
     tables = c.get("tables") or {}
     if c["status"] != "compared" or not tables:
         return ""
@@ -3600,9 +3675,19 @@ def _render_effect_details(c: dict) -> str:
                            ("Both significant opposite direction", "both_significant_opposite_direction_genes")):
             genes = sig.get(key) or []
             if genes:
-                shown = genes[:100]
+                shown = genes[:max_gene_list]
                 extra = (f" (showing first {len(shown)} of {len(genes)}; full list in compare_report.json)"
                          if len(genes) > len(shown) else "")
+                if len(genes) > len(shown) and truncation_log is not None:
+                    truncation_log.append({
+                        "kind": "html_gene_list",
+                        "table": f"Matched effects: {c.get('comparison_id')} · {label}",
+                        "total_rows": len(genes),
+                        "shown_rows": len(shown),
+                        "omitted_rows": len(genes) - len(shown),
+                        "max_rows": int(max_gene_list),
+                        "full_file": "compare_report.json",
+                    })
                 parts.append(f"<p><strong>{html.escape(label)}:</strong> "
                              + ", ".join(html.escape(g) for g in shown)
                              + html.escape(extra) + "</p>")
@@ -3612,8 +3697,18 @@ def _render_effect_details(c: dict) -> str:
     return "".join(parts)
 
 
-def render_html(report: dict) -> str:
+def render_html(report: dict, *, max_rows: int = DEFAULT_HTML_MAX_ROWS,
+                max_gene_list: int = DEFAULT_HTML_GENE_LIST_ROWS,
+                max_problem_rows: int = DEFAULT_HTML_PROBLEM_ROWS,
+                truncation_log: list | None = None) -> str:
     r = report
+    truncations = truncation_log if truncation_log is not None else []
+
+    def diff_table(rows, **kwargs):
+        kwargs.setdefault("max_rows", max_rows)
+        kwargs.setdefault("truncation_log", truncations)
+        return _diff_table_html(rows, **kwargs)
+
     run_a, run_b = r["runs"]["a"], r["runs"]["b"]
     status = r["status"]
     status_cls = {"identical": "badge-identical", "changed": "badge-changed",
@@ -3736,7 +3831,7 @@ ul { margin: 4px 0 10px 20px; }
                      "a": item.get("recorded_size"), "b": item.get("actual_size"),
                      "note": f"recorded_sha256={item.get('recorded_sha256')}"}
                     for item in disk["unverified_paths"]]
-            parts.append(_diff_table_html(rows, full_file="metadata_diff.tsv"))
+            parts.append(diff_table(rows, full_file="metadata_diff.tsv"))
     if r.get("manifest_consistency_issues"):
         parts.append("<h3>Manifest consistency issues</h3><ul>")
         for issue in r["manifest_consistency_issues"]:
@@ -3767,7 +3862,7 @@ ul { margin: 4px 0 10px 20px; }
          cfg["resolved_config_content_sha256"]["b"]),
     ]))
     parts.append("<h3>resolved_config differences</h3>")
-    parts.append(_diff_table_html(_diff_records_to_rows(cfg["resolved_config_diff"]),
+    parts.append(diff_table(_diff_records_to_rows(cfg["resolved_config_diff"]),
                                   full_file="metadata_diff.tsv"))
     parts.append("<h3>config_sources differences</h3>")
     src_rows = [{"path": e.get("path"), "change": "added", "a": None, "b": e, "note": ""}
@@ -3778,7 +3873,7 @@ ul { margin: 4px 0 10px 20px; }
         for d in item["diff"]:
             src_rows.append({"path": f"{item['path']}.{d['path']}", "change": d["change"],
                              "a": d.get("a"), "b": d.get("b"), "note": ""})
-    parts.append(_diff_table_html(src_rows, full_file="metadata_diff.tsv"))
+    parts.append(diff_table(src_rows, full_file="metadata_diff.tsv"))
 
     # Samples
     smp = diffs["samples"]
@@ -3795,7 +3890,7 @@ ul { margin: 4px 0 10px 20px; }
             input_rows.append({"path": f"{item['role']}:{item['path']}.{cf['field']}",
                                "change": "changed", "a": cf.get("a"), "b": cf.get("b"), "note": ""})
     parts.append("<h3>Sample input snapshot differences</h3>")
-    parts.append(_diff_table_html(input_rows, full_file="metadata_diff.tsv"))
+    parts.append(diff_table(input_rows, full_file="metadata_diff.tsv"))
     content = smp["content"]
     parts.append("<h3>Sample table composition</h3>")
     parts.append(_kv_table_html([
@@ -3817,7 +3912,7 @@ ul { margin: 4px 0 10px 20px; }
         cell_rows = [{"path": f"{c['sample_id']}.{c['column']}", "change": "changed",
                       "a": c.get("a"), "b": c.get("b"), "note": ""}
                      for c in content["changed_cells"]["cells"]]
-        parts.append(_diff_table_html(cell_rows, total_count=content["changed_cells"]["count"],
+        parts.append(diff_table(cell_rows, total_count=content["changed_cells"]["count"],
                                       full_file="metadata_diff.tsv"))
     else:
         parts.append(f'<p class="muted">Sample table content not compared: {_e(content.get("reason"))}</p>')
@@ -3836,7 +3931,7 @@ ul { margin: 4px 0 10px 20px; }
         for cf in item["changed_fields"]:
             input_rows.append({"path": f"{item['role']}:{item['path']}.{cf['field']}",
                                "change": "changed", "a": cf.get("a"), "b": cf.get("b"), "note": ""})
-    parts.append(_diff_table_html(input_rows, full_file="metadata_diff.tsv"))
+    parts.append(diff_table(input_rows, full_file="metadata_diff.tsv"))
     if inp.get("missing_a") or inp.get("missing_b"):
         parts.append(_kv_table_html([
             ("missing inputs A", inp.get("missing_a"), ""),
@@ -3865,7 +3960,7 @@ ul { margin: 4px 0 10px 20px; }
         })
     parts.append("<h3>Model manifests</h3>")
     if model_rows:
-        parts.append(_diff_table_html(model_rows, full_file="metadata_diff.tsv"))
+        parts.append(diff_table(model_rows, full_file="metadata_diff.tsv"))
     else:
         parts.append('<p class="muted">No models resolved.</p>')
     all_model_rows = []
@@ -3874,7 +3969,7 @@ ul { margin: 4px 0 10px 20px; }
             all_model_rows.append({"path": f"{slug}.{d['path']}", "change": d["change"],
                                    "a": d.get("a"), "b": d.get("b"), "note": ""})
     parts.append("<h3>Changed model manifest fields</h3>")
-    parts.append(_diff_table_html(all_model_rows, full_file="metadata_diff.tsv"))
+    parts.append(diff_table(all_model_rows, full_file="metadata_diff.tsv"))
     plan = dsg["analysis_plan"]
     parts.append("<h3>Analysis plan</h3>")
     plan_rows = [
@@ -3894,11 +3989,11 @@ ul { margin: 4px 0 10px 20px; }
     for d in plan["skip_reasons_diff"] + plan["model_manifests_diff"] + plan["top_manifests_diff"] + plan["reports_diff"]:
         plan_rows.append({"path": d["path"], "change": d["change"], "a": d.get("a"),
                           "b": d.get("b"), "note": ""})
-    parts.append(_diff_table_html(plan_rows, full_file="metadata_diff.tsv"))
+    parts.append(diff_table(plan_rows, full_file="metadata_diff.tsv"))
     legacy = effects.get("legacy_not_compared") or []
     if legacy:
         parts.append("<h3>Legacy de/ manifests (explicitly not compared)</h3>")
-        parts.append(_diff_table_html([
+        parts.append(diff_table([
             {"path": f"{item.get('model_slug')} ({item.get('run', '').upper()})",
              "change": "info", "a": item.get("on_disk_status"),
              "b": item.get("recorded_in_run_manifest"),
@@ -3910,15 +4005,15 @@ ul { margin: 4px 0 10px 20px; }
     sw = diffs["software"]
     parts.append("<h2 id=\"software\">Software and environment</h2>")
     parts.append("<h3>Git</h3>")
-    parts.append(_diff_table_html(_diff_records_to_rows(sw["git"]["diff"]), full_file="metadata_diff.tsv"))
+    parts.append(diff_table(_diff_records_to_rows(sw["git"]["diff"]), full_file="metadata_diff.tsv"))
     parts.append("<h3>Environment lock</h3>")
-    parts.append(_diff_table_html(_diff_records_to_rows(sw["environment"]["lock"]["diff"]),
+    parts.append(diff_table(_diff_records_to_rows(sw["environment"]["lock"]["diff"]),
                                   full_file="metadata_diff.tsv"))
     parts.append("<h3>Runtime</h3>")
-    parts.append(_diff_table_html(_diff_records_to_rows(sw["environment"]["runtime"]["diff"]),
+    parts.append(diff_table(_diff_records_to_rows(sw["environment"]["runtime"]["diff"]),
                                   full_file="metadata_diff.tsv"))
     parts.append("<h3>Package versions</h3>")
-    parts.append(_diff_table_html(_diff_records_to_rows(sw["environment"]["packages"]["diff"]),
+    parts.append(diff_table(_diff_records_to_rows(sw["environment"]["packages"]["diff"]),
                                   full_file="metadata_diff.tsv"))
     parts.append("<h3>Workflow code</h3>")
     wf_rows = [{"path": "workflow_code_sha256", "change": "same" if sw["workflow"]["sha256"]["equal"] else "changed",
@@ -3932,9 +4027,9 @@ ul { margin: 4px 0 10px 20px; }
     for item in sw["workflow"]["files"]["changed"]:
         wf_rows.append({"path": item["path"], "change": "changed", "a": item["a"],
                         "b": item["b"], "note": ""})
-    parts.append(_diff_table_html(wf_rows, full_file="metadata_diff.tsv"))
+    parts.append(diff_table(wf_rows, full_file="metadata_diff.tsv"))
     parts.append("<h3>Annotation and resource versions</h3>")
-    parts.append(_diff_table_html(_diff_records_to_rows(sw["annotation_versions"]["diff"]),
+    parts.append(diff_table(_diff_records_to_rows(sw["annotation_versions"]["diff"]),
                                   full_file="metadata_diff.tsv"))
     parts.append("<h3>Experiment fingerprint</h3>")
     fp_rows = [{"path": "experiment_fingerprint",
@@ -3942,16 +4037,16 @@ ul { margin: 4px 0 10px 20px; }
                 "a": sw["experiment_fingerprint"]["a"], "b": sw["experiment_fingerprint"]["b"],
                 "note": ""}]
     fp_rows += _diff_records_to_rows(sw["experiment_fingerprint"]["components_diff"])
-    parts.append(_diff_table_html(fp_rows, full_file="metadata_diff.tsv"))
+    parts.append(diff_table(fp_rows, full_file="metadata_diff.tsv"))
 
     # Resources
     res = diffs["resources"]
     parts.append("<h2 id=\"resources\">Resources and system parameters</h2>")
     parts.append("<h3>Config resources</h3>")
-    parts.append(_diff_table_html(_diff_records_to_rows(res["config_resources"]["diff"]),
+    parts.append(diff_table(_diff_records_to_rows(res["config_resources"]["diff"]),
                                   full_file="metadata_diff.tsv"))
     parts.append("<h3>System parameters</h3>")
-    parts.append(_diff_table_html(_diff_records_to_rows(res["system_parameters"]["diff"]),
+    parts.append(diff_table(_diff_records_to_rows(res["system_parameters"]["diff"]),
                                   full_file="metadata_diff.tsv"))
     parts.append("<h3>Analysis plan resources snapshot</h3>")
     snap_rows = [
@@ -3965,10 +4060,10 @@ ul { margin: 4px 0 10px 20px; }
     if res["plan_resources"]["comparison_status"] != "compared":
         parts.append(f'<p class="muted">Plan resources not compared: '
                      f'{_e(res["plan_resources"].get("reason"))}</p>')
-    parts.append(_diff_table_html(_diff_records_to_rows(res["plan_resources"]["diff"]),
+    parts.append(diff_table(_diff_records_to_rows(res["plan_resources"]["diff"]),
                                   full_file="metadata_diff.tsv"))
     parts.append("<h3>WikiPathways and profile sources</h3>")
-    parts.append(_diff_table_html(_diff_records_to_rows(res["wikipathways"]["diff"])
+    parts.append(diff_table(_diff_records_to_rows(res["wikipathways"]["diff"])
                                   + _diff_records_to_rows(res["profile_sources"]["diff"]),
                                   full_file="metadata_diff.tsv"))
 
@@ -4002,7 +4097,7 @@ ul { margin: 4px 0 10px 20px; }
         })
     parts.append("<h3>Snakemake per-rule timings</h3>")
     if rule_rows:
-        parts.append(_diff_table_html(rule_rows, full_file="metadata_diff.tsv"))
+        parts.append(diff_table(rule_rows, full_file="metadata_diff.tsv"))
     else:
         parts.append('<p class="muted">No Snakemake rule timings recorded on either side.</p>')
     parts.append(f'<p class="note">{html.escape(tim.get("note", ""))}</p>')
@@ -4021,14 +4116,25 @@ ul { margin: 4px 0 10px 20px; }
                  f"same_size_modified={d['same_size_modified_count']}",
             "note": f"results_root={d['results_root']}",
         })
-    parts.append(_diff_table_html(disk_rows, full_file="metadata_diff.tsv"))
+    parts.append(diff_table(disk_rows, full_file="metadata_diff.tsv"))
     for side_key in ("a", "b"):
         d = art["on_disk"][side_key]
         if d["problems"]:
+            shown_problems = d["problems"][:max_problem_rows]
+            if len(d["problems"]) > len(shown_problems):
+                truncations.append({
+                    "kind": "html_problem_list",
+                    "table": f"Run {side_key.upper()} integrity problems",
+                    "total_rows": len(d["problems"]),
+                    "shown_rows": len(shown_problems),
+                    "omitted_rows": len(d["problems"]) - len(shown_problems),
+                    "max_rows": int(max_problem_rows),
+                    "full_file": "compare_report.json",
+                })
             parts.append(f"<p class=\"note\">Run {side_key.upper()} integrity problems:</p><ul>"
-                         + "".join(f"<li>{html.escape(str(p))}</li>" for p in d["problems"][:50])
+                         + "".join(f"<li>{html.escape(str(p))}</li>" for p in shown_problems)
                          + ("<li>... (truncated; full list in compare_report.json)</li>"
-                            if len(d["problems"]) > 50 else "") + "</ul>")
+                            if len(d["problems"]) > len(shown_problems) else "") + "</ul>")
     rec_rows = []
     for entry in art["recorded"]["added_in_b"]:
         rec_rows.append({"path": entry["path"], "change": "added", "a": None,
@@ -4041,7 +4147,7 @@ ul { margin: 4px 0 10px 20px; }
         rec_rows.append({"path": item["path"], "change": "changed",
                          "a": item["a"], "b": item["b"], "note": item["change_kind"]})
     parts.append("<h3>Recorded artifact differences</h3>")
-    parts.append(_diff_table_html(rec_rows, full_file="metadata_diff.tsv"))
+    parts.append(diff_table(rec_rows, full_file="metadata_diff.tsv"))
 
     # Warnings
     wn = diffs["warnings"]
@@ -4064,7 +4170,7 @@ ul { margin: 4px 0 10px 20px; }
                        "a": item["entry"], "b": None, "note": f"count={item['count']}"})
     w_rows += _diff_records_to_rows(wn["skip_reasons"]["diff"])
     w_rows += _diff_records_to_rows(wn["validation"]["diff"])
-    parts.append(_diff_table_html(w_rows, full_file="metadata_diff.tsv"))
+    parts.append(diff_table(w_rows, full_file="metadata_diff.tsv"))
 
     # Effects
     parts.append("<h2 id=\"effects\">Matched effects</h2>")
@@ -4088,7 +4194,7 @@ ul { margin: 4px 0 10px 20px; }
                     f"{c.get('detail') or ''}"
                 ),
             })
-        parts.append(_diff_table_html(
+        parts.append(diff_table(
             eff_rows, full_file="effect_comparisons.tsv",
             headers=("comparison", "status", "run A", "run B", "summary"),
         ))
@@ -4101,7 +4207,7 @@ ul { margin: 4px 0 10px 20px; }
             compat = c.get("effect_compatibility") or {}
             if compat.get("checks"):
                 parts.append("<p><strong>Compatibility checks:</strong></p>")
-                parts.append(_diff_table_html([
+                parts.append(diff_table([
                     {"path": chk["field"],
                      "change": "equal" if chk["equal"] else ("incompatible" if chk["blocking"] else "warning"),
                      "a": chk.get("a"), "b": chk.get("b"),
@@ -4112,7 +4218,9 @@ ul { margin: 4px 0 10px 20px; }
                 parts.append("<ul>" + "".join(
                     f"<li><strong>{_e(w.get('code'))}:</strong> {_e(w.get('detail'))}</li>"
                     for w in c["warnings"]) + "</ul>")
-            details = _render_effect_details(c)
+            details = _render_effect_details(
+                c, truncation_log=truncations, max_gene_list=max_gene_list
+            )
             if details:
                 parts.append(details)
     else:
@@ -4120,6 +4228,29 @@ ul { margin: 4px 0 10px 20px; }
                      "(no shared models/methods).</p>")
     if effects.get("legacy_not_compared"):
         parts.append(f'<p class="note">{html.escape(LEGACY_COMPARE_NOTE)}</p>')
+
+    # Explicit HTML display limits / truncation (visible, not silent).
+    parts.append("<h2 id=\"html-limits\">HTML display limits and truncation</h2>")
+    parts.append(
+        f'<p class="note" id="html-limits-note">HTML tables are limited to the first '
+        f'{int(max_rows)} row(s) per table; significant-gene lists to the first '
+        f'{int(max_gene_list)} gene(s); integrity problem lists to the first '
+        f'{int(max_problem_rows)} item(s). Full data remain in compare_report.json '
+        f'and the TSV exports.</p>'
+    )
+    if truncations:
+        parts.append('<ul id="html-truncation-list">')
+        for item in truncations:
+            parts.append(
+                f'<li><strong>{_e(item.get("table"))}</strong>: shown '
+                f'{_e(item.get("shown_rows"))} of {_e(item.get("total_rows"))} '
+                f'(omitted {_e(item.get("omitted_rows"))}, limit '
+                f'{_e(item.get("max_rows"))}; full: '
+                f'<code>{_e(item.get("full_file") or "compare_report.json")}</code>)</li>'
+            )
+        parts.append("</ul>")
+    else:
+        parts.append('<p class="muted" id="html-truncation-none">No HTML tables/lists were truncated.</p>')
 
     # Notes / files
     parts.append("<h2 id=\"notes\">Limitations and notes</h2><ul>")
@@ -4134,8 +4265,18 @@ ul { margin: 4px 0 10px 20px; }
     return "".join(parts)
 
 
-def write_comparison_outputs(result: dict, out_dir, *, overwrite: bool = False) -> dict:
-    """Write JSON/TSV/HTML/manifest exports to out_dir and return file info."""
+def write_comparison_outputs(result: dict, out_dir, *, overwrite: bool = False,
+                             html_max_rows: int = DEFAULT_HTML_MAX_ROWS,
+                             html_max_gene_list: int = DEFAULT_HTML_GENE_LIST_ROWS,
+                             html_max_problem_rows: int = DEFAULT_HTML_PROBLEM_ROWS,
+                             max_gene_rows: int | None = None) -> dict:
+    """Write JSON/TSV/HTML/manifest exports to out_dir and return file info.
+
+    TSV rows and JSON are streamed/copied shallowly to avoid duplicating huge
+    tables in memory.  ``max_gene_rows`` optionally caps
+    ``effect_gene_changes.tsv``; every cap/truncation is recorded explicitly in
+    the manifest, report limits and visible HTML notes.
+    """
     report = result["report"]
     out = Path(out_dir).expanduser()
     if not out.is_absolute():
@@ -4148,23 +4289,65 @@ def write_comparison_outputs(result: dict, out_dir, *, overwrite: bool = False) 
                 f"output directory {out} is not empty; pass --overwrite to overwrite comparison files"
             )
     out.mkdir(parents=True, exist_ok=True)
+    if max_gene_rows is not None and int(max_gene_rows) < 0:
+        raise CompareError("max_gene_rows must be >= 0 or None")
 
     metadata_rows = result["metadata_rows"]
     effect_rows = result["effect_rows"]
-    gene_rows = _build_gene_rows(result.get("gene_rows") or [])
+    gene_rows_source = result.get("gene_rows") or []
+    gene_total = len(gene_rows_source)
+    gene_limit = None if max_gene_rows is None else int(max_gene_rows)
+    gene_written = gene_total if gene_limit is None else min(gene_total, gene_limit)
+    gene_truncated = gene_written < gene_total
 
-    _write_tsv(out / "metadata_diff.tsv", METADATA_COLUMNS, metadata_rows)
-    _write_tsv(out / "effect_comparisons.tsv", EFFECT_COLUMNS, effect_rows)
-    _write_tsv(out / "effect_gene_changes.tsv", GENE_COLUMNS, gene_rows)
+    def _gene_iter():
+        if gene_limit is None:
+            yield from gene_rows_source
+        else:
+            for idx in range(gene_written):
+                yield gene_rows_source[idx]
 
-    export_report = copy.deepcopy(report)
+    _write_tsv_stream_atomic(out / "metadata_diff.tsv", METADATA_COLUMNS, metadata_rows)
+    _write_tsv_stream_atomic(out / "effect_comparisons.tsv", EFFECT_COLUMNS, effect_rows)
+    _write_tsv_stream_atomic(out / "effect_gene_changes.tsv", GENE_COLUMNS, _gene_iter())
+
+    export_report = dict(report)
+    export_limits = dict(report.get("limits") or {})
+    export_limits.update({
+        "html_diff_table_max_rows": int(html_max_rows),
+        "html_gene_list_max_rows": int(html_max_gene_list),
+        "html_problem_rows": int(html_max_problem_rows),
+        "effect_gene_rows_total": int(gene_total),
+        "effect_gene_rows_written": int(gene_written),
+        "effect_gene_rows_limit": gene_limit,
+        "effect_gene_rows_truncated": bool(gene_truncated),
+        "report_json": "full",
+        "tsv_export": "streamed_rows",
+    })
+    export_report["limits"] = export_limits
     export_report["export"] = {
         "directory": str(out),
         "format": "rtrans-compare-v1",
-        "notes": "Full machine-readable report; TSV tables contain flat metadata/effect/gene rows.",
+        "notes": "Full machine-readable report; TSV tables contain flat metadata/effect/gene rows "
+                 "(effect_gene_changes.tsv is row-capped only when explicitly requested).",
     }
-    _write_json_atomic(out / "compare_report.json", export_report)
-    _write_text_atomic(out / "compare_report.html", render_html(export_report))
+    html_truncations = []
+    if gene_truncated:
+        html_truncations.append({
+            "kind": "tsv_row_cap",
+            "table": "effect_gene_changes.tsv",
+            "total_rows": int(gene_total),
+            "shown_rows": int(gene_written),
+            "omitted_rows": int(gene_total - gene_written),
+            "max_rows": int(gene_limit),
+            "full_file": "source DE tables",
+        })
+    html_text = render_html(
+        export_report, max_rows=html_max_rows, max_gene_list=html_max_gene_list,
+        max_problem_rows=html_max_problem_rows, truncation_log=html_truncations,
+    )
+    _write_json_stream_atomic(out / "compare_report.json", export_report)
+    _write_text_atomic(out / "compare_report.html", html_text)
 
     listed = ["compare_report.json", "metadata_diff.tsv", "effect_comparisons.tsv",
               "effect_gene_changes.tsv", "compare_report.html"]
@@ -4174,6 +4357,14 @@ def write_comparison_outputs(result: dict, out_dir, *, overwrite: bool = False) 
         path = out / name
         file_sizes[name] = path.stat().st_size
         file_sha[name] = sha256_file(path)
+    gene_truncation = {
+        "file": "effect_gene_changes.tsv",
+        "total_rows": int(gene_total),
+        "rows_written": int(gene_written),
+        "omitted_rows": int(gene_total - gene_written),
+        "max_rows": gene_limit,
+        "truncated": bool(gene_truncated),
+    }
     manifest = {
         "schema_version": 1,
         "kind": COMPARE_EXPORT_MANIFEST_KIND,
@@ -4192,14 +4383,29 @@ def write_comparison_outputs(result: dict, out_dir, *, overwrite: bool = False) 
         "files": listed,
         "file_sizes": file_sizes,
         "file_sha256": file_sha,
+        "limits": {
+            "html_diff_table_max_rows": int(html_max_rows),
+            "html_gene_list_max_rows": int(html_max_gene_list),
+            "html_problem_rows": int(html_max_problem_rows),
+            "effect_gene_rows_total": int(gene_total),
+            "effect_gene_rows_written": int(gene_written),
+            "effect_gene_rows_limit": gene_limit,
+            "report_json": "full",
+            "tsv_export": "streamed_rows",
+        },
+        "truncation": {
+            "effect_gene_changes": gene_truncation,
+            "html": html_truncations,
+            "any_truncated": bool(gene_truncated or html_truncations),
+        },
         "manifest_generator": "workflow/scripts/compare_runs.py",
     }
-    _write_json_atomic(out / "compare_manifest.json", manifest)
+    _write_json_stream_atomic(out / "compare_manifest.json", manifest)
     return {
         "out_dir": str(out),
         "files": {**file_sizes, "compare_manifest.json": (out / "compare_manifest.json").stat().st_size},
         "manifest": manifest,
-        "report": copy.deepcopy(export_report),
+        "report": export_report,
     }
 
 
@@ -4244,6 +4450,11 @@ def add_compare_arguments(ap: argparse.ArgumentParser) -> argparse.ArgumentParse
     ap.add_argument("--allow-incompatible", action="store_true",
                     help="Return exit code 0 even when status is incompatible (report is still marked incompatible)")
     ap.add_argument("--json", action="store_true", help="Print machine-readable summary JSON to stdout")
+    ap.add_argument("--max-gene-rows", type=int, default=None,
+                    help="Optional cap on rows written to effect_gene_changes.tsv "
+                         "(default: unlimited; cap is recorded in compare_manifest.json)")
+    ap.add_argument("--html-max-rows", type=int, default=DEFAULT_HTML_MAX_ROWS,
+                    help=f"Maximum rows per table in compare_report.html (default: {DEFAULT_HTML_MAX_ROWS})")
     return ap
 
 
@@ -4278,7 +4489,10 @@ def compare_command_main(argv=None, *, prog: str = "rtrans compare") -> int:
                 f"compare_{_safe_name(report['runs']['a']['run_id'])}"
                 f"_vs_{_safe_name(report['runs']['b']['run_id'])}"
             )
-        exported = write_comparison_outputs(result, out_dir, overwrite=args.overwrite)
+        exported = write_comparison_outputs(
+            result, out_dir, overwrite=args.overwrite,
+            html_max_rows=args.html_max_rows, max_gene_rows=args.max_gene_rows,
+        )
         status = report["status"]
         exit_code = 2 if status == "incompatible" and not args.allow_incompatible else 0
     except CompareError as exc:

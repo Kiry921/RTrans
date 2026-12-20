@@ -156,6 +156,7 @@ summary { cursor: pointer; font-weight: 600; }
   <section id="overview" class="panel">
     <h2>Обзор</h2>
     <div id="overview-cards" class="cards interactive-only"></div>
+    <div id="overview-truncation" class="interactive-only" role="status" aria-live="polite"></div>
     <div id="overview-issues" class="interactive-only"></div>
     <h3>Шаги плана анализа</h3>
     <div id="overview-steps" class="interactive-only"></div>
@@ -422,8 +423,18 @@ __TABLE_CHUNKS__
   );
   var tableChunkPromises = Object.create(null);
   function decodeTableChunk(node) {
-    var text = String(node.textContent || "").trim();
+    var chunkIdx = parseInt(node.getAttribute("data-table-chunk"), 10);
+    var externalStore = window.__RTRANS_DASHBOARD_TABLE_CHUNKS__ || {};
+    var stored = isFinite(chunkIdx) ? externalStore[chunkIdx] : undefined;
+    var text = (stored !== undefined && stored !== null)
+      ? String(stored).trim()
+      : String(node.textContent || "").trim();
     var enc = String(node.getAttribute("data-encoding") || "json");
+    if (!text) {
+      return Promise.reject(new Error("table chunk " + chunkIdx +
+        " is empty or external file " + (node.getAttribute("data-external") || "") +
+        " was not loaded"));
+    }
     if (enc === "json") { return Promise.resolve(JSON.parse(text)); }
     if (enc !== "gzip+base64") {
       return Promise.reject(new Error("unsupported table chunk encoding: " + enc));
@@ -1014,6 +1025,43 @@ __TABLE_CHUNKS__
         card.appendChild(el("div", { className: "label" }, pair[0]));
         cards.appendChild(card);
       });
+    }
+    var truncBox = $("overview-truncation");
+    if (truncBox) {
+      clear(truncBox);
+      var trunc = DATA.truncation || {};
+      var truncSummary = "Ограничения встраивания: таблиц усечено " +
+        (trunc.n_truncated_tables || 0) + ", volcano " +
+        (trunc.n_truncated_volcano || 0) + ", heatmap " +
+        (trunc.n_truncated_heatmaps || 0) + ". Лимиты: строк на таблицу " +
+        ((DATA.options || {}).max_table_rows) + ", volcano-точек " +
+        ((DATA.options || {}).max_volcano_points) + ", генов heatmap " +
+        ((DATA.options || {}).max_heatmap_genes) + ".";
+      truncBox.appendChild(el("p", {
+        className: trunc.any_truncated ? "status-line truncation-visible" : "status-line muted"
+      }, truncSummary));
+      if (trunc.any_truncated) {
+        var tlist = el("ul", { className: "issues" });
+        (trunc.tables || []).slice(0, 100).forEach(function (t) {
+          tlist.appendChild(el("li", null, "Таблица " + (t.table_id || "") + ": показано " +
+            t.shown_rows + " из " + t.total_rows + " строк (пропущено " +
+            t.omitted_rows + "; selection=" + (t.selection || "n/a") + ")"));
+        });
+        (trunc.volcano || []).slice(0, 100).forEach(function (v) {
+          tlist.appendChild(el("li", null, "Volcano " + (v.model || "") + " · " +
+            (v.method || "") + ": точек " + v.shown_points + " из " + v.total_points +
+            (v.table_truncated ? " (таблица тоже усечена)" : "")));
+        });
+        (trunc.heatmaps || []).slice(0, 100).forEach(function (hm) {
+          tlist.appendChild(el("li", null, "Heatmap " + (hm.scope || "") + " " +
+            (hm.model || hm.id || "") + ": " + hm.shown_rows + " из " + hm.total_rows +
+            " строк"));
+        });
+        truncBox.appendChild(tlist);
+        truncBox.appendChild(el("p", { className: "note" },
+          "Полные данные — в исходных TSV/JSON и разделе «Глобальный поиск генов»; " +
+          "подробности ограничений — в dashboard.manifest.json → truncation."));
+      }
     }
     var issuesBox = $("overview-issues");
     if (issuesBox) {

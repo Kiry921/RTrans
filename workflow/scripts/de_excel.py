@@ -1874,15 +1874,48 @@ def write_model_workbook(analysis, options, samples_path, out_dir, *,
         })
     _write_methods_sheet(wb, fmt, methods_for_sheet)
 
-    expr_info, _, _ = _write_expression_sheets(
+    expr_info, expr_formatted_total, expr_formatted_truncated = _write_expression_sheets(
         wb, fmt, analysis, options, formatted_budget - formatted_total
     )
+    formatted_total += expr_formatted_total
+    formatted_truncated = formatted_truncated or expr_formatted_truncated
     if formatted_truncated:
         warnings.append({
             "code": "formatted_cells_truncated", "severity": "info",
             "message": f"direction-aware log2FC data bars capped at "
                        f"max_formatted_cells={formatted_budget}",
         })
+    truncated_sheets = [
+        m["sheet_name"] for m in analysis["methods"] if m.get("truncated") and m.get("sheet_name")
+    ]
+    if expr_info.get("truncated"):
+        truncated_sheets.extend(["Expression_CPM", "Expression_log2CPM"])
+    if formatted_truncated:
+        truncated_sheets.append("direction_aware_data_bars")
+    limits_info = {
+        "max_genes": options.get("max_genes"),
+        "max_models": options.get("max_models"),
+        "max_formatted_cells": int(formatted_budget),
+        "top_n": list(options.get("top_n") or []),
+        "applied": {
+            "max_genes": any(
+                options.get("max_genes") is not None
+                and m.get("truncated") for m in analysis["methods"]
+            ) or bool(expr_info.get("truncated")),
+            "max_models": False,
+            "max_formatted_cells": bool(formatted_truncated),
+        },
+        "truncated": bool(truncated_sheets),
+        "truncated_sheets": truncated_sheets,
+        "truncated_warning_codes": [
+            w.get("code") for w in warnings if "truncated" in str(w.get("code"))
+        ],
+        "formatted_cells": {
+            "limit": int(formatted_budget),
+            "formatted": int(formatted_total),
+            "truncated": bool(formatted_truncated),
+        },
+    }
     # Append truncation/warnings that were generated during sheet writing to Summary
     # (re-write Summary? simpler: add warning rows at end of Summary sheet)
     summary_ws = wb.get_worksheet_by_name("Summary")
@@ -1894,6 +1927,17 @@ def write_model_workbook(analysis, options, samples_path, out_dir, *,
                 for ci, val in enumerate(vals):
                     _write_cell(summary_ws, next_row, ci, val, fmt)
                 next_row += 1
+        limits_vals = [
+            "limits", "truncation_summary",
+            f"truncated={limits_info['truncated']}; sheets={','.join(truncated_sheets) or 'none'}; "
+            f"max_genes={options.get('max_genes')}; max_models={options.get('max_models')}; "
+            f"max_formatted_cells={formatted_budget}; formatted={formatted_total}",
+            "truncated" if limits_info["truncated"] else "within_limits",
+            "de_excel.py",
+        ]
+        for ci, val in enumerate(limits_vals):
+            _write_cell(summary_ws, next_row, ci, val, fmt)
+        next_row += 1
         summary_ws.autofilter(0, 0, next_row - 1, 4)
     wb.close()
 
@@ -1950,6 +1994,13 @@ def write_model_workbook(analysis, options, samples_path, out_dir, *,
             "max_formatted_cells": formatted_budget,
             "formatted": formatted_total,
             "truncated": formatted_truncated,
+        },
+        "limits": limits_info,
+        "truncation": {
+            "truncated_sheets": truncated_sheets,
+            "truncated_warning_codes": limits_info["truncated_warning_codes"],
+            "formatted_cells_truncated": bool(formatted_truncated),
+            "any_truncated": bool(limits_info["truncated"]),
         },
         "provenance": {
             "config": str(config_path) if config_path else None,
@@ -2735,6 +2786,59 @@ def write_joint_workbook(models, options, samples_path, results_dir, out_dir, *,
         for ci, val in enumerate(vals):
             _write_cell(summary_ws, append_row, ci, val, fmt)
         append_row += 1
+    truncated_sheets = []
+    if options.get("max_genes") is not None:
+        truncated_sheets.extend(
+            meta["sheet_name"] for meta in top_meta if meta.get("capped_by_max_genes")
+        )
+        if len(ranked) > profile_limit:
+            truncated_sheets.extend(["LogFC_inferential", "Padj_inferential",
+                                     "CPM_profiles", "log2CPM_profiles"])
+        if desc_truncated:
+            truncated_sheets.append("LogFC_descriptive")
+        if excluded_truncated:
+            truncated_sheets.append("Excluded_genes")
+    if excluded_models:
+        truncated_sheets.append("Models")
+    if formatted_truncated:
+        truncated_sheets.append("direction_aware_data_bars")
+    limits_info = {
+        "max_genes": options.get("max_genes"),
+        "max_models": options.get("max_models"),
+        "max_formatted_cells": int(formatted_budget),
+        "top_n": list(options.get("top_n") or []),
+        "applied": {
+            "max_genes": any(
+                s not in ("Models", "direction_aware_data_bars") for s in truncated_sheets
+            ),
+            "max_models": bool(excluded_models),
+            "max_formatted_cells": bool(formatted_truncated),
+        },
+        "truncated": bool(truncated_sheets),
+        "truncated_sheets": sorted(set(truncated_sheets)),
+        "truncated_warning_codes": sorted({
+            w.get("code") for w in warnings if "truncated" in str(w.get("code"))
+        }),
+        "models_excluded_by_max_models": [
+            str(m.get("slug")) for m in excluded_models if isinstance(m, dict)
+        ],
+        "formatted_cells": {
+            "limit": int(formatted_budget),
+            "formatted": int(formatted_total),
+            "truncated": bool(formatted_truncated),
+        },
+    }
+    limits_vals = [
+        "limits", "truncation_summary",
+        f"truncated={limits_info['truncated']}; sheets={','.join(limits_info['truncated_sheets']) or 'none'}; "
+        f"max_genes={options.get('max_genes')}; max_models={options.get('max_models')}; "
+        f"max_formatted_cells={formatted_budget}; formatted={formatted_total}",
+        "truncated" if limits_info["truncated"] else "within_limits",
+        "de_excel.py",
+    ]
+    for ci, val in enumerate(limits_vals):
+        _write_cell(summary_ws, append_row, ci, val, fmt)
+    append_row += 1
     summary_ws.autofilter(0, 0, append_row - 1, 4)
     wb.close()
 
@@ -2847,6 +2951,16 @@ def write_joint_workbook(models, options, samples_path, results_dir, out_dir, *,
             "max_formatted_cells": formatted_budget,
             "formatted": formatted_total,
             "truncated": formatted_truncated,
+        },
+        "limits": limits_info,
+        "truncation": {
+            "truncated_sheets": limits_info["truncated_sheets"],
+            "truncated_warning_codes": limits_info["truncated_warning_codes"],
+            "models_excluded_by_max_models": limits_info["models_excluded_by_max_models"],
+            "descriptive_truncated": desc_truncated,
+            "excluded_genes_truncated": bool(excluded_truncated),
+            "formatted_cells_truncated": bool(formatted_truncated),
+            "any_truncated": bool(limits_info["truncated"]),
         },
         "provenance": {
             "config": str(config_path) if config_path else None,

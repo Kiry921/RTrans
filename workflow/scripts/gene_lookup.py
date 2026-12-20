@@ -1801,8 +1801,14 @@ def _compact_gene_chunks(data, chunk_size=_EMBEDDED_CHUNK_GENES):
     return main, chunks
 
 
-def render_gene_lookup_html(data, manifest, max_static_rows=DEFAULT_MAX_STATIC_TABLE_ROWS):
-    """Render a self-contained offline HTML page (inline CSS/JS, no CDN)."""
+def render_gene_lookup_html(data, manifest, max_static_rows=DEFAULT_MAX_STATIC_TABLE_ROWS,
+                            out_dir=None, split_files=False):
+    """Render a self-contained offline HTML page (inline CSS/JS, no CDN).
+
+    ``split_files=True`` writes the gzip+base64 embedded payload and per-gene
+    detail chunks to separate ``.js`` files (loaded via relative classic
+    ``<script src>`` so file:// still works) instead of inlining them in HTML.
+    """
     genes = data.get("genes") or []
     org = data.get("organism") or {}
     org_label = org.get("name") or org.get("profile_key") or org.get("code") or "unknown organism"
@@ -1959,7 +1965,24 @@ h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
   if (!dataEl) { return; }
   function decodeEmbeddedData(el) {
     var text = String(el.textContent || "").trim();
+    if (!text) {
+      if (el.id === "gene-lookup-data" &&
+          typeof window.__RTRANS_GENE_LOOKUP_MAIN__ === "string") {
+        text = window.__RTRANS_GENE_LOOKUP_MAIN__.trim();
+      } else if (el.getAttribute && el.hasAttribute("data-gene-chunk")) {
+        var ci = parseInt(el.getAttribute("data-gene-chunk"), 10);
+        var store = window.__RTRANS_GENE_LOOKUP_CHUNKS__ || {};
+        if (isFinite(ci) && store[ci] !== undefined && store[ci] !== null) {
+          text = String(store[ci]).trim();
+        }
+      }
+    }
     var enc = String(el.getAttribute("data-encoding") || "json");
+    if (!text) {
+      return Promise.reject(new Error("embedded payload " + (el.id || "") +
+        " is empty or external file " + (el.getAttribute("data-external") || "") +
+        " was not loaded"));
+    }
     if (enc === "json") { return Promise.resolve(JSON.parse(text)); }
     if (enc !== "gzip+base64") {
       return Promise.reject(new Error("unsupported embedded data encoding: " + enc));
@@ -3092,14 +3115,63 @@ h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
 
     embedded_main, embedded_chunks = _compact_gene_chunks(data)
     embedded_main_b64 = _compressed_data_for_html(embedded_main)
-    chunk_scripts = []
-    for chunk_idx, chunk in enumerate(embedded_chunks):
-        chunk_scripts.append(
-            f'<script type="application/octet-stream" class="gene-lookup-chunk" '
-            f'id="gene-lookup-chunk-{chunk_idx}" data-gene-chunk="{chunk_idx}" '
-            f'data-encoding="gzip+base64">{_compressed_data_for_html(chunk)}</script>'
+    payload_mode = "split_files" if split_files else "inline_chunks"
+    if split_files:
+        if out_dir is None:
+            raise ValueError("split_files=True requires out_dir for staging payload files")
+        out_path = Path(out_dir)
+        main_js_rel = "gene_lookup_embedded.js"
+        main_js_text = (
+            "window.__RTRANS_GENE_LOOKUP_MAIN__ = "
+            + json.dumps(embedded_main_b64)
+            + ";\n"
         )
+        _atomic_write_text(out_path / main_js_rel, main_js_text)
+        main_script = (
+            f'<script src="{main_js_rel}"></script>\n'
+            '<script type="application/octet-stream" id="gene-lookup-data" '
+            'data-encoding="gzip+base64" '
+            f'data-external="{main_js_rel}"></script>'
+        )
+        chunk_scripts = []
+        for chunk_idx, chunk in enumerate(embedded_chunks):
+            rel = f"gene_lookup_chunks/gene_chunk_{chunk_idx:05d}.js"
+            b64 = _compressed_data_for_html(chunk)
+            js_text = (
+                "window.__RTRANS_GENE_LOOKUP_CHUNKS__ = "
+                "window.__RTRANS_GENE_LOOKUP_CHUNKS__ || {};\n"
+                f"window.__RTRANS_GENE_LOOKUP_CHUNKS__[{chunk_idx}] = "
+                f"{json.dumps(b64)};\n"
+            )
+            _atomic_write_text(out_path / rel, js_text)
+            chunk_scripts.append(
+                f'<script src="{rel}"></script>\n'
+                f'<script type="application/octet-stream" class="gene-lookup-chunk" '
+                f'id="gene-lookup-chunk-{chunk_idx}" data-gene-chunk="{chunk_idx}" '
+                f'data-encoding="gzip+base64" data-external="{rel}"></script>'
+            )
+    else:
+        main_script = (
+            '<script type="application/octet-stream" id="gene-lookup-data" '
+            f'data-encoding="gzip+base64">{embedded_main_b64}</script>'
+        )
+        chunk_scripts = []
+        for chunk_idx, chunk in enumerate(embedded_chunks):
+            chunk_scripts.append(
+                f'<script type="application/octet-stream" class="gene-lookup-chunk" '
+                f'id="gene-lookup-chunk-{chunk_idx}" data-gene-chunk="{chunk_idx}" '
+                f'data-encoding="gzip+base64">{_compressed_data_for_html(chunk)}</script>'
+            )
     embedded_chunks_html = "\n".join(chunk_scripts)
+    limits_manifest = manifest.get("limits") if isinstance(manifest.get("limits"), dict) else {}
+    static_limit_note = (
+        f"Static gene table and embedding limits: showing {len(static_genes)} of {len(genes)} "
+        f"genes (max_static_table_rows={max_static_rows}); sample-level expression values cap "
+        f"{limits_manifest.get('max_embedded_expression_values', 'NA')}; numeric values rounded "
+        f"to {_EMBEDDED_SIG_DIGITS} significant digits; payload mode: {payload_mode} "
+        f"({len(embedded_chunks)} gene-detail chunk(s)). "
+        "Full exact data: gene_lookup_data.json and TSV files."
+    )
 
     html_doc = f"""<!DOCTYPE html>
 <html lang="en">
@@ -3125,6 +3197,7 @@ report an explicit “not found” result. Descriptive two-sample results never 
 inferential statistics. Gene detail data are embedded in compact chunks and decoded on
 demand; displayed numeric values are rounded to {_EMBEDDED_SIG_DIGITS} significant digits
 (exact values: <a href="gene_lookup_data.json">gene_lookup_data.json</a> / TSV tables).</p>
+<p class="hint" id="payload-limits">{_html_escape(static_limit_note)}</p>
 </header>
 <main id="main">
 <section aria-labelledby="search-heading">
@@ -3183,7 +3256,7 @@ detail cards are unavailable. The static gene table below and the TSV/JSON files
 {f'<h3>Warnings</h3><ul>{warning_rows}</ul>' if warning_rows else ''}
 </section>
 </main>
-<script type="application/octet-stream" id="gene-lookup-data" data-encoding="gzip+base64">{embedded_main_b64}</script>
+{main_script}
 {embedded_chunks_html}
 <script>{js}</script>
 </body>
@@ -3218,6 +3291,7 @@ def generate_gene_lookup(
     models=None,
     max_embedded_expression_values=DEFAULT_MAX_EMBEDDED_EXPRESSION_VALUES,
     max_static_table_rows=DEFAULT_MAX_STATIC_TABLE_ROWS,
+    split_files=False,
 ):
     """Collect all gene lookup data and write the canonical output directory.
 
@@ -3926,6 +4000,7 @@ def generate_gene_lookup(
         created=created,
         embed_state=embed_state,
         max_static_table_rows=max_static_table_rows,
+        split_files=split_files,
     )
 
 
@@ -3935,7 +4010,7 @@ def _finish_gene_lookup(
     gene_annotation_rows, de_rows, de_method_status_rows, method_agreement_rows,
     comparison_overview_rows, model_status_rows, expression_summary_rows,
     gene_wgcna_rows, external_link_rows, ann, ann_cov, wgcna_info, source_files,
-    warnings, created, embed_state, max_static_table_rows,
+    warnings, created, embed_state, max_static_table_rows, split_files=False,
 ):
     # Build disagreement lookup from model comparison data.  We need the raw
     # disagreement rows per model/gene; reload from manifest-declared files only
@@ -4164,10 +4239,81 @@ def _finish_gene_lookup(
         "files": [],
         "file_sizes": {},
     }
+    n_genes_json = len(genes_json)
+    n_chunks = (
+        (n_genes_json + _EMBEDDED_CHUNK_GENES - 1) // _EMBEDDED_CHUNK_GENES
+        if n_genes_json else 0
+    )
+    static_rows_shown = (
+        min(n_genes_json, max_static_table_rows) if max_static_table_rows else 0
+    )
+    external_chunk_files = (
+        [f"gene_lookup_chunks/gene_chunk_{i:05d}.js" for i in range(n_chunks)]
+        if split_files else []
+    )
+    external_files = (["gene_lookup_embedded.js"] + external_chunk_files) if split_files else []
+    manifest["payload"] = {
+        "mode": "split_files" if split_files else "inline_chunks",
+        "embedded_format": "chunked-compact-v1",
+        "chunk_size_genes": int(_EMBEDDED_CHUNK_GENES),
+        "chunk_count": n_chunks,
+        "embedded_numeric_significant_digits": int(_EMBEDDED_SIG_DIGITS),
+        "numeric_values_rounded": True,
+        "exact_data_file": "gene_lookup_data.json",
+        "inline_main_payload": not split_files,
+        "inline_chunks": not split_files and n_chunks > 0,
+        "external_chunk_files": external_chunk_files,
+        "external_main_file": "gene_lookup_embedded.js" if split_files else None,
+        "html_embeds_full_payload": False,
+    }
+    manifest["limits"] = {
+        "max_embedded_expression_values": int(embed_state.get("max_values") or 0),
+        "max_static_table_rows": int(max_static_table_rows),
+        "embedded_chunk_genes": int(_EMBEDDED_CHUNK_GENES),
+        "embedded_significant_digits": int(_EMBEDDED_SIG_DIGITS),
+        "static_table_rows_total": n_genes_json,
+        "static_table_rows_shown": static_rows_shown,
+        "static_table_truncated": n_genes_json > static_rows_shown,
+        "expression_values_embedded": int(embed_state.get("values_embedded") or 0),
+        "expression_embedding_status": manifest["expression_embedding"].get("status"),
+    }
+    manifest["truncation"] = {
+        "static_gene_table": {
+            "total_rows": n_genes_json,
+            "shown_rows": static_rows_shown,
+            "omitted_rows": max(0, n_genes_json - static_rows_shown),
+            "cap": int(max_static_table_rows),
+            "truncated": n_genes_json > static_rows_shown,
+            "full_data_file": "gene_index.tsv",
+        },
+        "expression_embedding": {
+            "cap_values": int(embed_state.get("max_values") or 0),
+            "values_embedded": int(embed_state.get("values_embedded") or 0),
+            "embedded_models": list(embed_state.get("embedded_models") or []),
+            "status": manifest["expression_embedding"].get("status"),
+            "truncated": int(embed_state.get("max_values") or 0) == 0
+            or bool(manifest["expression_embedding"].get("status") != "embedded"
+                    and embed_state.get("values_embedded")),
+            "note": "Per-model sample_level_embedded/status fields in gene_lookup_data.json "
+                    "and gene_lookup.html show whether values exceeded the cap.",
+        },
+        "numeric_rounding": {
+            "embedded_significant_digits": int(_EMBEDDED_SIG_DIGITS),
+            "exact_data_file": "gene_lookup_data.json",
+            "truncated": False,
+            "note": "HTML display values are rounded; exact values remain in JSON/TSV.",
+        },
+        "any_truncated": bool(
+            n_genes_json > static_rows_shown
+            or (int(embed_state.get("max_values") or 0) == 0
+                and n_genes_json > 0)
+        ),
+    }
     # Render HTML after manifest summary exists (it embeds status/provenance).
-    manifest["files"] = output_files + ["gene_lookup.html"]
+    manifest["files"] = output_files + ["gene_lookup.html"] + external_files
     html_doc = render_gene_lookup_html(
-        data, manifest, max_static_rows=max_static_table_rows
+        data, manifest, max_static_rows=max_static_table_rows,
+        out_dir=out_abs, split_files=split_files,
     )
     _atomic_write_text(out_abs / "gene_lookup.html", html_doc)
     sizes = {}
@@ -4197,6 +4343,11 @@ def main(argv=None):
     parser.add_argument(
         "--max-embedded-expression-values",
         type=int, default=DEFAULT_MAX_EMBEDDED_EXPRESSION_VALUES,
+    )
+    parser.add_argument(
+        "--split-files", action="store_true",
+        help="Stage embedded payload/chunks as separate gene_lookup*.js files "
+             "(file:// compatible) instead of inlining them in HTML",
     )
     args = parser.parse_args(argv)
     root = Path(args.root).resolve()
@@ -4241,6 +4392,7 @@ def main(argv=None):
         organism=organism,
         models=models,
         max_embedded_expression_values=args.max_embedded_expression_values,
+        split_files=args.split_files,
     )
     print(
         f"Gene lookup: status={manifest['status']}; genes={manifest['n_genes']}; "

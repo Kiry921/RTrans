@@ -1030,6 +1030,133 @@ class GeneLookupGenerationTests(unittest.TestCase):
             self.assertEqual(r.returncode, 1)
             self.assertIn("changed size", r.stdout)
 
+    def test_split_files_staging_limits_and_visible_truncation(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            fx = make_fixture(tmp, with_wgcna=False, with_comparison=False)
+            inline_dir = fx["results"] / "gene_lookup_inline"
+            split_dir = fx["results"] / "gene_lookup_split"
+            manifest_inline, _ = gl.generate_gene_lookup(
+                root=fx["root"], results_dir=fx["results"], out_dir=inline_dir,
+                config={"models": fx["models"]}, organism=fx["organism"],
+                models=fx["models"], max_static_table_rows=2,
+            )
+            manifest, data = gl.generate_gene_lookup(
+                root=fx["root"], results_dir=fx["results"], out_dir=split_dir,
+                config={"models": fx["models"]}, organism=fx["organism"],
+                models=fx["models"], max_static_table_rows=2, split_files=True,
+            )
+            self.assertEqual(manifest["status"], "ok")
+            self.assertEqual(manifest["payload"]["mode"], "split_files")
+            self.assertEqual(manifest_inline["payload"]["mode"], "inline_chunks")
+            self.assertIsNotNone(manifest["payload"]["external_main_file"])
+            self.assertEqual(manifest["payload"]["external_main_file"],
+                             "gene_lookup_embedded.js")
+            ext_chunks = manifest["payload"]["external_chunk_files"]
+            self.assertTrue(ext_chunks)
+            for rel in ["gene_lookup_embedded.js"] + ext_chunks:
+                self.assertIn(rel, manifest["files"])
+                fp = split_dir / rel
+                self.assertTrue(fp.is_file(), rel)
+                self.assertEqual(fp.stat().st_size, manifest["file_sizes"][rel], rel)
+                self.assertNotIn(rel, manifest_inline["files"])
+            for rel in manifest["files"]:
+                self.assertEqual(
+                    (split_dir / rel).stat().st_size, manifest["file_sizes"][rel], rel
+                )
+
+            html_doc = (split_dir / "gene_lookup.html").read_text(encoding="utf-8")
+            self.assertIn('<script src="gene_lookup_embedded.js"></script>', html_doc)
+            self.assertIn('src="gene_lookup_chunks/gene_chunk_00000.js"', html_doc)
+            self.assertIn('data-external="gene_lookup_embedded.js"', html_doc)
+            self.assertIn('id="payload-limits"', html_doc)
+            self.assertIn("Static gene table and embedding limits", html_doc)
+            self.assertIn("Showing first 2 of 7 genes", html_doc)
+            # Inline payload was moved out of HTML in split mode.
+            inline_main_tag = re.search(
+                r'<script type="application/octet-stream" id="gene-lookup-data" '
+                r'[^>]*>(.*?)</script>', html_doc, re.S,
+            )
+            self.assertIsNotNone(inline_main_tag)
+            self.assertEqual(inline_main_tag.group(1).strip(), "")
+            # Navigation/search controls remain present.
+            for needle in ("gene-search", "search-results", "data-gene-link",
+                           "ArrowDown", "ArrowUp", "Escape", "static-gene-table",
+                           "Previous gene", "Next gene"):
+                self.assertIn(needle, html_doc)
+            self.assertEqual(len(data["genes"]), 7)
+
+            def decode_split_js(path, key_pattern):
+                text = path.read_text(encoding="utf-8")
+                m = re.search(key_pattern + r'\s*=\s*("(?:[^"\\]|\\.)*")\s*;', text)
+                self.assertIsNotNone(m, path.name)
+                b64 = json.loads(m.group(1))
+                return json.loads(
+                    gzip.decompress(base64.b64decode(b64)).decode("utf-8")
+                )
+
+            split_main = decode_split_js(
+                split_dir / "gene_lookup_embedded.js",
+                r"window\.__RTRANS_GENE_LOOKUP_MAIN__",
+            )
+            split_chunks = [
+                decode_split_js(
+                    split_dir / rel,
+                    r"window\.__RTRANS_GENE_LOOKUP_CHUNKS__\[" + str(idx) + r"\]",
+                )
+                for idx, rel in enumerate(ext_chunks)
+            ]
+            inline_html = (inline_dir / "gene_lookup.html").read_text(encoding="utf-8")
+            inline_main_b64 = re.search(
+                r'<script type="application/octet-stream" id="gene-lookup-data" '
+                r'data-encoding="gzip\+base64">(.*?)</script>', inline_html, re.S,
+            ).group(1)
+            inline_main = json.loads(
+                gzip.decompress(base64.b64decode(inline_main_b64)).decode("utf-8")
+            )
+            inline_chunks = []
+            for cm in re.finditer(
+                r'<script type="application/octet-stream" class="gene-lookup-chunk" '
+                r'id="gene-lookup-chunk-(\d+)" data-gene-chunk="\d+" '
+                r'data-encoding="gzip\+base64">(.*?)</script>',
+                inline_html, re.S,
+            ):
+                inline_chunks.append(json.loads(
+                    gzip.decompress(base64.b64decode(cm.group(2))).decode("utf-8")
+                ))
+            def strip_time(d):
+                return {
+                    k: v for k, v in d.items()
+                    if k not in ("generated_at", "out_dir")
+                }
+
+            self.assertEqual(strip_time(split_main), strip_time(inline_main))
+            self.assertEqual(split_chunks, inline_chunks)
+            self.assertEqual(len(split_main["genes"]), 7)
+            self.assertEqual(split_main["_embedded_model_data_format"],
+                             "chunked-compact-v1")
+            self.assertEqual(split_main["_gene_chunk_count"], len(ext_chunks))
+            self.assertEqual(split_main["_exact_data_file"],
+                             "gene_lookup_data.json")
+
+            # Limits/truncation are explicit in manifest and JSON data.
+            limits = manifest["limits"]
+            self.assertEqual(limits["max_static_table_rows"], 2)
+            self.assertEqual(limits["static_table_rows_total"], 7)
+            self.assertEqual(limits["static_table_rows_shown"], 2)
+            self.assertTrue(limits["static_table_truncated"])
+            self.assertEqual(manifest["truncation"]["static_gene_table"]["total_rows"], 7)
+            self.assertEqual(manifest["truncation"]["static_gene_table"]["shown_rows"], 2)
+            self.assertEqual(manifest["truncation"]["static_gene_table"]["omitted_rows"], 5)
+            self.assertTrue(manifest["truncation"]["static_gene_table"]["truncated"])
+            self.assertTrue(manifest["truncation"]["any_truncated"])
+            data_json = json.loads(
+                (split_dir / "gene_lookup_data.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(len(data_json["genes"]), 7)
+            self.assertIn("payload", manifest)
+            self.assertIn("limits", manifest)
+
     def test_performance_reasonable_gene_model_count(self):
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)

@@ -331,6 +331,111 @@ def _atomic_write_text(path, text):
     return _atomic_write_text_core(path, text)
 
 
+def _atomic_write_json_stream(path, payload):
+    """Write JSON atomically without building one giant string in memory."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}")
+    try:
+        with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+            json.dump(payload, fh, ensure_ascii=False, separators=(",", ":"),
+                      allow_nan=False)
+            fh.write("\n")
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+    return path
+
+
+def _dashboard_truncation_summary(payload):
+    """Compact, explicit record of every cap/truncation applied to the payload."""
+    caps = dict(payload.get("data_caps") or {})
+    tables = []
+    for tid, table in sorted((payload.get("tables") or {}).items()):
+        if not isinstance(table, dict) or not table.get("truncated"):
+            continue
+        total = int(table.get("total_rows") or 0)
+        shown = int(table.get("shown_rows") or 0)
+        tables.append({
+            "table_id": tid,
+            "label": table.get("label"),
+            "group": table.get("group"),
+            "total_rows": total,
+            "shown_rows": shown,
+            "omitted_rows": max(0, total - shown),
+            "selection": table.get("selection"),
+            "cap": caps.get("max_table_rows"),
+        })
+    volcano = []
+    heatmaps = []
+    for model in payload.get("models") or []:
+        if not isinstance(model, dict):
+            continue
+        slug = model.get("slug")
+        hm = model.get("heatmap") if isinstance(model.get("heatmap"), dict) else None
+        if hm and hm.get("truncated"):
+            total = int(hm.get("total_genes_union") or 0)
+            shown = int(hm.get("shown_genes_union") or 0)
+            heatmaps.append({
+                "scope": "model",
+                "model": slug,
+                "total_rows": total,
+                "shown_rows": shown,
+                "omitted_rows": max(0, total - shown),
+                "cap": hm.get("max_genes_per_method"),
+                "strategy": hm.get("strategy"),
+            })
+        for method in model.get("methods") or []:
+            if not isinstance(method, dict):
+                continue
+            volc = method.get("volcano") if isinstance(method.get("volcano"), dict) else None
+            if not volc:
+                continue
+            if volc.get("truncated") or volc.get("table_truncated"):
+                total = int(volc.get("total_points") or 0)
+                shown = int(volc.get("shown_points") or 0)
+                volcano.append({
+                    "model": slug,
+                    "method": method.get("key"),
+                    "total_points": total,
+                    "shown_points": shown,
+                    "omitted_points": (max(0, total - shown) if volc.get("truncated") else 0),
+                    "cap": caps.get("max_volcano_points"),
+                    "strategy": volc.get("strategy"),
+                    "table_truncated": bool(volc.get("table_truncated")),
+                    "stats_scope": volc.get("stats_scope"),
+                })
+    cross = payload.get("cross_model") if isinstance(payload.get("cross_model"), dict) else {}
+    for hm_id, hm in sorted((cross.get("heatmaps") or {}).items()):
+        if not isinstance(hm, dict) or not hm.get("truncated"):
+            continue
+        total = int(hm.get("total_rows") or 0)
+        shown = int(hm.get("shown_rows") or 0)
+        heatmaps.append({
+            "scope": "cross_model",
+            "id": hm_id,
+            "total_rows": total,
+            "shown_rows": shown,
+            "omitted_rows": max(0, total - shown),
+            "cap": None,
+            "strategy": hm.get("strategy"),
+        })
+    return {
+        "caps": caps,
+        "tables": tables,
+        "volcano": volcano,
+        "heatmaps": heatmaps,
+        "n_truncated_tables": len(tables),
+        "n_truncated_volcano": len(volcano),
+        "n_truncated_heatmaps": len(heatmaps),
+        "any_truncated": bool(tables or volcano or heatmaps),
+    }
+
+
 def _manifest_issue_code(prefix, status):
     short = str(status or "error")
     if short.endswith("_manifest"):
@@ -2049,6 +2154,7 @@ class DashboardBuilder:
                 "max_table_rows": self.options["max_table_rows"],
             },
         }
+        payload["truncation"] = _dashboard_truncation_summary(payload)
         return payload
 
     def _read_sample_metadata(self):
@@ -2242,6 +2348,26 @@ def _render_static_fallback(payload):
              '<p class="static-banner"><strong>Статическая версия (без JavaScript).</strong> '
              'Интерактивные поиск/фильтр/сортировка/экспорт, volcano и zoomable heatmap '
              'доступны при включённом JavaScript; ниже — предрендеренные данные.</p>']
+    trunc = payload.get("truncation") or {}
+    if trunc.get("any_truncated"):
+        parts.append(
+            '<p class="note" id="static-truncation-note">'
+            "Явные ограничения данных: усечённых таблиц — "
+            + _html_text(trunc.get("n_truncated_tables"))
+            + ", volcano — "
+            + _html_text(trunc.get("n_truncated_volcano"))
+            + ", heatmap — "
+            + _html_text(trunc.get("n_truncated_heatmaps"))
+            + ". Показаны только загруженные строки/точки; полные данные — в "
+            "исходных TSV и dashboard_data.json (подробности в "
+            "dashboard.manifest.json → truncation).</p>"
+        )
+    else:
+        parts.append(
+            '<p class="note" id="static-truncation-note">Усечений таблиц/volcano/heatmap '
+            "по настроенным лимитам нет; статическая версия всё равно ограничена "
+            "предпросмотром (до 10 строк на таблицу, до 200 моделей/шагов, до 300 методов).</p>"
+        )
     org = payload.get("organism") or {}
     parts.append(
         "<p>Организм: <code>"
@@ -2472,13 +2598,16 @@ def _json_for_html_script(payload):
 _HTML_TABLE_CHUNK_MIN_CHARS = 20000
 
 
-def _prepare_dashboard_html_payload(payload):
+def _prepare_dashboard_html_payload(payload, chunk_min_chars=None):
     """Split large table row arrays into lazy gzip+base64 HTML chunks.
 
-    The structured ``dashboard_data.json`` is never changed; only the embedded
-    HTML payload is compacted so the main JSON stays below browser string-size
-    limits.  Chunk payloads are decoded on demand in the browser.
+    The structured ``dashboard_data.json`` is never changed in default mode;
+    only the embedded HTML payload is compacted so the main JSON stays below
+    browser string-size limits.  Chunk payloads are decoded on demand in the
+    browser.  With ``chunk_min_chars=0`` every non-empty table is chunked.
     """
+    threshold = (_HTML_TABLE_CHUNK_MIN_CHARS if chunk_min_chars is None
+                 else int(chunk_min_chars))
     html_payload = dict(payload)
     tables = {}
     chunks = []
@@ -2491,7 +2620,7 @@ def _prepare_dashboard_html_payload(payload):
                 )
             except (TypeError, ValueError):
                 row_text = ""
-            if len(row_text) >= _HTML_TABLE_CHUNK_MIN_CHARS:
+            if len(row_text) >= threshold:
                 chunk_idx = len(chunks)
                 chunk_payload = {
                     "format": "dashboard-table-chunk-v1",
@@ -2542,8 +2671,19 @@ def write_dashboard(
     options=None,
     created=None,
     template_path=None,
+    split_files=False,
+    chunk_min_chars=None,
 ):
-    """Generate dashboard.html/data.json/manifest.manifest atomically."""
+    """Generate dashboard.html/data.json/manifest atomically.
+
+    Default mode embeds the data and gzip+base64 table chunks into the HTML and
+    keeps the complete structured ``dashboard_data.json`` (backward-compatible
+    offline file:// contract).  ``split_files=True`` writes table chunks as
+    separate ``dashboard_chunks/*.js`` files loaded with classic relative
+    ``<script src>`` tags (still file:// compatible) and stages table rows only
+    once: ``dashboard_data.json`` references the chunk files instead of
+    duplicating every row.
+    """
     root = _default_root(root)
     manifest_path = Path(manifest_path)
     out_dir = manifest_path.parent
@@ -2567,13 +2707,64 @@ def write_dashboard(
     )
     template_text = template.read_text(encoding="utf-8")
     static_html = _render_static_fallback(payload)
-    html_payload, table_chunks = _prepare_dashboard_html_payload(payload)
-    table_chunk_scripts = "\n".join(
-        f'<script type="application/octet-stream" class="dashboard-table-chunk" '
-        f'id="dashboard-table-chunk-{idx}" data-table-chunk="{idx}" '
-        f'data-encoding="gzip+base64">{chunk_b64}</script>'
-        for idx, chunk_b64 in enumerate(table_chunks)
+
+    def _rel_out(p):
+        try:
+            rel = os.path.relpath(str(Path(p).resolve()), str(out_dir.resolve()))
+        except Exception:
+            rel = Path(p).name
+        rel = rel.replace("\\", "/")
+        if rel.startswith("../") or rel == "..":
+            rel = Path(p).name
+        return rel
+
+    split = bool(split_files)
+    html_payload, table_chunks = _prepare_dashboard_html_payload(
+        payload, chunk_min_chars=(0 if split else chunk_min_chars)
     )
+    chunk_files = []
+    chunk_by_idx = {}
+    if split and table_chunks:
+        chunk_dir = Path(html_path).parent / "dashboard_chunks"
+        chunk_dir.mkdir(parents=True, exist_ok=True)
+        chunked_tables = [
+            (t.get("_chunk"), tid)
+            for tid, t in (html_payload.get("tables") or {}).items()
+            if isinstance(t, dict) and t.get("_chunk") is not None
+        ]
+        table_by_idx = {int(idx): tid for idx, tid in chunked_tables}
+        for idx, chunk_b64 in enumerate(table_chunks):
+            name = f"dashboard_table_{idx:05d}.js"
+            cpath = chunk_dir / name
+            js_text = (
+                "window.__RTRANS_DASHBOARD_TABLE_CHUNKS__ = "
+                "window.__RTRANS_DASHBOARD_TABLE_CHUNKS__ || {};\n"
+                f"window.__RTRANS_DASHBOARD_TABLE_CHUNKS__[{idx}] = "
+                f"\"{chunk_b64}\";\n"
+            )
+            _atomic_write_text(cpath, js_text)
+            rel = _rel_out(cpath)
+            chunk_files.append(rel)
+            chunk_by_idx[idx] = {
+                "file": rel,
+                "size": cpath.stat().st_size,
+                "table_id": table_by_idx.get(idx),
+            }
+        table_chunk_scripts = "\n".join(
+            f'<script src="{_html_text(chunk_by_idx[idx]["file"])}"></script>\n'
+            f'<script type="application/octet-stream" class="dashboard-table-chunk" '
+            f'id="dashboard-table-chunk-{idx}" data-table-chunk="{idx}" '
+            f'data-encoding="gzip+base64" '
+            f'data-external="{_html_text(chunk_by_idx[idx]["file"])}"></script>'
+            for idx in range(len(table_chunks))
+        )
+    else:
+        table_chunk_scripts = "\n".join(
+            f'<script type="application/octet-stream" class="dashboard-table-chunk" '
+            f'id="dashboard-table-chunk-{idx}" data-table-chunk="{idx}" '
+            f'data-encoding="gzip+base64">{chunk_b64}</script>'
+            for idx, chunk_b64 in enumerate(table_chunks)
+        )
     values = {
         "TITLE": html.escape(
             f"{payload.get('title') or 'RTrans results dashboard'}"
@@ -2589,30 +2780,52 @@ def write_dashboard(
         lambda m: values[m.group(1)],
         template_text,
     )
-    data_text = json.dumps(
-        payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False
-    ) + "\n"
+
+    if split:
+        staged_tables = {}
+        for tid, table in (payload.get("tables") or {}).items():
+            if not isinstance(table, dict):
+                staged_tables[tid] = table
+                continue
+            chunked = (html_payload.get("tables") or {}).get(tid) or {}
+            idx = chunked.get("_chunk") if isinstance(chunked, dict) else None
+            if idx is not None and int(idx) in chunk_by_idx:
+                tcopy = dict(table)
+                tcopy["rows"] = []
+                tcopy["_rows_loaded"] = False
+                tcopy["_rows_count"] = len(table.get("rows") or [])
+                tcopy["_chunk"] = int(idx)
+                tcopy["_chunk_file"] = chunk_by_idx[int(idx)]["file"]
+                tcopy["_chunk_encoding"] = "gzip+base64"
+                staged_tables[tid] = tcopy
+            else:
+                staged_tables[tid] = table
+        data_payload = dict(payload)
+        data_payload["tables"] = staged_tables
+        data_payload["payload_format"] = "staged-split-v1"
+        data_payload["chunk_files"] = [chunk_by_idx[i]["file"] for i in sorted(chunk_by_idx)]
+        data_payload["chunk_index"] = {
+            str(i): {"table_id": chunk_by_idx[i]["table_id"],
+                     "file": chunk_by_idx[i]["file"]}
+            for i in sorted(chunk_by_idx)
+        }
+        data_written = data_payload
+    else:
+        data_written = payload
 
     _atomic_write_text(html_path, html_text)
-    _atomic_write_text(data_path, data_text)
-
-    def _rel_out(p):
-        try:
-            rel = os.path.relpath(str(Path(p).resolve()), str(out_dir.resolve()))
-        except Exception:
-            rel = Path(p).name
-        rel = rel.replace("\\", "/")
-        if rel.startswith("../") or rel == "..":
-            rel = Path(p).name
-        return rel
+    _atomic_write_json_stream(data_path, data_written)
 
     html_rel = _rel_out(html_path)
     data_rel = _rel_out(data_path)
-    files = [html_rel, data_rel]
+    files = [html_rel, data_rel] + list(chunk_files)
     file_sizes = {
         html_rel: Path(html_path).stat().st_size,
         data_rel: Path(data_path).stat().st_size,
     }
+    for info in chunk_by_idx.values():
+        file_sizes[info["file"]] = info["size"]
+    html_main_json = _json_for_html_script(html_payload)
     manifest = {
         "step": "dashboard",
         "model": None,
@@ -2630,6 +2843,20 @@ def write_dashboard(
         "gene_search_status": (payload.get("gene_search") or {}).get("status"),
         "options": payload["options"],
         "data_caps": payload["data_caps"],
+        "truncation": payload.get("truncation"),
+        "payload": {
+            "mode": "split_files" if split else "inline",
+            "table_chunk_count": len(table_chunks),
+            "table_chunks_external": bool(split and chunk_files),
+            "table_chunk_files": list(chunk_files),
+            "table_chunk_bytes": sum(info["size"] for info in chunk_by_idx.values()),
+            "embedded_main_json_bytes": len(html_main_json.encode("utf-8")),
+            "html_bytes": file_sizes[html_rel],
+            "data_json_bytes": file_sizes[data_rel],
+            "static_fallback_bytes": len(static_html.encode("utf-8")),
+            "rows_staged_once": bool(split),
+            "data_json_format": "staged-split-v1" if split else "full",
+        },
         "model_statuses": {
             m["slug"]: m.get("status") for m in payload.get("models") or []
         },
@@ -2648,11 +2875,13 @@ def write_dashboard(
     return {
         "manifest": manifest,
         "payload": payload,
+        "data_payload": data_written,
         "manifest_path": str(manifest_path),
         "html_path": str(html_path),
         "data_path": str(data_path),
         "html_text": html_text,
-        "data_text": data_text,
+        "data_text": None,
+        "chunk_files": list(chunk_files),
     }
 
 
@@ -2674,6 +2903,10 @@ def main(argv=None):
                     help="Output directory (default: <results>/dashboard)")
     ap.add_argument("--created", default=None,
                     help="Override generated_at timestamp (reproducible tests)")
+    ap.add_argument("--split-files", action="store_true",
+                    help="Stage table chunks as separate dashboard_chunks/*.js files "
+                         "(file:// compatible; avoids duplicating table rows in "
+                         "dashboard_data.json)")
     args = ap.parse_args(argv)
     root = Path(args.root).resolve() if args.root else _default_root()
     plan = None
@@ -2716,6 +2949,7 @@ def main(argv=None):
             results_dir=results_abs,
             plan=plan,
             created=args.created,
+            split_files=args.split_files,
         )
     except Exception as exc:
         print(f"error: dashboard generation failed: {exc}", file=sys.stderr)

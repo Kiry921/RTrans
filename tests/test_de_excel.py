@@ -319,6 +319,41 @@ class PerModelWorkbookTests(unittest.TestCase):
             )
             self.assertGreater(max(ws.column_dimensions["A"].width or 0, 1), 5)
 
+    def test_manifest_limits_and_summary_visibility_for_caps(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            results, samples = build_simple_inferential(root)
+            cfg_path, _ = make_config(root, de_excel={
+                "max_genes": 2,
+                "max_formatted_cells": 0,
+            })
+            result = run_model_step(
+                root=root, results_dir=results, config_path=cfg_path,
+                samples_path=samples, slug="m1", model="M1", organism="hsa",
+            )
+            manifest = result["manifest"]
+            limits = manifest["limits"]
+            self.assertEqual(limits["max_genes"], 2)
+            self.assertEqual(limits["max_formatted_cells"], 0)
+            self.assertTrue(limits["applied"]["max_genes"])
+            self.assertTrue(limits["applied"]["max_formatted_cells"])
+            self.assertTrue(limits["truncated"])
+            self.assertIn("DE_DESeq2_apeglm", limits["truncated_sheets"])
+            self.assertIn("max_genes_truncated", limits["truncated_warning_codes"])
+            self.assertTrue(manifest["truncation"]["any_truncated"])
+            self.assertTrue(manifest["truncation"]["formatted_cells_truncated"])
+            wb = openpyxl.load_workbook(result["workbook_path"])
+            rows = row_dicts(wb["DE_DESeq2_apeglm"])
+            self.assertEqual(len(rows), 2)
+            summary_text = " | ".join(all_cell_strings(wb["Summary"]))
+            self.assertIn("truncation_summary", summary_text)
+            self.assertIn("truncated=True", summary_text)
+            self.assertIn("DE_DESeq2_apeglm", summary_text)
+            self.assertIn("max_formatted_cells=0", summary_text)
+            methods = {m["method_key"]: m for m in manifest["methods"]}
+            self.assertTrue(methods["deseq2_apeglm"]["truncated"])
+            self.assertEqual(methods["deseq2_apeglm"]["rows_written"], 2)
+
     def test_deseq2_mle_fallback_and_descriptive_two_sample(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
@@ -829,6 +864,41 @@ class JointWorkbookTests(unittest.TestCase):
             self.assertFalse(any(str(h).startswith("m3:") for h in cpm_headers))
             self.assertIn("max_genes_truncated",
                           {w["code"] for w in manifest["warnings"]})
+
+    def test_joint_manifest_limits_and_summary_visibility(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            results, samples, models = build_joint_project(root, descriptive=True)
+            cfg_path, _ = make_config(root, de_excel={
+                "top_n": [3, 1],
+                "max_genes": 2,
+                "max_models": 1,
+                "max_formatted_cells": 0,
+            }, models=models)
+            result = run_joint_step(
+                root=root, results_dir=results, config_path=cfg_path,
+                samples_path=samples, models=models, organism="hsa",
+            )
+            manifest = result["manifest"]
+            limits = manifest["limits"]
+            self.assertEqual(limits["max_models"], 1)
+            self.assertEqual(limits["max_genes"], 2)
+            self.assertTrue(limits["applied"]["max_models"])
+            self.assertTrue(limits["applied"]["max_genes"])
+            self.assertTrue(limits["truncated"])
+            self.assertIn("Models", limits["truncated_sheets"])
+            self.assertIn("max_models_truncated", limits["truncated_warning_codes"])
+            self.assertTrue(manifest["truncation"]["any_truncated"])
+            self.assertEqual(
+                manifest["truncation"]["models_excluded_by_max_models"], ["m2", "m3"]
+            )
+            wb = openpyxl.load_workbook(result["workbook_path"])
+            summary_text = " | ".join(all_cell_strings(wb["Summary"]))
+            self.assertIn("truncation_summary", summary_text)
+            self.assertIn("truncated=True", summary_text)
+            self.assertIn("max_models=1", summary_text)
+            self.assertIn("max_genes=2", summary_text)
+            self.assertEqual(len(row_dicts(wb["Top_3"])), 2)
 
     def test_joint_descriptive_only_and_no_inferential(self):
         with tempfile.TemporaryDirectory() as td:

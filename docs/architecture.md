@@ -3239,3 +3239,50 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   согласованность схемы/валидации/плана/`check_results`/конвертера и
   `common.smk::step_enabled`.
 
+## 44. P2 issue #53: масштабирование офлайн-отчётов без дублирования payload
+
+- **Единый источник лимитов/усечений.** `dashboard.py` формирует
+  `_dashboard_truncation_summary(payload)` (таблицы/volcano/heatmap:
+  `total`/`shown`/`omitted`/`cap`/`strategy`, `n_truncated_*`, `any_truncated`)
+  и кладёт блок в `payload.truncation`, `dashboard_data.json`,
+  `dashboard.manifest.json`; UI показывает `#overview-truncation` и
+  `#static-truncation-note` (статические таблицы/модели/методы/шаги также
+  ограничены). `gene_lookup.py` пишет `payload`/`limits`/`truncation` в
+  `gene_lookup.manifest.json` и `#payload-limits` в HTML. `compare_runs.py`
+  пишет `limits` в `report`, а `limits`/`truncation` — в
+  `compare_manifest.json`/HTML `#html-limits`; `--max-gene-rows` и
+  `--html-max-rows` опционально ограничивают экспорт, `effect_gene_changes.tsv`
+  и JSON пишутся потоково без `deepcopy`, HTML-таблицы/списки генов/проблем
+  фиксируют усечение в `truncation.html`. `de_excel.py` пишет `limits` и
+  `truncation` в per-model/joint манифесты и добавляет в `Summary` строки
+  `limits`/`truncation_summary` (включая `formatted_cells` и `max_models`).
+- **Staging/split-file режим (opt-in, file://).** `dashboard.py`:
+  `write_dashboard(..., split_files=True)` (CLI `--split-files`) кладёт
+  табличные чанки в `dashboard_chunks/dashboard_table_*.js` (JS-реестр
+  `window.__RTRANS_DASHBOARD_TABLE_CHUNKS__`) и подключает их относительными
+  `<script src>`; inline-маркер остаётся пустым, JS `decodeTableChunk` читает
+  реестр. `dashboard_data.json` получает `payload_format: staged-split-v1`,
+  `chunk_files`/`chunk_index`, у чанкованных таблиц `rows: []` и
+  `_chunk_file/_rows_loaded/_chunk_encoding` — строки не дублируются. Все
+  чанки входят в `manifest.files/file_sizes`, `manifest.payload` фиксирует
+  режим/размеры/`rows_staged_once`. `gene_lookup.py`:
+  `generate_gene_lookup(..., split_files=True)`/`--split-files` выносит main и
+  чанки в `gene_lookup_embedded.js` + `gene_lookup_chunks/gene_chunk_*.js`
+  (реестры `__RTRANS_GENE_LOOKUP_MAIN__`/`__RTRANS_GENE_LOOKUP_CHUNKS__`);
+  `gene_lookup_data.json`/TSV остаются точным полным источником. Дефолтный
+  inline-режим и контракты `files == [dashboard.html, dashboard_data.json]`
+  сохранены.
+- **Бенчмарк и регрессии.** `benchmarks/offline_reports_benchmark.py`
+  (`generate_study`, `run_benchmark`, `simulate_browser_load_python/node`)
+  гоняет детерминированное синтетическое исследование (модели × гены ×
+  образцы) для dashboard/gene_lookup inline+split, compare export и de_excel;
+  измеряет elapsed/tracemalloc peak/RSS (или явный `None`), размеры файлов,
+  truncation и декодирование payload в Python и Node (если `node` нет —
+  `status: unavailable`, без выдуманных чисел). Выходы:
+  `offline_reports_benchmark.{tsv,json,manifest.json}`; smoke-тест
+  `tests/test_offline_reports_benchmark.py` (<5 c). Split/truncation
+  round-trip тесты добавлены в `tests/test_dashboard.py`,
+  `tests/test_gene_lookup.py`, `tests/test_compare_runs.py`,
+  `tests/test_de_excel.py`. Рекомендуемые лимиты и команды описаны в README
+  (раздел «Масштабирование офлайн-отчётов») и `benchmarks/README.md`.
+

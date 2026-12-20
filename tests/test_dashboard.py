@@ -1110,6 +1110,154 @@ assert(out2[0] === "Atlant.gene.101" && out2[1] === "Atlant.gene.1" && out2[2] =
             ))
 
 
+class DashboardSplitStagingTests(unittest.TestCase):
+    def test_split_files_staging_chunk_roundtrip_and_visible_truncation(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            write_samples(tmp)
+            cfg = base_cfg(
+                steps={
+                    "de_comparison": False, "cross_model": False, "qc": False,
+                    "annotation_coverage": False, "enrichplot_viz": False,
+                },
+                dashboard={
+                    "max_table_rows": 10,
+                    "max_volcano_points": 10,
+                    "max_heatmap_genes": 2,
+                    "max_geneset_heatmap_rows": 1,
+                },
+            )
+            plan = build_plan(cfg, tmp)
+            res = tmp / "results"
+            n_genes = 14
+            de_rows = [
+                "gene_id\tsymbol\tbaseMean\tlog2FoldChange\tlfcSE\tstat\tpvalue\tpadj"
+            ]
+            for i in range(1, n_genes + 1):
+                lfc = 2.0 + i * 0.1 if i <= 7 else -(1.5 + i * 0.1)
+                padj = 0.0005 * i
+                de_rows.append(
+                    f"g{i:02d}\tG{i:02d}\t100\t{lfc:.2f}\t0.2\t{lfc / 0.2:.2f}\t"
+                    f"{padj:.4f}\t{padj:.4f}"
+                )
+            cpm_rows = ["gene_id\ts1\ts2"] + [
+                f"g{i:02d}\t{10 * i}\t{20 * i}" for i in range(1, n_genes + 1)
+            ]
+            write_manifest(
+                res / "models" / "m1" / "modern", "modern_de", "M1", "m1",
+                {
+                    "de_deseq2_apeglm.tsv": "\n".join(de_rows) + "\n",
+                    "cpm_matrix.tsv": "\n".join(cpm_rows) + "\n",
+                },
+                method="deseq2/limma", features=["deseq2"],
+                samples_used=["s1", "s2"], n_genes_tested=n_genes,
+            )
+            result = write_dashboard(
+                res / "dashboard" / "dashboard.manifest.json",
+                root=tmp, results_dir="results", plan=plan,
+                options=cfg["dashboard"], created="2026-01-01T00:00:00Z",
+                split_files=True,
+            )
+            manifest = result["manifest"]
+            payload = result["payload"]
+            self.assertEqual(manifest["payload"]["mode"], "split_files")
+            self.assertTrue(manifest["payload"]["table_chunks_external"])
+            self.assertTrue(manifest["payload"]["rows_staged_once"])
+            self.assertGreater(manifest["payload"]["table_chunk_count"], 0)
+            chunk_files = manifest["payload"]["table_chunk_files"]
+            self.assertTrue(chunk_files)
+            self.assertIn("dashboard.html", manifest["files"])
+            self.assertIn("dashboard_data.json", manifest["files"])
+            for rel in manifest["files"]:
+                fp = res / "dashboard" / rel
+                self.assertTrue(fp.is_file(), rel)
+                self.assertEqual(fp.stat().st_size, manifest["file_sizes"][rel], rel)
+            for rel in chunk_files:
+                self.assertIn(rel, manifest["files"])
+                self.assertTrue((res / "dashboard" / rel).is_file())
+
+            html = Path(result["html_path"]).read_text(encoding="utf-8")
+            self.assertNotRegex(html, r"https?://")
+            # External chunks are loaded through relative classic scripts
+            # (file:// compatible), not duplicated inline.
+            self.assertIn('src="dashboard_chunks/dashboard_table_00000.js"', html)
+            self.assertIn('data-external="dashboard_chunks/dashboard_table_00000.js"', html)
+            inline_chunk_bodies = re.findall(
+                r'<script type="application/octet-stream" class="dashboard-table-chunk" '
+                r'[^>]*data-encoding="gzip\+base64"[^>]*>([^<]*)</script>',
+                html,
+            )
+            self.assertTrue(inline_chunk_bodies)
+            self.assertTrue(all(body == "" for body in inline_chunk_bodies))
+            # Navigation/controls and explicit truncation are still visible.
+            for needle in (
+                'id="model-select"', 'id="de-search"', 'id="de-export-csv"',
+                'id="volcano-zoom-in"', 'id="heatmap-zoom-in"',
+                'id="overview-truncation"', "overview-truncation",
+                'id="static-truncation-note"',
+                "Явные ограничения данных", "Показано", "static-fallback",
+            ):
+                self.assertIn(needle, html)
+
+            # Staged dashboard_data.json references chunk files instead of
+            # duplicating table rows; chunk files reconstruct the full rows.
+            data = json.loads(Path(result["data_path"]).read_text(encoding="utf-8"))
+            self.assertEqual(data["payload_format"], "staged-split-v1")
+            self.assertEqual(data["chunk_files"], chunk_files)
+            chunked = [
+                (tid, t) for tid, t in data["tables"].items()
+                if isinstance(t, dict) and t.get("_chunk_file")
+            ]
+            self.assertGreater(len(chunked), 0)
+            for _tid, t in chunked:
+                self.assertEqual(t["rows"], [])
+                self.assertTrue(t["_rows_loaded"] is False)
+                self.assertEqual(t["_chunk_file"], chunk_files[t["_chunk"]])
+                self.assertEqual(t["_rows_count"], len(payload["tables"][t["id"]]["rows"]))
+            for tid, t in chunked:
+                js_text = (res / "dashboard" / t["_chunk_file"]).read_text(encoding="utf-8")
+                self.assertIn("window.__RTRANS_DASHBOARD_TABLE_CHUNKS__", js_text)
+                b64 = re.search(
+                    r'window\.__RTRANS_DASHBOARD_TABLE_CHUNKS__\['
+                    + str(t["_chunk"]) + r'\] = "([^"]+)";', js_text
+                ).group(1)
+                chunk = json.loads(gzip.decompress(base64.b64decode(b64)).decode("utf-8"))
+                self.assertEqual(chunk["format"], "dashboard-table-chunk-v1")
+                self.assertEqual(chunk["table_id"], tid)
+                self.assertEqual(chunk["rows"], payload["tables"][tid]["rows"])
+
+            # Truncation summary is explicit in payload, manifest and static UI.
+            trunc = payload["truncation"]
+            self.assertEqual(trunc, manifest["truncation"])
+            self.assertEqual(trunc, data["truncation"])
+            self.assertTrue(trunc["any_truncated"])
+            self.assertGreaterEqual(trunc["n_truncated_tables"], 1)
+            self.assertTrue(any(
+                tbl["table_id"] == "models.m1.de.deseq2_apeglm"
+                and tbl["total_rows"] == n_genes and tbl["shown_rows"] == 10
+                and tbl["omitted_rows"] == n_genes - 10 and tbl["cap"] == 10
+                for tbl in trunc["tables"]
+            ))
+            self.assertTrue(trunc["n_truncated_volcano"] >= 1)
+            self.assertEqual(manifest["data_caps"]["max_table_rows"], 10)
+            self.assertIn("усечённых таблиц", html)
+            self.assertIn("static-truncation-note", html)
+
+    def test_split_files_default_mode_unchanged_contract(self):
+        with tempfile.TemporaryDirectory() as td:
+            fx, cfg, plan = rich_fixture(Path(td))
+            result = write_dashboard(
+                fx / "results" / "dashboard" / "dashboard.manifest.json",
+                root=fx, results_dir="results", plan=plan,
+                options=cfg["dashboard"], created="2026-01-01T00:00:00Z",
+            )
+            self.assertEqual(
+                result["manifest"]["files"], ["dashboard.html", "dashboard_data.json"]
+            )
+            self.assertEqual(result["manifest"]["payload"]["mode"], "inline")
+            self.assertFalse(result["manifest"]["payload"]["rows_staged_once"])
+
+
 class DashboardManyModelTests(unittest.TestCase):
     def test_many_model_fixture_generation_time_size_and_data(self):
         n_models = 50
