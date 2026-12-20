@@ -1,0 +1,260 @@
+# Единый CLI RTrans (`bin/rtrans.py` / `bin/rtrans`)
+
+Issue #51: единая точка входа для валидации конфигурации, планирования,
+запуска Snakemake, сводки статуса, проверки результатов, просмотра кэша
+counts и сравнения запусков. Каждая подкоманда — обёртка над существующими
+скриптами; прямые вызовы `bin/check_config.py`, `bin/check_results.py`,
+`bin/check_run.py`, `bin/rtrans-params-to-yaml.py`,
+`workflow/scripts/analysis_plan.py`, `workflow/scripts/compare_runs.py` и
+Snakefile сохраняются без изменений контрактов.
+
+## Запуск
+
+```bash
+# POSIX-лаунчер (shebang; можно положить bin/ на PATH)
+bin/rtrans --help
+bin/rtrans validate config/config.yaml
+
+# Windows / явный вызов
+python bin/rtrans.py --help
+python bin/rtrans.py validate config/config.yaml
+python bin/rtrans validate config/config.yaml   # bin/rtrans — тоже Python-файл
+```
+
+Общие соглашения:
+
+- `--help` есть у верхнего уровня и у каждой подкоманды/действия;
+- коды возврата:
+  - `0` — успех;
+  - `1` — ошибка CLI/валидации/IO или неуспешная проверка;
+  - `2` — `compare`: запуски несовместимы (`--allow-incompatible` возвращает `0`);
+  - `127` — не найден внешний исполняемый файл `snakemake` (для `run`);
+- `--json` (где поддерживается) печатает один JSON-документ в stdout;
+  диагностические сообщения при этом не смешиваются с JSON.
+
+### Переопределения конфигурации и профиля
+
+Для подкоманд, работающих с конфигурацией (`validate`, `plan`, `status`,
+`report`; для `run` — см. ниже):
+
+- `--config FILE` — базовый `config.yaml` (для `validate` также принимается
+  позиционный `CONFIG`; для `plan` по умолчанию `<root>/config/config.yaml`);
+- `--configfile FILE` — override YAML, рекурсивно накладываемый на базовый
+  конфиг (можно повторять; порядок важен, последний побеждает);
+- `--organism PROFILE` — переопределение organism-профиля (`human`,
+  `arabidopsis`, `custom`, ...): обёртка создаёт временный override
+  `organism: PROFILE` и передаёт его последним `--configfile`, поэтому
+  действует та же явная классификация override в validation report, что и у
+  Snakemake (`check_config.py`/`analysis_plan.py`).
+
+В `run` дополнительно доступен `--profile PROFILE` — это профиль Snakemake
+(каталог/имя), передаваемый как `--profile` без изменений; `--organism` и
+здесь превращается во временный `--configfile`, удаляемый после завершения
+запуска.
+
+## Подкоманды
+
+### `validate`
+
+Обёртка `bin/check_config.py`: схема, модели/образцы, согласованность
+Excel/YAML/TSV, метаданные, разрешение organism-профиля.
+
+```bash
+rtrans validate config/config.yaml
+rtrans validate --config config/config.yaml --json
+rtrans validate config/config.yaml --configfile override.yaml
+rtrans validate examples/metadata/paired/config.yaml --organism human --json
+```
+
+Опции: `[CONFIG]`, `--config FILE`, `--configfile FILE ...`,
+`--organism PROFILE`, `--json` (пробрасывается в `check_config.py --json`,
+stdout — полный validation report). Код возврата `check_config.py`
+сохраняется.
+
+### `plan`
+
+Обёртка `workflow/scripts/analysis_plan.py`: строит/записывает
+organism-aware `analysis_plan.json`.
+
+```bash
+rtrans plan --config config/config.yaml
+rtrans plan --root . --config config/config.yaml --out /tmp/plan.json
+rtrans plan --config config/config.yaml --json --out /tmp/plan.json
+rtrans plan --config config/config.yaml --stdout
+rtrans plan --config config/config.yaml --organism arabidopsis --stdout
+```
+
+- по умолчанию пишется `<root>/<results_dir>/analysis_plan.json` (как у
+  `analysis_plan.py --root ... --config ...`);
+- `--out PATH` — явный путь; `--out -` или `--stdout` — вывести JSON плана в
+  stdout без записи файла;
+- `--json` — записать план (в `--out` или путь по умолчанию) и вывести его
+  JSON в stdout (сообщение `Wrote ...` подавляется); при ошибке в stdout
+  выводится `{"ok": false, "error": ...}`;
+- `--root DIR` — корень проекта для профилей/относительного `results_dir`
+  (по умолчанию корень репозитория);
+- для вычисления пути по умолчанию при `--json` учитываются `--configfile` и
+  `--organism`.
+
+### `run`
+
+Запуск Snakemake с безопасной передачей аргументов: команда собирается
+списком и запускается без `shell=True` (пробелы/спецсимволы в путях не
+интерпретируются оболочкой). Известные опции обёртки транслируются явно:
+
+```bash
+rtrans run --dry-run --cores 1
+rtrans run --cores 4 --configfile override.yaml all
+rtrans run --cores 4 --profile my_snakemake_profile all
+rtrans run --configfile override.yaml --organism arabidopsis --dry-run --cores 1
+rtrans run --snakemake-arg=--keep-going --cores 2 modern_de_all
+rtrans run -n --cores 1 -- --keep-going --rerun-incomplete
+```
+
+- позиционные `TARGET` — цели/правила Snakemake (например `all`,
+  `modern_de_all`);
+- `--cores N`, `--dry-run`/`-n`, `--profile PROFILE`, `--configfile FILE`
+  (повторяемый) передаются Snakemake как есть (в указанном порядке
+  configfile → profile → cores → dry-run);
+- `--config FILE` трактуется как дополнительный `--configfile FILE`
+  (Snakefile всегда стартует с `config/config.yaml`, а `--configfile`
+  накладывается поверх);
+- `--organism PROFILE` добавляется последним временным `--configfile`;
+- `--snakemake-arg ARG` передаёт один сырой токен (повторяйте для нескольких
+  токенов; значение может начинаться с `-`, в т.ч. форма
+  `--snakemake-arg=--flag`); произвольные аргументы после `--` передаются
+  дословно в конец командной строки;
+- `--snakemake-executable PATH` или переменная окружения `RTRANS_SNAKEMAKE`
+  задают исполняемый файл; по умолчанию ищется `snakemake` в `PATH`; если не
+  найден — понятная ошибка и код `127`;
+- код возврата Snakemake пробрасывается как есть; отсутствующий
+  `--config`/`--configfile` — ошибка `1` до запуска.
+
+### `status`
+
+Read-only сводка по results-каталогу (ничего не изменяет):
+
+```bash
+rtrans status --results results --json
+rtrans status --config config/config.yaml
+rtrans status --config base.yaml --configfile override.yaml --json
+```
+
+Читает:
+
+- `<results>/analysis_plan.json` (валидируется `validate_analysis_plan`);
+- counts-конфигурацию из плана (или эффективного конфига), наличие
+  resolved counts-входов (glob раскрывается) и сводку кэша
+  `resources/cache/counts` (или `--cache-dir`/`RTRANS_COUNTS_CACHE_DIR`);
+- `<results>/run_manifest.json` (структурная проверка `run_manifest.py`),
+  `<results>/runs/active_run.json` и `<results>/runs/index.json`;
+- наличие ожидаемых манифестов/отчётов из `expected_outputs` плана
+  (простая сводка present/expected, без подмены `check_results.py`).
+
+JSON содержит `ok`, `results_dir`, `results_exists`, `config`, `plan`
+(`present`, `schema_version`, `organism`, `models`, `enabled_steps`,
+`skip_reasons`, ...), `counts` (`config`, `resolved_inputs`, `inputs`,
+`input_files_found`, `cache`), `outputs`, `run` (`canonical_manifest`,
+`active_run`, `archived_runs`), `warnings`, `errors`. Отсутствие results или
+плана — штатное состояние (`ok: true`, `present: false`, явные `warnings`);
+повреждённый JSON плана/манифеста/index — `ok: false`, код `1`, ошибки в
+`errors` и stderr.
+
+### `report`
+
+Обёртка канонических проверок:
+
+```bash
+rtrans report results --results results --config config/config.yaml
+rtrans report results --results results --config base.yaml --configfile override.yaml --allow-empty
+rtrans report run --results results --json
+rtrans report run --results results --list-runs
+rtrans report run --results results --run-id <run_id> --check-extras
+rtrans report run --results results --export-rocrate ro-crate
+rtrans report all --results results --config config/config.yaml --json
+```
+
+- `results` (по умолчанию) — `bin/check_results.py` (манифесты/файлы/HTML,
+  ожидаемые выходы при `--config`; публикационные манифесты проверяются в
+  этом же режиме при включённом `publication`);
+- `run` — `bin/check_run.py` (целостность `run_manifest.json` по размерам и
+  SHA-256; `--run-manifest`, `--run-id`, `--check-extras`, `--list-runs`,
+  `--export-rocrate`, `--rocrate-skip-artifacts` пробрасываются);
+- `all` — обе проверки последовательно; если в results нет ни
+  `run_manifest.json`, ни `runs/index.json`/`active_run.json` и не задан
+  явный выбор запуска, проверка `run` явно помечается `skipped` с причиной
+  (`steps.run_manifest` может быть отключён), а не падает молча;
+- `--config`/`--configfile`/`--organism` формируют эффективную конфигурацию
+  для `check_results.py` (обёртка передаёт `--configfile` в
+  `check_results.py`, который поддерживает этот флаг; при `--configfile` без
+  `--config` берётся `config/config.yaml`);
+- `--json` печатает конверт:
+  `{"ok", "command": "report", "target", "results_dir", "config", "checks":
+  {"results": {"status", "returncode", "stdout", "stderr"}, "run":
+  {"status", "returncode", "json", "stdout", "stderr"}}, "errors"}`; для
+  `run` вложенный JSON `check_run.py --json` разбирается в `checks.run.json`.
+  Код возврата `0`, только если все выполненные проверки прошли (`skipped`
+  не считается ошибкой).
+
+### `cache`
+
+Read-only инспекция кэша валидированных raw counts
+(`resources/cache/counts/<cache_key>/{manifest.json,matrix.rds}`, см.
+`workflow/scripts/count_cache.R`, issue #10). Поддерживаются действия:
+
+```bash
+rtrans cache list --json
+rtrans cache list --root /path/to/project --cache-dir /alt/cache
+rtrans cache info <cache_key> --json
+```
+
+- `list` показывает записи (`status`: `ok`/`hidden`/`incomplete`/`invalid`/
+  `unexpected_file`), метаданные manifest (создание, размеры, samples/genes,
+  hash algorithm, counts_config), итоги кэша, `read_only: true`. Список
+  **не** хеширует `matrix.rds` (быстрый обзор);
+- `info CACHE_KEY` читает одну запись и проверяет соответствие записанной в
+  manifest контрольной суммы `matrix.rds` (SHA-256/MD5 по
+  `hash_algorithm`), путь/ключ проверяются на безопасность;
+- пути: `--cache-dir` → `RTRANS_COUNTS_CACHE_DIR` →
+  `<root>/resources/cache/counts` (по умолчанию `root` — корень
+  репозитория, задаётся `--root`);
+- отсутствующий каталог кэша для `list` — `exists: false`, пустой список,
+  код `0`; отсутствующая запись/каталог для `info` и недопустимый ключ
+  (`../...`) — код `1`;
+- **prune/TTL/LRU не реализованы** (отдельный issue #35); действия оформлены
+  как расширяемые подпарсеры, чтобы будущий `prune` добавлялся без изменения
+  `list`/`info`.
+
+### `compare`
+
+Поведение issue #20 сохранено без изменений (включая старый вызов
+`bin/rtrans compare ...`, коды `0/1/2`, `--json`, экспорт отчёта/HTML/TSV и
+`--allow-incompatible`). Подробности — в разделе README «Сравнение запусков
+(`rtrans compare`, issue #20)» и `docs/architecture.md` §22.
+
+```bash
+rtrans compare RUN_A RUN_B --out-dir compare_out
+rtrans compare --results-a results_a --results-b results_b run_a run_b --json
+```
+
+### `init`
+
+Подкоманда `init` намеренно не добавлена: готовых шаблонов конфигурации
+достаточно в `examples/` (Excel-книга `examples/RTrans.parameters.xlsx`,
+конвертер `bin/rtrans-params-to-yaml.py`, metadata-шаблоны
+`examples/metadata/{paired,time_course_irregular,survival_right_censored}/`,
+issue #43). Копируйте нужный каталог вручную (или через свой скрипт) и
+проверяйте `rtrans validate <config.yaml>`; это исключает риск случайной
+перезаписи существующего конфига.
+
+## Тесты
+
+`tests/test_rtrans_cli.py` содержит модульные тесты помощников (сборка
+команды Snakemake, разбор `--`/`--snakemake-arg`, резолв snakemake, scan
+кэша) и subprocess-интеграцию: `--help`/коды возврата, `validate`
+(JSON/configfile/organism), `plan` (файл/`--json`/`--stdout`/override),
+`run` (fake snakemake через PATH и `--snakemake-executable`, проброс
+аргументов/кода возврата, отсутствие snakemake → 127), `status` (JSON/текст,
+counts+кэш+run/active, повреждённые файлы), `report`
+(results/run/all/JSON/skip/configfile override), `cache`
+(list/info/checksum/read-only/ошибки), обратную совместимость `compare`.

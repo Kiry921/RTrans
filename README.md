@@ -129,6 +129,20 @@ python bin/check_results.py --results results --config config/config.yaml
 
 ## Configuration presets
 
+## Unified `rtrans` CLI
+
+The same validation, planning, run-comparison, status/report checks and cache
+inspection are available through `python bin/rtrans.py <command>` (on POSIX:
+`bin/rtrans <command>`): `validate`, `plan`, `run`, `status`, `report`,
+`cache`, `compare`. Wrappers invoke the existing scripts/Snakemake rather than
+duplicating logic and support `--json`, config/profile overrides and safe
+Snakemake pass-through; exit codes are 0 success, 1 validation/check failure,
+2 incompatible runs in `compare`, 127 missing Snakemake. See
+[docs/cli.md](docs/cli.md) for commands and JSON contracts; cache lifecycle
+pruning (`list`/`info`/`prune`) is provided by
+`python bin/rtrans-cache.py` (see [docs/cache_management.md](docs/cache_management.md)).
+
+
 Configs may select a named preset (`preset: minimal|core|full` in
 `config/config.yaml`) instead of listing every `steps.*` flag: `minimal` runs
 the core analysis, `core` adds standard QC/reporting, and `full` enables all

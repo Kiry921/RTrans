@@ -15,7 +15,11 @@ Checks:
     directories/manifests as errors too.
 
 Usage:
-  python bin/check_results.py [--results results] [--config config/config.yaml] [--allow-empty]
+  python bin/check_results.py [--results results] [--config config/config.yaml]
+      [--configfile override.yaml ...] [--allow-empty]
+`--configfile` overrides are merged recursively over `--config` (as Snakemake
+does); when `--config` is omitted the repository `config/config.yaml` is used
+as the base config.
 Exit code 1 if any problem is found.
 """
 from __future__ import annotations
@@ -339,17 +343,34 @@ def main() -> int:
     ap.add_argument("--results", default=None, type=Path)
     ap.add_argument("--config", default=None, type=Path,
                     help="config.yaml: also check the full expected list of manifests/reports")
+    ap.add_argument("--configfile", action="append", default=[],
+                    help="Override config YAML merged over --config (repeatable)")
     ap.add_argument("--allow-empty", action="store_true",
                     help="allow folders whose manifest explicitly records an empty/skipped status")
     args = ap.parse_args()
 
     cfg = None
     plan_root = REPO_ROOT
+    if args.configfile and args.config is None:
+        default_cfg = REPO_ROOT / "config" / "config.yaml"
+        if not default_cfg.exists():
+            print(f"error: config not found: {default_cfg}", file=sys.stderr)
+            return 1
+        args.config = default_cfg
     if args.config is not None:
         if not args.config.exists():
             print(f"error: config not found: {args.config}", file=sys.stderr)
             return 1
         cfg = _read_config(args.config)
+        if args.configfile:
+            from config_validation import merge_config_dicts
+            for override_raw in args.configfile:
+                override_path = Path(override_raw)
+                if not override_path.exists():
+                    print(f"error: override config not found: {override_path}", file=sys.stderr)
+                    return 1
+                override_cfg = _read_config(override_path)
+                cfg = merge_config_dicts(cfg, override_cfg)
         # Use the project root containing the config's profile definitions
         # when the config belongs to a copied/trial project tree.
         cfg_abs = args.config.resolve()
