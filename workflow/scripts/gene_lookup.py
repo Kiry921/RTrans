@@ -24,13 +24,14 @@ Outputs (``results/gene_lookup/``):
   gene_annotations.tsv, gene_de.tsv, gene_method_agreement.tsv,
   method_agreement_overview.tsv, gene_model_status.tsv,
   de_method_status.tsv, gene_expression_summary.tsv, gene_wgcna.tsv,
-  gene_external_links.tsv.
+  gene_external_links.tsv, gene_families.tsv.
 """
 from __future__ import annotations
 
 import base64
 import csv
 import gzip
+import hashlib
 import json
 import math
 import os
@@ -116,6 +117,21 @@ WGCNA_COLUMNS = [
 ]
 EXTERNAL_LINK_COLUMNS = [
     "gene_id", "symbol", "resource", "label", "url", "status", "reason",
+]
+GENE_FAMILY_COLUMNS = [
+    "gene_id", "symbol", "family_source", "family_id", "family_name",
+    "family_source_version", "anchor",
+]
+_FAMILY_MANIFEST_NAME = "gene_families.manifest.json"
+_FAMILY_DATA_FILE = "gene_families.tsv"
+_FAMILY_INDEX_FILE = "family_index.tsv"
+_FAMILY_DATA_COLUMNS = [
+    "family_id", "family_name", "family_source", "family_source_version",
+    "gene_id", "gene_symbol",
+]
+_FAMILY_INDEX_COLUMNS = [
+    "family_source", "family_id", "family_name", "family_source_version",
+    "n_genes",
 ]
 
 
@@ -738,6 +754,7 @@ def _ensure_gene(genes, gid, symbol_hint=None):
             "de": {},          # slug -> list of DE records
             "expression": {},  # slug -> expression record
             "wgcna": None,
+            "families": [],
             "links": [],
         }
     elif symbol_hint and not genes[gid].get("symbol"):
@@ -1299,6 +1316,329 @@ def load_wgcna(root, results_dir, out_abs, genes, warnings):
     if not seen:
         info["status"] = "empty (module_assignments.tsv has no gene_id rows)"
         info["reason"] = info["status"]
+    else:
+        info["status"] = "ok"
+        info["reason"] = None
+    return info
+
+
+def _family_anchor(family_source, family_id):
+    """Deterministic HTML anchor for a (family_source, family_id) pair."""
+    raw = f"{str(family_source or '')}\x1f{str(family_id or '')}".encode("utf-8")
+    return "family-" + hashlib.sha1(raw).hexdigest()[:12]
+
+
+def _safe_relative_name(rel):
+    """Return a safe relative POSIX path or None (no absolute/traversal)."""
+    if rel is None:
+        return None
+    s = str(rel).strip().replace("\\", "/")
+    if not s or s.startswith("/") or re.match(r"^[A-Za-z]:", s):
+        return None
+    parts = s.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        return None
+    return "/".join(parts)
+
+
+def _declared_family_file(manifest, base_dir, rel):
+    """Validate a manifest-declared gene_families file; return (path, problem)."""
+    raw_files = manifest.get("files")
+    declared = []
+    if isinstance(raw_files, list):
+        for x in raw_files:
+            safe = _safe_relative_name(x)
+            if safe is not None:
+                declared.append(safe)
+    if rel not in declared:
+        return None, f"'{rel}' is not declared in {_FAMILY_MANIFEST_NAME}"
+    fp = Path(base_dir) / rel
+    if not fp.exists() or not fp.is_file():
+        return None, f"declared file '{rel}' is missing on disk"
+    sizes = manifest.get("file_sizes")
+    if isinstance(sizes, dict):
+        exp = _num(sizes.get(rel, sizes.get(str(rel))))
+        if exp is not None:
+            actual = fp.stat().st_size
+            if actual != int(exp):
+                return None, (
+                    f"declared file '{rel}' changed size "
+                    f"({actual} on disk != {int(exp)} recorded in manifest)"
+                )
+    return fp, None
+
+
+def load_gene_families(root, results_dir, genes, warnings):
+    """Read optional manifest-declared gene family memberships (offline).
+
+    Strictly consumes only files declared in ``gene_families.manifest.json``
+    inside ``results/gene_families/``. Missing step/manifest or invalid
+    declared files produce explicit statuses/warnings; membership is never
+    synthesized and unknown gene_ids never create genes.
+    """
+    results_abs = Path(results_dir)
+    fdir = results_abs / "gene_families"
+    manifest_path = fdir / _FAMILY_MANIFEST_NAME
+    rel_manifest = _rel_display(manifest_path, root)
+    genes = genes if isinstance(genes, dict) else {}
+    family_warnings = []
+    info = {
+        "status": "not available (gene_families step not run or disabled)",
+        "reason": "not available (gene_families step not run or disabled)",
+        "status_detail": None,
+        "manifest_file": rel_manifest,
+        "manifest_status": None,
+        "source_files": [],
+        "sources": [],
+        "default_source": None,
+        "n_genes_mapped": 0,
+        "n_memberships": 0,
+        "n_families": 0,
+        "n_unmapped_memberships": 0,
+        "entries": {},
+        "warnings": family_warnings,
+    }
+
+    def add_warning(code, message, target="gene_families"):
+        rec = {"code": code, "target": target, "message": message}
+        family_warnings.append(rec)
+        warnings.append(rec)
+
+    def add_source_file(name, status, reason=None, **extra):
+        rec = {
+            "role": f"gene_families:{name}",
+            "path": _rel_display(fdir / name, root),
+            "status": status,
+            "reason": reason,
+        }
+        rec.update(extra)
+        info["source_files"].append(rec)
+
+    if not manifest_path.exists() or not manifest_path.is_file():
+        return info
+    manifest = _read_json(manifest_path)
+    if not isinstance(manifest, dict):
+        info["status"] = "error (cannot parse gene_families.manifest.json)"
+        info["reason"] = info["status"]
+        add_warning("gene_families_file_invalid", info["status"])
+        return info
+    if manifest.get("step") != "gene_families":
+        info["status"] = (
+            f"error (manifest step is {manifest.get('step')!r}, expected 'gene_families')"
+        )
+        info["reason"] = info["status"]
+        add_warning("gene_families_file_invalid", info["status"])
+        return info
+    schema_version = manifest.get("schema_version")
+    if schema_version is not None and schema_version != 1:
+        info["status"] = (
+            f"error (unsupported gene_families schema_version {schema_version!r})"
+        )
+        info["reason"] = info["status"]
+        add_warning("gene_families_file_invalid", info["status"])
+        return info
+    raw_files = manifest.get("files")
+    if raw_files is not None and not isinstance(raw_files, list):
+        info["status"] = "error (gene_families.manifest.json files must be a list)"
+        info["reason"] = info["status"]
+        add_warning("gene_families_file_invalid", info["status"])
+        return info
+    declared_safe = set()
+    if isinstance(raw_files, list):
+        unsafe = []
+        for x in raw_files:
+            safe = _safe_relative_name(x)
+            if safe is None:
+                unsafe.append(str(x))
+            else:
+                declared_safe.add(safe)
+        if unsafe:
+            add_warning(
+                "gene_families_unsafe_path",
+                "unsafe declared file path(s) ignored: "
+                + ", ".join(repr(x) for x in unsafe),
+            )
+
+    manifest_status = _clean(manifest.get("status"))
+    info["manifest_status"] = manifest_status
+    status_detail = _clean(manifest.get("status_detail"))
+    info["status_detail"] = status_detail
+    sources = manifest.get("sources")
+    if isinstance(sources, list):
+        cleaned_sources = []
+        for src in sources:
+            if not isinstance(src, dict):
+                continue
+            rec = {}
+            for key in (
+                "source", "status", "status_detail", "source_version",
+                "source_url", "fetched_at", "sha256", "n_families",
+                "n_memberships", "n_genes", "n_unmapped_members",
+            ):
+                if key in src:
+                    rec[key] = src.get(key)
+            if isinstance(src.get("warnings"), list):
+                rec["warnings"] = src.get("warnings")
+            cleaned_sources.append(rec)
+        info["sources"] = cleaned_sources
+    info["default_source"] = _clean(manifest.get("default_source"))
+
+    if manifest_status not in ("ok", "partial"):
+        st = manifest_status or "missing"
+        if st == "error":
+            info["status"] = "error (gene_families manifest status=error)"
+        else:
+            info["status"] = f"not available (gene_families manifest status={st})"
+        if status_detail:
+            info["status"] += f": {status_detail}"
+        info["reason"] = info["status"]
+        add_warning("gene_families_unavailable", info["status"])
+        return info
+
+    data_path, problem = _declared_family_file(manifest, fdir, _FAMILY_DATA_FILE)
+    if problem:
+        info["status"] = f"not available ({problem})"
+        info["reason"] = info["status"]
+        add_source_file(_FAMILY_DATA_FILE, "unavailable", problem)
+        add_warning("gene_families_file_invalid", f"{_FAMILY_DATA_FILE}: {problem}")
+        return info
+    try:
+        data_fields, data_rows = _read_tsv_rows(data_path)
+    except Exception as exc:
+        info["status"] = f"error (cannot read {_FAMILY_DATA_FILE}: {exc})"
+        info["reason"] = info["status"]
+        add_source_file(_FAMILY_DATA_FILE, "error", str(exc))
+        add_warning("gene_families_file_invalid", f"{_FAMILY_DATA_FILE}: {exc}")
+        return info
+    if not data_fields:
+        info["status"] = f"error ({_FAMILY_DATA_FILE} has no header)"
+        info["reason"] = info["status"]
+        add_source_file(_FAMILY_DATA_FILE, "error", "no header")
+        add_warning("gene_families_file_invalid", f"{_FAMILY_DATA_FILE}: no header")
+        return info
+    missing_cols = [c for c in _FAMILY_DATA_COLUMNS if c not in data_fields]
+    if missing_cols:
+        info["status"] = (
+            f"error ({_FAMILY_DATA_FILE} is missing required column(s): "
+            f"{', '.join(missing_cols)})"
+        )
+        info["reason"] = info["status"]
+        add_source_file(_FAMILY_DATA_FILE, "error", info["status"])
+        add_warning("gene_families_file_invalid", info["status"])
+        return info
+
+    entries = {}
+    seen = set()
+    n_invalid_rows = 0
+    n_duplicate_rows = 0
+    n_unmapped = 0
+    n_memberships = 0
+    for row in data_rows:
+        family_id = _clean(row.get("family_id"))
+        family_source = _clean(row.get("family_source"))
+        gid = _clean(row.get("gene_id"))
+        if not family_id or not family_source or not gid:
+            n_invalid_rows += 1
+            continue
+        key = (family_source, family_id, gid)
+        if key in seen:
+            n_duplicate_rows += 1
+            continue
+        seen.add(key)
+        if gid not in genes:
+            n_unmapped += 1
+            continue
+        rec = {
+            "family_source": family_source,
+            "family_id": family_id,
+            "family_name": _clean(row.get("family_name")),
+            "family_source_version": _clean(row.get("family_source_version")),
+            "anchor": _family_anchor(family_source, family_id),
+        }
+        entries.setdefault(gid, []).append(rec)
+        n_memberships += 1
+    if n_invalid_rows:
+        add_warning(
+            "gene_families_invalid_rows",
+            f"{_FAMILY_DATA_FILE}: {n_invalid_rows} row(s) with empty "
+            "family_id/gene_id/family_source ignored",
+        )
+    if n_duplicate_rows:
+        add_warning(
+            "gene_families_duplicate_rows",
+            f"{_FAMILY_DATA_FILE}: {n_duplicate_rows} duplicate membership row(s) "
+            "ignored (first kept)",
+        )
+    if n_unmapped:
+        add_warning(
+            "gene_families_unmapped_memberships",
+            f"{_FAMILY_DATA_FILE}: {n_unmapped} membership row(s) for gene_id(s) "
+            "absent from the gene index ignored (no gene synthesized)",
+        )
+    for gid in list(entries):
+        entries[gid].sort(key=lambda r: (
+            r.get("family_source") or "",
+            r.get("family_name") or "",
+            r.get("family_id") or "",
+            r.get("family_source_version") or "",
+        ))
+    add_source_file(_FAMILY_DATA_FILE, "ok", None, n_rows=len(data_rows))
+
+    index_problem = None
+    if _FAMILY_INDEX_FILE in declared_safe:
+        idx_path, idx_problem = _declared_family_file(manifest, fdir, _FAMILY_INDEX_FILE)
+        if idx_problem:
+            index_problem = idx_problem
+            add_source_file(_FAMILY_INDEX_FILE, "unavailable", idx_problem)
+            add_warning(
+                "gene_families_file_invalid", f"{_FAMILY_INDEX_FILE}: {idx_problem}"
+            )
+        else:
+            try:
+                idx_fields, idx_rows = _read_tsv_rows(idx_path)
+            except Exception as exc:
+                index_problem = f"cannot read {_FAMILY_INDEX_FILE}: {exc}"
+                add_source_file(_FAMILY_INDEX_FILE, "error", index_problem)
+                add_warning(
+                    "gene_families_file_invalid", f"{_FAMILY_INDEX_FILE}: {exc}"
+                )
+            else:
+                missing_idx = [c for c in _FAMILY_INDEX_COLUMNS if c not in idx_fields]
+                if missing_idx:
+                    index_problem = (
+                        f"{_FAMILY_INDEX_FILE} is missing required column(s): "
+                        f"{', '.join(missing_idx)}"
+                    )
+                    add_source_file(_FAMILY_INDEX_FILE, "error", index_problem)
+                    add_warning("gene_families_file_invalid", index_problem)
+                else:
+                    add_source_file(
+                        _FAMILY_INDEX_FILE, "ok", None, n_rows=len(idx_rows)
+                    )
+
+    family_keys = set()
+    for gid_entries in entries.values():
+        for rec in gid_entries:
+            family_keys.add((rec["family_source"], rec["family_id"]))
+    info["entries"] = entries
+    info["n_genes_mapped"] = len(entries)
+    info["n_memberships"] = n_memberships
+    info["n_families"] = len(family_keys)
+    info["n_unmapped_memberships"] = n_unmapped
+
+    reasons = []
+    if manifest_status == "partial":
+        reasons.append(status_detail or "gene_families manifest status=partial")
+    if index_problem:
+        reasons.append(index_problem)
+    if reasons:
+        info["status"] = "partial (" + "; ".join(reasons) + ")"
+        info["reason"] = "; ".join(reasons)
+    elif n_memberships == 0:
+        info["status"] = (
+            "ok (no membership rows mapped to the gene index in gene_families.tsv)"
+        )
+        info["reason"] = None
     else:
         info["status"] = "ok"
         info["reason"] = None
@@ -1903,6 +2243,63 @@ def render_gene_lookup_html(data, manifest, max_static_rows=DEFAULT_MAX_STATIC_T
         if truncated
         else f"Static table lists all {len(genes)} genes."
     )
+
+    families_meta = data.get("families") if isinstance(data.get("families"), dict) else {}
+    fam_status = str(families_meta.get("status") or "not available")
+    fam_manifest = families_meta.get("manifest_file")
+    fam_available = bool(re.match(r"^(ok|partial)\b", fam_status))
+    static_family_rows = []
+    if fam_available:
+        for g in static_genes:
+            for fam in g.get("families") or []:
+                if not isinstance(fam, dict):
+                    continue
+                anchor = str(fam.get("anchor") or "")
+                fam_name = fam.get("family_name") or "NA"
+                fam_link = (
+                    f'<a href="../index.html#{_html_escape(anchor)}">'
+                    f'{_html_escape(fam_name)}</a>'
+                    if anchor else _html_escape(fam_name)
+                )
+                static_family_rows.append(
+                    "<tr>"
+                    f"<td><code>{_html_escape(g.get('gene_id'))}</code></td>"
+                    f"<td>{_html_escape(g.get('symbol') or 'NA')}</td>"
+                    f"<td>{_html_escape(fam.get('family_source') or 'NA')}</td>"
+                    f"<td>{fam_link}</td>"
+                    f"<td><code>{_html_escape(fam.get('family_id') or 'NA')}</code></td>"
+                    f"<td>{_html_escape(fam.get('family_source_version') or 'NA')}</td>"
+                    "</tr>"
+                )
+    if not fam_available:
+        static_families_html = (
+            "<details><summary>Gene family memberships (not available)</summary>"
+            f'<p class="missing">{_html_escape(fam_status)}</p>'
+            + (
+                f'<p class="hint">manifest: <code>{_html_escape(fam_manifest)}</code></p>'
+                if fam_manifest else ""
+            )
+            + "</details>"
+        )
+    elif static_family_rows:
+        static_families_html = (
+            "<details open><summary>Gene family memberships in the static gene table "
+            f"({len(static_family_rows)} memberships; links open ../index.html "
+            "family anchors)</summary>"
+            '<div class="table-wrap"><table><caption>Gene family memberships '
+            "(static fallback; complete list in gene_families.tsv)</caption>"
+            '<thead><tr><th scope="col">gene_id</th><th scope="col">symbol</th>'
+            '<th scope="col">source</th><th scope="col">family</th>'
+            '<th scope="col">family id</th><th scope="col">source version</th>'
+            f'</tr></thead><tbody>{"".join(static_family_rows)}</tbody></table></div>'
+            "</details>"
+        )
+    else:
+        static_families_html = (
+            "<details><summary>Gene family memberships</summary>"
+            "<p class=\"hint\">No family membership for genes in this static gene table "
+            f"(gene_families status: {_html_escape(fam_status)}).</p></details>"
+        )
 
     css = """
 :root { color-scheme: light dark; --fg:#1b1f23; --bg:#ffffff; --muted:#5a6672;
@@ -2780,6 +3177,55 @@ h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
         "\">" + escapeHtml(rec.source_file) + "</a></p>" : "") +
       "</div></section>";
   }
+  function familiesAvailable() {
+    var st = String((DATA.families || {}).status || "");
+    return /^(ok|partial)\b/.test(st);
+  }
+  function renderFamilies(g) {
+    var fam = DATA.families || {};
+    var status = String(fam.status || "not available");
+    var memberships = g.families || [];
+    var head = "<section aria-labelledby=\"families-heading\">" +
+      "<h2 id=\"families-heading\">Gene families</h2>";
+    if (!familiesAvailable()) {
+      var reason = fam.reason || fam.status_detail || status;
+      return head + "<p class=\"message missing\">Gene family memberships are not available: " +
+        escapeHtml(reason) + "</p>" +
+        (fam.manifest_file ? "<p class=\"hint\">manifest: <code>" +
+          escapeHtml(fam.manifest_file) + "</code></p>" : "") +
+        "</section>";
+    }
+    if (!memberships.length) {
+      return head + "<p class=\"message\">No family membership for this gene in the " +
+        "declared gene family sources. <span class=\"hint\">status: " +
+        escapeHtml(status) + "</span></p>" +
+        (fam.manifest_file ? "<p class=\"hint\">manifest: <code>" +
+          escapeHtml(fam.manifest_file) + "</code></p>" : "") +
+        "</section>";
+    }
+    var rows = memberships.map(function (f) {
+      var anchor = String(f.anchor || "");
+      var name = f.family_name || "NA";
+      var famLink = anchor
+        ? "<a href=\"../index.html#" + escapeHtml(anchor) + "\">" +
+          escapeHtml(name) + "</a>"
+        : escapeHtml(name);
+      return "<tr><td>" + escapeHtml(f.family_source || "NA") + "</td><td>" + famLink +
+        "</td><td><code>" + escapeHtml(f.family_id || "NA") + "</code></td><td>" +
+        escapeHtml(f.family_source_version || "NA") + "</td><td><code>" +
+        escapeHtml(anchor || "NA") + "</code></td></tr>";
+    }).join("");
+    return head +
+      "<div class=\"table-wrap\"><table><caption>Gene family memberships (" +
+      escapeHtml(memberships.length) + ")</caption>" +
+      "<thead><tr><th scope=\"col\">source</th><th scope=\"col\">family</th>" +
+      "<th scope=\"col\">family id</th><th scope=\"col\">source version</th>" +
+      "<th scope=\"col\">anchor</th></tr></thead><tbody>" + rows + "</tbody></table></div>" +
+      (fam.manifest_file ? "<p class=\"hint\">manifest: <code>" +
+        escapeHtml(fam.manifest_file) +
+        "</code>; family links open ../index.html anchors.</p>" : "") +
+      "</section>";
+  }
   function renderModelLinks(g) {
     var rows = activeModels().map(function (m) {
       var parts = [];
@@ -2944,6 +3390,7 @@ h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
       renderDe(g) +
       renderAgreement(g) +
       renderWgcna(g) +
+      renderFamilies(g) +
       renderModelLinks(g) +
       "<div class=\"card\"><h2>Provenance</h2><p class=\"hint\">Gene records are built only from active " +
       "manifest-declared files and the cached annotation table; missing sources remain explicit NA/unavailable.</p>" +
@@ -3227,7 +3674,8 @@ Enter to open the selected candidate, Escape to clear.</span>
 <section id="gene-detail" aria-labelledby="gene-detail-heading" aria-live="polite">
 <h2 id="gene-detail-heading">Gene detail</h2>
 <p>Search for a gene to see its expression, DE estimates across models and methods,
-method agreement, WGCNA membership, annotation, external links, and links back to source models.</p>
+method agreement, WGCNA membership, gene family memberships, annotation, external links,
+and links back to source models.</p>
 </section>
 <section aria-labelledby="models-overview-heading">
 <h2 id="models-overview-heading">Models in this experiment</h2>
@@ -3245,6 +3693,7 @@ detail cards are unavailable. The static gene table below and the TSV/JSON files
 <tbody>{''.join(static_rows)}</tbody>
 </table>
 </div>
+{static_families_html}
 </section>
 <section aria-labelledby="sources-heading">
 <h2 id="sources-heading">Source files and provenance</h2>
@@ -3365,6 +3814,7 @@ def generate_gene_lookup(
             "de": {},
             "expression": {},
             "wgcna": None,
+            "families": [],
             "links": [],
         }
 
@@ -3795,6 +4245,22 @@ def generate_gene_lookup(
     for row in model_status_rows:
         row["wgcna_status"] = wgcna_info.get("status")
 
+    # ---- gene families (optional, manifest-declared) -------------------------
+    families_info = load_gene_families(root, results_abs, genes, warnings)
+    source_files.append({
+        "role": "gene_families",
+        "path": families_info.get("manifest_file"),
+        "status": families_info.get("status"),
+        "reason": families_info.get("reason"),
+    })
+    for sf in families_info.get("source_files") or []:
+        source_files.append({
+            "role": sf.get("role"),
+            "path": sf.get("path"),
+            "status": sf.get("status"),
+            "reason": sf.get("reason"),
+        })
+
     # ---- annotation coverage -------------------------------------------------
     ann_cov = load_annotation_coverage(root, results_abs)
     source_files.append({
@@ -3813,6 +4279,9 @@ def generate_gene_lookup(
                 gene["annotation_status"] = "annotation cache not available"
         if not gene.get("annotation_source"):
             gene["annotation_source"] = ann.get("source_file")
+        gene["families"] = list(
+            (families_info.get("entries") or {}).get(gid) or []
+        )
         gene["links"] = compute_external_links(gene, organism)
         if gene.get("de"):
             # ensure deterministic method order inside each model
@@ -3833,6 +4302,7 @@ def generate_gene_lookup(
     gene_index_rows = []
     gene_annotation_rows = []
     gene_wgcna_rows = []
+    gene_families_rows = []
     external_link_rows = []
     for gid in sorted_ids:
         gene = genes[gid]
@@ -3915,6 +4385,23 @@ def generate_gene_lookup(
                 "status": link.get("status"),
                 "reason": link.get("reason"),
             })
+        for fam in gene.get("families") or []:
+            gene_families_rows.append({
+                "gene_id": gid,
+                "symbol": gene.get("symbol"),
+                "family_source": fam.get("family_source"),
+                "family_id": fam.get("family_id"),
+                "family_name": fam.get("family_name"),
+                "family_source_version": fam.get("family_source_version"),
+                "anchor": fam.get("anchor"),
+            })
+
+    gene_families_rows.sort(key=lambda r: (
+        r.get("gene_id") or "",
+        r.get("family_source") or "",
+        r.get("family_name") or "",
+        r.get("family_id") or "",
+    ))
 
     # de rows deterministic order: gene_id, model order, method key
     model_order = {m["slug"]: i for i, m in enumerate(model_metas)}
@@ -3991,10 +4478,12 @@ def generate_gene_lookup(
         model_status_rows=model_status_rows,
         expression_summary_rows=expression_summary_rows,
         gene_wgcna_rows=gene_wgcna_rows,
+        gene_families_rows=gene_families_rows,
         external_link_rows=external_link_rows,
         ann=ann,
         ann_cov=ann_cov,
         wgcna_info=wgcna_info,
+        families_info=families_info,
         source_files=source_files,
         warnings=warnings,
         created=created,
@@ -4009,7 +4498,8 @@ def _finish_gene_lookup(
     models_json, genes, sorted_ids, alias_rows, gene_index_rows,
     gene_annotation_rows, de_rows, de_method_status_rows, method_agreement_rows,
     comparison_overview_rows, model_status_rows, expression_summary_rows,
-    gene_wgcna_rows, external_link_rows, ann, ann_cov, wgcna_info, source_files,
+    gene_wgcna_rows, gene_families_rows, external_link_rows, ann, ann_cov,
+    wgcna_info, families_info, source_files,
     warnings, created, embed_state, max_static_table_rows, split_files=False,
 ):
     # Build disagreement lookup from model comparison data.  We need the raw
@@ -4080,10 +4570,37 @@ def _finish_gene_lookup(
             "annotation_status": gene.get("annotation_status"),
             "annotation_missing_fields": gene.get("annotation_missing_fields") or [],
             "wgcna": gene.get("wgcna"),
+            "families": gene.get("families") or [],
             "links": gene.get("links") or [],
             "model_data": model_data,
         }
         genes_json.append(g)
+
+    families_block = {
+        "status": families_info.get("status"),
+        "reason": families_info.get("reason"),
+        "status_detail": families_info.get("status_detail"),
+        "manifest_file": families_info.get("manifest_file"),
+        "manifest_status": families_info.get("manifest_status"),
+        "default_source": families_info.get("default_source"),
+        "sources": families_info.get("sources") or [],
+        "source_files": [
+            {
+                "role": sf.get("role"),
+                "path": sf.get("path"),
+                "status": sf.get("status"),
+                "reason": sf.get("reason"),
+            }
+            for sf in (families_info.get("source_files") or [])
+        ],
+        "n_genes_mapped": int(families_info.get("n_genes_mapped") or 0),
+        "n_memberships": int(families_info.get("n_memberships") or 0),
+        "n_families": int(families_info.get("n_families") or 0),
+        "n_unmapped_memberships": int(
+            families_info.get("n_unmapped_memberships") or 0
+        ),
+        "warnings": list(families_info.get("warnings") or []),
+    }
 
     summary_report_path = results_abs / "reports" / "summary_report.html"
     summary_report_url = (
@@ -4123,6 +4640,7 @@ def _finish_gene_lookup(
             "manifest_status": wgcna_info.get("manifest_status"),
             "n_genes": wgcna_info.get("n_genes"),
         },
+        "families": families_block,
         "models": models_json,
         "genes": genes_json,
     }
@@ -4138,6 +4656,7 @@ def _finish_gene_lookup(
     _write_tsv(out_abs / "de_method_status.tsv", DE_METHOD_STATUS_COLUMNS, de_method_status_rows)
     _write_tsv(out_abs / "gene_expression_summary.tsv", EXPRESSION_SUMMARY_COLUMNS, expression_summary_rows)
     _write_tsv(out_abs / "gene_wgcna.tsv", WGCNA_COLUMNS, gene_wgcna_rows)
+    _write_tsv(out_abs / "gene_families.tsv", GENE_FAMILY_COLUMNS, gene_families_rows)
     _write_tsv(out_abs / "gene_external_links.tsv", EXTERNAL_LINK_COLUMNS, external_link_rows)
     _atomic_write_json(out_abs / "gene_lookup_data.json", data)
 
@@ -4152,6 +4671,7 @@ def _finish_gene_lookup(
         "de_method_status.tsv",
         "gene_expression_summary.tsv",
         "gene_wgcna.tsv",
+        "gene_families.tsv",
         "gene_external_links.tsv",
         "gene_lookup_data.json",
     ]
@@ -4186,6 +4706,8 @@ def _finish_gene_lookup(
         "n_genes_with_any_de": sum(1 for g in genes.values() if g.get("de")),
         "n_genes_with_expression": sum(1 for g in genes.values() if g.get("expression")),
         "n_genes_with_wgcna": len(gene_wgcna_rows),
+        "n_genes_with_families": sum(1 for g in genes.values() if g.get("families")),
+        "n_family_membership_rows": len(gene_families_rows),
         "n_external_links_available": sum(
             1 for r in external_link_rows if r.get("status") == "available"
         ),
@@ -4203,6 +4725,23 @@ def _finish_gene_lookup(
             "status": wgcna_info.get("status"),
             "source_file": wgcna_info.get("source_file"),
             "n_genes": wgcna_info.get("n_genes"),
+        },
+        "families": {
+            "status": families_info.get("status"),
+            "status_detail": families_info.get("status_detail"),
+            "reason": families_info.get("reason"),
+            "source_file": families_info.get("manifest_file"),
+            "manifest_file": families_info.get("manifest_file"),
+            "manifest_status": families_info.get("manifest_status"),
+            "default_source": families_info.get("default_source"),
+            "sources": families_info.get("sources") or [],
+            "n_genes": int(families_info.get("n_genes_mapped") or 0),
+            "n_genes_mapped": int(families_info.get("n_genes_mapped") or 0),
+            "n_memberships": int(families_info.get("n_memberships") or 0),
+            "n_families": int(families_info.get("n_families") or 0),
+            "n_unmapped_memberships": int(
+                families_info.get("n_unmapped_memberships") or 0
+            ),
         },
         "expression_embedding": {
             "max_values": embed_state.get("max_values"),
@@ -4232,6 +4771,7 @@ def _finish_gene_lookup(
             "n_method_agreement_rows": len(method_agreement_rows),
             "n_comparison_pairs": len([r for r in comparison_overview_rows if r.get("pair_id")]),
             "n_expression_summary_rows": len(expression_summary_rows),
+            "n_family_membership_rows": len(gene_families_rows),
             "n_external_link_rows": len(external_link_rows),
         },
         "source_files": source_files,
