@@ -1032,25 +1032,42 @@ cm_pairwise_similarity <- function(tables, slugs, names_map, method, min_common_
     return(list(long = cm_pair_comparability_table(empty, summary_df),
                 matrix = mat, n_models = n))
   }
-  rows <- list()
-  mat <- matrix(NA_real_, nrow = n, ncol = n, dimnames = list(slugs, slugs))
-  diag(mat) <- 1
+  # Vectorised pairwise correlations.  Build one gene x model matrix and
+  # correlate columns once with pairwise-complete observations; this is
+  # mathematically identical to the per-pair loop (verified for Spearman and
+  # Pearson) but avoids O(n_models^2 * n_genes log n) work.
+  all_genes <- unique(unlist(lapply(slugs, function(s) as.character(tables[[s]]$gene_id)),
+                            use.names = FALSE))
+  mat_eff <- matrix(NA_real_, nrow = length(all_genes), ncol = n,
+                    dimnames = list(all_genes, slugs))
+  for (k in seq_along(slugs)) {
+    d <- tables[[slugs[k]]]
+    gid <- as.character(d$gene_id)
+    idx <- match(gid, all_genes)
+    mat_eff[idx, k] <- as.numeric(d$effect)
+  }
+  cmat <- tryCatch(
+    suppressWarnings(stats::cor(mat_eff, method = method, use = "pairwise.complete.obs")),
+    error = function(e) matrix(NA_real_, nrow = n, ncol = n, dimnames = list(slugs, slugs)))
+  diag(cmat) <- 1
+  ok_mat <- is.finite(mat_eff)
+  nobs <- crossprod(ok_mat * 1L)
+  npairs <- as.integer(n * (n - 1L) / 2L)
+  a_slug <- character(npairs); b_slug <- character(npairs)
+  a_name <- character(npairs); b_name <- character(npairs)
+  n_common <- integer(npairs); corr <- numeric(npairs); stat <- character(npairs)
+  pos <- 0L
   for (i in seq_len(n - 1L)) {
     for (j in seq(i + 1L, n)) {
+      pos <- pos + 1L
       si <- slugs[i]; sj <- slugs[j]
-      di <- tables[[si]]; dj <- tables[[sj]]
-      common <- intersect(as.character(di$gene_id), as.character(dj$gene_id))
-      vi <- di$effect[match(common, di$gene_id)]
-      vj <- dj$effect[match(common, dj$gene_id)]
-      ok <- is.finite(vi) & is.finite(vj)
-      n_ok <- sum(ok)
+      n_ok <- as.integer(nobs[i, j])
       r <- NA_real_
       status <- "ok"
       if (n_ok < min_common_genes) {
         status <- sprintf("insufficient_common_genes (< %d)", min_common_genes)
       } else {
-        r <- tryCatch(suppressWarnings(stats::cor(vi[ok], vj[ok], method = method)),
-                      error = function(e) NA_real_)
+        r <- cmat[i, j]
         if (!is.finite(r)) {
           r <- NA_real_
           status <- "undefined (constant or non-finite values)"
@@ -1058,17 +1075,20 @@ cm_pairwise_similarity <- function(tables, slugs, names_map, method, min_common_
           r <- max(-1, min(1, r))
         }
       }
-      mat[i, j] <- r
-      mat[j, i] <- r
-      rows[[length(rows) + 1L]] <- data.frame(
-        model_a_slug = si, model_b_slug = sj,
-        model_a = unname(names_map[[si]]), model_b = unname(names_map[[sj]]),
-        n_common_genes = as.integer(n_ok), correlation = r,
-        method = method, status = status, stringsAsFactors = FALSE)
+      cmat[i, j] <- r; cmat[j, i] <- r
+      a_slug[pos] <- si; b_slug[pos] <- sj
+      a_name[pos] <- as.character(unname(names_map[[si]]))
+      b_name[pos] <- as.character(unname(names_map[[sj]]))
+      n_common[pos] <- n_ok; corr[pos] <- r; stat[pos] <- status
     }
   }
-  list(long = cm_pair_comparability_table(do.call(rbind, rows), summary_df),
-       matrix = mat, n_models = n)
+  long <- data.frame(
+    model_a_slug = a_slug, model_b_slug = b_slug,
+    model_a = a_name, model_b = b_name,
+    n_common_genes = n_common, correlation = corr,
+    method = rep(method, npairs), status = stat, stringsAsFactors = FALSE)
+  list(long = cm_pair_comparability_table(long, summary_df),
+       matrix = cmat, n_models = n)
 }
 
 cm_cluster_models <- function(cor_mat, names_map, threshold) {
@@ -1205,11 +1225,23 @@ cm_intersections <- function(sig_df, inferential_slugs, names_map, summary_df = 
                 pairwise = cm_pair_comparability_table(empty_pair, summary_df),
                 status = "skipped (no significant inferential genes at configured thresholds)"))
   }
-  all_genes <- sort(unique(as.character(sig_df$gene_id)))
+  sig_df <- sig_df[as.character(sig_df$model_slug) %in% inferential_slugs &
+                   nzchar(as.character(sig_df$gene_id)), , drop = FALSE]
+  if (!nrow(sig_df)) {
+    return(list(summary = empty_sum,
+                pairwise = cm_pair_comparability_table(empty_pair, summary_df),
+                status = "skipped (no significant inferential genes at configured thresholds)"))
+  }
+  pair_df <- unique(data.frame(
+    gene_id = as.character(sig_df$gene_id),
+    model_slug = as.character(sig_df$model_slug),
+    stringsAsFactors = FALSE))
+  all_genes <- sort(unique(pair_df$gene_id))
+  members_by_gene <- split(pair_df$model_slug, pair_df$gene_id)
   members <- lapply(all_genes, function(g) {
-    inferential_slugs[vapply(inferential_slugs, function(sl) {
-      any(sig_df$model_slug == sl & sig_df$gene_id == g)
-    }, logical(1))]
+    ms <- members_by_gene[[g]]
+    if (!length(ms)) return(character())
+    inferential_slugs[sort(match(ms, inferential_slugs), na.last = NA)]
   })
   patterns <- vapply(members, function(m) paste(m, collapse = ";"), character(1))
   genes_by_pattern <- split(all_genes, patterns)
@@ -1229,34 +1261,49 @@ cm_intersections <- function(sig_df, inferential_slugs, names_map, summary_df = 
   sm <- sm[order(-sm$n_genes, sm$pattern), , drop = FALSE]
   rownames(sm) <- NULL
 
-  sig_sets <- lapply(inferential_slugs, function(sl) {
-    unique(as.character(sig_df$gene_id[sig_df$model_slug == sl]))
-  })
-  names(sig_sets) <- inferential_slugs
-  pairs <- list()
-  if (length(inferential_slugs) >= 2L) {
-    for (i in seq_len(length(inferential_slugs) - 1L)) {
-      for (j in seq(i + 1L, length(inferential_slugs))) {
-        a <- inferential_slugs[i]; b <- inferential_slugs[j]
-        sa <- sig_sets[[a]]; sb <- sig_sets[[b]]
+  sig_sets <- split(pair_df$gene_id, pair_df$model_slug)
+  sig_sets <- lapply(sig_sets, unique)
+  for (sl in inferential_slugs) {
+    if (is.null(sig_sets[[sl]])) sig_sets[[sl]] <- character()
+  }
+  n <- length(inferential_slugs)
+  if (n < 2L) {
+    pw <- cm_pair_comparability_table(empty_pair, summary_df)
+  } else {
+    npairs <- as.integer(n * (n - 1L) / 2L)
+    a_slug <- character(npairs); b_slug <- character(npairs)
+    a_name <- character(npairs); b_name <- character(npairs)
+    n_a <- integer(npairs); n_b <- integer(npairs)
+    ov_v <- integer(npairs); un_v <- integer(npairs); jac <- numeric(npairs)
+    pos <- 0L
+    for (i in seq_len(n - 1L)) {
+      a <- inferential_slugs[i]
+      sa <- sig_sets[[a]]
+      for (j in seq(i + 1L, n)) {
+        b <- inferential_slugs[j]
+        sb <- sig_sets[[b]]
+        pos <- pos + 1L
         ov <- length(intersect(sa, sb))
         un <- length(union(sa, sb))
-        pairs[[length(pairs) + 1L]] <- data.frame(
-          model_a_slug = a, model_b_slug = b,
-          model_a = unname(names_map[[a]]), model_b = unname(names_map[[b]]),
-          n_sig_a = length(sa), n_sig_b = length(sb),
-          overlap = ov, union = un,
-          jaccard = if (un > 0) ov / un else NA_real_,
-          stringsAsFactors = FALSE
-        )
+        a_slug[pos] <- a; b_slug[pos] <- b
+        a_name[pos] <- as.character(unname(names_map[[a]]))
+        b_name[pos] <- as.character(unname(names_map[[b]]))
+        n_a[pos] <- length(sa); n_b[pos] <- length(sb)
+        ov_v[pos] <- ov; un_v[pos] <- un
+        jac[pos] <- if (un > 0) ov / un else NA_real_
       }
     }
+    pw <- data.frame(
+      model_a_slug = a_slug, model_b_slug = b_slug,
+      model_a = a_name, model_b = b_name,
+      n_sig_a = n_a, n_sig_b = n_b,
+      overlap = ov_v, union = un_v, jaccard = jac,
+      stringsAsFactors = FALSE)
+    pw <- cm_pair_comparability_table(pw, summary_df)
   }
-  pw <- if (length(pairs)) do.call(rbind, pairs) else empty_pair
-  pw <- cm_pair_comparability_table(pw, summary_df)
   list(summary = sm, pairwise = pw,
        status = sprintf("ok (%d gene(s) in %d intersection pattern(s); %d inferential model(s))",
-                        length(all_genes), nrow(sm), sum(vapply(sig_sets, length, integer(1)) > 0)))
+                        length(all_genes), nrow(sm), length(inferential_slugs)))
 }
 
 cm_html_escape <- function(x) {
