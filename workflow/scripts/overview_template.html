@@ -1,0 +1,1109 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<style>
+:root {
+  --bg: #ffffff;
+  --fg: #1b1f24;
+  --muted: #5b6570;
+  --border: #d7dde4;
+  --panel: #f8fafc;
+  --accent: #0b5cad;
+  --accent-soft: #e8f1fb;
+  --warn: #9a6700;
+  --error: #b42318;
+  --ok: #1a7f37;
+  --notable: #6f42c1;
+  --na: #8c959f;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0 auto;
+  max-width: 1500px;
+  padding: 0 1rem 2rem 1rem;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  color: var(--fg);
+  background: var(--bg);
+  line-height: 1.45;
+  font-size: 15px;
+}
+h1 { font-size: 1.65rem; margin: 1rem 0 .25rem 0; }
+h2 { font-size: 1.25rem; margin: 1.6rem 0 .5rem 0; border-bottom: 2px solid var(--border); padding-bottom: .2rem; }
+h3 { font-size: 1.05rem; margin: 1rem 0 .4rem 0; }
+p { margin: .4rem 0; }
+a { color: var(--accent); }
+code { background: #eef1f5; padding: .08rem .25rem; border-radius: 3px; font-size: .9em; }
+.muted { color: var(--muted); }
+.small { font-size: .85rem; }
+.skip-link { position: absolute; left: -9999px; top: 0; background: var(--accent); color: #fff; padding: .5rem .75rem; z-index: 1000; }
+.skip-link:focus { left: .5rem; top: .5rem; }
+:focus-visible { outline: 3px solid #f0a020; outline-offset: 2px; }
+.page-header { padding-top: .5rem; }
+.badge {
+  display: inline-block; padding: .15rem .55rem; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--accent-soft); font-size: .85rem;
+}
+.badge.status-ok { border-color: #a7d7b5; background: #e9f7ee; color: #145a2a; }
+.badge.status-partial { border-color: #f0cf85; background: #fff7e0; color: #6f4e00; }
+.badge.status-empty, .badge.status-error { border-color: #c8ced6; background: #f1f3f5; color: #4b5563; }
+nav.toc { margin: .75rem 0; padding: .5rem .75rem; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); }
+nav.toc ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: .35rem .9rem; }
+.noscript-note { background: #fff7e0; border-left: 4px solid #d4a72c; padding: .55rem .75rem; margin: .75rem 0; }
+.panel { margin: 1rem 0 1.4rem 0; padding: .75rem .9rem; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
+.cards { display: flex; flex-wrap: wrap; gap: .6rem; margin: .5rem 0; }
+.card { min-width: 130px; padding: .5rem .7rem; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); }
+.card .value { font-size: 1.25rem; font-weight: 650; }
+.card .label { font-size: .8rem; color: var(--muted); }
+.controls { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .6rem; margin: .5rem 0; }
+.controls label { font-size: .86rem; color: #30363d; }
+input[type="search"], input[type="number"], select {
+  padding: .3rem .4rem; border: 1px solid var(--border); border-radius: 4px;
+  font: inherit; min-height: 32px; max-width: 100%;
+}
+button {
+  padding: .32rem .6rem; border: 1px solid var(--border); border-radius: 4px;
+  background: #fff; color: var(--fg); cursor: pointer; font: inherit; min-height: 32px;
+}
+button:hover { background: var(--accent-soft); }
+button:disabled { opacity: .5; cursor: not-allowed; }
+.table-scroll { overflow: auto; max-height: 560px; border: 1px solid var(--border); border-radius: 4px; }
+table { border-collapse: collapse; width: 100%; font-size: .84rem; }
+th, td { border: 1px solid #e1e6eb; padding: .28rem .4rem; text-align: left; vertical-align: top; }
+th { background: #f1f4f8; position: sticky; top: 0; z-index: 1; white-space: nowrap; }
+tr:nth-child(even) td { background: #fbfcfd; }
+td.na, .na { color: var(--na); font-style: italic; }
+.status-line, .readout { font-size: .86rem; color: #30363d; min-height: 1.2rem; }
+.readout { font-weight: 600; }
+.help { font-size: .82rem; color: var(--muted); }
+.pager { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: .4rem; }
+.sev-error { color: var(--error); font-weight: 650; }
+.sev-warning { color: var(--warn); font-weight: 650; }
+.sev-notable { color: var(--notable); font-weight: 650; }
+.sev-info { color: var(--muted); font-weight: 600; }
+.chips { display: flex; flex-wrap: wrap; gap: .4rem; margin: .4rem 0; }
+.chip { display: inline-block; padding: .15rem .5rem; border-radius: 999px; border: 1px solid var(--border); background: var(--panel); font-size: .8rem; }
+.link-grid { display: flex; flex-wrap: wrap; gap: .6rem; }
+.link-card { min-width: 240px; max-width: 420px; padding: .5rem .7rem; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); }
+.link-card h3 { margin: 0 0 .25rem 0; font-size: .98rem; }
+.clickable-row { cursor: pointer; }
+.clickable-row:hover td, .clickable-row:focus td { background: var(--accent-soft); }
+.family-card { margin-top: .75rem; padding: .7rem .85rem; border: 1px solid var(--accent); border-radius: 8px; background: #fbfdff; }
+.family-card h3 { margin-top: 0; }
+.evidence-pre { white-space: pre-wrap; word-break: break-word; max-height: 320px; overflow: auto; background: #f6f8fa; padding: .4rem; border-radius: 4px; font-size: .76rem; }
+details summary { cursor: pointer; }
+@media (max-width: 760px) {
+  body { padding: 0 .5rem 1.5rem .5rem; }
+  .card { min-width: 110px; }
+}
+</style>
+<noscript><style>.interactive-only { display: none !important; }</style></noscript>
+</head>
+<body>
+<a class="skip-link" href="#main">Перейти к содержимому</a>
+<header class="page-header">
+  <h1>RTrans — обзор результатов, находок и семейств генов</h1>
+  <p class="muted">Офлайн-отчёт: только активные manifest-declared входы, без сети и CDN; работает из file://. Русские подписи интерфейса, машинные ключи данных — английские.</p>
+  <p id="overview-badge" class="badge" role="status" aria-live="polite">Загрузка данных…</p>
+  <p id="overview-subtitle" class="muted small"></p>
+</header>
+<nav class="toc" aria-label="Разделы отчёта">
+  <ul>
+    <li><a href="#overview">Обзор</a></li>
+    <li><a href="#findings">Находки</a></li>
+    <li><a href="#families">Семейства генов</a></li>
+    <li><a href="#models">Модели</a></li>
+    <li><a href="#reports">Отчёты</a></li>
+    <li><a href="#quality">Качество данных</a></li>
+  </ul>
+</nav>
+<noscript>__STATIC_HTML__</noscript>
+<main id="main">
+  <section id="overview" class="panel">
+    <h2>Обзор</h2>
+    <div id="overview-cards" class="cards interactive-only"></div>
+    <p id="overview-status-line" class="status-line interactive-only"></p>
+    <div id="overview-caveats" class="interactive-only"></div>
+    <noscript><p>Интерактивный обзор требует JavaScript; статическая версия отчёта приведена выше.</p></noscript>
+  </section>
+
+  <section id="findings" class="panel">
+    <h2>Находки</h2>
+    <p class="help">Биологические находки строятся только по inferential-моделям; descriptive two-sample модели (two_sample_log2fc_only) не дают значимости. QC/cross-model/annotation предупреждения и пропущенные источники включены в общий список.</p>
+    <div id="findings-summary" class="chips interactive-only"></div>
+    <div class="controls interactive-only">
+      <label for="findings-type">Тип</label>
+      <select id="findings-type" aria-label="Фильтр по типу находки"></select>
+      <label for="findings-severity">Серьёзность</label>
+      <select id="findings-severity" aria-label="Фильтр по серьёзности"></select>
+      <label for="findings-model">Модель</label>
+      <select id="findings-model" aria-label="Фильтр по модели"></select>
+      <label for="findings-family">Семейство</label>
+      <select id="findings-family" aria-label="Фильтр по семейству"></select>
+      <label for="findings-search">Поиск</label>
+      <input id="findings-search" type="search" placeholder="ген, семейство, тип, evidence…" autocomplete="off" spellcheck="false">
+      <label for="findings-sort">Сортировка</label>
+      <select id="findings-sort" aria-label="Сортировка находок">
+        <option value="default">по типу и серьёзности</option>
+        <option value="severity">по серьёзности</option>
+        <option value="type">по типу</option>
+        <option value="subject">по субъекту</option>
+        <option value="models">по числу моделей</option>
+      </select>
+      <button type="button" id="findings-export-tsv">Экспорт TSV</button>
+    </div>
+    <p id="findings-status" class="status-line" role="status" aria-live="polite"></p>
+    <div id="findings-table-view" class="table-scroll interactive-only" role="region" aria-label="Таблица находок" tabindex="0"></div>
+    <noscript><p>Фильтры и таблица находок требуют JavaScript; статическая таблица приведена выше.</p></noscript>
+  </section>
+
+  <section id="families" class="panel">
+    <h2>Семейства генов</h2>
+    <p class="help">Кандидаты семейств — аннотированное членство и счётчики значимых генов без новых статистических тестов. Клик по семейству открывает карточку с участниками и per-model log2FC/padj/значимостью.</p>
+    <p id="families-status" class="status-line interactive-only"></p>
+    <div class="controls interactive-only">
+      <label for="family-source-select">Источник семейств</label>
+      <select id="family-source-select" aria-label="Источник семейств"></select>
+      <label for="family-search">Поиск</label>
+      <input id="family-search" type="search" placeholder="ID, название, ген…" autocomplete="off" spellcheck="false">
+      <label for="family-sort">Сортировка</label>
+      <select id="family-sort" aria-label="Сортировка семейств">
+        <option value="significant">по значимым генам</option>
+        <option value="fraction">по доле значимых</option>
+        <option value="total">по размеру семейства</option>
+        <option value="name">по названию</option>
+      </select>
+      <label for="family-page-size">Строк</label>
+      <select id="family-page-size" aria-label="Число семейств на странице">
+        <option value="25">25</option>
+        <option value="50" selected>50</option>
+        <option value="100">100</option>
+        <option value="200">200</option>
+      </select>
+    </div>
+    <div id="families-table-view" class="table-scroll interactive-only" role="region" aria-label="Таблица семейств генов" tabindex="0"></div>
+    <div class="pager interactive-only">
+      <button type="button" id="family-prev">Назад</button>
+      <span id="family-page-info"></span>
+      <button type="button" id="family-next">Вперёд</button>
+    </div>
+    <div id="family-detail" class="interactive-only" aria-live="polite"></div>
+    <noscript><p>Интерактивный выбор источника и карточка семейства требуют JavaScript; статическая таблица семейств приведена выше.</p></noscript>
+  </section>
+
+  <section id="models" class="panel">
+    <h2>Модели и результаты</h2>
+    <div id="models-table-view" class="table-scroll interactive-only" role="region" aria-label="Таблица моделей" tabindex="0"></div>
+    <noscript><p>Таблица моделей приведена в статической версии выше.</p></noscript>
+  </section>
+
+  <section id="reports" class="panel">
+    <h2>Навигация по отчётам</h2>
+    <div id="links-container" class="interactive-only"></div>
+    <p class="help">Ссылки строятся только на реально существующие файлы результатов (относительно этого HTML); отключённые шаги не ссылаются на устаревшие файлы.</p>
+    <noscript><p>Список отчётов приведён в статической версии выше.</p></noscript>
+  </section>
+
+  <section id="quality" class="panel">
+    <h2>Качество данных и ограничения</h2>
+    <div id="quality-container" class="interactive-only"></div>
+    <noscript><p>Лимиты, предупреждения и ограничения приведены в статической версии выше.</p></noscript>
+  </section>
+</main>
+<script type="application/json" id="overview-data">__DATA_JSON__</script>
+<script>
+(function () {
+  "use strict";
+  var DATA = null;
+  try {
+    DATA = JSON.parse(document.getElementById("overview-data").textContent);
+  } catch (err) {
+    var b = document.getElementById("overview-badge");
+    if (b) { b.textContent = "Ошибка чтения встроенных данных: " + err; }
+    return;
+  }
+  if (!DATA) { return; }
+
+  function byId(id) { return document.getElementById(id); }
+  function clear(node) { while (node && node.firstChild) { node.removeChild(node.firstChild); } }
+  function el(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) { n.className = cls; }
+    if (text !== undefined && text !== null) { n.textContent = String(text); }
+    return n;
+  }
+  function append(parent) {
+    for (var i = 1; i < arguments.length; i++) {
+      var c = arguments[i];
+      if (c !== null && c !== undefined) { parent.appendChild(c); }
+    }
+    return parent;
+  }
+  function fmt(v) {
+    if (v === null || v === undefined || v === "") { return "NA"; }
+    var n = Number(v);
+    if (!isFinite(n)) { return String(v); }
+    if (n === 0) { return "0"; }
+    var a = Math.abs(n);
+    if (a >= 1000) { return n.toFixed(1); }
+    if (a >= 1) { return n.toFixed(3).replace(/0+$/, "").replace(/\.$/, ""); }
+    return n.toPrecision(4).replace(/0+$/, "").replace(/\.$/, "");
+  }
+  function fmtInt(v) {
+    if (v === null || v === undefined || v === "") { return "NA"; }
+    return String(v);
+  }
+  function escText(v) { return v === null || v === undefined ? "NA" : String(v); }
+  function severityRank(s) {
+    var m = { error: 0, warning: 1, notable: 2, info: 3 };
+    return Object.prototype.hasOwnProperty.call(m, s) ? m[s] : 9;
+  }
+  function linkNode(href, text) {
+    var a = el("a", null, text || href);
+    a.setAttribute("href", href);
+    return a;
+  }
+  function makeTable(headers, rows, className) {
+    var wrap = el("div", "table-scroll");
+    var table = el("table", className || "data-table");
+    var thead = el("thead");
+    var htr = el("tr");
+    headers.forEach(function (h) { htr.appendChild(el("th", null, h)); });
+    thead.appendChild(htr);
+    var tbody = el("tbody");
+    if (!rows.length) {
+      var tr0 = el("tr");
+      var td0 = el("td", "na", "Нет данных.");
+      td0.setAttribute("colspan", String(headers.length));
+      tr0.appendChild(td0);
+      tbody.appendChild(tr0);
+    }
+    rows.forEach(function (row) {
+      var tr = el("tr");
+      row.forEach(function (cell) {
+        var td = document.createElement("td");
+        if (cell && cell.nodeType) { td.appendChild(cell); }
+        else if (cell === null || cell === undefined) { td.className = "na"; td.textContent = "NA"; }
+        else { td.textContent = String(cell); }
+        tr.appendChild(td);
+      });
+      tbody.appendChild(tr);
+    });
+    append(table, thead, tbody);
+    wrap.appendChild(table);
+    return wrap;
+  }
+  function sourceHrefById(id) {
+    var links = DATA.links || [];
+    for (var i = 0; i < links.length; i++) {
+      if (links[i].id === id) { return links[i].href; }
+    }
+    return null;
+  }
+  function geneLink(geneId) {
+    var base = sourceHrefById("gene_lookup");
+    if (!base) { return null; }
+    return base + "?gene=" + encodeURIComponent(geneId);
+  }
+  function relLinkOrText(href, text) {
+    if (!href) { return text; }
+    if (/^javascript:/i.test(href)) { return text; }
+    return linkNode(href, text);
+  }
+
+  // ---- header / overview ------------------------------------------------
+  var ov = DATA.overview || {};
+  var org = DATA.organism || {};
+  var badge = byId("overview-badge");
+  if (badge) {
+    badge.textContent = "Статус: " + escText(ov.status) + " · организм: " +
+      escText(org.code || org.profile_key || "?") + " · дата: " + escText(DATA.generated_at || ov.generated_at);
+    badge.className = "badge status-" + (ov.status === "ok" ? "ok" : (ov.status === "partial" ? "partial" : "empty"));
+  }
+  var subtitle = byId("overview-subtitle");
+  if (subtitle) {
+    subtitle.textContent = "Модели: " + fmtInt(ov.n_models) + " (inferential " +
+      fmtInt(ov.n_inferential_models) + ", descriptive two-sample " +
+      fmtInt(ov.n_descriptive_models) + ", недоступно " + fmtInt(ov.n_unavailable_models) +
+      ") · найдено находок: " + fmtInt(ov.n_findings) + " · семейств: " + fmtInt(ov.n_families_total);
+  }
+  (function renderOverview() {
+    var cards = byId("overview-cards");
+    if (!cards) { return; }
+    clear(cards);
+    var items = [
+      ["Модели", ov.n_models],
+      ["Inferential", ov.n_inferential_models],
+      ["Descriptive 2-sample", ov.n_descriptive_models],
+      ["Недоступные модели", ov.n_unavailable_models],
+      ["Гены (universe)", ov.n_genes],
+      ["Гены с DE", ov.n_genes_with_any_de],
+      ["Значимые гены (≥1 модель)", ov.n_significant_genes],
+      ["Находки", ov.n_findings],
+      ["Предупреждения", ov.n_warnings],
+      ["Семейства", ov.n_families_total],
+      ["Отчёты-ссылки", ov.n_links]
+    ];
+    items.forEach(function (it) {
+      var c = el("div", "card");
+      append(c, el("div", "value", fmtInt(it[1])), el("div", "label", it[0]));
+      cards.appendChild(c);
+    });
+    var st = byId("overview-status-line");
+    if (st) {
+      st.textContent = "Статус: " + escText(ov.status) + (ov.status_detail && ov.status_detail !== "ok" ? " — " + ov.status_detail : "") +
+        ". План: " + escText(ov.plan_status) + (ov.plan_status_detail && ov.plan_status_detail !== "ok" ? " — " + ov.plan_status_detail : "") +
+        ". Семейства: " + escText(ov.families_status) + (ov.families_status_detail ? " — " + ov.families_status_detail : "") + ".";
+    }
+    var cav = byId("overview-caveats");
+    if (cav) {
+      clear(cav);
+      var caveats = DATA.caveats || [];
+      if (caveats.length) {
+        cav.appendChild(el("h3", null, "Ограничения и методические замечания"));
+        var ul = el("ul");
+        caveats.forEach(function (x) { ul.appendChild(el("li", null, x)); });
+        cav.appendChild(ul);
+      }
+    }
+  })();
+
+  // ---- findings ----------------------------------------------------------
+  var findingsAll = DATA.findings || [];
+  var findingsState = { type: "", severity: "", model: "", family: "", query: "", sort: "default" };
+  var familyMemberCache = {};
+  function familyMembersFor(subjectId) {
+    if (Object.prototype.hasOwnProperty.call(familyMemberCache, subjectId)) {
+      return familyMemberCache[subjectId];
+    }
+    var set = {};
+    var items = (DATA.families && DATA.families.items) || [];
+    for (var i = 0; i < items.length; i++) {
+      var it = items[i];
+      if (it.family_source + ":" + it.family_id === subjectId) {
+        (it.members || []).forEach(function (m) { set[m.gene_id] = true; });
+        familyMemberCache[subjectId] = set;
+        return set;
+      }
+    }
+    familyMemberCache[subjectId] = null;
+    return null;
+  }
+  function fillSelect(select, allLabel, values) {
+    if (!select) { return; }
+    clear(select);
+    var opt0 = el("option", null, allLabel);
+    opt0.value = "";
+    select.appendChild(opt0);
+    values.forEach(function (v) {
+      var o = el("option", null, v);
+      o.value = v;
+      select.appendChild(o);
+    });
+  }
+  function initFindingsControls() {
+    var types = {}, sevs = {}, models = {};
+    findingsAll.forEach(function (f) {
+      types[f.type] = true;
+      sevs[f.severity] = true;
+      (f.models || []).forEach(function (m) { models[m] = true; });
+    });
+    (DATA.models || []).forEach(function (m) { models[m.slug] = true; });
+    var typeVals = Object.keys(types).sort();
+    var sevVals = Object.keys(sevs).sort(function (a, b) { return severityRank(a) - severityRank(b); });
+    var modelVals = Object.keys(models).sort();
+    fillSelect(byId("findings-type"), "Все типы", typeVals);
+    fillSelect(byId("findings-severity"), "Все серьёзности", sevVals);
+    fillSelect(byId("findings-model"), "Все модели", modelVals);
+    var fams = {};
+    findingsAll.forEach(function (f) {
+      if (f.type === "family_candidate") { fams[f.subject_id] = f.label || f.subject_id; }
+    });
+    var famSelect = byId("findings-family");
+    if (famSelect) {
+      clear(famSelect);
+      var o0 = el("option", null, "Все семейства");
+      o0.value = "";
+      famSelect.appendChild(o0);
+      Object.keys(fams).sort().forEach(function (k) {
+        var o = el("option", null, fams[k] + " (" + k + ")");
+        o.value = k;
+        famSelect.appendChild(o);
+      });
+    }
+    var bind = function (id, key, evt) {
+      var n = byId(id);
+      if (!n) { return; }
+      n.addEventListener(evt || "change", function () {
+        findingsState[key] = n.value;
+        renderFindings();
+      });
+    };
+    bind("findings-type", "type");
+    bind("findings-severity", "severity");
+    bind("findings-model", "model");
+    bind("findings-family", "family");
+    bind("findings-sort", "sort");
+    var q = byId("findings-search");
+    if (q) {
+      q.addEventListener("input", function () {
+        findingsState.query = q.value || "";
+        renderFindings();
+      });
+    }
+    var exp = byId("findings-export-tsv");
+    if (exp) { exp.addEventListener("click", exportFindingsTsv); }
+  }
+  function filteredFindings() {
+    var q = (findingsState.query || "").trim().toLowerCase();
+    var fset = findingsState.family ? familyMembersFor(findingsState.family) : null;
+    var out = findingsAll.filter(function (f) {
+      if (findingsState.type && f.type !== findingsState.type) { return false; }
+      if (findingsState.severity && f.severity !== findingsState.severity) { return false; }
+      if (findingsState.model && (f.models || []).indexOf(findingsState.model) < 0) { return false; }
+      if (findingsState.family) {
+        if (f.subject_type === "family" && f.subject_id === findingsState.family) {
+          // keep
+        } else if (fset && f.subject_type === "gene" && fset[f.subject_id]) {
+          // keep
+        } else {
+          return false;
+        }
+      }
+      if (q) {
+        var hay = [
+          f.type, f.severity, f.subject_type, f.subject_id, f.label,
+          (f.models || []).join(" "), f.caveat || "", f.source_kind || "",
+          f.source_file || "", JSON.stringify(f.evidence || {})
+        ].join(" ").toLowerCase();
+        if (hay.indexOf(q) < 0) { return false; }
+      }
+      return true;
+    });
+    if (findingsState.sort !== "default") {
+      out = out.slice();
+      out.sort(function (a, b) {
+        if (findingsState.sort === "severity") {
+          var d = severityRank(a.severity) - severityRank(b.severity);
+          return d !== 0 ? d : String(a.finding_id).localeCompare(String(b.finding_id));
+        }
+        if (findingsState.sort === "type") {
+          return String(a.type).localeCompare(String(b.type)) ||
+            String(a.finding_id).localeCompare(String(b.finding_id));
+        }
+        if (findingsState.sort === "subject") {
+          return String(a.subject_id).localeCompare(String(b.subject_id)) ||
+            String(a.finding_id).localeCompare(String(b.finding_id));
+        }
+        if (findingsState.sort === "models") {
+          var dm = (b.models || []).length - (a.models || []).length;
+          return dm !== 0 ? dm : String(a.finding_id).localeCompare(String(b.finding_id));
+        }
+        return 0;
+      });
+    }
+    return out;
+  }
+  function renderFindingsSummary() {
+    var box = byId("findings-summary");
+    if (!box) { return; }
+    clear(box);
+    var summary = DATA.findings_summary || {};
+    var totalChip = el("span", "chip", "Всего находок: " + fmtInt(summary.total || findingsAll.length));
+    box.appendChild(totalChip);
+    var bySev = summary.by_severity || {};
+    ["error", "warning", "notable", "info"].forEach(function (sev) {
+      if (bySev[sev]) {
+        box.appendChild(el("span", "chip sev-" + sev, sev + ": " + bySev[sev]));
+      }
+    });
+    var byType = summary.by_type || {};
+    Object.keys(byType).sort().forEach(function (t) {
+      box.appendChild(el("span", "chip", t + ": " + byType[t]));
+    });
+  }
+  function renderFindings() {
+    renderFindingsSummary();
+    var host = byId("findings-table-view");
+    var status = byId("findings-status");
+    if (!host) { return; }
+    clear(host);
+    var list = filteredFindings();
+    var limit = 500;
+    var shown = list.slice(0, limit);
+    if (status) {
+      status.textContent = "Показано " + shown.length + " из " + list.length +
+        " отфильтрованных находок (всего в отчёте: " + findingsAll.length + ")" +
+        (list.length > shown.length ? "; используйте фильтры/поиск или экспорт TSV для полного отфильтрованного списка." : ".");
+    }
+    var headers = ["Серьёзность", "Тип", "Субъект", "Метка", "Модели", "Ограничение", "Детали (evidence)", "Ссылка"];
+    var rows = shown.map(function (f) {
+      var sev = el("span", "sev-" + f.severity, f.severity);
+      var subj = el("span");
+      append(subj, el("code", null, f.subject_type + ":" + f.subject_id));
+      var detailBox = el("details");
+      detailBox.appendChild(el("summary", null, "evidence"));
+      detailBox.appendChild(el("pre", "evidence-pre", JSON.stringify(f.evidence || {}, null, 2)));
+      var linkCell = el("span");
+      if (f.deep_link) {
+        var href = f.deep_link;
+        linkCell.appendChild(relLinkOrText(href, href.indexOf("#") === 0 ? "к семейству" : "открыть"));
+      } else {
+        linkCell.className = "na";
+        linkCell.textContent = "—";
+      }
+      return [
+        sev, f.type, subj, f.label || "", (f.models || []).join(", ") || "—",
+        f.caveat || "", detailBox, linkCell
+      ];
+    });
+    var wrap = el("div");
+    var table = el("table");
+    var thead = el("thead");
+    var htr = el("tr");
+    headers.forEach(function (h) { htr.appendChild(el("th", null, h)); });
+    thead.appendChild(htr);
+    var tbody = el("tbody");
+    if (!rows.length) {
+      var tr0 = el("tr");
+      var td0 = el("td", "na", "Находок по заданным фильтрам нет.");
+      td0.setAttribute("colspan", String(headers.length));
+      tr0.appendChild(td0);
+      tbody.appendChild(tr0);
+    }
+    rows.forEach(function (cells) {
+      var tr = el("tr");
+      cells.forEach(function (cell) {
+        var td = document.createElement("td");
+        if (cell && cell.nodeType) { td.appendChild(cell); }
+        else if (cell === null || cell === undefined) { td.className = "na"; td.textContent = "NA"; }
+        else { td.textContent = String(cell); }
+        tr.appendChild(td);
+      });
+      tbody.appendChild(tr);
+    });
+    append(table, thead, tbody);
+    wrap.appendChild(table);
+    host.appendChild(wrap);
+  }
+  function tsvCell(v) {
+    if (v === null || v === undefined) { return "NA"; }
+    return String(v).replace(/\t/g, " ").replace(/\r?\n/g, " ");
+  }
+  function exportFindingsTsv() {
+    var list = filteredFindings();
+    var header = ["finding_id", "finding_type", "severity", "subject_type", "subject_id",
+      "label", "models", "evidence_json", "caveat", "source_kind", "source_file", "deep_link"];
+    var lines = [header.join("\t")];
+    list.forEach(function (f) {
+      var models = (f.models || []).length ? (f.models || []).join(";") : "NA";
+      lines.push([
+        tsvCell(f.finding_id), tsvCell(f.type), tsvCell(f.severity),
+        tsvCell(f.subject_type), tsvCell(f.subject_id), tsvCell(f.label),
+        tsvCell(models), tsvCell(JSON.stringify(f.evidence || {})),
+        tsvCell(f.caveat), tsvCell(f.source_kind), tsvCell(f.source_file),
+        tsvCell(f.deep_link)
+      ].join("\t"));
+    });
+    var text = lines.join("\n") + "\n";
+    try {
+      var blob = new Blob([text], { type: "text/tab-separated-values;charset=utf-8" });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement("a");
+      a.href = url;
+      a.download = "findings.tsv";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      if (window.console && window.console.warn) { window.console.warn("TSV export failed", err); }
+    }
+  }
+
+  // ---- families ----------------------------------------------------------
+  var fams = DATA.families || {};
+  var famState = { source: null, query: "", sort: "significant", page: 0, pageSize: 50 };
+  function familySources() {
+    return fams.available_sources || [];
+  }
+  function familyList() {
+    var items = fams.items || [];
+    var q = (famState.query || "").trim().toLowerCase();
+    var out = items.filter(function (it) {
+      if (famState.source && it.family_source !== famState.source) { return false; }
+      if (!q) { return true; }
+      var hay = [it.family_id, it.family_name, it.family_source, it.family_source_version || "",
+        it.top_genes_text || "", it.models_significant_text || ""].join(" ").toLowerCase();
+      return hay.indexOf(q) >= 0;
+    });
+    if (famState.sort === "fraction") {
+      out = out.slice().sort(function (a, b) {
+        var fa = a.fraction_significant, fb = b.fraction_significant;
+        if (fa === null || fa === undefined) { return (fb === null || fb === undefined) ? 0 : 1; }
+        if (fb === null || fb === undefined) { return -1; }
+        if (fb !== fa) { return fb - fa; }
+        return (b.n_significant_genes || 0) - (a.n_significant_genes || 0);
+      });
+    } else if (famState.sort === "total") {
+      out = out.slice().sort(function (a, b) {
+        return (b.n_genes_total || 0) - (a.n_genes_total || 0) ||
+          String(a.family_id).localeCompare(String(b.family_id));
+      });
+    } else if (famState.sort === "name") {
+      out = out.slice().sort(function (a, b) {
+        return String(a.family_name || "").localeCompare(String(b.family_name || "")) ||
+          String(a.family_id).localeCompare(String(b.family_id));
+      });
+    }
+    return out;
+  }
+  function initFamiliesControls() {
+    var select = byId("family-source-select");
+    var sources = familySources();
+    if (select) {
+      clear(select);
+      sources.forEach(function (s) {
+        var label = s.source + " (" + s.n_families_embedded + "/" + s.n_families_total + ")";
+        var o = el("option", null, label);
+        o.value = s.source;
+        select.appendChild(o);
+      });
+      var def = fams.default_source;
+      if (!def || !sources.some(function (s) { return s.source === def; })) {
+        def = sources.length ? sources[0].source : "";
+      }
+      famState.source = def;
+      select.value = def;
+      select.addEventListener("change", function () {
+        famState.source = select.value;
+        famState.page = 0;
+        renderFamilies();
+      });
+    }
+    var search = byId("family-search");
+    if (search) {
+      search.addEventListener("input", function () {
+        famState.query = search.value || "";
+        famState.page = 0;
+        renderFamilies();
+      });
+    }
+    var sortSel = byId("family-sort");
+    if (sortSel) {
+      sortSel.addEventListener("change", function () {
+        famState.sort = sortSel.value;
+        famState.page = 0;
+        renderFamilies();
+      });
+    }
+    var ps = byId("family-page-size");
+    if (ps) {
+      ps.addEventListener("change", function () {
+        famState.pageSize = parseInt(ps.value, 10) || 50;
+        famState.page = 0;
+        renderFamilies();
+      });
+    }
+    var prev = byId("family-prev");
+    var next = byId("family-next");
+    if (prev) {
+      prev.addEventListener("click", function () {
+        if (famState.page > 0) { famState.page -= 1; renderFamilies(); }
+      });
+    }
+    if (next) {
+      next.addEventListener("click", function () {
+        var list = familyList();
+        var pages = Math.max(1, Math.ceil(list.length / famState.pageSize));
+        if (famState.page + 1 < pages) { famState.page += 1; renderFamilies(); }
+      });
+    }
+  }
+  function renderFamilies() {
+    var host = byId("families-table-view");
+    var status = byId("families-status");
+    var pagerInfo = byId("family-page-info");
+    var detail = byId("family-detail");
+    if (!host) { return; }
+    clear(host);
+    var fstatus = fams.status || "unavailable";
+    var controls = document.querySelectorAll("#families .controls, .pager");
+    if (fstatus !== "ok" && fstatus !== "empty") {
+      var msg = "Семейства генов недоступны (статус: " + fstatus +
+        (fams.status_detail ? "; " + fams.status_detail : "") + ").";
+      if (status) { status.textContent = msg; }
+      if (pagerInfo) { pagerInfo.textContent = ""; }
+      if (detail) { clear(detail); }
+      controls.forEach(function (c) { c.style.display = "none"; });
+      return;
+    }
+    controls.forEach(function (c) { c.style.display = ""; });
+    if (!(fams.items || []).length) {
+      var m2 = "Семейства не встроены/отсутствуют (статус: " + fstatus + ").";
+      if (fams.n_families_total > 0) {
+        m2 += " Всего семейств в family_summary.tsv: " + fams.n_families_total +
+          " (лимит max_families_embedded=" + ((DATA.limits || {}).max_families_embedded) + ").";
+      } else if (fams.status_detail) {
+        m2 += " " + fams.status_detail;
+      }
+      if (status) { status.textContent = m2; }
+      if (pagerInfo) { pagerInfo.textContent = ""; }
+      return;
+    }
+    // Ensure selected source is valid
+    var sources = familySources();
+    if (!famState.source || !sources.some(function (s) { return s.source === famState.source; })) {
+      famState.source = sources.length ? sources[0].source : null;
+      var sel = byId("family-source-select");
+      if (sel && famState.source) { sel.value = famState.source; }
+    }
+    var list = familyList();
+    var pages = Math.max(1, Math.ceil(list.length / famState.pageSize));
+    if (famState.page >= pages) { famState.page = pages - 1; }
+    if (famState.page < 0) { famState.page = 0; }
+    var start = famState.page * famState.pageSize;
+    var pageItems = list.slice(start, start + famState.pageSize);
+    if (status) {
+      var extra = "";
+      if (fams.families_omitted > 0) {
+        extra = " · встроено " + fams.families_embedded + " из " + fams.n_families_total +
+          " семейств (лимит max_families_embedded=" + ((DATA.limits || {}).max_families_embedded) + ")";
+      }
+      if (fams.members_omitted > 0) {
+        extra += " · участники усечены (лимит max_family_members_embedded=" +
+          ((DATA.limits || {}).max_family_members_embedded) + ")";
+      }
+      status.textContent = "Источник: " + escText(famState.source) + " · семейств в источнике: " +
+        list.length + " · показано " + (list.length ? (start + 1) : 0) + "–" +
+        Math.min(start + famState.pageSize, list.length) + extra + ".";
+    }
+    if (pagerInfo) {
+      pagerInfo.textContent = "Страница " + (famState.page + 1) + " из " + pages + " (семейств: " + list.length + ")";
+    }
+    var prev = byId("family-prev");
+    var next = byId("family-next");
+    if (prev) { prev.disabled = famState.page <= 0; }
+    if (next) { next.disabled = famState.page + 1 >= pages; }
+    var headers = ["Семейство", "ID", "Источник / версия", "Гены (всего / измерено)",
+      "С DE", "Значимых", "Доля", "Значимые по моделям", "Топ-гены"];
+    var table = el("table");
+    var thead = el("thead");
+    var htr = el("tr");
+    headers.forEach(function (h) { htr.appendChild(el("th", null, h)); });
+    thead.appendChild(htr);
+    var tbody = el("tbody");
+    if (!pageItems.length) {
+      var tr0 = el("tr");
+      var td0 = el("td", "na", "Семейств по фильтру нет.");
+      td0.setAttribute("colspan", String(headers.length));
+      tr0.appendChild(td0);
+      tbody.appendChild(tr0);
+    }
+    pageItems.forEach(function (item) {
+      var tr = el("tr", "clickable-row");
+      tr.id = "family-" + item.anchor;
+      tr.tabIndex = 0;
+      tr.title = "Открыть карточку семейства";
+      var open = function () { openFamilyDetail(item); };
+      tr.addEventListener("click", open);
+      tr.addEventListener("keydown", function (ev) {
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          open();
+        }
+      });
+      var fracText = item.fraction_significant === null || item.fraction_significant === undefined
+        ? "NA" : (Number(item.fraction_significant) * 100).toFixed(1) + "%";
+      var cells = [
+        item.family_name || item.family_id,
+        item.family_id,
+        item.family_source + (item.family_source_version ? " / " + item.family_source_version : ""),
+        fmtInt(item.n_genes_total) + " / " + fmtInt(item.n_genes_measured),
+        fmtInt(item.n_genes_with_de),
+        fmtInt(item.n_significant_genes),
+        fracText,
+        item.models_significant_text || "—",
+        item.top_genes_text || "—"
+      ];
+      cells.forEach(function (c) { tr.appendChild(el("td", null, c)); });
+      tbody.appendChild(tr);
+    });
+    append(table, thead, tbody);
+    host.appendChild(table);
+    if (detail && !detail.getAttribute("data-open-family")) {
+      detail.appendChild(el("p", "help", "Клик по строке семейства открывает карточку с участниками и per-model статистикой."));
+    }
+  }
+  function openFamilyDetail(item, fromHash) {
+    var detail = byId("family-detail");
+    if (!detail) { return; }
+    detail.setAttribute("data-open-family", item.family_source + ":" + item.family_id);
+    clear(detail);
+    var card = el("div", "family-card");
+    card.appendChild(el("h3", null, "Семейство: " + (item.family_name || item.family_id) + " (" + item.family_id + ")"));
+    var meta = el("p", "small muted",
+      "Источник: " + item.family_source + (item.family_source_version ? " v" + item.family_source_version : "") +
+      " · anchor: family-" + item.anchor +
+      " · генов всего: " + fmtInt(item.n_genes_total) +
+      " · измерено (в universe): " + fmtInt(item.n_genes_measured) +
+      " · с DE: " + fmtInt(item.n_genes_with_de) +
+      " · значимых: " + fmtInt(item.n_significant_genes) +
+      " · доля: " + (item.fraction_significant === null || item.fraction_significant === undefined ? "NA" : (Number(item.fraction_significant) * 100).toFixed(2) + "%") +
+      " · моделей с значимыми: " + fmtInt(item.n_models_with_significant));
+    card.appendChild(meta);
+    if (item.top_genes_text) {
+      card.appendChild(el("p", "small", "Топ-гены: " + item.top_genes_text));
+    }
+    card.appendChild(el("p", "help",
+      "Кандидатность основана на аннотированном членстве и счётчиках значимых генов (inferential-модели, пороги отчёта); новые стат-тесты не выполнялись. Размер семейства влияет на счётчики/долю."));
+    if (item.members_truncated) {
+      card.appendChild(el("p", "small",
+        "Показаны первые " + fmtInt(item.members_embedded) + " из " + fmtInt(item.members_total) +
+        " участников (лимит max_family_members_embedded=" +
+        fmtInt((DATA.limits || {}).max_family_members_embedded) + "). Полный список — в gene_families.tsv."));
+    }
+    var models = (DATA.models || []).filter(function (m) { return m.model_class === "inferential"; });
+    var slugs = models.map(function (m) { return m.slug; });
+    if (!slugs.length) {
+      var seen = {};
+      (item.members || []).forEach(function (m) {
+        Object.keys(m.per_model || {}).forEach(function (s) { seen[s] = true; });
+      });
+      slugs = Object.keys(seen).sort();
+    }
+    var modelName = {};
+    models.forEach(function (m) { modelName[m.slug] = m.name || m.slug; });
+    var headers = ["Ген", "Символ", "В universe", "Есть DE", "Значим в моделях"];
+    slugs.forEach(function (s) { headers.push("Модель " + (modelName[s] || s) + " (" + s + ")"); });
+    var rows = (item.members || []).map(function (m) {
+      var geneCell = el("span");
+      var href = geneLink(m.gene_id);
+      if (href) {
+        geneCell.appendChild(linkNode(href, m.gene_id));
+      } else {
+        geneCell.textContent = m.gene_id;
+      }
+      var row = [
+        geneCell,
+        m.symbol || "NA",
+        m.in_universe ? "да" : "нет",
+        m.has_de ? "да" : "нет",
+        (m.significant_models || []).length ? m.significant_models.join(", ") : "—"
+      ];
+      slugs.forEach(function (slug) {
+        var me = (m.per_model || {})[slug];
+        if (!me) {
+          row.push("—");
+        } else {
+          var padj = me.padj === null || me.padj === undefined ? "NA" : fmt(me.padj);
+          row.push("log2FC " + fmt(me.log2fc) + " · padj " + padj + " · " +
+            (me.significant ? "значим" : "не значим"));
+        }
+      });
+      return row;
+    });
+    if (!rows.length) {
+      rows.push(["—", "—", "—", "—", "—"].concat(slugs.map(function () { return "—"; })));
+    }
+    card.appendChild(makeTable(headers, rows, "family-members-table"));
+    if (!sourceHrefById("gene_lookup")) {
+      card.appendChild(el("p", "small muted", "gene_lookup.html недоступен; ссылки на карточки генов не строятся."));
+    }
+    detail.appendChild(card);
+    if (!fromHash && card.scrollIntoView) {
+      try { card.scrollIntoView({ behavior: "smooth", block: "nearest" }); } catch (e) { card.scrollIntoView(); }
+    }
+  }
+  function openFamilyByHash() {
+    var h = window.location.hash || "";
+    if (h.indexOf("#family-") !== 0) { return; }
+    var anchor = h.slice(1);
+    var items = fams.items || [];
+    var item = null;
+    for (var i = 0; i < items.length; i++) {
+      if ("family-" + items[i].anchor === anchor) { item = items[i]; break; }
+    }
+    if (!item) { return; }
+    famState.source = item.family_source;
+    famState.query = "";
+    famState.sort = "significant";
+    var search = byId("family-search");
+    if (search) { search.value = ""; }
+    var sortSel = byId("family-sort");
+    if (sortSel) { sortSel.value = "significant"; }
+    var sel = byId("family-source-select");
+    if (sel) { sel.value = item.family_source; }
+    var list = familyList();
+    var idx = 0;
+    for (var j = 0; j < list.length; j++) {
+      if (list[j].anchor === item.anchor) { idx = j; break; }
+    }
+    famState.page = Math.floor(idx / famState.pageSize);
+    renderFamilies();
+    openFamilyDetail(item, true);
+    var row = byId(anchor);
+    if (row && row.scrollIntoView) {
+      try { row.scrollIntoView({ behavior: "smooth", block: "center" }); } catch (e2) { row.scrollIntoView(); }
+    }
+  }
+
+  // ---- models ------------------------------------------------------------
+  function renderModels() {
+    var host = byId("models-table-view");
+    if (!host) { return; }
+    var headers = ["Модель", "slug", "Класс", "Статус", "Детали", "Метод", "Направление",
+      "Образцы", "Генов протестировано", "Генов DE", "Inferential DE", "Значимых",
+      "Descriptive", "Сравнимость", "Отчёт"];
+    var rows = (DATA.models || []).map(function (m) {
+      var statusText = m.model_class === "descriptive"
+        ? (m.descriptive_note || m.status_detail || m.status)
+        : (m.status_detail || m.status || "");
+      var report = "—";
+      if (m.report_href) {
+        report = relLinkOrText(m.report_href, "HTML-отчёт");
+      } else if (m.report_status) {
+        report = "нет (" + m.report_status + ")";
+      }
+      return [
+        m.name || m.slug, m.slug, m.model_class, m.status,
+        statusText || "—", m.method_label || m.method || "—",
+        m.direction || "—", fmtInt(m.n_samples_used), fmtInt(m.n_genes_tested),
+        fmtInt(m.n_genes_with_de), fmtInt(m.n_genes_inferential_de),
+        fmtInt(m.n_significant_genes),
+        m.model_class === "descriptive" ? ("да (" + fmtInt(m.n_descriptive_genes) + " генов; без p-values)") : fmtInt(m.n_descriptive_genes),
+        m.comparability_status || "—", report
+      ];
+    });
+    if (!rows.length) { rows.push(["—", "—", "—", "—", "Модели не настроены/недоступны"]); }
+    host.appendChild(makeTable(headers, rows, "models-table"));
+  }
+
+  // ---- reports / links ---------------------------------------------------
+  function renderLinks() {
+    var host = byId("links-container");
+    if (!host) { return; }
+    clear(host);
+    var links = DATA.links || [];
+    if (!links.length) {
+      host.appendChild(el("p", "na", "Доступных отчётов не найдено."));
+    } else {
+      var grid = el("div", "link-grid");
+      links.forEach(function (l) {
+        var card = el("div", "link-card");
+        card.appendChild(el("h3", null, l.label || l.id));
+        if (l.description) { card.appendChild(el("p", "small muted", l.description)); }
+        card.appendChild(el("p", "small", relLinkOrText(l.href, l.href)));
+        grid.appendChild(card);
+      });
+      host.appendChild(grid);
+    }
+    var statuses = (DATA.report_status || []).filter(function (r) { return r.status !== "ok"; });
+    if (statuses.length) {
+      var det = el("details");
+      det.appendChild(el("summary", null, "Ожидаемые, но отсутствующие/недоступные отчёты (" + statuses.length + ")"));
+      var table = makeTable(["Отчёт", "Путь", "Статус", "Причина"], statuses.map(function (r) {
+        return [r.label || r.id, r.path, r.status, r.reason || "—"];
+      }), "report-status-table");
+      det.appendChild(table);
+      host.appendChild(det);
+    }
+  }
+
+  // ---- quality / limits / warnings --------------------------------------
+  function renderQuality() {
+    var host = byId("quality-container");
+    if (!host) { return; }
+    clear(host);
+    var q = DATA.quality || {};
+    var statusBox = el("div", "cards");
+    [
+      ["План", (q.plan || {}).status || "?"],
+      ["gene_lookup", (q.gene_lookup || {}).status || "?"],
+      ["QC", (q.qc || {}).status || "?"],
+      ["cross_model", (q.cross_model || {}).status || "?"],
+      ["annotation_coverage", (q.annotation_coverage || {}).status || "?"],
+      ["families", (q.families || {}).status || "?"]
+    ].forEach(function (it) {
+      var c = el("div", "card");
+      append(c, el("div", "value", escText(it[1])), el("div", "label", it[0]));
+      statusBox.appendChild(c);
+    });
+    host.appendChild(statusBox);
+
+    host.appendChild(el("h3", null, "Лимиты (overview options)"));
+    var limits = DATA.limits || q.limits || {};
+    var limRows = Object.keys(limits).sort().map(function (k) { return [k, String(limits[k])]; });
+    host.appendChild(makeTable(["Параметр", "Значение"], limRows, "limits-table"));
+
+    host.appendChild(el("h3", null, "Усечение (truncation)"));
+    var trunc = DATA.truncation || q.truncation || {};
+    var truncKeys = Object.keys(trunc).filter(function (k) {
+      return k !== "any_truncated" && trunc[k] && typeof trunc[k] === "object";
+    }).sort();
+    var truncRows = truncKeys.map(function (k) {
+      var r = trunc[k];
+      return [k, r.truncated ? "да" : "нет", fmtInt(r.cap !== undefined ? r.cap : r.cap_per_model),
+        fmtInt(r.total), fmtInt(r.shown), fmtInt(r.omitted)];
+    });
+    host.appendChild(el("p", "small muted", "Усечение данных: " + (trunc.any_truncated ? "да" : "нет")));
+    host.appendChild(makeTable(["Категория", "Усечено", "Лимит", "Всего", "Показано", "Пропущено"], truncRows, "truncation-table"));
+
+    var caveats = DATA.caveats || q.caveats || [];
+    if (caveats.length) {
+      host.appendChild(el("h3", null, "Ограничения и методические замечания"));
+      var ul = el("ul");
+      caveats.forEach(function (c) { ul.appendChild(el("li", null, c)); });
+      host.appendChild(ul);
+    }
+
+    var warnings = q.warnings || [];
+    host.appendChild(el("h3", null, "Предупреждения генератора (" + warnings.length + ")"));
+    if (warnings.length) {
+      var wrows = warnings.map(function (w) { return [w.code, w.target || "—", w.message]; });
+      host.appendChild(makeTable(["Код", "Цель", "Сообщение"], wrows, "warnings-table"));
+    } else {
+      host.appendChild(el("p", "na", "Предупреждений нет."));
+    }
+
+    var sources = q.sources || [];
+    host.appendChild(el("h3", null, "Статусы входных источников (" + sources.length + ")"));
+    if (sources.length) {
+      var srows = sources.map(function (s) { return [s.role, s.path || "—", s.status, s.reason || "—"]; });
+      host.appendChild(makeTable(["Роль", "Путь", "Статус", "Причина"], srows, "sources-table"));
+    } else {
+      host.appendChild(el("p", "na", "Источники не зафиксированы."));
+    }
+
+    var plan = q.plan || {};
+    host.appendChild(el("h3", null, "План анализа"));
+    host.appendChild(el("p", "small",
+      "Статус: " + escText(plan.status) + (plan.status_detail && plan.status_detail !== "ok" ? " — " + plan.status_detail : "") +
+      " · шагов: " + fmtInt(plan.n_steps) + " · включено: " + fmtInt((plan.enabled_steps || []).length) +
+      " · пропущено: " + fmtInt((plan.disabled_steps || []).length) + "."));
+    var disabled = plan.disabled_steps || [];
+    if (disabled.length) {
+      var drows = disabled.map(function (s) {
+        return [s.id, s.skip_code || "—", s.skip_detail || JSON.stringify(s.skip_reason || null)];
+      });
+      host.appendChild(makeTable(["Шаг", "Код пропуска", "Детали"], drows, "disabled-steps-table"));
+    }
+  }
+
+  // ---- init --------------------------------------------------------------
+  initFindingsControls();
+  renderFindings();
+  initFamiliesControls();
+  renderFamilies();
+  renderModels();
+  renderLinks();
+  renderQuality();
+  window.addEventListener("hashchange", openFamilyByHash);
+  openFamilyByHash();
+})();
+</script>
+</body>
+</html>
