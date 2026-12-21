@@ -83,6 +83,11 @@ Root schema constraints:
 
 - **Type:** `string`
 
+#### `organism.proteins_fasta`
+
+- **Type:** `string` | `null`
+- **Description:** Optional local path or URL to the organism protein FASTA used by shared-family-database DIAMOND projection and de novo clustering.
+
 #### `organism.custom_gene_sets`
 
 - **Type:** `array` | `object` | `null`
@@ -757,6 +762,172 @@ Root schema constraints:
 
 - **Type:** `string` | `null`
 - **Description:** Optional local path or URL to OrthoFinder wide Orthogroups.tsv, a long family_id/gene_id TSV, or eggNOG-mapper annotations for any organism.
+
+#### `gene_families.shared_db`
+
+- **Type:** `oneOf`
+- **Description:** Shared reference gene-family database built with bin/rtrans-gene-family-db (OrthoFinder). In auto mode a registered organism uses direct lookup (shared_orthofinder_db); an unregistered organism uses DIAMOND projection (shared_orthofinder_db_diamond) and, when enabled, de novo DIAMOND clustering of unmapped genes (diamond_self_clusters).
+
+`gene_families.shared_db` accepts one of the following variants:
+
+1. type `string` — minLength: `1`
+2. type `object` — additionalProperties: not allowed; required: `"path"`
+
+##### `gene_families.shared_db.path`
+
+- **Type:** `string`
+- **Constraints:** minLength: `1`
+- **Description:** Path to a shared family DB release directory containing manifest.json.
+
+##### `gene_families.shared_db.registry_id`
+
+- **Type:** `string` | `null`
+- **Description:** Optional explicit registry_id/profile_key/code match.
+
+##### `gene_families.shared_db.diamond`
+
+- **Type:** `object`
+- **Constraints:** additionalProperties: not allowed
+
+###### `gene_families.shared_db.diamond.executable`
+
+- **Type:** `string`
+- **Constraints:** minLength: `1`
+
+###### `gene_families.shared_db.diamond.threads`
+
+- **Type:** `integer`
+- **Constraints:** minimum: `1`
+
+###### `gene_families.shared_db.diamond.evalue`
+
+- **Type:** `number`
+- **Constraints:** exclusiveMinimum: `0`
+
+###### `gene_families.shared_db.diamond.max_targets`
+
+- **Type:** `integer`
+- **Constraints:** minimum: `1`
+
+###### `gene_families.shared_db.diamond.pident`
+
+- **Type:** `number`
+- **Constraints:** minimum: `0`; maximum: `100`
+
+###### `gene_families.shared_db.diamond.query_cover`
+
+- **Type:** `number`
+- **Constraints:** minimum: `0`; maximum: `1`
+
+###### `gene_families.shared_db.diamond.subject_cover`
+
+- **Type:** `number`
+- **Constraints:** minimum: `0`; maximum: `1`
+
+###### `gene_families.shared_db.diamond.bitscore_ratio`
+
+- **Type:** `number`
+- **Constraints:** minimum: `0`; maximum: `1`
+
+###### `gene_families.shared_db.diamond.mode`
+
+- **Type:** `string`
+- **Constraints:** enum: `"fast"`, `"mid-sensitive"`, `"sensitive"`, `"more-sensitive"`, `"very-sensitive"`
+
+###### `gene_families.shared_db.diamond.extra_args`
+
+- **Type:** `array` | `string` | `null`
+- **Array items:** `string`
+
+###### `gene_families.shared_db.diamond.query_id_regex`
+
+- **Type:** `string` | `null`
+
+###### `gene_families.shared_db.diamond.query_strip_version`
+
+- **Type:** `boolean`
+
+##### `gene_families.shared_db.fallback_de_novo`
+
+- **Type:** `object`
+- **Constraints:** additionalProperties: not allowed
+
+###### `gene_families.shared_db.fallback_de_novo.enabled`
+
+- **Type:** `boolean`
+
+###### `gene_families.shared_db.fallback_de_novo.executable`
+
+- **Type:** `string`
+- **Constraints:** minLength: `1`
+
+###### `gene_families.shared_db.fallback_de_novo.threads`
+
+- **Type:** `integer` | `null`
+- **Constraints:** minimum: `1`
+
+###### `gene_families.shared_db.fallback_de_novo.evalue`
+
+- **Type:** `number`
+- **Constraints:** exclusiveMinimum: `0`
+
+###### `gene_families.shared_db.fallback_de_novo.max_targets`
+
+- **Type:** `integer`
+- **Constraints:** minimum: `1`
+
+###### `gene_families.shared_db.fallback_de_novo.pident`
+
+- **Type:** `number`
+- **Constraints:** minimum: `0`; maximum: `100`
+
+###### `gene_families.shared_db.fallback_de_novo.query_cover`
+
+- **Type:** `number`
+- **Constraints:** minimum: `0`; maximum: `1`
+
+###### `gene_families.shared_db.fallback_de_novo.subject_cover`
+
+- **Type:** `number`
+- **Constraints:** minimum: `0`; maximum: `1`
+
+###### `gene_families.shared_db.fallback_de_novo.mode`
+
+- **Type:** `string`
+- **Constraints:** enum: `"fast"`, `"mid-sensitive"`, `"sensitive"`, `"more-sensitive"`, `"very-sensitive"`
+
+###### `gene_families.shared_db.fallback_de_novo.extra_args`
+
+- **Type:** `array` | `string` | `null`
+- **Array items:** `string`
+
+###### `gene_families.shared_db.fallback_de_novo.query_id_regex`
+
+- **Type:** `string` | `null`
+
+###### `gene_families.shared_db.fallback_de_novo.query_strip_version`
+
+- **Type:** `boolean`
+
+###### `gene_families.shared_db.fallback_de_novo.mcl_executable`
+
+- **Type:** `string`
+- **Constraints:** minLength: `1`
+
+###### `gene_families.shared_db.fallback_de_novo.mcl_inflation`
+
+- **Type:** `number`
+- **Constraints:** exclusiveMinimum: `0`
+
+###### `gene_families.shared_db.fallback_de_novo.min_cluster_size`
+
+- **Type:** `integer`
+- **Constraints:** minimum: `1`
+
+#### `gene_families.query_fasta`
+
+- **Type:** `string` | `null`
+- **Description:** Optional query organism protein FASTA (local path or URL) used by DIAMOND projection / de novo fallback. Overrides organism.proteins_fasta.
 
 #### `gene_families.ensembl_release`
 

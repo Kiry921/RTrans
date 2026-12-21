@@ -679,12 +679,13 @@ def _validate_gene_families_config(config):
         errors.append("`gene_families` must be a mapping")
         return errors
     allowed = {
-        "sources", "custom_table", "import_orthogroups", "ensembl_release",
-        "refresh", "timeout", "min_family_size",
+        "sources", "custom_table", "import_orthogroups", "shared_db", "query_fasta",
+        "ensembl_release", "refresh", "timeout", "min_family_size",
     }
     allowed_sources = {
         "hgnc_gene_groups", "ensembl_paralogues", "eggnog_og", "pfam",
         "mapman_bin", "custom_table", "import_orthogroups",
+        "shared_orthofinder_db", "shared_orthofinder_db_diamond", "diamond_self_clusters",
     }
     for key in section:
         if key not in allowed:
@@ -706,10 +707,99 @@ def _validate_gene_families_config(config):
                     break
         else:
             errors.append("`gene_families.sources` must be 'auto' or a list of source ids")
-    for key in ("custom_table", "import_orthogroups"):
+    for key in ("custom_table", "import_orthogroups", "query_fasta"):
         if key in section and section[key] is not None:
             if not isinstance(section[key], str) or not section[key].strip():
                 errors.append(f"`gene_families.{key}` must be a non-empty string or null")
+    if "shared_db" in section and section["shared_db"] is not None:
+        shared = section["shared_db"]
+        if isinstance(shared, str):
+            if not shared.strip():
+                errors.append("`gene_families.shared_db` path must not be empty")
+        elif isinstance(shared, dict):
+            allowed_shared = {"path", "registry_id", "diamond", "fallback_de_novo"}
+            for key in shared:
+                if key not in allowed_shared:
+                    errors.append(f"unknown `gene_families.shared_db` key: {key!r}")
+            if not isinstance(shared.get("path"), str) or not shared.get("path", "").strip():
+                errors.append("`gene_families.shared_db.path` must be a non-empty string")
+            if "registry_id" in shared and shared["registry_id"] is not None:
+                if not isinstance(shared["registry_id"], str) or not shared["registry_id"].strip():
+                    errors.append("`gene_families.shared_db.registry_id` must be a non-empty string or null")
+            diamond_allowed = {
+                "executable", "threads", "evalue", "max_targets", "pident",
+                "query_cover", "subject_cover", "bitscore_ratio", "mode",
+                "extra_args", "query_id_regex", "query_strip_version",
+            }
+            fallback_allowed = diamond_allowed | {"enabled", "mcl_executable", "mcl_inflation", "min_cluster_size"}
+            for block_key, allowed_keys in (
+                ("diamond", diamond_allowed),
+                ("fallback_de_novo", fallback_allowed),
+            ):
+                if block_key not in shared or shared[block_key] is None:
+                    continue
+                block = shared[block_key]
+                if not isinstance(block, dict):
+                    errors.append(f"`gene_families.shared_db.{block_key}` must be a mapping")
+                    continue
+                for key in block:
+                    if key not in allowed_keys:
+                        errors.append(
+                            f"unknown `gene_families.shared_db.{block_key}` key: {key!r}"
+                        )
+                for key in ("executable", "mcl_executable", "query_id_regex"):
+                    if key in block and block[key] is not None:
+                        if not isinstance(block[key], str) or not block[key].strip():
+                            errors.append(
+                                f"`gene_families.shared_db.{block_key}.{key}` must be a non-empty string"
+                            )
+                for key in ("threads", "max_targets", "min_cluster_size"):
+                    if key in block and block[key] is not None:
+                        val = block[key]
+                        if isinstance(val, bool) or not isinstance(val, int) or val < 1:
+                            errors.append(
+                                f"`gene_families.shared_db.{block_key}.{key}` must be an integer >= 1"
+                            )
+                for key in ("evalue", "mcl_inflation"):
+                    if key in block and block[key] is not None:
+                        val = block[key]
+                        if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val) or val <= 0:
+                            errors.append(
+                                f"`gene_families.shared_db.{block_key}.{key}` must be a finite number > 0"
+                            )
+                for key in ("query_cover", "subject_cover", "bitscore_ratio"):
+                    if key in block and block[key] is not None:
+                        val = block[key]
+                        if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val) or val < 0 or val > 1:
+                            errors.append(
+                                f"`gene_families.shared_db.{block_key}.{key}` must be between 0 and 1"
+                            )
+                if "pident" in block and block["pident"] is not None:
+                    val = block["pident"]
+                    if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val) or val < 0 or val > 100:
+                        errors.append(
+                            f"`gene_families.shared_db.{block_key}.pident` must be between 0 and 100"
+                        )
+                if "mode" in block and block["mode"] is not None:
+                    if block["mode"] not in (
+                        "fast", "mid-sensitive", "sensitive", "more-sensitive", "very-sensitive"
+                    ):
+                        errors.append(
+                            f"`gene_families.shared_db.{block_key}.mode` has unsupported value"
+                        )
+                if "enabled" in block and not isinstance(block["enabled"], bool):
+                    errors.append(f"`gene_families.shared_db.{block_key}.enabled` must be a boolean")
+                if "query_strip_version" in block and not isinstance(block["query_strip_version"], bool):
+                    errors.append(
+                        f"`gene_families.shared_db.{block_key}.query_strip_version` must be a boolean"
+                    )
+                if "extra_args" in block and block["extra_args"] is not None:
+                    if not isinstance(block["extra_args"], (list, str)):
+                        errors.append(
+                            f"`gene_families.shared_db.{block_key}.extra_args` must be a list or string"
+                        )
+        else:
+            errors.append("`gene_families.shared_db` must be a path string, mapping or null")
     if "ensembl_release" in section and section["ensembl_release"] is not None:
         val = section["ensembl_release"]
         if isinstance(val, bool):

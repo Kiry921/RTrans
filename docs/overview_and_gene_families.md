@@ -55,7 +55,22 @@ Other supported source ids:
   annotation TSV;
 - `mapman_bin` — MapMan bins from the annotation cache when the collection is
   available;
+- `shared_orthofinder_db` — direct lookup in a versioned shared OrthoFinder
+  database for registered organisms;
+- `shared_orthofinder_db_diamond` — DIAMOND projection of an unregistered
+  organism's proteome onto the shared database (best hit + explicit
+  ambiguity/unmapped counts);
+- `diamond_self_clusters` — optional de novo DIAMOND all-vs-all + MCL (or
+  connected-components fallback) clusters for genes left unmapped by previous
+  sources;
 - `hgnc_gene_groups`, `ensembl_paralogues`, `eggnog_og`, `pfam`.
+
+When `gene_families.shared_db` is configured, `sources: auto` resolves the
+shared database first: direct lookup for registered organisms, otherwise
+DIAMOND projection plus optional de novo fallback. Build and validate the
+database with `bin/rtrans-gene-family-db`; see
+[docs/gene_family_db.md](gene_family_db.md) for the database layout,
+configuration, caching and limitations.
 
 Example configuration:
 

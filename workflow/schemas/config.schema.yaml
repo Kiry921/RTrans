@@ -23,6 +23,11 @@ properties:
           profile: {type: string}
           extends: {type: string}
           code: {type: string}
+          proteins_fasta:
+            type: [string, "null"]
+            description: >-
+              Optional local path or URL to the organism protein FASTA used by
+              shared-family-database DIAMOND projection and de novo clustering.
           custom_gene_sets:
             description: >-
               Declarative custom TERM2GENE/GMT collections (issue #28): list of
@@ -491,6 +496,9 @@ properties:
                 - mapman_bin
                 - custom_table
                 - import_orthogroups
+                - shared_orthofinder_db
+                - shared_orthofinder_db_diamond
+                - diamond_self_clusters
       custom_table:
         type: [string, "null"]
         description: >-
@@ -501,6 +509,75 @@ properties:
         description: >-
           Optional local path or URL to OrthoFinder wide Orthogroups.tsv, a long
           family_id/gene_id TSV, or eggNOG-mapper annotations for any organism.
+      shared_db:
+        description: >-
+          Shared reference gene-family database built with bin/rtrans-gene-family-db
+          (OrthoFinder). In auto mode a registered organism uses direct lookup
+          (shared_orthofinder_db); an unregistered organism uses DIAMOND
+          projection (shared_orthofinder_db_diamond) and, when enabled, de novo
+          DIAMOND clustering of unmapped genes (diamond_self_clusters).
+        oneOf:
+          - type: string
+            minLength: 1
+          - type: object
+            additionalProperties: false
+            required: [path]
+            properties:
+              path:
+                type: string
+                minLength: 1
+                description: Path to a shared family DB release directory containing manifest.json.
+              registry_id:
+                type: [string, "null"]
+                description: Optional explicit registry_id/profile_key/code match.
+              diamond:
+                type: object
+                additionalProperties: false
+                properties:
+                  executable: {type: string, minLength: 1}
+                  threads: {type: integer, minimum: 1}
+                  evalue: {type: number, exclusiveMinimum: 0}
+                  max_targets: {type: integer, minimum: 1}
+                  pident: {type: number, minimum: 0, maximum: 100}
+                  query_cover: {type: number, minimum: 0, maximum: 1}
+                  subject_cover: {type: number, minimum: 0, maximum: 1}
+                  bitscore_ratio: {type: number, minimum: 0, maximum: 1}
+                  mode:
+                    type: string
+                    enum: [fast, mid-sensitive, sensitive, more-sensitive, very-sensitive]
+                  extra_args:
+                    type: [array, string, "null"]
+                    items: {type: string}
+                  query_id_regex: {type: [string, "null"]}
+                  query_strip_version: {type: boolean}
+              fallback_de_novo:
+                type: object
+                additionalProperties: false
+                properties:
+                  enabled: {type: boolean}
+                  executable: {type: string, minLength: 1}
+                  threads: {type: [integer, "null"], minimum: 1}
+                  evalue: {type: number, exclusiveMinimum: 0}
+                  max_targets: {type: integer, minimum: 1}
+                  pident: {type: number, minimum: 0, maximum: 100}
+                  query_cover: {type: number, minimum: 0, maximum: 1}
+                  subject_cover: {type: number, minimum: 0, maximum: 1}
+                  mode:
+                    type: string
+                    enum: [fast, mid-sensitive, sensitive, more-sensitive, very-sensitive]
+                  extra_args:
+                    type: [array, string, "null"]
+                    items: {type: string}
+                  query_id_regex: {type: [string, "null"]}
+                  query_strip_version: {type: boolean}
+                  mcl_executable: {type: string, minLength: 1}
+                  mcl_inflation: {type: number, exclusiveMinimum: 0}
+                  min_cluster_size: {type: integer, minimum: 1}
+      query_fasta:
+        type: [string, "null"]
+        description: >-
+          Optional query organism protein FASTA (local path or URL) used by
+          DIAMOND projection / de novo fallback. Overrides organism.proteins_fasta.
       ensembl_release:
         type: [integer, string, "null"]
         minimum: 1

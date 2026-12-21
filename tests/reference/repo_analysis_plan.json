@@ -1613,6 +1613,7 @@
         "config/config.yaml",
         "workflow/organisms.yaml",
         "workflow/scripts/gene_families.py",
+        "workflow/scripts/gene_family_db.py",
         "workflow/scripts/rule_gene_families.py",
         "resources/annotation_cache/hsa/annotation.manifest.json"
       ],

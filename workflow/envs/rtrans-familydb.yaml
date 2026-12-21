@@ -1,0 +1,12 @@
+name: rtrans-familydb
+channels:
+  - conda-forge
+  - bioconda
+  - nodefaults
+dependencies:
+  # Offline builder environment for bin/rtrans-gene-family-db.
+  # Runtime DIAMOND projection uses the diamond dependency in the main rtrans env.
+  - python=3.12
+  - diamond
+  - orthofinder
+  - mcl

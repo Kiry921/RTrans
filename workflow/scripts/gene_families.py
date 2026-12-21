@@ -40,6 +40,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -49,11 +50,17 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
+import gene_family_db as gfdb
+
 GENE_FAMILIES_SCHEMA_VERSION = 1
 TOOL_VERSION = "rtrans-gene-families/1"
 DEFAULT_TIMEOUT = 120.0
 
 HGNC_URL = "https://storage.googleapis.com/public-download-files/hgnc/tsv/tsv/hgnc_complete_set.txt"
+
+SHARED_DB_SOURCE = "shared_orthofinder_db"
+SHARED_DB_DIAMOND_SOURCE = "shared_orthofinder_db_diamond"
+DIAMOND_SELF_SOURCE = "diamond_self_clusters"
 
 KNOWN_SOURCES = (
     "hgnc_gene_groups",
@@ -63,7 +70,38 @@ KNOWN_SOURCES = (
     "mapman_bin",
     "custom_table",
     "import_orthogroups",
+    SHARED_DB_SOURCE,
+    SHARED_DB_DIAMOND_SOURCE,
+    DIAMOND_SELF_SOURCE,
 )
+
+_DIAMOND_DEFAULTS = {
+    "executable": "diamond",
+    "threads": 4,
+    "evalue": 1e-5,
+    "max_targets": 25,
+    "pident": 30.0,
+    "query_cover": 0.5,
+    "subject_cover": 0.5,
+    "bitscore_ratio": 0.8,
+    "mode": "sensitive",
+    "extra_args": [],
+}
+
+_FALLBACK_DEFAULTS = {
+    "enabled": True,
+    "threads": None,
+    "evalue": 1e-5,
+    "max_targets": 25,
+    "pident": 30.0,
+    "query_cover": 0.5,
+    "subject_cover": 0.5,
+    "mode": "sensitive",
+    "mcl_executable": "mcl",
+    "mcl_inflation": 1.5,
+    "min_cluster_size": 2,
+    "extra_args": [],
+}
 
 FAMILY_COLUMNS = [
     "family_id",
@@ -85,6 +123,8 @@ _ALLOWED_OPTIONS = {
     "sources",
     "custom_table",
     "import_orthogroups",
+    "shared_db",
+    "query_fasta",
     "ensembl_release",
     "refresh",
     "timeout",
@@ -1632,6 +1672,748 @@ def _provider_import_orthogroups(ctx):
     )
 
 
+def _resolve_shared_db_options(options):
+    raw = (options or {}).get("shared_db")
+    if not raw:
+        return None
+    if isinstance(raw, str):
+        raw = {"path": raw}
+    if not isinstance(raw, dict):
+        return None
+    path = _clean(raw.get("path"))
+    if not path:
+        return None
+    diamond = dict(_DIAMOND_DEFAULTS)
+    if isinstance(raw.get("diamond"), dict):
+        diamond.update(raw["diamond"])
+    fallback = dict(_FALLBACK_DEFAULTS)
+    if isinstance(raw.get("fallback_de_novo"), dict):
+        fallback.update(raw["fallback_de_novo"])
+    if fallback.get("threads") in (None, ""):
+        fallback["threads"] = diamond.get("threads", 4)
+    return {
+        "path": path,
+        "registry_id": _clean(raw.get("registry_id")) or None,
+        "diamond": diamond,
+        "fallback_de_novo": fallback,
+    }
+
+
+def _query_fasta_path(ctx):
+    options = ctx.get("options") or {}
+    org = ctx.get("organism") or {}
+    value = _clean(options.get("query_fasta")) or _clean(org.get("proteins_fasta")) or _clean(
+        org.get("proteome_fasta")
+    )
+    if not value:
+        return None
+    return _resolve_path(ctx["root"], value)
+
+
+def _query_gene_id(header, protein_id, ctx, params=None):
+    org = ctx.get("organism") or {}
+    params = params or {}
+    regex = (
+        params.get("query_id_regex")
+        or org.get("proteins_gene_id_regex")
+        or org.get("protein_id_regex")
+    )
+    strip = bool(params.get("query_strip_version") or org.get("proteins_strip_version"))
+    gid = gfdb.extract_gene_id(header, regex, strip)
+    return gid or protein_id
+
+
+def _exe_path(explicit, default):
+    name = _clean(explicit) or default
+    if os.path.isabs(name) or os.sep in name or (os.altsep and os.altsep in name):
+        return name if Path(name).is_file() else None
+    return shutil.which(name)
+
+
+def _exe_version(exe):
+    if not exe:
+        return None
+    ansi = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+    for args in ([exe, "--version"], [exe, "-v"], [exe, "-h"]):
+        try:
+            res = subprocess.run(args, capture_output=True, text=True, timeout=30)
+        except Exception:
+            continue
+        text = (res.stdout or res.stderr or "").strip()
+        if text:
+            return ansi.sub("", text.splitlines()[0]).strip()
+    return None
+
+
+def _run_logged(cmd, log_path):
+    log_path = Path(log_path)
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(log_path, "w", encoding="utf-8", newline="\n") as log:
+        log.write("$ " + " ".join(str(x) for x in cmd) + "\n")
+        log.flush()
+        proc = subprocess.run([str(x) for x in cmd], stdout=log, stderr=subprocess.STDOUT, text=True)
+    if proc.returncode != 0:
+        tail = ""
+        try:
+            tail = "\n".join(log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-20:])
+        except Exception:
+            pass
+        raise RuntimeError(f"command failed (exit {proc.returncode}): {tail}")
+
+
+def _diamond_mode_flag(mode):
+    mapping = {
+        "fast": "--fast",
+        "mid-sensitive": "--mid-sensitive",
+        "sensitive": "--sensitive",
+        "more-sensitive": "--more-sensitive",
+        "very-sensitive": "--very-sensitive",
+    }
+    key = _clean(mode).lower() or "sensitive"
+    if key not in mapping:
+        raise ValueError(f"unsupported diamond mode {mode!r}")
+    return mapping[key]
+
+
+def _diamond_extra_args(value):
+    if value is None:
+        return []
+    if isinstance(value, (list, tuple)):
+        return [str(x) for x in value if str(x)]
+    return str(value).split()
+
+
+def _diamond_db(ctx, exe, ref_fasta, cache_dir, threads, refresh):
+    cache_dir = Path(cache_dir)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    db_prefix = cache_dir / "reference_db"
+    meta_path = cache_dir / "reference_db.meta.json"
+    ref_sha = _sha256_file(ref_fasta)
+    version = _exe_version(exe)
+    fingerprint = _fingerprint(
+        {"source": "shared_orthofinder_db_diamond", "ref_sha256": ref_sha, "diamond_version": version}
+    )
+    old = _safe_read_json(meta_path)
+    dmnd = Path(str(db_prefix) + ".dmnd")
+    if not refresh and dmnd.is_file() and isinstance(old, dict) and old.get("fingerprint") == fingerprint:
+        meta = dict(old)
+        meta["cache_hit"] = True
+        return db_prefix, meta
+    log_path = cache_dir / "diamond_makedb.log"
+    cmd = [
+        exe, "makedb", "--in", str(ref_fasta), "-d", str(db_prefix),
+        "--threads", str(max(1, int(threads))), "--quiet",
+    ]
+    _run_logged(cmd, log_path)
+    if not dmnd.is_file():
+        raise RuntimeError(f"diamond makedb did not create {dmnd}")
+    meta = {
+        "source": "shared_orthofinder_db_diamond",
+        "reference_fasta": str(ref_fasta),
+        "reference_sha256": ref_sha,
+        "db_prefix": str(db_prefix),
+        "db_file": str(dmnd),
+        "db_sha256": _sha256_file(dmnd),
+        "diamond_version": version,
+        "command": cmd,
+        "fingerprint": fingerprint,
+        "fetched_at": ctx["created"],
+        "tool_version": TOOL_VERSION,
+        "cache_hit": False,
+    }
+    _atomic_write_json(meta_path, meta)
+    return db_prefix, meta
+
+
+def _diamond_blast(ctx, exe, query_fasta, db_prefix, cache_dir, params, source):
+    cache_dir = Path(cache_dir)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    hits_path = cache_dir / "hits.tsv"
+    meta_path = cache_dir / "blast.meta.json"
+    q_sha = _sha256_file(query_fasta)
+    version = _exe_version(exe)
+    fp = _fingerprint(
+        {
+            "source": source,
+            "query_sha256": q_sha,
+            "db_prefix": str(db_prefix),
+            "db_mtime": Path(str(db_prefix) + ".dmnd").stat().st_mtime_ns
+            if Path(str(db_prefix) + ".dmnd").is_file() else None,
+            "diamond_version": version,
+            "params": params,
+        }
+    )
+    old = _safe_read_json(meta_path)
+    if not ctx.get("refresh") and hits_path.is_file() and isinstance(old, dict) and old.get("fingerprint") == fp:
+        meta = dict(old)
+        meta["cache_hit"] = True
+        return hits_path, meta
+    log_path = cache_dir / "diamond_blastp.log"
+    cmd = [
+        exe, "blastp",
+        "--query", str(query_fasta),
+        "--db", str(db_prefix),
+        "--out", str(hits_path),
+        "--outfmt", "6", "qseqid", "sseqid", "pident", "length", "mismatch",
+        "gapopen", "qstart", "qend", "sstart", "send", "evalue", "bitscore",
+        "qlen", "slen",
+        "--evalue", str(params.get("evalue", 1e-5)),
+        "--max-target-seqs", str(int(params.get("max_targets", 25))),
+        "--threads", str(max(1, int(params.get("threads", 1)))),
+        "--quiet",
+        _diamond_mode_flag(params.get("mode", "sensitive")),
+    ] + _diamond_extra_args(params.get("extra_args"))
+    _run_logged(cmd, log_path)
+    if not hits_path.is_file():
+        hits_path.write_text("", encoding="utf-8")
+    meta = {
+        "source": source,
+        "query_fasta": str(query_fasta),
+        "query_sha256": q_sha,
+        "db_prefix": str(db_prefix),
+        "diamond_version": version,
+        "params": params,
+        "command": cmd,
+        "hits_file": str(hits_path),
+        "hits_sha256": _sha256_file(hits_path),
+        "hits_bytes": hits_path.stat().st_size,
+        "fingerprint": fp,
+        "fetched_at": ctx["created"],
+        "tool_version": TOOL_VERSION,
+        "cache_hit": False,
+    }
+    _atomic_write_json(meta_path, meta)
+    return hits_path, meta
+
+
+def _parse_diamond_hits(hits_path):
+    cols = [
+        "qseqid", "sseqid", "pident", "length", "mismatch", "gapopen",
+        "qstart", "qend", "sstart", "send", "evalue", "bitscore", "qlen", "slen",
+    ]
+    hits = []
+    path = Path(hits_path)
+    if not path.is_file() or path.stat().st_size == 0:
+        return hits
+    with open(path, "r", encoding="utf-8", errors="replace", newline="") as fh:
+        reader = csv.reader(fh, delimiter="\t")
+        for row in reader:
+            if not row:
+                continue
+            rec = {cols[i]: (row[i] if i < len(row) else "") for i in range(len(cols))}
+            try:
+                rec["pident_f"] = float(rec["pident"])
+                rec["length_f"] = float(rec["length"])
+                rec["evalue_f"] = float(rec["evalue"])
+                rec["bitscore_f"] = float(rec["bitscore"])
+                rec["qlen_f"] = float(rec["qlen"]) if rec["qlen"] else 0.0
+                rec["slen_f"] = float(rec["slen"]) if rec["slen"] else 0.0
+            except ValueError:
+                continue
+            rec["qcov"] = (rec["length_f"] / rec["qlen_f"]) if rec["qlen_f"] > 0 else 0.0
+            rec["scov"] = (rec["length_f"] / rec["slen_f"]) if rec["slen_f"] > 0 else 0.0
+            hits.append(rec)
+    return hits
+
+
+def _filter_diamond_hits(hits, params, exclude_self=False):
+    min_pident = float(params.get("pident", 0.0))
+    max_evalue = float(params.get("evalue", 1e-5))
+    min_qcov = float(params.get("query_cover", 0.0))
+    min_scov = float(params.get("subject_cover", 0.0))
+    best = {}
+    for h in hits:
+        if exclude_self and h["qseqid"] == h["sseqid"]:
+            continue
+        if h["pident_f"] < min_pident:
+            continue
+        if h["evalue_f"] > max_evalue:
+            continue
+        if h["qcov"] < min_qcov or h["scov"] < min_scov:
+            continue
+        key = (h["qseqid"], h["sseqid"])
+        prev = best.get(key)
+        if prev is None or (h["evalue_f"], -h["bitscore_f"]) < (prev["evalue_f"], -prev["bitscore_f"]):
+            best[key] = h
+    return list(best.values())
+
+
+def _shared_db_load(ctx):
+    shared = _resolve_shared_db_options(ctx.get("options") or {})
+    if not shared:
+        raise ValueError("shared_db is not configured")
+    db = gfdb.load_shared_family_db(shared["path"], ctx["root"])
+    manifest = db.get("manifest") or {}
+    if manifest.get("step") != "gene_family_db":
+        raise ValueError("shared_db manifest is not a gene_family_db manifest")
+    return shared, db
+
+
+def _provider_shared_db(ctx):
+    source = SHARED_DB_SOURCE
+    try:
+        shared, db = _shared_db_load(ctx)
+    except Exception as exc:
+        return _source_result(source, "unavailable", f"shared_db unavailable: {exc}")
+    manifest = db["manifest"]
+    release = db["release"]
+    reg = gfdb.match_registry(
+        db["registry"], ctx.get("organism") or {}, registry_id=shared.get("registry_id")
+    )
+    if reg is None:
+        org = ctx.get("organism") or {}
+        return _source_result(
+            source,
+            "unavailable",
+            f"organism {org.get('profile_key') or org.get('code') or '?'} is not registered "
+            f"in shared_db release {release}; use {SHARED_DB_DIAMOND_SOURCE} for DIAMOND projection",
+            version=release,
+        )
+    pk = _clean(reg.get("profile_key"))
+    warnings = []
+    # Optional strict proteome-hash check when the organism config names a
+    # local proteome; a mismatch means direct lookup is not safe.
+    proteins_fasta = _query_fasta_path(ctx)
+    if proteins_fasta is not None and proteins_fasta.is_file():
+        reg_sha = _clean(reg.get("proteome_sha256"))
+        if reg_sha:
+            actual_sha = _sha256_file(proteins_fasta)
+            if actual_sha != reg_sha:
+                return _source_result(
+                    source,
+                    "unavailable",
+                    "organism proteome SHA-256 differs from shared_db registry "
+                    f"({actual_sha[:12]} vs {reg_sha[:12]}); use {SHARED_DB_DIAMOND_SOURCE}",
+                    version=release,
+                )
+    try:
+        members, _ = gfdb._read_tsv(db["path"] / "members.tsv")
+    except Exception as exc:
+        return _source_result(source, "error", f"cannot read shared_db members.tsv: {exc}", version=release)
+    rows = []
+    unmapped = 0
+    ambiguous = 0
+    for m in members:
+        if _clean(m.get("profile_key")) != pk:
+            continue
+        gene_raw = _clean(m.get("gene_id"))
+        fam = _clean(m.get("family_id"))
+        if not gene_raw or not fam:
+            continue
+        gid, reason = _map_identifier(ctx["annotation"], gene_raw)
+        if gid:
+            fam_rec = db["family_by_id"].get(fam, {})
+            rows.append(
+                {
+                    "family_id": fam,
+                    "family_name": _clean(fam_rec.get("family_name")) or fam,
+                    "family_source": source,
+                    "family_source_version": release,
+                    "gene_id": gid,
+                    "gene_symbol": ctx["annotation"].symbol_for(gid),
+                }
+            )
+        elif reason == "ambiguous":
+            ambiguous += 1
+        else:
+            unmapped += 1
+    return _source_result(
+        source,
+        "ok" if rows else "empty",
+        f"direct lookup from shared_db release {release} for {pk} "
+        f"({len(rows)} mapped membership row(s))",
+        version=release,
+        url=str(db["path"] / "manifest.json"),
+        sha=(manifest.get("file_sha256") or {}).get("members.tsv"),
+        fetched_at=manifest.get("created"),
+        rows=rows,
+        unmapped=unmapped,
+        ambiguous=ambiguous,
+        warnings=warnings,
+        extra={
+            "db_path": str(db["path"]),
+            "db_release": release,
+            "registry_id": pk,
+            "registry_profile_key": pk,
+            "registry_code": _clean(reg.get("code")),
+            "registry_assembly": _clean(reg.get("assembly")),
+            "registry_annotation_release": _clean(reg.get("annotation_release")),
+            "direct_lookup": True,
+            "n_db_members_for_organism": len(rows) + unmapped + ambiguous,
+        },
+    )
+
+
+def _provider_shared_db_diamond(ctx):
+    source = SHARED_DB_DIAMOND_SOURCE
+    try:
+        shared, db = _shared_db_load(ctx)
+    except Exception as exc:
+        return _source_result(source, "unavailable", f"shared_db unavailable: {exc}")
+    manifest = db["manifest"]
+    release = db["release"]
+    cfg = shared["diamond"]
+    query_fasta = _query_fasta_path(ctx)
+    if query_fasta is None:
+        return _source_result(
+            source,
+            "unavailable",
+            "query proteome FASTA is not configured (set organism.proteins_fasta or gene_families.query_fasta)",
+            version=release,
+        )
+    if not query_fasta.is_file():
+        return _source_result(
+            source, "unavailable", f"query proteome FASTA not found: {query_fasta}", version=release
+        )
+    exe = _exe_path(cfg.get("executable"), "diamond")
+    if not exe:
+        return _source_result(
+            source,
+            "unavailable",
+            f"diamond executable not found: {cfg.get('executable') or 'diamond'}",
+            version=release,
+        )
+    ref_fasta = db["path"] / "reference_proteins.faa"
+    if not ref_fasta.is_file():
+        return _source_result(source, "error", f"reference_proteins.faa not found: {ref_fasta}", version=release)
+    try:
+        pf_rows, _ = gfdb._read_tsv(db["path"] / "protein_family.tsv")
+    except Exception as exc:
+        return _source_result(source, "error", f"cannot read protein_family.tsv: {exc}", version=release)
+    ref_to_family = {_clean(r.get("reference_id")): _clean(r.get("family_id")) for r in pf_rows}
+    # Parse query proteins and map them to genes.
+    query_proteins = {}
+    query_genes = set()
+    for protein_id, header, _seq in gfdb.parse_fasta(query_fasta):
+        gid = _query_gene_id(header, protein_id, ctx, cfg)
+        query_proteins[protein_id] = gid
+        query_genes.add(gid)
+    if not query_genes:
+        return _source_result(source, "empty", "query proteome contains no proteins", version=release)
+    cache_dir = Path(ctx["cache_dir"]) / source
+    warnings = []
+    try:
+        db_prefix, db_meta = _diamond_db(
+            ctx, exe, ref_fasta, cache_dir, int(cfg.get("threads", 1)), ctx.get("refresh")
+        )
+        hits_path, blast_meta = _diamond_blast(
+            ctx, exe, query_fasta, db_prefix, cache_dir, cfg, source
+        )
+    except Exception as exc:
+        return _source_result(source, "error", f"DIAMOND projection failed: {exc}", version=release)
+    hits = _parse_diamond_hits(hits_path)
+    passing = _filter_diamond_hits(hits, cfg, exclude_self=False)
+    # Aggregate best bitscore per gene/family.
+    by_gene = {}
+    n_hits_mapped = 0
+    for h in passing:
+        fam = ref_to_family.get(_clean(h["sseqid"]))
+        gene = query_proteins.get(_clean(h["qseqid"]))
+        if not fam or not gene:
+            continue
+        n_hits_mapped += 1
+        rec = by_gene.setdefault(gene, {})
+        prev = rec.get(fam)
+        if prev is None or h["bitscore_f"] > prev["bitscore"] or (
+            h["bitscore_f"] == prev["bitscore"] and h["evalue_f"] < prev["evalue"]
+        ):
+            rec[fam] = {
+                "bitscore": h["bitscore_f"],
+                "evalue": h["evalue_f"],
+                "pident": h["pident_f"],
+                "subject": h["sseqid"],
+            }
+    rows = []
+    ambiguous = 0
+    ratio = float(cfg.get("bitscore_ratio", 0.8))
+    for gene in sorted(by_gene):
+        fam_hits = sorted(
+            by_gene[gene].items(), key=lambda kv: (-kv[1]["bitscore"], kv[1]["evalue"], kv[0])
+        )
+        best_fam, best = fam_hits[0]
+        if len(fam_hits) > 1 and ratio > 0:
+            second = fam_hits[1][1]
+            if second["bitscore"] >= best["bitscore"] * ratio:
+                ambiguous += 1
+                continue
+        fam_rec = db["family_by_id"].get(best_fam, {})
+        rows.append(
+            {
+                "family_id": best_fam,
+                "family_name": _clean(fam_rec.get("family_name")) or best_fam,
+                "family_source": source,
+                "family_source_version": release,
+                "gene_id": gene,
+                "gene_symbol": ctx["annotation"].symbol_for(gene),
+            }
+        )
+    mapped = len(rows)
+    unmapped = len(query_genes) - mapped - ambiguous
+    if ambiguous:
+        warnings.append(
+            f"{ambiguous} query gene(s) had conflicting best hits to multiple families "
+            f"(bitscore_ratio={ratio}); left unassigned"
+        )
+    detail = (
+        f"DIAMOND projection onto shared_db release {release}: "
+        f"{mapped} mapped, {unmapped} unmapped, {ambiguous} ambiguous of {len(query_genes)} query gene(s)"
+    )
+    return _source_result(
+        source,
+        "ok",
+        detail,
+        version=release,
+        url=str(db["path"] / "manifest.json"),
+        sha=manifest.get("file_sha256", {}).get("reference_proteins.faa"),
+        fetched_at=ctx["created"],
+        rows=rows,
+        unmapped=unmapped,
+        ambiguous=ambiguous,
+        warnings=warnings,
+        extra={
+            "db_path": str(db["path"]),
+            "db_release": release,
+            "query_fasta": _display_path(ctx["root"], query_fasta),
+            "query_sha256": _sha256_file(query_fasta),
+            "diamond_executable": exe,
+            "diamond_version": _exe_version(exe),
+            "params": dict(cfg),
+            "n_query_proteins": len(query_proteins),
+            "n_query_genes": len(query_genes),
+            "n_hits_total": len(hits),
+            "n_hits_passing": len(passing),
+            "n_hits_mapped_to_family": n_hits_mapped,
+            "n_mapped_genes": mapped,
+            "n_unmapped_genes": unmapped,
+            "n_ambiguous_genes": ambiguous,
+            "db_cache_hit": bool(db_meta.get("cache_hit")),
+            "hits_cache_hit": bool(blast_meta.get("cache_hit")),
+            "db_file": db_meta.get("db_file"),
+            "hits_file": _display_path(ctx["root"], hits_path),
+        },
+    )
+
+
+def _connected_components(edges, min_size=2):
+    parent = {}
+
+    def find(x):
+        parent.setdefault(x, x)
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a, b):
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    for a, b in edges:
+        union(a, b)
+    groups = {}
+    for node in list(parent):
+        groups.setdefault(find(node), set()).add(node)
+    return [sorted(g) for g in groups.values() if len(g) >= int(min_size)]
+
+
+def _run_mcl_clusters(edges, exe, inflation, threads, cache_dir, min_size):
+    cache_dir = Path(cache_dir)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    graph_path = cache_dir / "mcl_input.txt"
+    out_path = cache_dir / "mcl_clusters.txt"
+    log_path = cache_dir / "mcl.log"
+    with open(graph_path, "w", encoding="utf-8", newline="\n") as fh:
+        for (a, b), w in sorted(edges.items()):
+            if a == b:
+                continue
+            fh.write(f"{a}\t{b}\t{w:.6g}\n")
+            fh.write(f"{b}\t{a}\t{w:.6g}\n")
+    cmd = [
+        exe, str(graph_path), "--abc", "-I", str(float(inflation)),
+        "-o", str(out_path), "-te", str(max(1, int(threads))),
+    ]
+    _run_logged(cmd, log_path)
+    if not out_path.is_file():
+        raise RuntimeError("mcl did not create output")
+    clusters = []
+    for line in out_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        members = sorted({x.strip() for x in line.split() if x.strip()})
+        if len(members) >= int(min_size):
+            clusters.append(members)
+    return clusters, cmd
+
+
+def _self_cluster_id(members, used):
+    base = hashlib.sha1("\x1f".join(sorted(members)).encode("utf-8")).hexdigest()[:12]
+    fam = f"self_cluster_{base}"
+    n = 1
+    while fam in used:
+        n += 1
+        fam = f"self_cluster_{base}_{n}"
+    used.add(fam)
+    return fam
+
+
+def _provider_diamond_self_clusters(ctx):
+    source = DIAMOND_SELF_SOURCE
+    shared = _resolve_shared_db_options(ctx.get("options") or {})
+    cfg = dict(shared["fallback_de_novo"]) if shared else dict(_FALLBACK_DEFAULTS)
+    if cfg.get("threads") in (None, ""):
+        cfg["threads"] = 4
+    query_fasta = _query_fasta_path(ctx)
+    if query_fasta is None:
+        return _source_result(
+            source,
+            "unavailable",
+            "query proteome FASTA is not configured (set organism.proteins_fasta or gene_families.query_fasta)",
+        )
+    if not query_fasta.is_file():
+        return _source_result(source, "unavailable", f"query proteome FASTA not found: {query_fasta}")
+    exe = _exe_path(cfg.get("executable"), "diamond")
+    if not exe:
+        return _source_result(
+            source,
+            "unavailable",
+            f"diamond executable not found: {cfg.get('executable') or 'diamond'}",
+        )
+    regex = cfg.get("query_id_regex") or (ctx.get("organism") or {}).get("proteins_gene_id_regex") or (
+        ctx.get("organism") or {}
+    ).get("protein_id_regex")
+    strip = bool(cfg.get("query_strip_version") or (ctx.get("organism") or {}).get("proteins_strip_version"))
+    collapsed, raw_count, skipped = gfdb.collapse_proteome(
+        query_fasta, regex, strip, min_length=1
+    )
+    exclude = set(ctx.get("mapped_genes") or set())
+    remaining = {g: rec for g, rec in collapsed.items() if g not in exclude}
+    if not remaining:
+        return _source_result(
+            source,
+            "ok",
+            "no unmapped query genes remain after shared-database projection",
+            version=f"diamond={_exe_version(exe)}",
+            rows=[],
+            extra={
+                "query_fasta": _display_path(ctx["root"], query_fasta),
+                "n_input_genes": len(collapsed),
+                "n_excluded_mapped_genes": len(collapsed) - len(remaining),
+                "n_unmapped_genes_input": 0,
+                "clustering_method": "not_needed",
+            },
+        )
+    cache_dir = Path(ctx["cache_dir"]) / source
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    filtered_fasta = cache_dir / "unmapped_primary.faa"
+    gfdb.write_fasta(filtered_fasta, [(g, remaining[g]["sequence"]) for g in sorted(remaining)])
+    warnings = []
+    try:
+        db_prefix, db_meta = _diamond_db(
+            ctx, exe, filtered_fasta, cache_dir, int(cfg.get("threads", 1)), ctx.get("refresh")
+        )
+        hits_path, blast_meta = _diamond_blast(
+            ctx, exe, filtered_fasta, db_prefix, cache_dir, cfg, source
+        )
+    except Exception as exc:
+        return _source_result(source, "error", f"DIAMOND all-vs-all failed: {exc}")
+    hits = _parse_diamond_hits(hits_path)
+    passing = _filter_diamond_hits(hits, cfg, exclude_self=True)
+    edges = {}
+    for h in passing:
+        a, b = _clean(h["qseqid"]), _clean(h["sseqid"])
+        if not a or not b or a == b:
+            continue
+        if a not in remaining or b not in remaining:
+            continue
+        key = (a, b) if a < b else (b, a)
+        if h["bitscore_f"] > edges.get(key, float("-inf")):
+            edges[key] = h["bitscore_f"]
+    clusters = []
+    method = "connected_components"
+    mcl_exe = _exe_path(cfg.get("mcl_executable"), "mcl")
+    mcl_cmd = None
+    mcl_version = None
+    if edges and mcl_exe:
+        try:
+            clusters, mcl_cmd = _run_mcl_clusters(
+                edges,
+                mcl_exe,
+                cfg.get("mcl_inflation", 1.5),
+                cfg.get("threads", 1),
+                cache_dir,
+                cfg.get("min_cluster_size", 2),
+            )
+            method = "mcl"
+            mcl_version = _exe_version(mcl_exe)
+        except Exception as exc:
+            warnings.append(f"MCL clustering failed ({exc}); falling back to connected components")
+            clusters = []
+    if method != "mcl":
+        if not mcl_exe and edges:
+            warnings.append(
+                f"MCL executable not found ({cfg.get('mcl_executable') or 'mcl'}); "
+                "using connected components (may over-merge large families)"
+            )
+        clusters = _connected_components(list(edges.keys()), cfg.get("min_cluster_size", 2))
+    used = set()
+    rows = []
+    clustered_genes = set()
+    for members in clusters:
+        fam = _self_cluster_id(members, used)
+        for gene in sorted(members):
+            if gene not in remaining:
+                continue
+            clustered_genes.add(gene)
+            rows.append(
+                {
+                    "family_id": fam,
+                    "family_name": fam,
+                    "family_source": source,
+                    "family_source_version": f"diamond={_exe_version(exe)};method={method};"
+                    f"inflation={cfg.get('mcl_inflation', 1.5)};min_size={cfg.get('min_cluster_size', 2)}",
+                    "gene_id": gene,
+                    "gene_symbol": ctx["annotation"].symbol_for(gene),
+                }
+            )
+    unmapped = len(remaining) - len(clustered_genes)
+    detail = (
+        f"DIAMOND de novo fallback: {len(clusters)} cluster(s) covering {len(clustered_genes)} "
+        f"of {len(remaining)} unmapped gene(s) ({method})"
+    )
+    return _source_result(
+        source,
+        "ok",
+        detail,
+        version=f"diamond={_exe_version(exe)};method={method}",
+        url=str(filtered_fasta),
+        sha=_sha256_file(filtered_fasta),
+        fetched_at=ctx["created"],
+        rows=rows,
+        unmapped=unmapped,
+        ambiguous=0,
+        warnings=warnings,
+        extra={
+            "query_fasta": _display_path(ctx["root"], query_fasta),
+            "filtered_fasta": _display_path(ctx["root"], filtered_fasta),
+            "n_input_genes": len(collapsed),
+            "n_excluded_mapped_genes": len(collapsed) - len(remaining),
+            "n_unmapped_genes_input": len(remaining),
+            "n_edges": len(edges),
+            "n_clusters": len(clusters),
+            "n_clustered_genes": len(clustered_genes),
+            "n_unclustered_genes": unmapped,
+            "clustering_method": method,
+            "diamond_version": _exe_version(exe),
+            "diamond_params": dict(cfg),
+            "mcl_executable": mcl_exe,
+            "mcl_version": mcl_version,
+            "mcl_command": mcl_cmd,
+            "db_cache_hit": bool(db_meta.get("cache_hit")),
+            "hits_cache_hit": bool(blast_meta.get("cache_hit")),
+            "note": "within-organism DIAMOND+MCL/connected-component clusters; not cross-species orthogroups",
+        },
+    )
+
+
 _PROVIDERS = {
     "hgnc_gene_groups": _provider_hgnc,
     "ensembl_paralogues": _provider_ensembl_paralogues,
@@ -1640,6 +2422,9 @@ _PROVIDERS = {
     "mapman_bin": _provider_mapman,
     "custom_table": _provider_custom_table,
     "import_orthogroups": _provider_import_orthogroups,
+    SHARED_DB_SOURCE: _provider_shared_db,
+    SHARED_DB_DIAMOND_SOURCE: _provider_shared_db_diamond,
+    DIAMOND_SELF_SOURCE: _provider_diamond_self_clusters,
 }
 
 
@@ -1700,11 +2485,18 @@ def normalize_options(config):
         if release is not None:
             warnings.append("ensembl_release is not an integer; ignoring release pin")
         release = None
+    shared_db = None
+    if raw.get("shared_db") is not None:
+        shared_db = _resolve_shared_db_options({"shared_db": raw.get("shared_db")})
+        if shared_db is None:
+            warnings.append("gene_families.shared_db is malformed or has no path; ignoring it")
     options = {
         "sources_mode": sources_mode,
         "sources": sources,
         "custom_table": _clean(raw.get("custom_table")) or None,
         "import_orthogroups": _clean(raw.get("import_orthogroups")) or None,
+        "shared_db": shared_db,
+        "query_fasta": _clean(raw.get("query_fasta")) or None,
         "ensembl_release": release,
         "refresh": _as_bool(raw.get("refresh"), False),
         "timeout": _as_float(raw.get("timeout"), DEFAULT_TIMEOUT, minimum=0.001),
@@ -1713,8 +2505,25 @@ def normalize_options(config):
     return options, warnings
 
 
-def auto_sources(organism, options):
+def auto_sources(organism, options, root=None):
     org = organism or {}
+    options = options or {}
+    shared = _resolve_shared_db_options(options)
+    if shared:
+        # Shared DB takes priority in auto mode: direct lookup for registered
+        # organisms, otherwise DIAMOND projection plus optional de novo fallback.
+        try:
+            db = gfdb.load_shared_family_db(shared["path"], root)
+            reg = gfdb.match_registry(db["registry"], org, registry_id=shared.get("registry_id"))
+        except Exception:
+            reg = None
+        if reg is not None:
+            return [SHARED_DB_SOURCE]
+        out = [SHARED_DB_DIAMOND_SOURCE]
+        fallback = shared.get("fallback_de_novo") or {}
+        if fallback.get("enabled", True):
+            out.append(DIAMOND_SELF_SOURCE)
+        return out
     key = _clean(org.get("profile_key")).casefold()
     ens_dir = _clean((org.get("ensembl") or {}).get("dir")).casefold()
     out = []
@@ -1743,9 +2552,9 @@ def auto_sources(organism, options):
     return deduped
 
 
-def _resolve_sources(organism, options):
+def _resolve_sources(organism, options, root=None):
     if options["sources_mode"] == "auto":
-        return auto_sources(organism, options)
+        return auto_sources(organism, options, root=root)
     return list(options["sources"] or [])
 
 
@@ -1806,7 +2615,7 @@ def generate_gene_families(
         "refresh": options["refresh"],
         "timeout": options["timeout"],
     }
-    resolved_sources = _resolve_sources(organism, options)
+    resolved_sources = _resolve_sources(organism, options, root=root)
     warnings = list(opt_warnings)
     if annotation.status != "ok":
         warnings.append(
@@ -1820,12 +2629,15 @@ def generate_gene_families(
     if resolved_sources and annotation.status == "ok":
         for sid in resolved_sources:
             provider = _PROVIDERS[sid]
+            ctx["mapped_genes"] = {r["gene_id"] for r in all_rows if r.get("gene_id")}
             try:
                 res = provider(ctx)
             except Exception as exc:
                 res = _source_result(sid, "error", f"{type(exc).__name__}: {exc}")
-            source_results.append(res)
-            all_rows.extend(res.get("rows") or [])
+            results = res if isinstance(res, list) else [res]
+            for item in results:
+                source_results.append(item)
+                all_rows.extend(item.get("rows") or [])
     elif resolved_sources and annotation.status != "ok":
         for sid in resolved_sources:
             source_results.append(
@@ -2002,6 +2814,8 @@ def generate_gene_families(
             "resolved_sources": resolved_sources,
             "custom_table": options["custom_table"],
             "import_orthogroups": options["import_orthogroups"],
+            "shared_db": options.get("shared_db"),
+            "query_fasta": options.get("query_fasta"),
             "ensembl_release": options["ensembl_release"],
             "refresh": options["refresh"],
             "timeout": options["timeout"],

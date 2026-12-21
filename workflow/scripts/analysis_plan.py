@@ -1333,6 +1333,7 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         "config/config.yaml",
         profile_file_path,
         "workflow/scripts/gene_families.py",
+        "workflow/scripts/gene_family_db.py",
         "workflow/scripts/rule_gene_families.py",
     ]
     if enabled.get("annotation_resources") and annotation_manifest_in:
@@ -1344,6 +1345,25 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
             gf_input = cfg_input(val.strip())
             if gf_input and gf_input not in gene_families_inputs:
                 gene_families_inputs.append(gf_input)
+    shared_cfg = gf_cfg.get("shared_db")
+    shared_path = shared_cfg if isinstance(shared_cfg, str) else (
+        shared_cfg.get("path") if isinstance(shared_cfg, dict) else None
+    )
+    if isinstance(shared_path, str) and shared_path.strip() and not shared_path.strip().lower().startswith(("http://", "https://")):
+        shared_base = cfg_input(shared_path.strip())
+        if shared_base:
+            for rel in (
+                "manifest.json", "species_registry.tsv", "families.tsv",
+                "members.tsv", "protein_family.tsv", "reference_proteins.faa",
+            ):
+                p_in = _join_posix(shared_base, rel)
+                if p_in not in gene_families_inputs:
+                    gene_families_inputs.append(p_in)
+    query_fasta = gf_cfg.get("query_fasta") or profile.get("proteins_fasta") or profile.get("proteome_fasta")
+    if isinstance(query_fasta, str) and query_fasta.strip() and not query_fasta.strip().lower().startswith(("http://", "https://")):
+        q_in = cfg_input(query_fasta.strip())
+        if q_in and q_in not in gene_families_inputs:
+            gene_families_inputs.append(q_in)
     add_step(
         "gene_families",
         kind="modern",

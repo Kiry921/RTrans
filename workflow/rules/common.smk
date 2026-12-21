@@ -466,6 +466,33 @@ def gene_families_config():
     return raw if isinstance(raw, dict) else {}
 
 
+def gene_families_threads():
+    """Threads requested for DIAMOND projection / de novo fallback."""
+    raw = gene_families_config()
+    shared = raw.get("shared_db") if isinstance(raw.get("shared_db"), dict) else {}
+    diamond = shared.get("diamond") if isinstance(shared.get("diamond"), dict) else {}
+    fallback = shared.get("fallback_de_novo") if isinstance(shared.get("fallback_de_novo"), dict) else {}
+    for value in (
+        diamond.get("threads"),
+        fallback.get("threads"),
+    ):
+        try:
+            if value is not None and int(value) >= 1:
+                return int(value)
+        except (TypeError, ValueError):
+            pass
+    return 1
+
+
+def gene_families_mem_mb():
+    raw = gene_families_config()
+    default = 8000 if raw.get("shared_db") else 2000
+    try:
+        return int(config.get("resources", {}).get("gene_families_mem_mb", default))
+    except (TypeError, ValueError, AttributeError):
+        return default
+
+
 def gene_families_targets():
     state = plan_step_state("gene_families")
     if state is not None:
@@ -487,7 +514,7 @@ def gene_families_inputs(wildcards=None):
             )
         ),
         "scripts": norm_smk_paths(script_list(
-            "rule_gene_families.py", "gene_families.py", "analysis_plan.py"
+            "rule_gene_families.py", "gene_families.py", "gene_family_db.py", "analysis_plan.py"
         )),
     }
     if (plan_step_state("annotation_resources") or {}).get("enabled"):
@@ -499,6 +526,24 @@ def gene_families_inputs(wildcards=None):
             ("http://", "https://")
         ):
             inputs[key] = norm_smk_path(_root_path(val.strip()))
+    shared_cfg = gf_cfg.get("shared_db")
+    shared_path = shared_cfg if isinstance(shared_cfg, str) else (
+        shared_cfg.get("path") if isinstance(shared_cfg, dict) else None
+    )
+    if isinstance(shared_path, str) and shared_path.strip() and not shared_path.strip().lower().startswith(
+        ("http://", "https://")
+    ):
+        shared_base = _root_path(shared_path.strip())
+        for i, rel in enumerate((
+            "manifest.json", "species_registry.tsv", "families.tsv",
+            "members.tsv", "protein_family.tsv", "reference_proteins.faa",
+        )):
+            inputs[f"shared_db_{i}"] = norm_smk_path(os.path.join(shared_base, rel))
+    query_fasta = gf_cfg.get("query_fasta") or ORGANISM.get("proteins_fasta") or ORGANISM.get("proteome_fasta")
+    if isinstance(query_fasta, str) and query_fasta.strip() and not query_fasta.strip().lower().startswith(
+        ("http://", "https://")
+    ):
+        inputs["query_fasta"] = norm_smk_path(_root_path(query_fasta.strip()))
     return inputs
 
 

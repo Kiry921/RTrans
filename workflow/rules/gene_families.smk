@@ -22,9 +22,9 @@ rule gene_families:
         organism = ORGANISM,
         options = gene_families_config(),
         log_file = os.path.join(LOGS, "gene_families.log"),
-    threads: 1
+    threads: gene_families_threads()
     resources:
-        mem_mb = config.get("resources", {}).get("gene_families_mem_mb", 2000),
+        mem_mb = gene_families_mem_mb(),
     benchmark:
         os.path.join(LOGS, "benchmarks", "gene_families.tsv")
     script:
