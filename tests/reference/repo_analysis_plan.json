@@ -1596,6 +1596,38 @@
       ],
       "skip_reason": null
     },
+    "gene_families": {
+      "id": "gene_families",
+      "kind": "modern",
+      "scope": "global",
+      "applicable": true,
+      "enabled": true,
+      "flag": "gene_families",
+      "flag_value": true,
+      "flag_source": "config",
+      "manifest_key": null,
+      "depends_on": [
+        "annotation_resources"
+      ],
+      "inputs": [
+        "config/config.yaml",
+        "workflow/organisms.yaml",
+        "workflow/scripts/gene_families.py",
+        "workflow/scripts/rule_gene_families.py",
+        "resources/annotation_cache/hsa/annotation.manifest.json"
+      ],
+      "outputs": [
+        "results/gene_families/gene_families.manifest.json",
+        "results/gene_families/gene_families.tsv",
+        "results/gene_families/family_index.tsv"
+      ],
+      "results_outputs": [
+        "gene_families/gene_families.manifest.json",
+        "gene_families/gene_families.tsv",
+        "gene_families/family_index.tsv"
+      ],
+      "skip_reason": null
+    },
     "gene_lookup": {
       "id": "gene_lookup",
       "kind": "modern",
@@ -1610,7 +1642,8 @@
         "modern_de",
         "annotation_resources",
         "annotation_coverage",
-        "de_comparison"
+        "de_comparison",
+        "gene_families"
       ],
       "inputs": [
         "results/models/m1c_vs_m1b/modern/modern_de.manifest.json",
@@ -1623,6 +1656,7 @@
         "results/models/bone_vs_ln/de_comparison/de_comparison.manifest.json",
         "resources/annotation_cache/hsa/annotation.manifest.json",
         "results/annotation_coverage/annotation_coverage.manifest.json",
+        "results/gene_families/gene_families.manifest.json",
         "config/config.yaml"
       ],
       "outputs": [
@@ -1859,6 +1893,64 @@
       ],
       "skip_reason": null
     },
+    "overview": {
+      "id": "overview",
+      "kind": "reports",
+      "scope": "global",
+      "applicable": true,
+      "enabled": true,
+      "flag": "overview",
+      "flag_value": true,
+      "flag_source": "config",
+      "manifest_key": null,
+      "depends_on": [
+        "modern_de",
+        "de_comparison",
+        "gene_families",
+        "gene_lookup",
+        "cross_model",
+        "qc",
+        "annotation_coverage",
+        "dashboard"
+      ],
+      "inputs": [
+        "config/config.yaml",
+        "results/analysis_plan.json",
+        "workflow/scripts/overview.py",
+        "workflow/scripts/overview_template.html",
+        "workflow/scripts/rule_overview.py",
+        "results/models/m1c_vs_m1b/modern/modern_de.manifest.json",
+        "results/models/days_to_last_follow_up/modern/modern_de.manifest.json",
+        "results/models/days_to_recurrence/modern/modern_de.manifest.json",
+        "results/models/bone_vs_ln/modern/modern_de.manifest.json",
+        "results/gene_families/gene_families.manifest.json",
+        "results/gene_lookup/gene_lookup.manifest.json",
+        "results/cross_model/cross_model.manifest.json",
+        "results/qc/qc.manifest.json",
+        "results/annotation_coverage/annotation_coverage.manifest.json",
+        "results/models/m1c_vs_m1b/de_comparison/de_comparison.manifest.json",
+        "results/models/days_to_last_follow_up/de_comparison/de_comparison.manifest.json",
+        "results/models/days_to_recurrence/de_comparison/de_comparison.manifest.json",
+        "results/models/bone_vs_ln/de_comparison/de_comparison.manifest.json"
+      ],
+      "outputs": [
+        "results/index.html",
+        "results/overview/overview.manifest.json",
+        "results/overview/overview_data.json",
+        "results/overview/findings.tsv",
+        "results/overview/findings.json",
+        "results/overview/family_summary.tsv"
+      ],
+      "results_outputs": [
+        "index.html",
+        "overview/overview.manifest.json",
+        "overview/overview_data.json",
+        "overview/findings.tsv",
+        "overview/findings.json",
+        "overview/family_summary.tsv"
+      ],
+      "skip_reason": null
+    },
     "run_manifest": {
       "id": "run_manifest",
       "kind": "provenance",
@@ -1906,9 +1998,11 @@
         "de_excel",
         "enrichplot_viz",
         "cross_model",
+        "gene_families",
         "gene_lookup",
         "reports",
-        "dashboard"
+        "dashboard",
+        "overview"
       ],
       "inputs": [
         "config/config.yaml",
@@ -1970,6 +2064,7 @@
         "de_excel",
         "enrichplot_viz",
         "cross_model",
+        "gene_families",
         "gene_lookup",
         "reports",
         "run_manifest"
@@ -2104,6 +2199,7 @@
         "results/models/days_to_recurrence/enrichplot/enrichplot.manifest.json",
         "results/models/bone_vs_ln/enrichplot/enrichplot.manifest.json",
         "results/cross_model/cross_model.manifest.json",
+        "results/gene_families/gene_families.manifest.json",
         "results/gene_lookup/gene_lookup.manifest.json",
         "results/models/m1c_vs_m1b/report/model_report.html",
         "results/models/days_to_last_follow_up/report/model_report.html",
@@ -2182,9 +2278,11 @@
     "de_excel",
     "enrichplot_viz",
     "cross_model",
+    "gene_families",
     "gene_lookup",
     "reports",
     "dashboard",
+    "overview",
     "run_manifest",
     "publication"
   ],
@@ -2352,11 +2450,15 @@
     "cross_model": [
       "modern_de"
     ],
+    "gene_families": [
+      "annotation_resources"
+    ],
     "gene_lookup": [
       "modern_de",
       "annotation_resources",
       "annotation_coverage",
-      "de_comparison"
+      "de_comparison",
+      "gene_families"
     ],
     "wgcna": [
       "prepare"
@@ -2401,6 +2503,16 @@
       "annotation_coverage",
       "summaries"
     ],
+    "overview": [
+      "modern_de",
+      "de_comparison",
+      "gene_families",
+      "gene_lookup",
+      "cross_model",
+      "qc",
+      "annotation_coverage",
+      "dashboard"
+    ],
     "run_manifest": [
       "prepare",
       "de",
@@ -2438,9 +2550,11 @@
       "de_excel",
       "enrichplot_viz",
       "cross_model",
+      "gene_families",
       "gene_lookup",
       "reports",
-      "dashboard"
+      "dashboard",
+      "overview"
     ],
     "publication": [
       "prepare",
@@ -2479,6 +2593,7 @@
       "de_excel",
       "enrichplot_viz",
       "cross_model",
+      "gene_families",
       "gene_lookup",
       "reports",
       "run_manifest"
@@ -2550,6 +2665,20 @@
       "max_heatmap_genes": 40,
       "max_geneset_heatmap_rows": 40,
       "max_table_rows": 3000
+    },
+    "gene_families": {
+      "sources": "auto",
+      "refresh": false
+    },
+    "overview": {
+      "padj_threshold": 0.05,
+      "lfc_threshold": 1.0,
+      "min_models": 2,
+      "max_gene_findings": 200,
+      "max_family_findings": 100,
+      "max_qc_findings": 200,
+      "max_families_embedded": 2000,
+      "max_family_members_embedded": 50000
     },
     "de_excel": {
       "top_n": [
@@ -2709,6 +2838,11 @@
         "path": "cross_model/cross_model.manifest.json"
       },
       {
+        "label": "(gene_families)",
+        "step": "gene_families",
+        "path": "gene_families/gene_families.manifest.json"
+      },
+      {
         "label": "(gene_lookup)",
         "step": "gene_lookup",
         "path": "gene_lookup/gene_lookup.manifest.json"
@@ -2717,6 +2851,11 @@
         "label": "(dashboard)",
         "step": "dashboard",
         "path": "dashboard/dashboard.manifest.json"
+      },
+      {
+        "label": "(overview)",
+        "step": "overview",
+        "path": "overview/overview.manifest.json"
       },
       {
         "label": "(run_manifest)",
@@ -2935,6 +3074,9 @@
       "models/bone_vs_ln/enrichplot/enrichplot.manifest.json",
       "cross_model/cross_model.manifest.json",
       "cross_model/cross_model.html",
+      "gene_families/gene_families.manifest.json",
+      "gene_families/gene_families.tsv",
+      "gene_families/family_index.tsv",
       "gene_lookup/gene_lookup.manifest.json",
       "gene_lookup/gene_lookup.html",
       "models/m1c_vs_m1b/report/model_report.html",
@@ -2945,6 +3087,12 @@
       "dashboard/dashboard.manifest.json",
       "dashboard/dashboard.html",
       "dashboard/dashboard_data.json",
+      "index.html",
+      "overview/overview.manifest.json",
+      "overview/overview_data.json",
+      "overview/findings.tsv",
+      "overview/findings.json",
+      "overview/family_summary.tsv",
       "run_manifest.json",
       "publication/publication.manifest.json",
       "publication/methods.md",

@@ -3314,3 +3314,75 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   `tests/test_de_excel.py`. Рекомендуемые лимиты и команды описаны в README
   (раздел «Масштабирование офлайн-отчётов») и `benchmarks/README.md`.
 
+## 46. Issue #60: внешние источники генных семейств и шаг `gene_families`
+
+- **Шаг и провайдеры.** Добавлены `steps.gene_families` (по умолчанию `true`,
+  цель `gene_families_all`, правило `workflow/rules/gene_families.smk`,
+  pure-Python `workflow/scripts/gene_families.py` и внешний wrapper
+  `rule_gene_families.py`): провайдеры `hgnc_gene_groups` (HGNC complete set,
+  multi-membership по `gene_group`/`gene_group_id`),
+  `ensembl_paralogues` (Ensembl BioMart within-species paralogues для
+  main/plants/fungi/metazoa датасетов, связные компоненты → семейства),
+  `eggnog_og`/`pfam` (разбор `eggNOG_OGs`/`PFAMs` из уже кэшированного
+  архива AmaranthusGDB без новой сети), `mapman_bin` (из кэша аннотаций),
+  `custom_table` (TSV/GMT) и `import_orthogroups` (OrthoFinder wide, long
+  `family_id`/`gene_id`, eggNOG-mapper TSV).
+- **Кэш и провенанс.** Сырые загрузки/локальные копии лежат в
+  `resources/annotation_cache/<code>/families/` с `.meta.json` (URL/архив,
+  release, fetched_at, SHA-256, tool_version, fingerprint); повторный запуск
+  переиспользует кэш без сети. `gene_families.ensembl_release` проверяет
+  релиз BioMart и даёт явную ошибку при несовпадении. Несмаппленные и
+  неоднозначные ID считаются в манифесте; при отсутствующем кэше аннотаций
+  источники помечаются `unavailable`.
+- **Выходы и интеграция.** `results/gene_families/{gene_families.tsv,
+  family_index.tsv,gene_families.manifest.json}` (колонки
+  `family_id, family_name, family_source, family_source_version, gene_id,
+  gene_symbol`), конфиг-блок `gene_families:` в JSON Schema и
+  `config_validation.py` (`sources`, `custom_table`, `import_orthogroups`,
+  `ensembl_release`, `refresh`, `timeout`, `min_family_size`), проводка в
+  `step_registry`, `analysis_plan`, `common.smk`, `check_results`,
+  `run_manifest` (warnings источников), `rtrans-params-to-yaml.py` и
+  `config/config.yaml`. Тесты: `tests/test_gene_families.py` (mock-провайдеры
+  без сети, кэш/провенанс, release mismatch, Amaranthus tar-архив, MapMan,
+  custom TSV/GMT, OrthoFinder wide/long, plan/config/validation).
+- **Валидация.** Реальный парсер HGNC проверен на полном `hgnc_complete_set.txt`
+  (17 077 322 байт, 60-генная подвыборка аннотации: 27 семейств, 78 членств);
+  реальный Ensembl BioMart-провайдер проверен на S. cerevisiae (`fungi_mart`,
+  `scerevisiae_eg_gene`, release 63: 20 367 строк паралогов, 16 332 ребра,
+  1 семейство в 2-генной тестовой аннотации). Сетевые проверки для остальных
+  организмов/Amaranthus выполняются на сервере/CI, юнит-тесты используют
+  локальные фикстуры.
+
+## 47. Issues #61/#62: единый overview (`results/index.html`) и семейства в `gene_lookup`
+
+- **Overview.** `steps.overview` (по умолчанию `true`, цель `overview_all`,
+  правило `workflow/rules/overview.smk`, `workflow/scripts/overview.py` +
+  `overview_template.html`) строит `results/index.html` и
+  `results/overview/{overview.manifest.json,overview_data.json,findings.tsv,
+  findings.json,family_summary.tsv}` только из активных manifest-declared
+  выходов (план, модели, `gene_lookup`, `gene_families`, `cross_model`, `qc`,
+  `annotation_coverage`, ссылки на существующие отчёты). Отчёт
+  самодостаточный/offline (`<noscript>` fallback, без CDN), содержит обзор,
+  находки (биология только inferential + QC/design/comparability/annotation/
+  skip/truncation), браузер семейств с переключателем источника и карточками,
+  сводку моделей и навигацию по отчётам. Находки имеют стабильный
+  `finding_id`, severity, evidence, caveat, источник и deep-link; пороги/лимиты
+  (`overview:` в схеме/валидации/конвертере) и все усечения записываются в
+  манифест. `overview` выполняется до `run_manifest`, поэтому его артефакты
+  входят в провенанс; `check_results` проверяет `overview` и `index.html`.
+- **Gene lookup.** `gene_lookup.py` читает только объявленные в
+  `gene_families.manifest.json` файлы, добавляет `families` в
+  `gene_lookup_data.json`/манифест, пишет `gene_lookup/gene_families.tsv` и
+  показывает в карточке гена секцию «Gene families» с якорем
+  `family-<sha1(source\x1fid)[:12]>` и ссылкой `../index.html#<anchor>`;
+  отсутствие/невалидность шага — явный статус/warning без синтеза членства.
+  Существующие контракты `gene_lookup` (10 тестов + wiring) сохранены.
+- **Тесты и документация.** `tests/test_overview.py`,
+  `tests/test_gene_lookup_families.py`, `tests/test_gene_families.py`
+  (интеграция форматов), обновлены план/снапшот, `check_results`, пресеты,
+  документация: `docs/overview_and_gene_families.md`, README, user guides
+  (EN/RU), `methods_and_limitations.md`, `developer_architecture.md`,
+  сгенерированный `docs/configuration_reference.md`, отчёт валидации
+  `docs/validation/family_sources_2026-12-21.md`. Полный Python suite:
+  562 теста OK; CI проверяет Linux-прогон, включая e2e fixture.
+

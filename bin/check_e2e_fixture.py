@@ -24,6 +24,7 @@ Usage:
 
 Exit code 1 if any expectation fails.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -48,6 +49,7 @@ RUN_RULE_OUTPUTS = (
     ("analysis_plan", "results/analysis_plan.json"),
     ("summary_report_params", "results/reports/summary_report_params.json"),
     ("dashboard", "results/dashboard/dashboard.manifest.json"),
+    ("overview", "results/overview/overview.manifest.json"),
     ("run_manifest", "results/run_manifest.json"),
 )
 
@@ -81,13 +83,10 @@ def _read_text(path: Path):
         return ""
 
 
-def _check_legacy_disabled(project: Path, results: Path, plan: dict, cfg: dict,
-                           problems):
+def _check_legacy_disabled(project: Path, results: Path, plan: dict, cfg: dict, problems):
     organism = cfg.get("organism") if isinstance(cfg.get("organism"), dict) else {}
     if organism.get("profile") != "custom":
-        problems.append(
-            f"expected custom organism profile, got {organism.get('profile')!r}"
-        )
+        problems.append(f"expected custom organism profile, got {organism.get('profile')!r}")
     if organism.get("legacy") is not False:
         problems.append(
             f"expected legacy=false custom organism, got legacy={organism.get('legacy')!r}"
@@ -95,9 +94,7 @@ def _check_legacy_disabled(project: Path, results: Path, plan: dict, cfg: dict,
 
     plan_org = plan.get("organism") if isinstance(plan.get("organism"), dict) else {}
     if plan_org.get("legacy") is not False:
-        problems.append(
-            f"analysis_plan organism.legacy is not false: {plan_org.get('legacy')!r}"
-        )
+        problems.append(f"analysis_plan organism.legacy is not false: {plan_org.get('legacy')!r}")
     steps = plan.get("steps") or {}
     skip_reasons = plan.get("skip_reasons") or {}
     for step in LEGACY_STEPS:
@@ -117,7 +114,9 @@ def _check_legacy_disabled(project: Path, results: Path, plan: dict, cfg: dict,
 
     for rel in LEGACY_TOP_FILES:
         if (results / rel).exists():
-            problems.append(f"legacy artifact must not exist for legacy=false organism: results/{rel}")
+            problems.append(
+                f"legacy artifact must not exist for legacy=false organism: results/{rel}"
+            )
     for model in cfg.get("models", []) or []:
         slug = model.get("slug") if isinstance(model, dict) else None
         if not slug:
@@ -143,8 +142,11 @@ def _check_models(project: Path, results: Path, cfg: dict, problems):
         base = results / "models" / slug
         if not _require_file(base / "modern" / "modern_de.manifest.json", problems):
             continue
-        manifest = _load_json(base / "modern" / "modern_de.manifest.json", problems,
-                              label=f"{slug}: modern_de.manifest.json")
+        manifest = _load_json(
+            base / "modern" / "modern_de.manifest.json",
+            problems,
+            label=f"{slug}: modern_de.manifest.json",
+        )
         if isinstance(manifest, dict):
             if manifest.get("step") != "modern_de":
                 problems.append(f"{slug}: modern manifest step={manifest.get('step')!r}")
@@ -166,8 +168,10 @@ def _check_models(project: Path, results: Path, cfg: dict, problems):
             for rel in ("cpm_matrix.tsv", "de_log2fc_only.tsv", "plots/log2fc_only.png"):
                 if rel not in files:
                     problems.append(f"{slug}: modern manifest does not declare {rel}")
-                elif not (base / "modern" / rel).is_file() or \
-                        (base / "modern" / rel).stat().st_size <= 0:
+                elif (
+                    not (base / "modern" / rel).is_file()
+                    or (base / "modern" / rel).stat().st_size <= 0
+                ):
                     problems.append(f"{slug}: declared modern file missing/empty: {rel}")
             if "fgsea" in " ".join(files).lower() or "de_deseq2" in " ".join(files).lower():
                 problems.append(f"{slug}: unexpected inferential modern output in ci_smoke fixture")
@@ -190,8 +194,10 @@ def _check_models(project: Path, results: Path, cfg: dict, problems):
                     continue
                 stage_manifest = _load_json(stage_path, problems, label=f"{slug}: {stage_rel}")
                 if isinstance(stage_manifest, dict):
-                    if stage_manifest.get("step") != f"modern_de_{stage}" or \
-                            stage_manifest.get("stage") != stage:
+                    if (
+                        stage_manifest.get("step") != f"modern_de_{stage}"
+                        or stage_manifest.get("stage") != stage
+                    ):
                         problems.append(f"{slug}: {stage_rel} has wrong step/stage identifiers")
                     if not str(stage_manifest.get("status") or "").strip():
                         problems.append(f"{slug}: {stage_rel} has no explicit status")
@@ -227,15 +233,18 @@ def _check_models(project: Path, results: Path, cfg: dict, problems):
                     f"descriptive two-sample mode, got {ep_status!r}"
                 )
 
-        _require_file(base / "de_excel" / "de_excel.xlsx", problems,
-                      label=f"{slug}: de_excel.xlsx")
-        _require_file(base / "de_excel" / "de_excel.manifest.json", problems,
-                      label=f"{slug}: de_excel.manifest.json")
+        _require_file(base / "de_excel" / "de_excel.xlsx", problems, label=f"{slug}: de_excel.xlsx")
+        _require_file(
+            base / "de_excel" / "de_excel.manifest.json",
+            problems,
+            label=f"{slug}: de_excel.manifest.json",
+        )
 
         # Output of the external-script `report_params` rule.
         params_path = base / "report" / "report_params.json"
-        params_payload = _load_json(params_path, problems,
-                                    label=f"{slug}: report_params.json (script: report_params)")
+        params_payload = _load_json(
+            params_path, problems, label=f"{slug}: report_params.json (script: report_params)"
+        )
         if isinstance(params_payload, dict):
             if params_payload.get("schema_version") != 1:
                 problems.append(f"{slug}: report_params schema_version != 1")
@@ -244,8 +253,9 @@ def _check_models(project: Path, results: Path, cfg: dict, problems):
             manifests = params_payload.get("manifests") or {}
             if not isinstance(manifests, dict) or "modern" not in manifests:
                 problems.append(f"{slug}: report_params manifests lacks modern entry")
-        _require_file(base / "report" / "model_report.html", problems,
-                      label=f"{slug}: model_report.html")
+        _require_file(
+            base / "report" / "model_report.html", problems, label=f"{slug}: model_report.html"
+        )
 
 
 def _check_top_level(project: Path, results: Path, cfg: dict, problems):
@@ -254,71 +264,125 @@ def _check_top_level(project: Path, results: Path, cfg: dict, problems):
     _require_file(qc / "qc_report.html", problems, label="results/qc/qc_report.html")
 
     de_excel = results / "de_excel"
-    _require_file(de_excel / "de_excel.manifest.json", problems,
-                  label="results/de_excel/de_excel.manifest.json")
-    _require_file(de_excel / "de_excel.xlsx", problems,
-                  label="results/de_excel/de_excel.xlsx")
+    _require_file(
+        de_excel / "de_excel.manifest.json",
+        problems,
+        label="results/de_excel/de_excel.manifest.json",
+    )
+    _require_file(de_excel / "de_excel.xlsx", problems, label="results/de_excel/de_excel.xlsx")
 
     cross = results / "cross_model"
-    _require_file(cross / "cross_model.manifest.json", problems,
-                  label="results/cross_model/cross_model.manifest.json")
-    _require_file(cross / "cross_model.html", problems,
-                  label="results/cross_model/cross_model.html")
+    _require_file(
+        cross / "cross_model.manifest.json",
+        problems,
+        label="results/cross_model/cross_model.manifest.json",
+    )
+    _require_file(
+        cross / "cross_model.html", problems, label="results/cross_model/cross_model.html"
+    )
 
     gl = results / "gene_lookup"
-    _require_file(gl / "gene_lookup.manifest.json", problems,
-                  label="results/gene_lookup/gene_lookup.manifest.json")
-    _require_file(gl / "gene_lookup.html", problems,
-                  label="results/gene_lookup/gene_lookup.html")
+    _require_file(
+        gl / "gene_lookup.manifest.json",
+        problems,
+        label="results/gene_lookup/gene_lookup.manifest.json",
+    )
+    _require_file(gl / "gene_lookup.html", problems, label="results/gene_lookup/gene_lookup.html")
 
     pub = results / "publication"
-    _require_file(pub / "publication.manifest.json", problems,
-                  label="results/publication/publication.manifest.json")
+    _require_file(
+        pub / "publication.manifest.json",
+        problems,
+        label="results/publication/publication.manifest.json",
+    )
     _require_file(pub / "methods.md", problems, label="results/publication/methods.md")
     _require_file(pub / "methods.docx", problems, label="results/publication/methods.docx")
 
     # Output of the external-script `summary_report_params` rule and its Quarto report.
     params_path = results / "reports" / "summary_report_params.json"
     summary_params = _load_json(
-        params_path, problems,
+        params_path,
+        problems,
         label="results/reports/summary_report_params.json (script: summary_report_params)",
     )
     if isinstance(summary_params, dict):
         if summary_params.get("schema_version") != 1:
             problems.append("summary_report_params schema_version != 1")
         models = summary_params.get("models") or []
-        slugs = sorted(
-            str(m.get("slug")) for m in models if isinstance(m, dict)
-        )
+        slugs = sorted(str(m.get("slug")) for m in models if isinstance(m, dict))
         expected_slugs = sorted(
-            str(m.get("slug")) for m in (cfg.get("models") or [])
-            if isinstance(m, dict)
+            str(m.get("slug")) for m in (cfg.get("models") or []) if isinstance(m, dict)
         )
         if slugs != expected_slugs:
-            problems.append(
-                f"summary_report_params models {slugs!r} != config {expected_slugs!r}"
-            )
-    _require_file(results / "reports" / "summary_report.html", problems,
-                  label="results/reports/summary_report.html")
+            problems.append(f"summary_report_params models {slugs!r} != config {expected_slugs!r}")
+    _require_file(
+        results / "reports" / "summary_report.html",
+        problems,
+        label="results/reports/summary_report.html",
+    )
 
     # Outputs of external-script `dashboard` and `run_manifest` rules.
     dash = results / "dashboard"
     dash_manifest = _load_json(
-        dash / "dashboard.manifest.json", problems,
+        dash / "dashboard.manifest.json",
+        problems,
         label="results/dashboard/dashboard.manifest.json (script: dashboard)",
     )
     if isinstance(dash_manifest, dict):
         if dash_manifest.get("step") != "dashboard":
             problems.append("dashboard manifest step != dashboard")
     _require_file(dash / "dashboard.html", problems, label="results/dashboard/dashboard.html")
-    _require_file(dash / "dashboard_data.json", problems,
-                  label="results/dashboard/dashboard_data.json")
+    _require_file(
+        dash / "dashboard_data.json", problems, label="results/dashboard/dashboard_data.json"
+    )
     dash_log = _read_text(project / "logs" / "dashboard.log")
     if "step=dashboard" not in dash_log or "status=ok" not in dash_log:
         problems.append("logs/dashboard.log missing dashboard script-rule status line")
 
+    # Issue #60/#61: gene_families manifest + unified overview entry point.
+    gf = results / "gene_families"
+    _require_file(
+        gf / "gene_families.manifest.json",
+        problems,
+        label="results/gene_families/gene_families.manifest.json",
+    )
+    _require_file(
+        gf / "gene_families.tsv",
+        problems,
+        label="results/gene_families/gene_families.tsv",
+    )
+    ov = results / "overview"
+    ov_manifest = _load_json(
+        ov / "overview.manifest.json",
+        problems,
+        label="results/overview/overview.manifest.json (script: overview)",
+    )
+    if isinstance(ov_manifest, dict) and ov_manifest.get("step") != "overview":
+        problems.append("overview manifest step != overview")
+    _require_file(
+        ov / "overview_data.json",
+        problems,
+        label="results/overview/overview_data.json",
+    )
+    _require_file(ov / "findings.tsv", problems, label="results/overview/findings.tsv")
+    _require_file(ov / "findings.json", problems, label="results/overview/findings.json")
+    _require_file(
+        ov / "family_summary.tsv",
+        problems,
+        label="results/overview/family_summary.tsv",
+    )
+    _require_file(
+        results / "index.html",
+        problems,
+        label="results/index.html (unified overview entry point)",
+    )
+    ov_log = _read_text(project / "logs" / "overview.log")
+    if "step=overview" not in ov_log or "status=" not in ov_log:
+        problems.append("logs/overview.log missing overview script-rule status line")
+
     run_manifest = _load_json(
-        results / "run_manifest.json", problems,
+        results / "run_manifest.json",
+        problems,
         label="results/run_manifest.json (script: run_manifest)",
     )
     if isinstance(run_manifest, dict):
@@ -333,8 +397,7 @@ def _check_top_level(project: Path, results: Path, cfg: dict, problems):
     if "status=completed" not in rm_log:
         problems.append("logs/run_manifest.log missing status=completed line")
 
-    _require_file(results / "runs" / "index.json", problems,
-                  label="results/runs/index.json")
+    _require_file(results / "runs" / "index.json", problems, label="results/runs/index.json")
 
 
 def verify_project(project: Path, expected_profile: str = "ci_smoke") -> list[str]:
@@ -361,8 +424,7 @@ def verify_project(project: Path, expected_profile: str = "ci_smoke") -> list[st
             problems.append(f"benchmark_fixture kind={meta.get('kind')!r}")
         if meta.get("profile") != expected_profile:
             problems.append(
-                f"benchmark_fixture profile={meta.get('profile')!r}, "
-                f"expected {expected_profile!r}"
+                f"benchmark_fixture profile={meta.get('profile')!r}, expected {expected_profile!r}"
             )
         meta_features = list(meta.get("features") or [])
         cfg_features = list((cfg.get("modern_de") or {}).get("features") or [])
@@ -375,7 +437,8 @@ def verify_project(project: Path, expected_profile: str = "ci_smoke") -> list[st
 
     # analysis_plan is produced by the external-script rule (Snakefile).
     plan = _load_json(
-        results / "analysis_plan.json", problems,
+        results / "analysis_plan.json",
+        problems,
         label="results/analysis_plan.json (script: analysis_plan)",
     )
     if isinstance(plan, dict):
@@ -408,10 +471,15 @@ def verify_project(project: Path, expected_profile: str = "ci_smoke") -> list[st
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--project", required=True, type=Path,
-                    help="Generated fixture project directory (with config/, results/, logs/)")
-    ap.add_argument("--profile", default="ci_smoke",
-                    help="Expected fixture profile name (default: ci_smoke)")
+    ap.add_argument(
+        "--project",
+        required=True,
+        type=Path,
+        help="Generated fixture project directory (with config/, results/, logs/)",
+    )
+    ap.add_argument(
+        "--profile", default="ci_smoke", help="Expected fixture profile name (default: ci_smoke)"
+    )
     args = ap.parse_args(argv)
 
     problems = verify_project(args.project, expected_profile=args.profile)

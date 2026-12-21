@@ -48,6 +48,7 @@ def base_cfg(models=None, steps=None, dashboard=None):
             "summaries": False, "wgcna": False, "modern_de": True,
             "de_comparison": True, "enrichplot_viz": False,
             "cross_model": True, "annotation_coverage": False, "qc": True,
+            "gene_families": False, "overview": False,
             "run_manifest": False, "reports": False, "dashboard": True,
         },
         "dashboard": dict(dashboard or {}),

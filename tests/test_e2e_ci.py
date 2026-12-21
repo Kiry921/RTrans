@@ -30,13 +30,11 @@ class E2eCiWorkflowWiringTests(unittest.TestCase):
         steps = job["steps"]
 
         micromamba_steps = [
-            s for s in steps
-            if str(s.get("uses", "")).startswith("mamba-org/setup-micromamba@")
+            s for s in steps if str(s.get("uses", "")).startswith("mamba-org/setup-micromamba@")
         ]
         self.assertEqual(len(micromamba_steps), 1)
         with_mm = micromamba_steps[0]["with"]
-        self.assertEqual(with_mm.get("environment-file"),
-                         "workflow/envs/rtrans-e2e-ci.yaml")
+        self.assertEqual(with_mm.get("environment-file"), "workflow/envs/rtrans-e2e-ci.yaml")
         self.assertTrue(str(with_mm.get("micromamba-version", "")).strip())
         self.assertTrue(with_mm.get("cache-environment"))
         self.assertTrue(with_mm.get("cache-downloads"))
@@ -55,8 +53,7 @@ class E2eCiWorkflowWiringTests(unittest.TestCase):
         self.assertNotIn("workflow/envs/rtrans.yaml", str(with_mm))
 
         upload_steps = [
-            s for s in steps
-            if str(s.get("uses", "")).startswith("actions/upload-artifact@")
+            s for s in steps if str(s.get("uses", "")).startswith("actions/upload-artifact@")
         ]
         self.assertEqual(len(upload_steps), 1)
         upload = upload_steps[0]
@@ -75,10 +72,27 @@ class E2eCiWorkflowWiringTests(unittest.TestCase):
         joined = "\n".join(map(str, deps))
         names = {str(d).split("=")[0] for d in deps}
         required = {
-            "python", "snakemake-minimal", "pandas", "pyyaml", "jsonschema",
-            "openpyxl", "xlsxwriter", "quarto", "dart-sass", "deno", "pandoc",
-            "esbuild", "r-base", "r-data.table", "r-ggplot2", "r-ggrepel",
-            "r-jsonlite", "r-yaml", "r-base64enc", "r-digest", "r-knitr",
+            "python",
+            "snakemake-minimal",
+            "pandas",
+            "pyyaml",
+            "jsonschema",
+            "openpyxl",
+            "xlsxwriter",
+            "quarto",
+            "dart-sass",
+            "deno",
+            "pandoc",
+            "esbuild",
+            "r-base",
+            "r-data.table",
+            "r-ggplot2",
+            "r-ggrepel",
+            "r-jsonlite",
+            "r-yaml",
+            "r-base64enc",
+            "r-digest",
+            "r-knitr",
             "r-rmarkdown",
         }
         self.assertTrue(required <= names, sorted(required - names))
@@ -96,23 +110,32 @@ class E2eCiWorkflowWiringTests(unittest.TestCase):
             self.assertIn(pin, joined)
         # Bioconductor inference packages stay in the separate bioc CI env.
         for pkg in (
-            "bioconductor-deseq2", "bioconductor-apeglm",
-            "bioconductor-limma", "bioconductor-edger", "r-wgcna",
+            "bioconductor-deseq2",
+            "bioconductor-apeglm",
+            "bioconductor-limma",
+            "bioconductor-edger",
+            "r-wgcna",
         ):
             self.assertNotIn(pkg, names)
 
     def test_documented_local_e2e_command(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         for needle in (
-            "e2e-fixture", "workflow/envs/rtrans-e2e-ci.yaml",
-            "benchmarks/run_fixture.py generate", "--profile ci_smoke",
-            "snakemake all --cores 2", "bin/check_e2e_fixture.py",
+            "e2e-fixture",
+            "workflow/envs/rtrans-e2e-ci.yaml",
+            "benchmarks/run_fixture.py generate",
+            "--profile ci_smoke",
+            "snakemake all --cores 2",
+            "bin/check_e2e_fixture.py",
         ):
             self.assertIn(needle, readme, needle)
         arch = (ROOT / "docs" / "architecture.md").read_text(encoding="utf-8")
         for needle in (
-            "Issue #32", "e2e-fixture", "ci_smoke",
-            "workflow/envs/rtrans-e2e-ci.yaml", "bin/check_e2e_fixture.py",
+            "Issue #32",
+            "e2e-fixture",
+            "ci_smoke",
+            "workflow/envs/rtrans-e2e-ci.yaml",
+            "bin/check_e2e_fixture.py",
         ):
             self.assertIn(needle, arch, needle)
         bench = (ROOT / "benchmarks" / "README.md").read_text(encoding="utf-8")
@@ -133,11 +156,8 @@ class E2eFixtureProfileTests(unittest.TestCase):
             self.assertEqual(len(set(vals)), 2)
 
         with tempfile.TemporaryDirectory() as td:
-            out = rf.generate_project("ci_smoke", Path(td) / "ci_smoke",
-                                      link_mode="copy")
-            cfg = yaml.safe_load(
-                (out / "config" / "config.yaml").read_text(encoding="utf-8")
-            )
+            out = rf.generate_project("ci_smoke", Path(td) / "ci_smoke", link_mode="copy")
+            cfg = yaml.safe_load((out / "config" / "config.yaml").read_text(encoding="utf-8"))
             self.assertEqual(cfg["organism"]["profile"], "custom")
             self.assertEqual(cfg["organism"]["code"], "bench")
             self.assertFalse(cfg["organism"]["legacy"])
@@ -148,14 +168,33 @@ class E2eFixtureProfileTests(unittest.TestCase):
             self.assertFalse(cfg["steps"]["summaries"])
             validate_workflow_config(cfg, out)
             plan = build_analysis_plan(cfg, out)
-            for step in ("prepare", "de", "heatmaps", "indetails",
-                         "kegg_viz", "summaries", "enrichment_go_classic"):
+            for step in (
+                "prepare",
+                "de",
+                "heatmaps",
+                "indetails",
+                "kegg_viz",
+                "summaries",
+                "enrichment_go_classic",
+            ):
                 self.assertFalse(plan["steps"][step]["enabled"], step)
                 reason = plan["skip_reasons"][step]
                 self.assertEqual(reason["code"], "not_applicable_for_organism", step)
-            for step in ("modern_de", "de_comparison", "enrichplot_viz",
-                         "cross_model", "qc", "reports", "dashboard",
-                         "publication", "de_excel", "gene_lookup", "run_manifest"):
+            for step in (
+                "modern_de",
+                "de_comparison",
+                "enrichplot_viz",
+                "cross_model",
+                "gene_families",
+                "gene_lookup",
+                "qc",
+                "reports",
+                "dashboard",
+                "overview",
+                "publication",
+                "de_excel",
+                "run_manifest",
+            ):
                 self.assertTrue(plan["steps"][step]["enabled"], step)
             cache = out / "resources" / "annotation_cache" / "bench"
             self.assertTrue((cache / "annotation.tsv").is_file())
@@ -172,9 +211,14 @@ class E2eFixtureProfileTests(unittest.TestCase):
         for rel, rule_block_needle, wrapper in (
             ("Snakefile", "rule analysis_plan:", "rule_analysis_plan.py"),
             ("workflow/rules/reports.smk", "rule report_params:", "rule_report_params.py"),
-            ("workflow/rules/reports.smk", "rule summary_report_params:",
-             "rule_summary_report_params.py"),
+            (
+                "workflow/rules/reports.smk",
+                "rule summary_report_params:",
+                "rule_summary_report_params.py",
+            ),
             ("workflow/rules/dashboard.smk", "rule dashboard:", "rule_dashboard.py"),
+            ("workflow/rules/gene_families.smk", "rule gene_families:", "rule_gene_families.py"),
+            ("workflow/rules/overview.smk", "rule overview:", "rule_overview.py"),
             ("workflow/rules/run_manifest.smk", "rule run_manifest:", "rule_run_manifest.py"),
             ("workflow/rules/de_excel.smk", "rule de_excel:", "rule_de_excel.py"),
         ):
@@ -192,9 +236,11 @@ class E2eFixtureProfileTests(unittest.TestCase):
                 [
                     sys.executable,
                     str(ROOT / "bin" / "check_e2e_fixture.py"),
-                    "--project", str(Path(td) / "missing"),
+                    "--project",
+                    str(Path(td) / "missing"),
                 ],
-                capture_output=True, text=True,
+                capture_output=True,
+                text=True,
             )
             self.assertEqual(proc.returncode, 1)
             self.assertIn("project directory not found", proc.stderr)

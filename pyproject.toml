@@ -39,6 +39,8 @@ files = [
   "bin/check_env_lock.py",
   "workflow/scripts/counts_import.py",
   "bin/rtrans-import-counts.py",
+  "workflow/scripts/gene_families.py",
+  "workflow/scripts/overview.py",
 ]
 
 [tool.coverage.run]

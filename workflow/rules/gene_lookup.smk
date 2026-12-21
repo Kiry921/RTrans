@@ -45,6 +45,10 @@ def gene_lookup_inputs(wildcards=None):
         inputs["wgcna_manifest"] = norm_smk_path(os.path.join(
             RESULTS, "wgcna", "wgcna.manifest.json"
         ))
+    if (plan_step_state("gene_families") or {}).get("enabled"):
+        inputs["gene_families_manifest"] = norm_smk_path(os.path.join(
+            RESULTS, "gene_families", "gene_families.manifest.json"
+        ))
     return inputs
 
 

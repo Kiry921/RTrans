@@ -440,6 +440,9 @@ def main() -> int:
                 dash_html = step_dir / "dashboard.html"
                 if dash_html.exists():
                     probs = probs + check_html(dash_html)
+            if label == "(overview)":
+                index_html = res / "index.html"
+                probs = probs + check_html(index_html)
             if label == "(time_course)":
                 for tc_html_name in ("time_course_trajectories.html", "time_course.html"):
                     tc_html = step_dir / tc_html_name
@@ -535,6 +538,11 @@ def main() -> int:
                 probs = probs + check_html(gl_html)
             total_problems += len(probs)
             rows.append(("(gene_lookup)", "gene_lookup", n_real, n_listed, probs))
+        gf_dir = res / "gene_families"
+        if gf_dir.exists():
+            n_real, n_listed, probs, _ = check_step_dir(gf_dir, args.allow_empty)
+            total_problems += len(probs)
+            rows.append(("(gene_families)", "gene_families", n_real, n_listed, probs))
         pub_dir = res / "publication"
         if pub_dir.exists():
             n_real, n_listed, probs, _ = check_step_dir(pub_dir, args.allow_empty)
@@ -548,6 +556,14 @@ def main() -> int:
                 probs = probs + check_html(dash_html)
             total_problems += len(probs)
             rows.append(("(dashboard)", "dashboard", n_real, n_listed, probs))
+        ov_dir = res / "overview"
+        if ov_dir.exists():
+            n_real, n_listed, probs, _ = check_step_dir(ov_dir, args.allow_empty)
+            index_html = res / "index.html"
+            if index_html.exists():
+                probs = probs + check_html(index_html)
+            total_problems += len(probs)
+            rows.append(("(overview)", "overview", n_real, n_listed, probs))
         de_excel_dir = res / "de_excel"
         if de_excel_dir.exists():
             n_real, n_listed, probs, _ = check_step_dir(de_excel_dir, args.allow_empty)

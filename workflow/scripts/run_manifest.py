@@ -1148,6 +1148,32 @@ def collect_warnings_and_fallbacks(root, config: dict, plan: dict,
                 mode=wg_cache.get("mode"),
             )
 
+    # Gene-family source warnings/statuses (issue #60).
+    gf_manifest = _read_json_if_exists(
+        results_abs / "gene_families" / "gene_families.manifest.json"
+    )
+    if isinstance(gf_manifest, dict):
+        for w in gf_manifest.get("warnings") or []:
+            msg = str(w or "").strip()
+            if msg:
+                _add_warning(
+                    warnings, "gene_families_warning", "gene_families", msg,
+                    severity="warning",
+                )
+        for src in gf_manifest.get("sources") or []:
+            if not isinstance(src, dict):
+                continue
+            st = str(src.get("status") or "").strip()
+            if st and st != "ok":
+                _add_warning(
+                    warnings, "gene_families_source_unavailable", "gene_families",
+                    f"gene-family source {src.get('source')}: {st} "
+                    f"({src.get('status_detail') or 'no detail'})",
+                    severity="warning" if st == "error" else "info",
+                    source_name=src.get("source"), status=st,
+                    status_reason=src.get("status_detail"),
+                )
+
     # Annotation coverage unavailable statuses.
     cov_dir = results_abs / "annotation_coverage"
     cov_manifest = _read_json_if_exists(cov_dir / "annotation_coverage.manifest.json")

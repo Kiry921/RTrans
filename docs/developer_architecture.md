@@ -32,6 +32,8 @@ workflow/scripts/step_registry.py single source of truth for steps, flags, defau
                                   expected manifests/reports/publication outputs (#30)
 workflow/scripts/design_spec.R    canonical R design/formula/contrast/estimability (#30)
 workflow/scripts/analysis_plan.py unified organism-aware plan (analysis_plan.json)
+workflow/scripts/gene_families.py external gene-family providers + cache/normalized tables (#60)
+workflow/scripts/overview.py, overview_template.html unified results/index.html overview + findings (#61)
 workflow/scripts/config_validation.py strict config + metadata validation
 workflow/schemas/config.schema.yaml JSON Schema for config.yaml
 workflow/organisms.yaml           organism profiles and annotation sources
@@ -96,10 +98,11 @@ The authoritative status table is in [README](../README.md). Key boundaries for
 developers:
 
 - **implemented:** core legacy/modern DE, annotation cache/coverage, enrichplot,
-  QC, de_comparison, de_excel, cross_model, gene_lookup, dashboard, reports,
-  WGCNA (configured), counts cache, run_manifest/compare, publication, metadata
-  templates. Each has Python wiring tests plus R integration tests where
-  applicable, and expected-output wiring in `analysis_plan`/`check_results`.
+  QC, de_comparison, de_excel, cross_model, gene_families, gene_lookup,
+  dashboard, overview, reports, WGCNA (configured), counts cache,
+  run_manifest/compare, publication, metadata templates. Each has Python wiring
+  tests plus R integration tests where applicable, and expected-output wiring in
+  `analysis_plan`/`check_results`.
 - **opt-in:** `paired` (fixed subject effects only; random/correlated blocking
   not implemented), `survival` (mandatory explicit time/unit/event/censor
   metadata), `time_course` (mandatory explicit time/unit metadata). All three
@@ -124,7 +127,7 @@ developers:
 | Legacy steps | `prepare`, `de`, `enrichment`, `heatmaps`, `indetails`, `kegg_viz`, `profile`, `summaries` | only legacy organisms; scratch under hidden `results/.legacy/`, canonical links/copies |
 | Modern DE | `modern_de_design` → `modern_de_de` → `modern_de_genesets`/`modern_de_plots` → `modern_de`; monolithic `step_modern_de.R` kept compatible | DESeq2+apeglm/MLE, limma-voom/trend, fgsea/GSVA/ssGSEA, plots; per-stage manifests/state |
 | Counting | `workflow/scripts/count_io.R`, `count_cache.R` | strict validated raw counts; shared cache `auto`/`"on"`/`"off"` |
-| Downstream modern | `de_comparison`, `de_excel`, `enrichplot_viz`, `cross_model`, `gene_lookup`, `qc`, `dashboard`, `publication` | manifest-declared inputs only; explicit statuses/caveats |
+| Downstream modern | `de_comparison`, `de_excel`, `enrichplot_viz`, `cross_model`, `gene_families`, `gene_lookup`, `qc`, `dashboard`, `overview`, `publication` | manifest-declared inputs only; explicit statuses/caveats; `gene_families` caches external providers with provenance; `overview` writes `results/index.html` and must run before `run_manifest` |
 | Reports | `report_params`, `summary_report_params`, Quarto `reports/*.qmd` | HTML per model and summary |
 | Provenance | `run_manifest`, `check_run.py`, `rtrans compare` (`bin/rtrans.py`), `publication` | archives, integrity, comparison and editable publication package |
 | Opt-in | `paired` (design layer + QC/manifests), `survival`, `time_course` | explicit metadata; fixed effects only; records excluded with issues tables |
@@ -133,7 +136,7 @@ developers:
 ## Migration journal summary
 
 The full chronological record with evidence, measurements and server logs is in
-[docs/architecture.md](architecture.md) (Russian; sections 1–37). A concise map
+[docs/architecture.md](architecture.md) (Russian; sections 1–47). A concise map
 of issues and outcomes:
 
 | Issue | Outcome | Details in journal |
@@ -153,6 +156,7 @@ of issues and outcomes:
 | #39 | Cross-model comparability fingerprints (design, covariates, sample set, gene universe; warn-and-retain) | section 16 (issue #17) and cross-model tests |
 | #43 | Synthetic metadata templates for opt-in designs and `check_config.py` onboarding validation | `examples/metadata/README.md` and tests |
 | #49 | Documentation split/localization: concise English README, user/config/methods/developer pages, generated configuration reference, link/stale-example checks | this page, `bin/check_docs.py`, `bin/gen_config_reference.py` |
+| #60, #61, #62 | External gene-family sources/cache (`gene_families`), unified offline overview (`results/index.html`, findings + family browser) and gene-card family membership | `docs/overview_and_gene_families.md`, sections 46–47 of `docs/architecture.md` |
 
 Where a journal entry is not present in `docs/architecture.md`, the issue
 implementation and tests in the repository are authoritative; the journal is

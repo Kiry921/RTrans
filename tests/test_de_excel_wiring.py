@@ -331,6 +331,7 @@ class DeExcelCheckResultsAndManifestTests(unittest.TestCase):
                     "qc": False, "reports": False, "run_manifest": False,
                     "cross_model": False, "gene_lookup": False,
                     "dashboard": False, "publication": False,
+                    "gene_families": False, "overview": False,
                 },
             }
             cfg_path = tmp / "config.yaml"

@@ -664,6 +664,121 @@ def _validate_dashboard_config(config):
     return errors
 
 
+def _validate_gene_families_config(config):
+    """Validate optional `gene_families:` options and steps.gene_families flag."""
+    errors = []
+    steps = config.get("steps")
+    if isinstance(steps, dict) and "gene_families" in steps and not isinstance(
+        steps["gene_families"], bool
+    ):
+        errors.append("`steps.gene_families` must be a boolean")
+    section = config.get("gene_families")
+    if section is None:
+        return errors
+    if not isinstance(section, dict):
+        errors.append("`gene_families` must be a mapping")
+        return errors
+    allowed = {
+        "sources", "custom_table", "import_orthogroups", "ensembl_release",
+        "refresh", "timeout", "min_family_size",
+    }
+    allowed_sources = {
+        "hgnc_gene_groups", "ensembl_paralogues", "eggnog_og", "pfam",
+        "mapman_bin", "custom_table", "import_orthogroups",
+    }
+    for key in section:
+        if key not in allowed:
+            errors.append(f"unknown `gene_families` configuration key: {key!r}")
+    if "sources" in section:
+        val = section["sources"]
+        if isinstance(val, str):
+            if val.strip().casefold() != "auto":
+                errors.append("`gene_families.sources` must be 'auto' or a list of source ids")
+        elif isinstance(val, list):
+            if not val:
+                errors.append("`gene_families.sources` must not be empty")
+            for item in val:
+                if not isinstance(item, str) or item not in allowed_sources:
+                    errors.append(
+                        "`gene_families.sources` contains an unknown source id: "
+                        f"{item!r} (allowed: {sorted(allowed_sources)})"
+                    )
+                    break
+        else:
+            errors.append("`gene_families.sources` must be 'auto' or a list of source ids")
+    for key in ("custom_table", "import_orthogroups"):
+        if key in section and section[key] is not None:
+            if not isinstance(section[key], str) or not section[key].strip():
+                errors.append(f"`gene_families.{key}` must be a non-empty string or null")
+    if "ensembl_release" in section and section["ensembl_release"] is not None:
+        val = section["ensembl_release"]
+        if isinstance(val, bool):
+            errors.append("`gene_families.ensembl_release` must be a positive integer or null")
+        elif isinstance(val, int):
+            if val < 1:
+                errors.append("`gene_families.ensembl_release` must be >= 1")
+        elif isinstance(val, str):
+            if not val.strip():
+                errors.append("`gene_families.ensembl_release` must be a non-empty string or null")
+        else:
+            errors.append("`gene_families.ensembl_release` must be a positive integer, string or null")
+    if "refresh" in section and not isinstance(section["refresh"], bool):
+        errors.append("`gene_families.refresh` must be a boolean")
+    if "timeout" in section:
+        val = section["timeout"]
+        if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val) or val <= 0:
+            errors.append("`gene_families.timeout` must be a finite number > 0")
+    if "min_family_size" in section:
+        val = section["min_family_size"]
+        if isinstance(val, bool) or not isinstance(val, int) or val < 1:
+            errors.append("`gene_families.min_family_size` must be an integer >= 1")
+    return errors
+
+
+def _validate_overview_config(config):
+    """Validate optional `overview:` thresholds/caps and steps.overview flag."""
+    errors = []
+    steps = config.get("steps")
+    if isinstance(steps, dict) and "overview" in steps and not isinstance(steps["overview"], bool):
+        errors.append("`steps.overview` must be a boolean")
+    section = config.get("overview")
+    if section is None:
+        return errors
+    if not isinstance(section, dict):
+        errors.append("`overview` must be a mapping")
+        return errors
+    allowed = {
+        "padj_threshold", "lfc_threshold", "min_models", "max_gene_findings",
+        "max_family_findings", "max_qc_findings", "max_families_embedded",
+        "max_family_members_embedded",
+    }
+    for key in section:
+        if key not in allowed:
+            errors.append(f"unknown `overview` configuration key: {key!r}")
+    if "padj_threshold" in section:
+        val = section["padj_threshold"]
+        if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
+            errors.append("`overview.padj_threshold` must be a finite number")
+        elif val <= 0 or val > 1:
+            errors.append("`overview.padj_threshold` must be > 0 and <= 1")
+    if "lfc_threshold" in section:
+        val = section["lfc_threshold"]
+        if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
+            errors.append("`overview.lfc_threshold` must be a finite number")
+        elif val < 0:
+            errors.append("`overview.lfc_threshold` must be >= 0")
+    for key in (
+        "min_models", "max_gene_findings", "max_family_findings",
+        "max_qc_findings", "max_families_embedded", "max_family_members_embedded",
+    ):
+        if key not in section:
+            continue
+        val = section[key]
+        if isinstance(val, bool) or not isinstance(val, int) or val < 1:
+            errors.append(f"`overview.{key}` must be an integer >= 1")
+    return errors
+
+
 _CUSTOM_SET_RESERVED_IDS = {
     "go_bp", "go_cc", "go_mf", "go", "kegg", "interpro", "mapman",
     "wikipathways", "plant_reactome",
@@ -2553,6 +2668,18 @@ def validate_workflow_config(
     checks.append({
         "name": "dashboard_config",
         "status": "failed" if len(errors) > dash_before else "passed",
+    })
+    gf_before = len(errors)
+    errors.extend(_validate_gene_families_config(config))
+    checks.append({
+        "name": "gene_families_config",
+        "status": "failed" if len(errors) > gf_before else "passed",
+    })
+    ov_before = len(errors)
+    errors.extend(_validate_overview_config(config))
+    checks.append({
+        "name": "overview_config",
+        "status": "failed" if len(errors) > ov_before else "passed",
     })
     ca_before = len(errors)
     errors.extend(_validate_custom_annotation_config(config, root))

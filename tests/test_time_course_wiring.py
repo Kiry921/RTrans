@@ -705,6 +705,7 @@ class TimeCourseCheckResultsTests(unittest.TestCase):
                     "de_comparison": False, "run_manifest": False,
                     "cross_model": False, "annotation_coverage": False,
                     "qc": False, "reports": False, "gene_lookup": False,
+                    "gene_families": False, "overview": False,
                     "dashboard": False, "publication": False,
                     "de_excel": False, "survival": False,
                     "time_course": True,

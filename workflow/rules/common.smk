@@ -460,6 +460,48 @@ def cross_model_inputs(wildcards=None):
     return inputs
 
 
+def gene_families_config():
+    """Optional `gene_families:` options mapping passed to the families step."""
+    raw = config.get("gene_families", {})
+    return raw if isinstance(raw, dict) else {}
+
+
+def gene_families_targets():
+    state = plan_step_state("gene_families")
+    if state is not None:
+        if state.get("enabled"):
+            return [norm_smk_path(os.path.join(RESULTS, "gene_families", "gene_families.manifest.json"))]
+        return []
+    if not step_enabled("gene_families"):
+        return []
+    return [norm_smk_path(os.path.join(RESULTS, "gene_families", "gene_families.manifest.json"))]
+
+
+def gene_families_inputs(wildcards=None):
+    inputs = {
+        "config": norm_smk_path(os.path.join(ROOT, "config", "config.yaml")),
+        "organisms": norm_smk_path(
+            _root_path(
+                (ANALYSIS_PLAN.get("profile_source") or {}).get("path")
+                or os.path.join("workflow", "organisms.yaml")
+            )
+        ),
+        "scripts": norm_smk_paths(script_list(
+            "rule_gene_families.py", "gene_families.py", "analysis_plan.py"
+        )),
+    }
+    if (plan_step_state("annotation_resources") or {}).get("enabled"):
+        inputs["annotation_manifest"] = norm_smk_path(ANNOTATION_MANIFEST)
+    gf_cfg = gene_families_config()
+    for key in ("custom_table", "import_orthogroups"):
+        val = gf_cfg.get(key)
+        if isinstance(val, str) and val.strip() and not val.strip().lower().startswith(
+            ("http://", "https://")
+        ):
+            inputs[key] = norm_smk_path(_root_path(val.strip()))
+    return inputs
+
+
 def gene_lookup_models_b64():
     """Pass configured model names/slugs to the gene_lookup step."""
     return base64.b64encode(
@@ -495,6 +537,57 @@ def _plan_result_path(rel):
     """Join a plan results-relative POSIX path (Snakemake-safe slashes)."""
     parts = [p for p in str(rel).replace("\\", "/").split("/") if p]
     return norm_smk_path(os.path.join(RESULTS, *parts))
+
+
+def _plan_result_path(rel):
+    """Join a plan results-relative POSIX path (Snakemake-safe slashes)."""
+    parts = [p for p in str(rel).replace("\\", "/").split("/") if p]
+    return norm_smk_path(os.path.join(RESULTS, *parts))
+
+
+def overview_config():
+    """Optional `overview:` thresholds/caps passed to the overview step."""
+    raw = config.get("overview", {})
+    return raw if isinstance(raw, dict) else {}
+
+
+def overview_targets():
+    state = plan_step_state("overview")
+    if state is not None:
+        if state.get("enabled"):
+            return [norm_smk_path(os.path.join(RESULTS, "overview", "overview.manifest.json"))]
+        return []
+    if not step_enabled("overview"):
+        return []
+    return [norm_smk_path(os.path.join(RESULTS, "overview", "overview.manifest.json"))]
+
+
+def overview_inputs(wildcards=None):
+    inputs = {
+        "config": norm_smk_path(os.path.join(ROOT, "config", "config.yaml")),
+        "plan": norm_smk_path(os.path.join(RESULTS, "analysis_plan.json")),
+        "scripts": norm_smk_paths(script_list(
+            "rule_overview.py", "overview.py", "overview_template.html",
+            "analysis_plan.py"
+        )),
+    }
+    for m in MODELS:
+        mp = plan_model_manifests(m["slug"])
+        for key in ("modern",):
+            rel = mp.get(key)
+            if rel:
+                inputs[f"model_{m['slug']}_{key}"] = _plan_result_path(rel)
+    for item in (ANALYSIS_PLAN.get("expected_outputs", {}) or {}).get(
+        "top_manifests", []
+    ) or []:
+        step = item.get("step")
+        rel = item.get("path")
+        if rel and step in (
+            "gene_families", "gene_lookup", "cross_model", "qc",
+            "annotation_coverage", "wgcna", "dashboard",
+        ):
+            inputs[f"global_{step}"] = _plan_result_path(rel)
+    return inputs
 
 
 def dashboard_targets():
@@ -705,6 +798,7 @@ def pipeline_output_targets():
         + de_excel_targets()
         + enrichplot_targets()
         + cross_model_targets()
+        + gene_families_targets()
         + gene_lookup_targets()
         + wgcna_targets()
         + qc_targets()
@@ -713,6 +807,7 @@ def pipeline_output_targets():
         + report_targets()
         + publication_targets()
         + dashboard_targets()
+        + overview_targets()
     )
 
 

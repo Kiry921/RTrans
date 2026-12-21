@@ -145,8 +145,10 @@ class AnalysisPlanProfileAndStepsTests(unittest.TestCase):
                 "qc/qc.manifest.json",
                 "de_excel/de_excel.manifest.json",
                 "cross_model/cross_model.manifest.json",
+                "gene_families/gene_families.manifest.json",
                 "gene_lookup/gene_lookup.manifest.json",
                 "dashboard/dashboard.manifest.json",
+                "overview/overview.manifest.json",
                 "run_manifest.json",
                 "publication/publication.manifest.json",
             ],
@@ -170,7 +172,9 @@ class AnalysisPlanProfileAndStepsTests(unittest.TestCase):
             "expression_profiles": {"kegg": True},
             "modern_de": True, "enrichplot_viz": False, "reports": True,
             "wgcna": False, "annotation_coverage": False, "qc": False,
-            "run_manifest": False, "cross_model": False, "gene_lookup": False, "publication": False, "dashboard": False, "de_excel": False,
+            "run_manifest": False, "cross_model": False, "gene_families": False,
+            "gene_lookup": False, "overview": False, "publication": False,
+            "dashboard": False, "de_excel": False,
         })
         plan2 = plan_for(cfg)
         self.assertFalse(plan2["steps"]["prepare"]["enabled"])
@@ -320,8 +324,10 @@ class AnalysisPlanProfileAndStepsTests(unittest.TestCase):
                 "qc/qc.manifest.json",
                 "de_excel/de_excel.manifest.json",
                 "cross_model/cross_model.manifest.json",
+                "gene_families/gene_families.manifest.json",
                 "gene_lookup/gene_lookup.manifest.json",
                 "dashboard/dashboard.manifest.json",
+                "overview/overview.manifest.json",
                 "run_manifest.json",
                 "publication/publication.manifest.json",
             ],
@@ -387,7 +393,9 @@ class AnalysisPlanProfileAndStepsTests(unittest.TestCase):
                 "wgcna/wgcna.manifest.json",
                 "annotation_coverage/annotation_coverage.manifest.json",
                 "qc/qc.manifest.json",
+                "gene_families/gene_families.manifest.json",
                 "dashboard/dashboard.manifest.json",
+                "overview/overview.manifest.json",
                 "run_manifest.json",
                 "publication/publication.manifest.json",
             ],
@@ -613,8 +621,10 @@ class AnalysisPlanExportAndCheckResultsTests(unittest.TestCase):
              ("(qc)", "qc/qc.manifest.json"),
              ("(de_excel)", "de_excel/de_excel.manifest.json"),
              ("(cross_model)", "cross_model/cross_model.manifest.json"),
+             ("(gene_families)", "gene_families/gene_families.manifest.json"),
              ("(gene_lookup)", "gene_lookup/gene_lookup.manifest.json"),
              ("(dashboard)", "dashboard/dashboard.manifest.json"),
+             ("(overview)", "overview/overview.manifest.json"),
              ("(run_manifest)", "run_manifest.json"),
              ("(publication)", "publication/publication.manifest.json")],
         )
@@ -682,6 +692,15 @@ class AnalysisPlanExportAndCheckResultsTests(unittest.TestCase):
             write_manifest(res / "gene_lookup", "gene_lookup", None,
                            {"gene_lookup.html": "<html>ok</html>",
                             "gene_index.tsv": "gene_id\n"})
+            write_manifest(res / "gene_families", "gene_families", None,
+                           {"gene_families.tsv": "family_id\tfamily_name\tfamily_source\tfamily_source_version\tgene_id\tgene_symbol\n",
+                            "family_index.tsv": "family_source\tfamily_id\tfamily_name\tfamily_source_version\tn_genes\n"})
+            write_manifest(res / "overview", "overview", None,
+                           {"overview_data.json": "{}\n",
+                            "findings.tsv": "finding_id\tfinding_type\n",
+                            "findings.json": "{}\n",
+                            "family_summary.tsv": "family_source\tfamily_id\n"})
+            (res / "index.html").write_text("<html>overview index</html>", encoding="utf-8")
             write_manifest(res / "publication", "publication", None,
                            {"methods.md": "# Methods\n"})
 

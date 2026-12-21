@@ -952,6 +952,7 @@ class GeneLookupGenerationTests(unittest.TestCase):
                     "gene_lookup": True, "annotation_coverage": False,
                     "qc": False, "run_manifest": False, "reports": False,
                     "publication": False, "dashboard": False, "de_excel": False,
+                    "gene_families": False, "overview": False,
                 },
             }
             # Keep only the models/steps relevant to this config so

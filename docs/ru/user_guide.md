@@ -86,7 +86,9 @@ snakemake enrichplot_all --cores 4          # современный слой OR
 snakemake enrichment_all --cores 8          # legacy-обогащение (все БД и виды classic/trends; WikiPathways GMT скачивается автоматически)
 snakemake all --cores 8 --until reports_all               # всё до отчётов включительно
 snakemake reports_all --cores 4             # Quarto HTML-отчёты по моделям и сводный (UpSet, fgsea)
+snakemake gene_families_all --cores 1       # внешние источники генных семейств: results/gene_families/
 snakemake gene_lookup_all --cores 1         # offline-поиск/карточка гена по всем моделям: results/gene_lookup/
+snakemake overview_all --cores 1            # единый offline-отчёт results/index.html + находки/семейства
 snakemake all --cores 8                     # всё, что включено в config.yaml
 
 # Проверка конфигурации и результатов (схема, согласованность Excel/YAML/TSV,
@@ -2654,6 +2656,54 @@ true` без блока модуля) блокируют запуск; пред�
   что часть записей будет исключена; просмотрите `warnings`/`*_issues.tsv` до
   интерпретации результатов. Пороговые ошибки (`min_samples`, `min_events`,
   `min_timepoints`) возникают уже после исключения невалидных записей.
+
+## Единый обзор результатов и генные семейства (`overview`, `gene_families`)
+
+**Статус:** реализовано (issues #60, #61, #62). Точка входа —
+самодостаточный offline-файл `results/index.html` (без CDN/сети); подробные
+отчёты (`dashboard`, `gene_lookup`, Quarto, QC, cross-model и др.) остаются и
+связаны из обзора.
+
+- **`gene_families`** (`steps.gene_families` по умолчанию `true`, цель
+  `gene_families_all`) получает внешние генные семейства и пишет
+  нормализованные `results/gene_families/{gene_families.tsv,family_index.tsv,
+  gene_families.manifest.json}`:
+  - `human` — HGNC Gene Groups + Ensembl BioMart paralogues;
+  - остальные организмы Ensembl (mouse/rat/fly/chimp/zebrafish/worm,
+    arabidopsis/medicago, fungi/yeast) — Ensembl BioMart within-species
+    paralogues (связные компоненты), для растений также MapMan bins при
+    наличии;
+  - `amaranthus` — `eggNOG_OGs`/`PFAMs` из уже скачанного архива
+    AmaranthusGDB + MapMan bins;
+  - `linum`/`custom` — явный `gene_families.custom_table` (TSV/GMT) или
+    `gene_families.import_orthogroups` (OrthoFinder wide / long / eggNOG-mapper
+    TSV); без источника шаг честно пишет статус `unavailable`.
+  Сырые загрузки кэшируются в `resources/annotation_cache/<code>/families/` с
+  URL/релизом/датой/SHA-256; отчёты читают только объявленные таблицы и не
+  ходят в сеть. `gene_families.ensembl_release` позволяет явно проверить релиз
+  Ensembl; несовпадение — явная ошибка источника. Несмаппленные/неоднозначные
+  ID считаются в манифесте и не подменяются.
+- **`overview`** (`steps.overview` по умолчанию `true`, цель `overview_all`)
+  строит `results/index.html` и `results/overview/{overview.manifest.json,
+  overview_data.json,findings.tsv,findings.json,family_summary.tsv}` только из
+  активных manifest-declared выходов. Разделы: обзор, находки (биология + QC),
+  семейства генов (переключатель источника, карточки семейств и переходы к
+  карточкам генов), сводка моделей, ссылки на отчёты, качество данных и
+  `<noscript>`-fallback.
+- **Находки:** биологические только для inferential-моделей
+  (`shared_hit`/`robust_hit`, `top_effect`, `method_disagreement`,
+  `family_candidate` — без новых стат-тестов), плюс QC/design/comparability/
+  annotation/skip/truncation. Descriptive two-sample модели никогда не дают
+  significance-находок. Пороги и лимиты — в блоке `overview:`; все усечения
+  записываются в `overview.manifest.json`.
+- **Карточка гена:** `gene_lookup` читает объявленные таблицы `gene_families`
+  и показывает секцию «Gene families» со ссылками на якоря семейств в
+  `../index.html`; при отсутствии/недоступности шага — явный статус.
+- Подробности, таблица источников и ограничения:
+  [overview_and_gene_families.md](../overview_and_gene_families.md). Команда
+  проверки: `python bin/check_results.py --results results --config
+  config/config.yaml` проверяет и `gene_families`, и `overview` (включая
+  `results/index.html`).
 
 ## Разработка, тесты и структура репозитория
 

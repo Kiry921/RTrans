@@ -249,6 +249,20 @@ filters and optional `id_map`) and `organism.id_mappings` (`method: table` or
 GSVA/ssGSEA and ORA. Validate external mappings and DIAMOND availability before
 production use; missing mappings are reported explicitly.
 
+Gene-family assignments are separate from functional gene sets: configure the
+`gene_families:` block (`sources: auto` by default) to resolve external
+family resources, or import your own table/GMT (`custom_table`) or
+OrthoFinder/long/eggNOG-mapper orthogroup table (`import_orthogroups`).
+`auto` selects HGNC Gene Groups + Ensembl paralogues for human, Ensembl
+BioMart paralogue groups for other Ensembl organisms, eggNOG/PFAM/MapMan for
+Amaranthus, and no automatic source for custom/linum profiles (explicit import
+is required). Raw downloads are cached under
+`resources/annotation_cache/<code>/families/` with URL/release/date/SHA-256
+provenance in `results/gene_families/gene_families.manifest.json`; the
+normalized tables feed `gene_lookup` family cards and the unified overview.
+See [overview and gene families](overview_and_gene_families.md) for sources,
+config keys and limitations.
+
 ### Models and effects
 
 `models` is a non-empty list of `{name, slug}` plus optional design fields:
@@ -397,7 +411,7 @@ Common targets:
 | `enrichplot_all` | modern ORA and enrichplot GSEA visualizations |
 | `qc_all` | experimental QC and design diagnostics |
 | `de_comparison_all`, `de_excel_all`, `de_excel_joint_all` | DE method comparison and Excel workbooks |
-| `cross_model_all`, `gene_lookup_all`, `dashboard_all` | study-wide cross-model analysis, gene search/card, offline dashboard |
+| `cross_model_all`, `gene_families_all`, `gene_lookup_all`, `dashboard_all`, `overview_all` | study-wide cross-model analysis, external gene-family sources, gene search/card, offline dashboard, unified `results/index.html` overview with findings |
 | `reports_all`, `publication_all`, `run_manifest_all`, `analysis_plan` | Quarto reports, publication package, provenance/archive, analysis plan |
 | `wgcna_all`, `survival_all`, `time_course_all` | optional/opt-in modules when configured |
 | `benchmark_summary`, `benchmarks_all` | experimental benchmark aggregation (not part of `all`) |
@@ -408,6 +422,8 @@ Typical commands:
 snakemake -n --cores 1                         # dry-run DAG
 snakemake all --cores 8                        # everything enabled in config.yaml
 snakemake modern_de_all --cores 4              # one target
+snakemake gene_families_all --cores 1          # external gene-family cache + tables
+snakemake overview_all --cores 1               # results/index.html + findings/family summary
 snakemake all --until reports_all --cores 8    # everything up to reports
 snakemake results/models/m1c_vs_m1b/de/de.manifest.json --cores 1
 snakemake de_all --cores 4 --forcerun de
@@ -484,6 +500,7 @@ only manifest-declared files and show warnings for missing/changed artifacts.
 
 ```
 results/
+  index.html                                            # unified offline overview entry point
   analysis_plan.json
   Startup.Data.rds, CPMs.tsv, prepare.manifest.json     # legacy prepare
   models/<slug>/de/de_results.{tsv,rds}, de.manifest.json
@@ -496,13 +513,16 @@ results/
   qc/... (qc_report.html, qc.manifest.json)
   annotation_coverage/... (annotation_coverage.html, *.manifest.json)
   cross_model/... (cross_model.html, cross_model.manifest.json)
-  gene_lookup/gene_lookup.html, gene_lookup.manifest.json, index TSV/JSON
+  gene_families/... (gene_families.tsv, family_index.tsv, gene_families.manifest.json)
+  gene_lookup/gene_lookup.html, gene_lookup.manifest.json, index TSV/JSON, gene_families.tsv
   dashboard/dashboard.html, dashboard_data.json, dashboard.manifest.json
+  overview/... (overview.manifest.json, overview_data.json, findings.tsv/json, family_summary.tsv)
   publication/... (methods.md, methods.docx, references.bib, manifest)
   survival/..., time_course/...
   run_manifest.json, runs/<run_id>/..., runs/index.json
   wgcna/..., summaries/..., .modern_de_stages/
 resources/
+  annotation_cache/<code>/families/... (cached raw family sources + meta),
   annotation_cache/<code>/..., cache/counts/..., wikipathways/...
 ```
 
@@ -543,7 +563,25 @@ Key steps at a glance:
   `gene_index.tsv`, `gene_aliases.tsv`, gene DE/expression/WGCNA/external-link
   tables and `gene_lookup.manifest.json`. Ambiguous symbols return candidate
   lists; unknown IDs give explicit `not found`; non-inferencial two-sample
-  results stay marked descriptive (no fake p-values).
+  results stay marked descriptive (no fake p-values). When `gene_families`
+  ran, gene cards also show a **Gene families** section with membership per
+  source and links to the family anchors in `../index.html`, and
+  `gene_families.tsv` is exported.
+- **`gene_families` (issue #60, `steps.gene_families` default true):** resolves
+  external gene-family resources with caching and provenance (HGNC Gene Groups
+  for human, Ensembl BioMart paralogues for Ensembl organisms, eggNOG/PFAM/
+  MapMan for Amaranthus, optional custom family TSV/GMT and orthogroup import)
+  into `results/gene_families/`; reports consume only the normalized tables.
+- **`overview` (issue #61, `steps.overview` default true, target
+  `overview_all`):** generates the unified offline entry point
+  `results/index.html` plus `results/overview/` (`overview_data.json`,
+  `findings.tsv/json`, `family_summary.tsv`, `overview.manifest.json`). It
+  aggregates biological findings (shared/robust hits, top effects, method
+  disagreements, family candidates; inferential models only) and QC/data
+  findings, provides a gene-family browser (source switcher, family cards,
+  links to gene cards) and links to every existing detailed report. Thresholds
+  and caps live under `overview:`; all truncation is recorded in the manifest.
+  See [overview and gene families](overview_and_gene_families.md).
 - **`dashboard` (issue #18):** self-contained offline HTML/JS with searchable
   tables, linked model/method selection, volcano/heatmap controls, static
   `<noscript>` fallback and explicit caps/truncation recorded in
@@ -600,6 +638,12 @@ Common problems and explicit contracts:
 - **Missing prerequisite:** steps such as `gene_lookup`, `cross_model`,
   `de_comparison`, `de_excel`, `enrichplot_viz` require `modern_de`; without it
   they are skipped with `missing_prerequisite`.
+- **Gene-family sources unavailable:** `gene_families` with no automatic
+  external source for the organism (for example `linum`/`custom`) or a network
+  failure records an explicit `unavailable`/`error` source status and warning;
+  it never aborts the run or fabricates families. Provide
+  `gene_families.custom_table` (TSV/GMT) or `gene_families.import_orthogroups`
+  (OrthoFinder/long/eggNOG-mapper TSV) to add families for such organisms.
 - **Ambiguous effect / rank deficiency:** for multi-coefficient models specify
   `coefficient` or `contrast` and `reference_levels`; check
   `results/qc/design_rank.tsv` / `warning_summary.tsv` for aliasing or

@@ -897,6 +897,20 @@ def main():
             "max_geneset_heatmap_rows": 40,
             "max_table_rows": 3000,
         },
+        "gene_families": {
+            "sources": "auto",
+            "refresh": False,
+        },
+        "overview": {
+            "padj_threshold": 0.05,
+            "lfc_threshold": 1.0,
+            "min_models": 2,
+            "max_gene_findings": 200,
+            "max_family_findings": 100,
+            "max_qc_findings": 200,
+            "max_families_embedded": 2000,
+            "max_family_members_embedded": 50000,
+        },
         "de_excel": {
             "top_n": [5000, 1000, 100, 50],
             "padj_threshold": 0.05,

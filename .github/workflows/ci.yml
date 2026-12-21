@@ -55,15 +55,23 @@ jobs:
           workflow/scripts/rule_analysis_plan.py
           workflow/scripts/rule_dashboard.py
           workflow/scripts/rule_de_excel.py
+          workflow/scripts/rule_gene_families.py
+          workflow/scripts/rule_overview.py
           workflow/scripts/rule_report_params.py
           workflow/scripts/rule_run_manifest.py
           workflow/scripts/rule_summary_report_params.py
+          workflow/scripts/gene_families.py
+          workflow/scripts/overview.py
           bin/check_env_lock.py
+          bin/check_e2e_fixture.py
           bin/check_static.py
           bin/rtrans-cache.py
           tests/test_cache_admin.py
           tests/test_core_refactor.py
           tests/test_env_lock.py
+          tests/test_gene_families.py
+          tests/test_gene_lookup_families.py
+          tests/test_overview.py
           tests/test_static_analysis.py
       - name: MyPy incremental type-check allowlist
         run: python -m mypy

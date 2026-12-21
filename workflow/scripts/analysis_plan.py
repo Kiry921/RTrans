@@ -576,6 +576,18 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
     else:
         enabled["cross_model"] = True
 
+    # gene_families (external gene-family sources + normalized membership
+    # tables; reads cached external sources/annotation cache; independent of
+    # modern_de but requires the annotation cache)
+    flag_path, flag_val, flag_src = flags["gene_families"]
+    if not flag_val:
+        enabled["gene_families"] = False
+        skip_reasons["gene_families"] = _skip(
+            _SKIP_DISABLED, f"{flag_path}=false ({flag_src})"
+        )
+    else:
+        enabled["gene_families"] = True
+
     # gene_lookup (global experiment-wide gene lookup/detail view; reads only
     # active modern_de manifests + optional de_comparison/WGCNA/annotation data)
     flag_path, flag_val, flag_src = flags["gene_lookup"]
@@ -592,6 +604,17 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         )
     else:
         enabled["gene_lookup"] = True
+
+    # overview (unified offline entry point results/index.html + findings and
+    # family views; reads only active manifest-declared outputs)
+    flag_path, flag_val, flag_src = flags["overview"]
+    if flag_val:
+        enabled["overview"] = True
+    else:
+        enabled["overview"] = False
+        skip_reasons["overview"] = _skip(
+            _SKIP_DISABLED, f"{flag_path}=false ({flag_src})"
+        )
 
     # reports
     flag_path, flag_val, flag_src = flags["reports"]
@@ -721,6 +744,7 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         enabled["modern_de"]
         or enabled["enrichplot_viz"]
         or enabled["annotation_coverage"]
+        or enabled["gene_families"]
         or (enabled["wgcna"] and not legacy_applicable)
     )
     enabled["annotation_resources"] = annotation_needed
@@ -1299,6 +1323,38 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         outputs_root=[result_root(r) for r in cross_rels],
     )
 
+    # gene_families (external gene-family sources + normalized membership)
+    gene_families_rels = [
+        "gene_families/gene_families.manifest.json",
+        "gene_families/gene_families.tsv",
+        "gene_families/family_index.tsv",
+    ]
+    gene_families_inputs = [
+        "config/config.yaml",
+        profile_file_path,
+        "workflow/scripts/gene_families.py",
+        "workflow/scripts/rule_gene_families.py",
+    ]
+    if enabled.get("annotation_resources") and annotation_manifest_in:
+        gene_families_inputs.append(annotation_manifest_in)
+    gf_cfg = cfg.get("gene_families") if isinstance(cfg.get("gene_families"), dict) else {}
+    for key in ("custom_table", "import_orthogroups"):
+        val = gf_cfg.get(key)
+        if isinstance(val, str) and val.strip() and not val.strip().lower().startswith(("http://", "https://")):
+            gf_input = cfg_input(val.strip())
+            if gf_input and gf_input not in gene_families_inputs:
+                gene_families_inputs.append(gf_input)
+    add_step(
+        "gene_families",
+        kind="modern",
+        scope="global",
+        applicable=True,
+        depends_on=["annotation_resources"] if enabled.get("annotation_resources") else [],
+        inputs=gene_families_inputs,
+        outputs_results_rel=gene_families_rels,
+        outputs_root=[result_root(r) for r in gene_families_rels],
+    )
+
     # gene_lookup (global experiment-wide gene search/detail view)
     gene_lookup_rels = [
         "gene_lookup/gene_lookup.manifest.json",
@@ -1321,10 +1377,12 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         )
     if enabled.get("wgcna"):
         gene_lookup_inputs.append(result_root("wgcna/wgcna.manifest.json"))
+    if enabled.get("gene_families"):
+        gene_lookup_inputs.append(result_root("gene_families/gene_families.manifest.json"))
     gene_lookup_inputs.append("config/config.yaml")
     gene_lookup_deps = ["modern_de"] + [
         sid for sid in ("annotation_resources", "annotation_coverage",
-                        "de_comparison", "wgcna")
+                        "de_comparison", "wgcna", "gene_families")
         if enabled.get(sid)
     ]
     add_step(
@@ -1551,6 +1609,62 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         outputs_root=[result_root(r) for r in dashboard_rels],
     )
 
+    # overview (unified offline entry point results/index.html with findings
+    # and gene-family browser; reads only declared active manifests/outputs)
+    overview_deps = [
+        sid for sid in (
+            "modern_de", "de_comparison", "gene_families", "gene_lookup",
+            "cross_model", "qc", "annotation_coverage", "wgcna", "survival",
+            "time_course", "dashboard",
+        )
+        if enabled.get(sid)
+    ]
+    overview_inputs = [
+        "config/config.yaml",
+        result_root("analysis_plan.json"),
+        "workflow/scripts/overview.py",
+        "workflow/scripts/overview_template.html",
+        "workflow/scripts/rule_overview.py",
+    ]
+    for slug in slugs:
+        if enabled.get("modern_de"):
+            overview_inputs.append(
+                result_root(f"models/{slug}/modern/modern_de.manifest.json")
+            )
+    for sid, rel in (
+        ("gene_families", "gene_families/gene_families.manifest.json"),
+        ("gene_lookup", "gene_lookup/gene_lookup.manifest.json"),
+        ("cross_model", "cross_model/cross_model.manifest.json"),
+        ("qc", "qc/qc.manifest.json"),
+        ("annotation_coverage", "annotation_coverage/annotation_coverage.manifest.json"),
+        ("wgcna", "wgcna/wgcna.manifest.json"),
+    ):
+        if enabled.get(sid):
+            overview_inputs.append(result_root(rel))
+    for slug in slugs:
+        if enabled.get("de_comparison"):
+            overview_inputs.append(
+                result_root(f"models/{slug}/de_comparison/de_comparison.manifest.json")
+            )
+    overview_rels = [
+        "index.html",
+        "overview/overview.manifest.json",
+        "overview/overview_data.json",
+        "overview/findings.tsv",
+        "overview/findings.json",
+        "overview/family_summary.tsv",
+    ]
+    add_step(
+        "overview",
+        kind="reports",
+        scope="global",
+        applicable=True,
+        depends_on=overview_deps,
+        inputs=overview_inputs,
+        outputs_results_rel=overview_rels,
+        outputs_root=[result_root(r) for r in overview_rels],
+    )
+
     # run_manifest (provenance of the whole run: config/plan/git/env/checksums)
     run_manifest_step_ids = (
         ["prepare", "de", "heatmaps", "indetails", "kegg_viz"]
@@ -1565,8 +1679,9 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
             "annotation_coverage",
             "modern_de_design", "modern_de_de", "modern_de_genesets",
             "modern_de_plots", "modern_de", "de_comparison", "de_excel",
-            "enrichplot_viz", "cross_model", "gene_lookup", "wgcna", "survival",
-            "time_course", "reports", "dashboard",
+            "enrichplot_viz", "cross_model", "gene_families", "gene_lookup",
+            "wgcna", "survival", "time_course", "reports", "dashboard",
+            "overview",
         ]
     )
     run_manifest_deps = [
@@ -1650,6 +1765,8 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
             "paired": copy.deepcopy(cfg.get("paired") or {}),
             "cross_model": copy.deepcopy(cfg.get("cross_model") or {}),
             "dashboard": copy.deepcopy(cfg.get("dashboard") or {}),
+            "gene_families": copy.deepcopy(cfg.get("gene_families") or {}),
+            "overview": copy.deepcopy(cfg.get("overview") or {}),
             "de_excel": copy.deepcopy(cfg.get("de_excel") or {}),
             "survival": copy.deepcopy(cfg.get("survival") or {}),
             "time_course": copy.deepcopy(cfg.get("time_course") or {}),

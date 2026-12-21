@@ -121,9 +121,11 @@ TOP_LEVEL_FLAG_SPECS = (
     StepFlagSpec("de_excel", "de_excel", True, "modern"),
     StepFlagSpec("enrichplot_viz", "enrichplot_viz", True, "modern"),
     StepFlagSpec("cross_model", "cross_model", True, "modern"),
+    StepFlagSpec("gene_families", "gene_families", True, "modern"),
     StepFlagSpec("gene_lookup", "gene_lookup", True, "modern"),
     StepFlagSpec("reports", "reports", True, "report"),
     StepFlagSpec("dashboard", "dashboard", True, "report"),
+    StepFlagSpec("overview", "overview", True, "report"),
     StepFlagSpec("wgcna", "wgcna", False, "optin"),
     StepFlagSpec("annotation_coverage", "annotation_coverage", True, "global"),
     StepFlagSpec("qc", "qc", True, "global"),
@@ -218,9 +220,10 @@ PRESET_SPECS = (
     ),
     PresetSpec(
         "full",
-        "All non-opt-in steps: core plus de_excel, cross_model, gene_lookup, dashboard, "
-        "publication and every legacy enrichment/expression-profile flag. Opt-in "
-        "wgcna/survival/time_course steps are never enabled by a preset.",
+        "All non-opt-in steps: core plus de_excel, cross_model, gene_families, "
+        "gene_lookup, dashboard, overview, publication and every legacy "
+        "enrichment/expression-profile flag. Opt-in wgcna/survival/time_course "
+        "steps are never enabled by a preset.",
         _validate_preset_steps("full", _FULL_PRESET_STEPS),
     ),
 )
@@ -367,8 +370,10 @@ TOP_MANIFEST_SPECS = (
     ("survival", "(survival)", "survival/survival.manifest.json"),
     ("time_course", "(time_course)", "time_course/time_course.manifest.json"),
     ("cross_model", "(cross_model)", "cross_model/cross_model.manifest.json"),
+    ("gene_families", "(gene_families)", "gene_families/gene_families.manifest.json"),
     ("gene_lookup", "(gene_lookup)", "gene_lookup/gene_lookup.manifest.json"),
     ("dashboard", "(dashboard)", "dashboard/dashboard.manifest.json"),
+    ("overview", "(overview)", "overview/overview.manifest.json"),
     ("run_manifest", "(run_manifest)", "run_manifest.json"),
     ("publication", "(publication)", "publication/publication.manifest.json"),
 )
@@ -406,12 +411,14 @@ STEP_ORDER = (
         "de_excel",
         "enrichplot_viz",
         "cross_model",
+        "gene_families",
         "gene_lookup",
         "wgcna",
         "survival",
         "time_course",
         "reports",
         "dashboard",
+        "overview",
         "run_manifest",
         "publication",
     )

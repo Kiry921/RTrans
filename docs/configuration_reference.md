@@ -37,6 +37,8 @@ python bin/gen_config_reference.py --check
 | `qc` | no | `object` |  |
 | `de_comparison` | no | `object` |  |
 | `dashboard` | no | `object` |  |
+| `gene_families` | no | `object` |  |
+| `overview` | no | `object` |  |
 | `de_excel` | no | `object` |  |
 | `survival` | no | `object` |  |
 | `time_course` | no | `object` |  |
@@ -450,6 +452,10 @@ Root schema constraints:
 
 - **Type:** `boolean`
 
+#### `steps.gene_families`
+
+- **Type:** `boolean`
+
 #### `steps.gene_lookup`
 
 - **Type:** `boolean`
@@ -483,6 +489,10 @@ Root schema constraints:
 - **Type:** `boolean`
 
 #### `steps.dashboard`
+
+- **Type:** `boolean`
+
+#### `steps.overview`
 
 - **Type:** `boolean`
 
@@ -720,6 +730,122 @@ Root schema constraints:
 - **Default:** `3000`
 - **Constraints:** minimum: `10`
 - **Description:** Maximum rows embedded per declared table (total_rows, shown_rows, truncated and selection are recorded)
+
+### `gene_families`
+
+- **Required:** no
+- **Type:** `object`
+- **Constraints:** additionalProperties: not allowed
+- **Description:** External gene-family sources for the gene_families step (steps.gene_families, default true). Sources are resolved per organism in 'auto' mode (HGNC Gene Groups for human, Ensembl BioMart paralogue groups for Ensembl organisms, eggNOG/PFAM/MapMan for Amaranthus, plus custom_table/import_orthogroups when configured). Raw downloads are cached under resources/annotation_cache/<code>/families/ with URL/release/date/SHA-256 provenance; normalized outputs are written to results/gene_families/.
+
+#### `gene_families.sources`
+
+- **Type:** `oneOf`
+- **Description:** 'auto' (default) resolves external sources for the organism profile, or an explicit list of source ids.
+
+`gene_families.sources` accepts one of the following variants:
+
+1. type `string` — enum: `"auto"`
+2. type `array` — minItems: `1`; uniqueItems: true — items type `string`
+
+#### `gene_families.custom_table`
+
+- **Type:** `string` | `null`
+- **Description:** Optional local path or URL to a family TSV (family_id, family_name, gene_id) or GMT file for any organism.
+
+#### `gene_families.import_orthogroups`
+
+- **Type:** `string` | `null`
+- **Description:** Optional local path or URL to OrthoFinder wide Orthogroups.tsv, a long family_id/gene_id TSV, or eggNOG-mapper annotations for any organism.
+
+#### `gene_families.ensembl_release`
+
+- **Type:** `integer` | `string` | `null`
+- **Constraints:** minimum: `1`
+- **Description:** Optional Ensembl BioMart release pin; the detected mart release is recorded and a mismatch is an explicit source error.
+
+#### `gene_families.refresh`
+
+- **Type:** `boolean`
+- **Default:** `false`
+- **Description:** Ignore cached raw downloads and re-fetch/refresh them.
+
+#### `gene_families.timeout`
+
+- **Type:** `number`
+- **Default:** `120`
+- **Constraints:** exclusiveMinimum: `0`
+- **Description:** Per-download socket timeout in seconds.
+
+#### `gene_families.min_family_size`
+
+- **Type:** `integer`
+- **Default:** `1`
+- **Constraints:** minimum: `1`
+- **Description:** Minimum mapped members per family kept in normalized outputs.
+
+### `overview`
+
+- **Required:** no
+- **Type:** `object`
+- **Constraints:** additionalProperties: not allowed
+- **Description:** Thresholds and explicit caps for the unified offline overview report (steps.overview, default true; results/index.html and results/overview/). Findings are candidate review items aggregated from existing manifest-declared results; descriptive two-sample models never produce significance findings. All caps/truncation are recorded in overview.manifest.json.
+
+#### `overview.padj_threshold`
+
+- **Type:** `number`
+- **Default:** `0.05`
+- **Constraints:** maximum: `1`; exclusiveMinimum: `0`
+- **Description:** FDR threshold for inferential gene/family findings (padj <= threshold).
+
+#### `overview.lfc_threshold`
+
+- **Type:** `number`
+- **Default:** `1.0`
+- **Constraints:** minimum: `0`
+- **Description:** Absolute log2FC threshold for inferential findings.
+
+#### `overview.min_models`
+
+- **Type:** `integer`
+- **Default:** `2`
+- **Constraints:** minimum: `1`
+- **Description:** Minimum number of inferential models for shared/robust gene findings.
+
+#### `overview.max_gene_findings`
+
+- **Type:** `integer`
+- **Default:** `200`
+- **Constraints:** minimum: `1`
+- **Description:** Maximum top-effect gene findings embedded in the overview.
+
+#### `overview.max_family_findings`
+
+- **Type:** `integer`
+- **Default:** `100`
+- **Constraints:** minimum: `1`
+- **Description:** Maximum family-candidate findings.
+
+#### `overview.max_qc_findings`
+
+- **Type:** `integer`
+- **Default:** `200`
+- **Constraints:** minimum: `1`
+- **Description:** Maximum QC/status findings converted to the findings table.
+
+#### `overview.max_families_embedded`
+
+- **Type:** `integer`
+- **Default:** `2000`
+- **Constraints:** minimum: `1`
+- **Description:** Maximum family summaries embedded in overview_data.json/HTML.
+
+#### `overview.max_family_members_embedded`
+
+- **Type:** `integer`
+- **Default:** `50000`
+- **Constraints:** minimum: `1`
+- **Description:** Maximum family membership rows embedded for family cards.
 
 ### `de_excel`
 

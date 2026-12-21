@@ -88,6 +88,7 @@ def _make_project(base: Path, *, results_dir="results", extra_steps=None):
         "de_excel": False,
         "enrichplot_viz": False,
         "cross_model": False,
+        "gene_families": False,
         "gene_lookup": False,
         "annotation_coverage": False,
         "qc": False,
@@ -879,6 +880,13 @@ class RtransStatusReportCacheTests(unittest.TestCase):
                 report_path = results / item["path"]
                 report_path.parent.mkdir(parents=True, exist_ok=True)
                 report_path.write_text("<html>ok</html>", encoding="utf-8")
+            if any(
+                item.get("step") == "overview"
+                for item in plan["expected_outputs"]["top_manifests"]
+            ):
+                (results / "index.html").write_text(
+                    "<html>overview</html>", encoding="utf-8"
+                )
 
             direct = subprocess.run(
                 [

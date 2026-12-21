@@ -20,6 +20,7 @@ pipeline (kept in `legacy/` as a reference implementation).
 | [docs/ru/user_guide.md](docs/ru/user_guide.md) | users (RU) | full Russian user guide: detailed options, outputs and metadata contracts |
 | [docs/configuration_reference.md](docs/configuration_reference.md) | users | generated reference for every `config.yaml` key from the JSON Schema (`workflow/schemas/config.schema.yaml`) |
 | [docs/methods_and_limitations.md](docs/methods_and_limitations.md) | users/reviewers | scientific methods, assumptions, limits and capability statuses |
+| [docs/overview_and_gene_families.md](docs/overview_and_gene_families.md) | users | unified `results/index.html` overview, findings feed and external gene-family sources (`gene_families`, `overview`) |
 | [docs/developer_architecture.md](docs/developer_architecture.md) | developers | architecture, contracts, testing/CI and migration summary (English) |
 | [docs/architecture.md](docs/architecture.md) | developers (RU) | detailed Russian migration journal, audits and implementation evidence |
 | [docs/feasibility/README.md](docs/feasibility/README.md) | reviewers | feasibility-only scoping notes for alternative splicing (#25) and multi-omics (#26) |
@@ -54,7 +55,9 @@ Every capability is explicitly labelled with one of these statuses:
 | Method comparison (`de_comparison`, `steps.de_comparison`) | implemented | issue #16; compares DESeq2/limma estimates on the same effect. Agreement is not independent validation (RU: «согласие методов не является независимой валидацией»); p-values come from MLE tests |
 | DE and expression Excel workbooks (`de_excel`, targets `de_excel_all`, `de_excel_joint_all`) | implemented | issue #27; `steps.de_excel`; pure Python/xlsxwriter; descriptive two-sample models are never ranked as significant |
 | Cross-model overview (`cross_model_all`, `steps.cross_model`) | implemented | issue #17; explicit inferential/descriptive separation; comparability fingerprints (issue #39) with warn-and-retain policy |
-| Gene search and gene card (`gene_lookup_all`, `steps.gene_lookup`) | implemented | issue #19; offline `results/gene_lookup/gene_lookup.html`, `gene_lookup.manifest.json` and TSV/JSON index |
+| Gene search and gene card (`gene_lookup_all`, `steps.gene_lookup`) | implemented | issue #19; offline `results/gene_lookup/gene_lookup.html`, `gene_lookup.manifest.json` and TSV/JSON index; optional gene-family membership section from `gene_families` (issue #62) |
+| External gene-family sources (`gene_families_all`, `steps.gene_families`) | implemented | issue #60; HGNC Gene Groups, Ensembl BioMart paralogue groups, AmaranthusGDB eggNOG/PFAM, MapMan bins, custom family/orthogroup imports; cached provenance under `resources/annotation_cache/<code>/families/`, normalized `results/gene_families/*` |
+| Unified offline overview and findings (`overview_all`, `steps.overview`) | implemented | issue #61; `results/index.html` with biological + QC findings, gene-family browser, links to existing detailed reports; `results/overview/*` JSON/TSV/manifest; see [docs/overview_and_gene_families.md](docs/overview_and_gene_families.md) |
 | Offline interactive dashboard (`dashboard_all`, `steps.dashboard`) | implemented | issue #18; self-contained HTML with static fallback, explicit data caps |
 | Quarto reports (`reports_all`) | implemented | per-model HTML reports and summary report |
 | WGCNA (`wgcna_all`, `steps.wgcna` + `wgcna_groups`) | implemented | any organism; enabled explicitly by config |
@@ -123,13 +126,23 @@ snakemake annotations_all --cores 1
 snakemake modern_de_all --cores 4
 snakemake de_excel_all --cores 1
 snakemake de_excel_joint_all --cores 1
+snakemake gene_families_all --cores 1
 snakemake gene_lookup_all --cores 1
 snakemake all --cores 8
 
-# 4. Validate results and run provenance
+# 4. Open results/index.html and validate results/provenance
 python bin/check_results.py --results results --config config/config.yaml
 python bin/check_run.py --results results
 ```
+
+The unified offline entry point is `results/index.html`: it summarises the
+run, shows a findings feed (biological hits and QC/method caveats), groups
+genes by external family sources, and links to the detailed reports. Gene
+families are resolved from external resources by `gene_families` (human:
+HGNC + Ensembl paralogues, other Ensembl organisms: BioMart paralogues,
+Amaranthus: eggNOG/PFAM/MapMan, or custom/orthogroup imports) with cached
+SHA-256 provenance; see
+[docs/overview_and_gene_families.md](docs/overview_and_gene_families.md).
 
 The example pipeline runs on `config/config.yaml` and `counts_data/` (human
 example). For plants, fungi, yeast or unpublished genomes see organism profiles

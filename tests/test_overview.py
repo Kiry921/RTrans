@@ -11,6 +11,8 @@ from pathlib import Path
 from helpers import ROOT
 
 sys.path.insert(0, str(ROOT / "workflow" / "scripts"))
+import gene_families as gf_mod  # noqa: E402
+import gene_lookup as gl_mod  # noqa: E402
 import overview as ov_mod  # noqa: E402
 
 
@@ -1977,6 +1979,74 @@ class OverviewTests(unittest.TestCase):
                 if f["type"] == "top_effect"
             ]
             self.assertTrue(all(f["evidence"]["rank"] <= 1 for f in top))
+
+    def test_real_gene_families_generator_contract_with_overview_and_gene_lookup(self):
+        with tempfile.TemporaryDirectory() as td:
+            fx = make_fixture(td)
+            root = Path(td)
+            # Annotation cache matching the fixture genes, then real generator output.
+            ann_dir = root / "resources" / "annotation_cache" / "hsa"
+            ann_dir.mkdir(parents=True, exist_ok=True)
+            ann_lines = ["gene_id\tsymbol\tentrez"]
+            for gid, sym in (
+                ("G1", "PTEN"),
+                ("G2", "TP53"),
+                ("G3", "KRAS"),
+                ("G4", "DESC1"),
+                ("G5", "GENE5"),
+                ("G6", "NOPADJ"),
+                ("G7", "GENE7"),
+                ("G8", "GENE8"),
+            ):
+                ann_lines.append(f"{gid}\t{sym}\t")
+            (ann_dir / "annotation.tsv").write_text("\n".join(ann_lines) + "\n", encoding="utf-8")
+            (root / "families.tsv").write_text(
+                "family_id\tfamily_name\tgene_id\n"
+                "REAL_FAM\tReal generated family\tG1\n"
+                "REAL_FAM\tReal generated family\tG2\n"
+                "REAL_FAM\tReal generated family\tG3\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            gf_manifest, gf_payload = gf_mod.generate_gene_families(
+                root,
+                results_dir="results",
+                organism=fx["plan"]["organism"],
+                config={
+                    "gene_families": {
+                        "sources": ["custom_table"],
+                        "custom_table": "families.tsv",
+                    }
+                },
+                created="2026-01-01T00:00:00Z",
+            )
+            self.assertEqual(gf_manifest["status"], "ok")
+            self.assertEqual(gf_payload["manifest"]["default_source"], "custom_table")
+            manifest, payload = self._generate(root)
+            self.assertEqual(manifest["families"]["status"], "ok")
+            self.assertGreaterEqual(payload["families"]["n_families_total"], 1)
+            items = {it["family_id"]: it for it in payload["families"]["items"]}
+            self.assertIn("REAL_FAM", items)
+            real_anchor = gl_mod._family_anchor("custom_table", "REAL_FAM")
+            real_hash = real_anchor.removeprefix("family-")
+            self.assertEqual(items["REAL_FAM"]["anchor"], real_hash)
+            self.assertEqual(items["REAL_FAM"]["family_source"], "custom_table")
+            # Every generated membership gene is present in the family item.
+            members = {m["gene_id"] for m in items["REAL_FAM"]["members"]}
+            self.assertTrue({"G1", "G2", "G3"}.issubset(members))
+            # gene_lookup can consume the same generator output and yields the
+            # identical anchor used by overview and gene-card links.
+            genes = {g: {"gene_id": g, "symbol": None, "families": []} for g in members}
+            warnings = []
+            fam_info = gl_mod.load_gene_families(root, root / "results", genes, warnings)
+            self.assertTrue(fam_info["status"].startswith("ok"), fam_info)
+            anchors = {
+                rec["anchor"]
+                for recs in fam_info["entries"].values()
+                for rec in recs
+                if rec["family_id"] == "REAL_FAM"
+            }
+            self.assertEqual(anchors, {real_anchor})
 
 
 if __name__ == "__main__":

@@ -150,6 +150,7 @@ class CheckResultsTests(unittest.TestCase):
                     "summaries": False, "wgcna": False, "modern_de": True,
                     "enrichplot_viz": False, "annotation_coverage": False,
                     "qc": False, "reports": True, "publication": False, "dashboard": False,
+                    "gene_families": False, "overview": False,
                 },
             }
             cfg_path = tmp / "config.yaml"
@@ -220,6 +221,7 @@ class CheckResultsTests(unittest.TestCase):
                     "prepare": False, "summaries": False, "wgcna": False,
                     "modern_de": False, "qc": False, "reports": False,
                     "annotation_coverage": True, "publication": False, "dashboard": False,
+                    "gene_families": False, "overview": False,
                 },
             }
             cfg_path = tmp / "config.yaml"
@@ -291,6 +293,7 @@ class CheckResultsTests(unittest.TestCase):
                     "de_comparison": False, "de_excel": False, "run_manifest": False,
                     "cross_model": True, "annotation_coverage": False,
                     "qc": False, "reports": False, "publication": False, "dashboard": False,
+                    "gene_families": False, "overview": False,
                 },
             }
             cfg_path = tmp / "config.yaml"
@@ -400,6 +403,7 @@ class CheckResultsTests(unittest.TestCase):
                     "enrichplot_viz": False, "annotation_coverage": False,
                     "qc": False, "reports": False, "run_manifest": False,
                     "cross_model": False, "publication": False, "dashboard": False,
+                    "gene_families": False, "overview": False,
                 },
             }
             cfg_path = tmp / "config.yaml"

@@ -60,6 +60,7 @@ steps:
   de_excel: true
   enrichplot_viz: true
   cross_model: true
+  gene_families: true
   gene_lookup: true
   annotation_coverage: true
   qc: true
@@ -67,6 +68,7 @@ steps:
   reports: true
   publication: true
   dashboard: true
+  overview: true
 modern_de:
   features:
   - deseq2
@@ -97,6 +99,18 @@ dashboard:
   max_heatmap_genes: 40
   max_geneset_heatmap_rows: 40
   max_table_rows: 3000
+gene_families:
+  sources: auto
+  refresh: false
+overview:
+  padj_threshold: 0.05
+  lfc_threshold: 1.0
+  min_models: 2
+  max_gene_findings: 200
+  max_family_findings: 100
+  max_qc_findings: 200
+  max_families_embedded: 2000
+  max_family_members_embedded: 50000
 resources:
   de_threads: 1
   enrichment_threads: 1

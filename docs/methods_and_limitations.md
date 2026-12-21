@@ -191,7 +191,58 @@ metadata profiles/pairing candidates are informational.
   missing.
 - **Limitations:** alias/symbol matching can be ambiguous; always verify the
   candidate's `gene_id`, biotype and description. External links depend on
-  organism profile/ID availability and are not fetched live.
+  organism profile/ID availability and are not fetched live. Optional family
+  membership comes only from the manifest-declared `gene_families` tables and
+  is explicitly `not available` when that step is disabled or invalid.
+
+## External gene-family sources (`gene_families`)
+
+**Status:** implemented (issue #60; `steps.gene_families` default true).
+
+- Resolves external family assignments and writes normalized manifest-declared
+  tables (`results/gene_families/gene_families.tsv`, `family_index.tsv`,
+  `gene_families.manifest.json`). Built-in sources: HGNC Gene Groups (human),
+  Ensembl BioMart within-species paralogue connected components (Ensembl
+  main/plants/fungi/metazoa datasets), AmaranthusGDB eggNOG-mapper
+  `eggNOG_OGs`/`PFAMs` and MapMan bins from the annotation cache, plus
+  `custom_table` (TSV/GMT) and `import_orthogroups` (OrthoFinder wide, long or
+  eggNOG-mapper TSV) for any organism.
+- Raw downloads are cached under `resources/annotation_cache/<code>/families/`
+  with URL/archive, release, fetch date, SHA-256, tool version and
+  mapped/unmapped/ambiguous counts. Ensembl release pins can be checked
+  explicitly; missing annotation cache or unavailable sources produce explicit
+  statuses, never fabricated memberships. The report steps read only the
+  normalized result files (no network at report time).
+- **Limitations:** source coverage depends on organism and external service
+  availability; Ensembl paralogue groups are connected components with
+  generated labels (smallest member gene_id), not curated family names; custom
+  and linum organisms need explicit user imports; multi-source membership is
+  kept separate by `family_source` and never merged across sources; no
+  evolutionary orthology inference is performed beyond the declared source.
+
+## Unified overview and findings (`overview`)
+
+**Status:** implemented (issue #61; `steps.overview` default true).
+
+- Generates the offline entry point `results/index.html` plus
+  `results/overview/` (`overview_data.json`, `findings.tsv/json`,
+  `family_summary.tsv`, `overview.manifest.json`) only from active
+  manifest-declared outputs and cached/declared family tables. Findings
+  combine biological candidates (`shared_hit`/`robust_hit`, `top_effect`,
+  `method_disagreement`, `family_candidate`) and QC/data/method items
+  (`qc_warning`, `design_warning`, `comparability_issue`, `annotation_gap`,
+  `missing_or_skipped_source`, `family_source_unavailable`, `truncation_note`).
+- Descriptive two-sample models never generate significance/top findings;
+  inferential gene findings use the documented method priority per model and
+  preserve all method evidence. Thresholds/caps are read from `overview:` and
+  all truncation is recorded in the manifest.
+- **Limitations:** findings are deterministic aggregations of existing
+  statistical results, not a new hypothesis test or independent validation;
+  shared hits across models/methods on the same samples are not independent
+  replication; `family_candidate` counts are descriptive and size-biased
+  (denominators are shown, no enrichment p-value); the overview links to
+  detailed reports rather than replacing them; browser interaction is verified
+  with automated offline contract tests plus manual checking.
 
 ## Offline dashboard (`dashboard`)
 
