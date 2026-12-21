@@ -39,6 +39,23 @@ fixtures; the checks below are additional real-source smoke tests.
   a 2-gene test annotation; source status `ok`; release/dataset/attributes
   recorded in `gene_families.manifest.json`.
 
+## Server validation on `eimb2-internal`
+
+After the initial workstation SSH endpoint timed out, the internal alias
+`eimb2-internal` (ProxyJump through the public gateway) was used:
+
+- Linux checkout of commit `444f85b` in `/tmp/rtrans_issue60_repo`;
+- new unit tests (`test_gene_families.py`, `test_overview.py`,
+  `test_gene_lookup_families.py`, `test_gene_lookup.py`) — all OK;
+- `ci_smoke` fixture generated and `snakemake all --cores 2` completed 33/33
+  steps in 15.6 s; `check_results.py` (including `(gene_families)` and
+  `(overview)` + `results/index.html`), `check_run.py` (127/127 artifacts) and
+  `check_e2e_fixture.py` passed;
+- real human smoke with HGNC + Ensembl paralogues downloaded HGNC, but the
+  full-genome human BioMart paralogue query did not respond within several
+  minutes. `auto` for human therefore uses HGNC Gene Groups only; Ensembl
+  paralogues remain available via an explicit `gene_families.sources` list.
+
 ## Automated test coverage
 
 `tests/test_gene_families.py` covers mocked HGNC, Ensembl registry+paralogy

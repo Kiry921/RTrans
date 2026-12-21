@@ -417,6 +417,54 @@ class GeneFamiliesProviderTests(unittest.TestCase):
                 {("FAM_A", "G1"), ("FAM_A", "G2")},
             )
 
+    def test_auto_sources_by_organism(self):
+        options = {
+            "sources_mode": "auto",
+            "sources": None,
+            "custom_table": None,
+            "import_orthogroups": None,
+        }
+        self.assertEqual(
+            gf.auto_sources(make_org("human", "hsa", ensembl={"dir": "homo_sapiens"}), options),
+            ["hgnc_gene_groups"],
+        )
+        self.assertEqual(
+            gf.auto_sources(
+                make_org(
+                    "arabidopsis",
+                    "ath",
+                    ensembl={"dir": "arabidopsis_thaliana"},
+                    gene_sets=["go_bp", "mapman"],
+                ),
+                options,
+            ),
+            ["ensembl_paralogues", "mapman_bin"],
+        )
+        self.assertEqual(
+            gf.auto_sources(
+                make_org(
+                    "amaranthus",
+                    "amahy",
+                    functional_source={"type": "amaranth_gdb_v3"},
+                ),
+                options,
+            ),
+            ["eggnog_og", "pfam", "mapman_bin"],
+        )
+        self.assertEqual(gf.auto_sources(make_org("custom", "bench"), options), [])
+        self.assertEqual(
+            gf.auto_sources(
+                make_org("linum", "lus"),
+                {
+                    "sources_mode": "auto",
+                    "sources": None,
+                    "custom_table": "f.tsv",
+                    "import_orthogroups": "o.tsv",
+                },
+            ),
+            ["custom_table", "import_orthogroups"],
+        )
+
     def test_unavailable_sources_and_config_errors(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

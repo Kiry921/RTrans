@@ -736,7 +736,7 @@ Root schema constraints:
 - **Required:** no
 - **Type:** `object`
 - **Constraints:** additionalProperties: not allowed
-- **Description:** External gene-family sources for the gene_families step (steps.gene_families, default true). Sources are resolved per organism in 'auto' mode (HGNC Gene Groups for human, Ensembl BioMart paralogue groups for Ensembl organisms, eggNOG/PFAM/MapMan for Amaranthus, plus custom_table/import_orthogroups when configured). Raw downloads are cached under resources/annotation_cache/<code>/families/ with URL/release/date/SHA-256 provenance; normalized outputs are written to results/gene_families/.
+- **Description:** External gene-family sources for the gene_families step (steps.gene_families, default true). Sources are resolved per organism in 'auto' mode (HGNC Gene Groups for human by default; Ensembl BioMart paralogue groups for other Ensembl organisms; eggNOG/PFAM/MapMan for Amaranthus; plus custom_table/ import_orthogroups when configured; full-genome human Ensembl paralogues can be requested explicitly in `sources`). Raw downloads are cached under resources/annotation_cache/<code>/families/ with URL/release/date/SHA-256 provenance; normalized outputs are written to results/gene_families/.
 
 #### `gene_families.sources`
 

@@ -2668,7 +2668,10 @@ true` без блока модуля) блокируют запуск; пред�
   `gene_families_all`) получает внешние генные семейства и пишет
   нормализованные `results/gene_families/{gene_families.tsv,family_index.tsv,
   gene_families.manifest.json}`:
-  - `human` — HGNC Gene Groups + Ensembl BioMart paralogues;
+  - `human` — `hgnc_gene_groups` (HGNC complete set `gene_group`/`gene_group_id`,
+    pipe-separated multi-membership; `ensembl_paralogues` можно добавить явно в
+    `gene_families.sources`, но полногеномный BioMart-запрос для человека
+    может быть медленным, поэтому в `auto` он не входит);
   - остальные организмы Ensembl (mouse/rat/fly/chimp/zebrafish/worm,
     arabidopsis/medicago, fungi/yeast) — Ensembl BioMart within-species
     paralogues (связные компоненты), для растений также MapMan bins при

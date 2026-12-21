@@ -32,7 +32,7 @@ manifest-declared tables:
 
 | Organism | Automatic source(s) (`sources: auto`) | Notes |
 | --- | --- | --- |
-| human | `hgnc_gene_groups` + `ensembl_paralogues` | HGNC complete set `gene_group`/`gene_group_id` (pipe-separated multi-membership) plus Ensembl BioMart paralogue groups |
+| human | `hgnc_gene_groups` (add `ensembl_paralogues` explicitly if needed) | HGNC complete set `gene_group`/`gene_group_id` (pipe-separated multi-membership). Full-genome human BioMart paralogue queries can be slow, so they are not part of `auto` |
 | mouse, rat, chimp, zebrafish (Ensembl main) | `ensembl_paralogues` | BioMart within-species paralogues grouped into connected components |
 | arabidopsis, medicago (Ensembl Plants) | `ensembl_paralogues` (+ `mapman_bin` when the MapMan collection exists) | MapMan bins are labelled as functional bins, not evolutionary families |
 | fly, worm (Ensembl Metazoa) | `ensembl_paralogues` | metazoa BioMart datasets |
@@ -61,7 +61,7 @@ Example configuration:
 
 ```yaml
 gene_families:
-  sources: auto            # or explicit list, e.g. [hgnc_gene_groups, ensembl_paralogues]
+  sources: auto            # or explicit list, e.g. [hgnc_gene_groups] or [ensembl_paralogues]
   custom_table: null       # path/URL to a family TSV or GMT
   import_orthogroups: null # path/URL to OrthoFinder/long/eggNOG-mapper TSV
   ensembl_release: null    # optional release pin (e.g. 116)

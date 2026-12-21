@@ -253,8 +253,9 @@ Gene-family assignments are separate from functional gene sets: configure the
 `gene_families:` block (`sources: auto` by default) to resolve external
 family resources, or import your own table/GMT (`custom_table`) or
 OrthoFinder/long/eggNOG-mapper orthogroup table (`import_orthogroups`).
-`auto` selects HGNC Gene Groups + Ensembl paralogues for human, Ensembl
-BioMart paralogue groups for other Ensembl organisms, eggNOG/PFAM/MapMan for
+`auto` selects HGNC Gene Groups for human (Ensembl paralogues can be added
+explicitly via `sources`), Ensembl BioMart paralogue groups for other Ensembl
+organisms, eggNOG/PFAM/MapMan for
 Amaranthus, and no automatic source for custom/linum profiles (explicit import
 is required). Raw downloads are cached under
 `resources/annotation_cache/<code>/families/` with URL/release/date/SHA-256

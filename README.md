@@ -139,8 +139,9 @@ The unified offline entry point is `results/index.html`: it summarises the
 run, shows a findings feed (biological hits and QC/method caveats), groups
 genes by external family sources, and links to the detailed reports. Gene
 families are resolved from external resources by `gene_families` (human:
-HGNC + Ensembl paralogues, other Ensembl organisms: BioMart paralogues,
-Amaranthus: eggNOG/PFAM/MapMan, or custom/orthogroup imports) with cached
+HGNC Gene Groups, with Ensembl paralogues available via an explicit `sources`
+list; other Ensembl organisms: BioMart paralogues, Amaranthus:
+eggNOG/PFAM/MapMan, or custom/orthogroup imports) with cached
 SHA-256 provenance; see
 [docs/overview_and_gene_families.md](docs/overview_and_gene_families.md).
 

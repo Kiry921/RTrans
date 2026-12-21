@@ -201,9 +201,11 @@ metadata profiles/pairing candidates are informational.
 
 - Resolves external family assignments and writes normalized manifest-declared
   tables (`results/gene_families/gene_families.tsv`, `family_index.tsv`,
-  `gene_families.manifest.json`). Built-in sources: HGNC Gene Groups (human),
-  Ensembl BioMart within-species paralogue connected components (Ensembl
-  main/plants/fungi/metazoa datasets), AmaranthusGDB eggNOG-mapper
+  `gene_families.manifest.json`). Built-in sources: HGNC Gene Groups (human
+  default; Ensembl paralogues for human are explicit due to slow full-genome
+  BioMart queries), Ensembl BioMart within-species paralogue connected
+  components (other Ensembl main/plants/fungi/metazoa datasets), AmaranthusGDB
+  eggNOG-mapper
   `eggNOG_OGs`/`PFAMs` and MapMan bins from the annotation cache, plus
   `custom_table` (TSV/GMT) and `import_orthogroups` (OrthoFinder wide, long or
   eggNOG-mapper TSV) for any organism.

@@ -1718,9 +1718,13 @@ def auto_sources(organism, options):
     key = _clean(org.get("profile_key")).casefold()
     ens_dir = _clean((org.get("ensembl") or {}).get("dir")).casefold()
     out = []
-    if key == "human" or ens_dir == "homo_sapiens":
+    is_human = key == "human" or ens_dir == "homo_sapiens"
+    if is_human:
+        # HGNC gene groups are curated and fast; the full-genome human
+        # Ensembl BioMart paralogue query can be very slow, so it is opt-in
+        # via an explicit sources list rather than part of 'auto'.
         out.append("hgnc_gene_groups")
-    if _ensembl_spec(org) is not None:
+    elif _ensembl_spec(org) is not None:
         out.append("ensembl_paralogues")
     fs = org.get("functional_source") or {}
     if isinstance(fs, dict) and str(fs.get("type", "")).casefold() == "amaranth_gdb_v3":
