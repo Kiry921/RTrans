@@ -485,6 +485,8 @@ def build_shared_family_db(
     out_path.mkdir(parents=True, exist_ok=True)
     primary_dir = out_path / "primary_proteomes"
     primary_dir.mkdir(parents=True, exist_ok=True)
+    protein_map_dir = out_path / "protein_maps"
+    protein_map_dir.mkdir(parents=True, exist_ok=True)
     release_s = _clean(release)
     if not release_s:
         raise ValueError("release is required")
@@ -538,7 +540,7 @@ def build_shared_family_db(
                 }
             )
         _write_tsv(
-            primary_dir / f"{sp['profile_key']}.protein_map.tsv",
+            protein_map_dir / f"{sp['profile_key']}.protein_map.tsv",
             ["gene_id", "protein_id", "n_isoforms", "length"],
             map_rows,
         )
@@ -652,7 +654,7 @@ def build_shared_family_db(
     ]
     for sp in species:
         files.append(f"primary_proteomes/{sp['profile_key']}.faa")
-        files.append(f"primary_proteomes/{sp['profile_key']}.protein_map.tsv")
+        files.append(f"protein_maps/{sp['profile_key']}.protein_map.tsv")
     file_sizes = {}
     file_sha = {}
     for rel in files:

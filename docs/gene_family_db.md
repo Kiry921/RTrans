@@ -26,7 +26,7 @@ resources/gene_family_db/<release>/
   protein_family.tsv
   reference_proteins.faa
   primary_proteomes/<profile_key>.faa
-  primary_proteomes/<profile_key>.protein_map.tsv
+  protein_maps/<profile_key>.protein_map.tsv
 ```
 
 - `species_registry.tsv` records the registered organism profile, code, taxon,
