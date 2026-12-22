@@ -1670,6 +1670,45 @@
       ],
       "skip_reason": null
     },
+    "gene_panels": {
+      "id": "gene_panels",
+      "kind": "modern",
+      "scope": "global",
+      "applicable": true,
+      "enabled": false,
+      "flag": "gene_panels",
+      "flag_value": false,
+      "flag_source": "default",
+      "manifest_key": null,
+      "depends_on": [
+        "modern_de",
+        "annotation_resources",
+        "enrichplot_viz",
+        "gene_families"
+      ],
+      "inputs": [
+        "config/config.yaml",
+        "workflow/scripts/gene_panels.py",
+        "workflow/scripts/rule_gene_panels.py",
+        "workflow/rules/gene_panels.smk",
+        "results/models/m1c_vs_m1b/modern/modern_de.manifest.json",
+        "results/models/m1c_vs_m1b/enrichplot/enrichplot.manifest.json",
+        "results/models/days_to_last_follow_up/modern/modern_de.manifest.json",
+        "results/models/days_to_last_follow_up/enrichplot/enrichplot.manifest.json",
+        "results/models/days_to_recurrence/modern/modern_de.manifest.json",
+        "results/models/days_to_recurrence/enrichplot/enrichplot.manifest.json",
+        "results/models/bone_vs_ln/modern/modern_de.manifest.json",
+        "results/models/bone_vs_ln/enrichplot/enrichplot.manifest.json",
+        "resources/annotation_cache/hsa/annotation.manifest.json",
+        "results/gene_families/gene_families.manifest.json"
+      ],
+      "outputs": [],
+      "results_outputs": [],
+      "skip_reason": {
+        "code": "disabled_by_config",
+        "detail": "gene_panels=false (default)"
+      }
+    },
     "wgcna": {
       "id": "wgcna",
       "kind": "wgcna",
@@ -2461,6 +2500,12 @@
       "de_comparison",
       "gene_families"
     ],
+    "gene_panels": [
+      "modern_de",
+      "annotation_resources",
+      "enrichplot_viz",
+      "gene_families"
+    ],
     "wgcna": [
       "prepare"
     ],
@@ -2613,6 +2658,10 @@
       "code": "disabled_by_config",
       "detail": "expression_profiles.topgo_enriched=false (config)"
     },
+    "gene_panels": {
+      "code": "disabled_by_config",
+      "detail": "gene_panels=false (default)"
+    },
     "wgcna": {
       "code": "disabled_by_config",
       "detail": "wgcna=false (config)"
@@ -2671,6 +2720,7 @@
       "sources": "auto",
       "refresh": false
     },
+    "gene_panels": {},
     "overview": {
       "padj_threshold": 0.05,
       "lfc_threshold": 1.0,

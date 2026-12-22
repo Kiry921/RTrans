@@ -48,6 +48,7 @@ from rtrans_core.hashing import (
     sha256_file,
 )
 from rtrans_core.paths import default_project_root, display_path
+from gene_panels import configured_panel_output_files
 from step_registry import (
     ENRICHMENT_DBS,
     LEGACY_GLOBAL_STEPS,
@@ -605,6 +606,31 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
     else:
         enabled["gene_lookup"] = True
 
+    # gene_panels (opt-in thematic Excel panels; reads manifest-declared
+    # modern_de/enrichplot/gene_families outputs + annotation cache)
+    flag_path, flag_val, flag_src = flags["gene_panels"]
+    gp_cfg_obj = cfg.get("gene_panels") if isinstance(cfg.get("gene_panels"), dict) else {}
+    gp_cfg_enabled = gp_cfg_obj.get("enabled")
+    if flag_src != "config" and isinstance(gp_cfg_enabled, bool):
+        gp_flag_val = gp_cfg_enabled
+        gp_flag_src = "gene_panels.enabled"
+    else:
+        gp_flag_val = flag_val
+        gp_flag_src = flag_src
+    if not gp_flag_val:
+        enabled["gene_panels"] = False
+        skip_reasons["gene_panels"] = _skip(
+            _SKIP_DISABLED, f"{flag_path}=false ({gp_flag_src})"
+        )
+    elif not enabled["modern_de"]:
+        enabled["gene_panels"] = False
+        skip_reasons["gene_panels"] = _skip(
+            _SKIP_PREREQ,
+            "requires enabled step `modern_de` (steps.modern_de=false)",
+        )
+    else:
+        enabled["gene_panels"] = True
+
     # overview (unified offline entry point results/index.html + findings and
     # family views; reads only active manifest-declared outputs)
     flag_path, flag_val, flag_src = flags["overview"]
@@ -745,6 +771,7 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         or enabled["enrichplot_viz"]
         or enabled["annotation_coverage"]
         or enabled["gene_families"]
+        or enabled["gene_panels"]
         or (enabled["wgcna"] and not legacy_applicable)
     )
     enabled["annotation_resources"] = annotation_needed
@@ -1416,6 +1443,51 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         outputs_root=[result_root(r) for r in gene_lookup_rels],
     )
 
+    # gene_panels (opt-in thematic Excel/TSV exports; active-manifest-only
+    # modern DE/FGSEA, optional enrichplot ORA and gene_families, annotation)
+    gp_output_files = configured_panel_output_files(cfg)
+    if not gp_output_files:
+        gp_output_files = ["gene_panels.manifest.json", "README.txt"]
+    gene_panels_rels = [f"gene_panels/{rel}" for rel in gp_output_files]
+    gene_panels_inputs = [
+        "config/config.yaml",
+        "workflow/scripts/gene_panels.py",
+        "workflow/scripts/rule_gene_panels.py",
+        "workflow/rules/gene_panels.smk",
+    ]
+    for slug in slugs:
+        gene_panels_inputs.append(
+            result_root(f"models/{slug}/modern/modern_de.manifest.json")
+        )
+        if enabled.get("enrichplot_viz"):
+            gene_panels_inputs.append(
+                result_root(f"models/{slug}/enrichplot/enrichplot.manifest.json")
+            )
+    if enabled.get("annotation_resources") and annotation_manifest_in:
+        gene_panels_inputs.append(annotation_manifest_in)
+    if enabled.get("gene_families"):
+        gene_panels_inputs.append(
+            result_root("gene_families/gene_families.manifest.json")
+        )
+    for local_input in custom_annotation_local_inputs(profile, root):
+        shown = _display_path(local_input, root)
+        if shown and shown not in gene_panels_inputs:
+            gene_panels_inputs.append(shown)
+    gene_panels_deps = ["modern_de"] + [
+        sid for sid in ("annotation_resources", "enrichplot_viz", "gene_families")
+        if enabled.get(sid)
+    ]
+    add_step(
+        "gene_panels",
+        kind="modern",
+        scope="global",
+        applicable=True,
+        depends_on=gene_panels_deps,
+        inputs=gene_panels_inputs,
+        outputs_results_rel=gene_panels_rels,
+        outputs_root=[result_root(r) for r in gene_panels_rels],
+    )
+
     # wgcna
     wgcna_inputs = [wgcna_groups_in]
     if legacy_applicable:
@@ -1700,8 +1772,8 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
             "modern_de_design", "modern_de_de", "modern_de_genesets",
             "modern_de_plots", "modern_de", "de_comparison", "de_excel",
             "enrichplot_viz", "cross_model", "gene_families", "gene_lookup",
-            "wgcna", "survival", "time_course", "reports", "dashboard",
-            "overview",
+            "gene_panels", "wgcna", "survival", "time_course", "reports",
+            "dashboard", "overview",
         ]
     )
     run_manifest_deps = [
@@ -1786,6 +1858,7 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
             "cross_model": copy.deepcopy(cfg.get("cross_model") or {}),
             "dashboard": copy.deepcopy(cfg.get("dashboard") or {}),
             "gene_families": copy.deepcopy(cfg.get("gene_families") or {}),
+            "gene_panels": copy.deepcopy(cfg.get("gene_panels") or {}),
             "overview": copy.deepcopy(cfg.get("overview") or {}),
             "de_excel": copy.deepcopy(cfg.get("de_excel") or {}),
             "survival": copy.deepcopy(cfg.get("survival") or {}),

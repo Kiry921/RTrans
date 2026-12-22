@@ -565,6 +565,68 @@ def gene_lookup_targets():
     return [norm_smk_path(os.path.join(RESULTS, "gene_lookup", "gene_lookup.manifest.json"))]
 
 
+def gene_panels_config():
+    """Optional `gene_panels:` options mapping passed to the panels step."""
+    raw = config.get("gene_panels", {})
+    return raw if isinstance(raw, dict) else {}
+
+
+def gene_panels_config_b64():
+    """Pass optional `gene_panels:` options to the step (effective config)."""
+    return base64.b64encode(
+        json.dumps(gene_panels_config(), ensure_ascii=False, default=str).encode("utf-8")
+    ).decode("ascii")
+
+
+def gene_panels_models_b64():
+    """Pass configured model names/slugs/contrasts to the gene_panels step."""
+    return base64.b64encode(
+        json.dumps(MODELS, ensure_ascii=False, default=str).encode("utf-8")
+    ).decode("ascii")
+
+
+def gene_panels_targets():
+    state = plan_step_state("gene_panels")
+    if state is not None:
+        if state.get("enabled"):
+            return [norm_smk_path(os.path.join(RESULTS, "gene_panels", "gene_panels.manifest.json"))]
+        return []
+    if step_enabled("gene_panels", False):
+        return [norm_smk_path(os.path.join(RESULTS, "gene_panels", "gene_panels.manifest.json"))]
+    if gene_panels_config().get("enabled") is True:
+        return [norm_smk_path(os.path.join(RESULTS, "gene_panels", "gene_panels.manifest.json"))]
+    return []
+
+
+def gene_panels_inputs(wildcards=None):
+    inputs = {
+        "config": norm_smk_path(os.path.join(ROOT, "config", "config.yaml")),
+        "plan": norm_smk_path(ANALYSIS_PLAN_TARGET),
+        "scripts": norm_smk_paths(script_list(
+            "rule_gene_panels.py", "gene_panels.py", "analysis_plan.py"
+        )),
+    }
+    for i, cfg_file in enumerate(CONFIG_SOURCES):
+        inputs[f"config_source_{i}"] = norm_smk_path(cfg_file)
+    for m in MODELS:
+        mp = plan_model_manifests(m["slug"])
+        modern_rel = mp.get("modern") or f"models/{m['slug']}/modern/modern_de.manifest.json"
+        inputs[f"modern_{m['slug']}"] = _plan_result_path(modern_rel)
+        if (plan_step_state("enrichplot_viz") or {}).get("enabled"):
+            rel = mp.get("enrichplot")
+            if rel:
+                inputs[f"enrichplot_{m['slug']}"] = _plan_result_path(rel)
+    if (plan_step_state("annotation_resources") or {}).get("enabled"):
+        inputs["annotation_manifest"] = norm_smk_path(ANNOTATION_MANIFEST)
+    if (plan_step_state("gene_families") or {}).get("enabled"):
+        inputs["gene_families_manifest"] = norm_smk_path(os.path.join(
+            RESULTS, "gene_families", "gene_families.manifest.json"
+        ))
+    for i, p in enumerate(custom_annotation_local_inputs(ORGANISM, ROOT)):
+        inputs[f"custom_input_{i}"] = norm_smk_path(p)
+    return inputs
+
+
 def wgcna_targets():
     state = plan_step_state("wgcna")
     if state is not None and state.get("enabled"):
@@ -845,6 +907,7 @@ def pipeline_output_targets():
         + cross_model_targets()
         + gene_families_targets()
         + gene_lookup_targets()
+        + gene_panels_targets()
         + wgcna_targets()
         + qc_targets()
         + survival_targets()

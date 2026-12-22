@@ -1174,6 +1174,36 @@ def collect_warnings_and_fallbacks(root, config: dict, plan: dict,
                     status_reason=src.get("status_detail"),
                 )
 
+    # Gene-panel export warnings/statuses (opt-in thematic Excel panels).
+    gp_manifest = _read_json_if_exists(
+        results_abs / "gene_panels" / "gene_panels.manifest.json"
+    )
+    if isinstance(gp_manifest, dict):
+        for w in gp_manifest.get("warnings") or []:
+            if isinstance(w, dict):
+                code = w.get("code") or "gene_panels_warning"
+                msg = w.get("message") or f"gene_panels warning {code}"
+                sev = w.get("severity") or "warning"
+                details = w.get("details") if isinstance(w.get("details"), dict) else {}
+                _add_warning(
+                    warnings, f"gene_panels_{code}", "gene_panels", msg,
+                    severity=sev, **({"details": details} if details else {}),
+                )
+            elif str(w or "").strip():
+                _add_warning(
+                    warnings, "gene_panels_warning", "gene_panels", str(w),
+                    severity="warning",
+                )
+        for entry in gp_manifest.get("fallbacks") or []:
+            if not isinstance(entry, dict):
+                continue
+            code = entry.get("code") or "gene_panels_fallback"
+            _add_fallback(
+                fallbacks, code, "gene_panels",
+                entry.get("message") or f"gene_panels fallback {code}",
+                **({"details": entry.get("details")} if isinstance(entry.get("details"), dict) else {}),
+            )
+
     # Annotation coverage unavailable statuses.
     cov_dir = results_abs / "annotation_coverage"
     cov_manifest = _read_json_if_exists(cov_dir / "annotation_coverage.manifest.json")

@@ -134,6 +134,11 @@ defaults:
     rule: cross_model
     threads: {default: 1}
     mem_mb: {config_key: resources.cross_model_mem_mb, default: 8000}
+  gene_panels:
+    rule_file: workflow/rules/gene_panels.smk
+    rule: gene_panels
+    threads: {default: 1}
+    mem_mb: {config_key: resources.gene_panels_mem_mb, default: 4000}
   wgcna:
     rule_file: workflow/rules/wgcna.smk
     rule: wgcna

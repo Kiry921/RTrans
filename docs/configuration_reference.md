@@ -37,6 +37,7 @@ python bin/gen_config_reference.py --check
 | `qc` | no | `object` |  |
 | `de_comparison` | no | `object` |  |
 | `dashboard` | no | `object` |  |
+| `gene_panels` | no | `object` |  |
 | `gene_families` | no | `object` |  |
 | `overview` | no | `object` |  |
 | `de_excel` | no | `object` |  |
@@ -465,6 +466,10 @@ Root schema constraints:
 
 - **Type:** `boolean`
 
+#### `steps.gene_panels`
+
+- **Type:** `boolean`
+
 #### `steps.annotation_coverage`
 
 - **Type:** `boolean`
@@ -735,6 +740,66 @@ Root schema constraints:
 - **Default:** `3000`
 - **Constraints:** minimum: `10`
 - **Description:** Maximum rows embedded per declared table (total_rows, shown_rows, truncated and selection are recorded)
+
+### `gene_panels`
+
+- **Required:** no
+- **Type:** `object`
+- **Constraints:** additionalProperties: not allowed
+- **Description:** Opt-in thematic gene-panel Excel/TSV exports (steps.gene_panels or gene_panels.enabled, default false; requires modern_de). Built-in panels cell_wall, lignin and phenylpropanoid are candidate filters based on annotation keywords, GO and InterPro terms; custom panels can be added under `panels`. Outputs: results/gene_panels/<panel>.xlsx and companion TSVs plus gene_panels.manifest.json. Missing values are explicit NA.
+
+#### `gene_panels.enabled`
+
+- **Type:** `boolean` | `null`
+- **Default:** `false`
+- **Description:** Optional alternative enable flag (steps.gene_panels explicit value remains authoritative). Default false.
+
+#### `gene_panels.padj_threshold`
+
+- **Type:** `number`
+- **Default:** `0.05`
+- **Constraints:** minimum: `0`; maximum: `1`
+- **Description:** Per-method significance threshold (finite padj < value).
+
+#### `gene_panels.lfc_threshold`
+
+- **Type:** `number`
+- **Default:** `1.0`
+- **Constraints:** minimum: `0`
+- **Description:** Per-method absolute effect threshold (finite |log2FC| >= value).
+
+#### `gene_panels.builtin_panels`
+
+- **Type:** `array`
+- **Default:** `["cell_wall", "lignin", "phenylpropanoid"]`
+- **Constraints:** uniqueItems: true
+- **Description:** Built-in panels to generate (order preserved in outputs).
+- **Array items:** `string` (enum: `"cell_wall"`, `"lignin"`, `"phenylpropanoid"`)
+
+#### `gene_panels.panels`
+
+- **Type:** `object`
+- **Constraints:** additionalProperties: not allowed
+- **Description:** Custom panel definitions keyed by panel id (may override fields of a built-in panel id). At least one panel must be active.
+
+#### `gene_panels.include_self_clusters`
+
+- **Type:** `boolean`
+- **Default:** `false`
+- **Description:** Include diamond_self_clusters (within-organism paralog clusters) in Gene_families.
+
+#### `gene_panels.include_full_matrix`
+
+- **Type:** `boolean`
+- **Default:** `true`
+- **Description:** Include DE_full Excel sheet (full TSV.gz is always written).
+
+#### `gene_panels.max_excel_rows`
+
+- **Type:** `integer`
+- **Default:** `800000`
+- **Constraints:** minimum: `1`
+- **Description:** Safe row limit for the DE_full Excel sheet; when genes x models exceeds it (or Excel limits) the sheet is skipped with an explicit warning and the full matrix remains in <panel>_de_full.tsv.gz.
 
 ### `gene_families`
 

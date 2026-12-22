@@ -543,6 +543,11 @@ def main() -> int:
             n_real, n_listed, probs, _ = check_step_dir(gf_dir, args.allow_empty)
             total_problems += len(probs)
             rows.append(("(gene_families)", "gene_families", n_real, n_listed, probs))
+        gp_dir = res / "gene_panels"
+        if gp_dir.exists():
+            n_real, n_listed, probs, _ = check_step_dir(gp_dir, args.allow_empty)
+            total_problems += len(probs)
+            rows.append(("(gene_panels)", "gene_panels", n_real, n_listed, probs))
         pub_dir = res / "publication"
         if pub_dir.exists():
             n_real, n_listed, probs, _ = check_step_dir(pub_dir, args.allow_empty)

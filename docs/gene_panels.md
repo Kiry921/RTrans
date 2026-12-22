@@ -1,0 +1,155 @@
+# Тематические панели генов (`gene_panels`, opt-in)
+
+`gene_panels` — отдельный опциональный шаг RTrans и CLI
+`bin/rtrans-gene-panel`, который собирает уже готовые результаты
+(`modern_de`, `enrichplot_viz`, `gene_families`, аннотацию и GO/InterPro) в
+фильтруемые Excel-книги и TSV-таблицы по выбранной теме. По умолчанию шаг
+выключен; включается явно:
+
+```yaml
+steps:
+  gene_panels: true          # или gene_panels.enabled: true
+gene_panels:
+  padj_threshold: 0.05
+  lfc_threshold: 1.0
+  builtin_panels: [cell_wall, lignin, phenylpropanoid]
+  include_self_clusters: false
+  include_full_matrix: true
+  max_excel_rows: 800000
+```
+
+Требуется включённый `modern_de`; для ORA/семейств шаг использует
+`enrichplot_viz`/`gene_families`, если они включены. Если их нет, соответствующие
+колонки/листы заполняются явными `NA`/предупреждениями, без скрытого
+заполнения нулями.
+
+## Встроенные панели
+
+Версия пресетов: `builtin_panels_version = 1`. Определения — фильтры
+кандидатов по ключевым словам аннотации (InterPro-описания), GO-терминам и
+InterPro-терминам:
+
+- `cell_wall` — биогенез/ремоделирование клеточной стенки: целлюлозные и
+  каллозные синтазы, экспансины, ксилоглюкан/ксилан/пектин/арабиногалактан/
+  экстенсин/fasciclin, пектинэстеразы и их ингибиторы, полигалактуроназы,
+  пектатлиазы, GT61/GAUT/Exostosin и др.;
+- `lignin` — монолигнольный путь и лигнификация: PAL, C4H, 4CL, HCT/C3H,
+  CCoAOMT/COMT, CCR, CAD, F5H, лакказы, plant/secretory peroxidase,
+  dirigent/DESIGUAL, PCBER и др.;
+- `phenylpropanoid` — более широкий фенилпропаноидный/флавоноидный путь:
+  гены лигнина + chalcone synthase/isomerase, flavonoid reductase,
+  дигидрофлавонолредуктаза и родственные ферменты.
+
+Пересечения сохраняются: `Genes` содержит булевы колонки `in_cell_wall`,
+`in_lignin`, `in_phenylpropanoid` (и `panel_categories`); `lignin` входит в
+`phenylpropanoid`, а `cell_wall` — отдельная тематическая категория.
+
+Пользовательские панели задаются в `gene_panels.panels` (id по маске
+`^[a-z0-9_]+$`):
+
+```yaml
+gene_panels:
+  panels:
+    my_genes:
+      label: "Мои гены"
+      annotation_regex: "laccase|expansin"   # строка или список regex
+      go_terms: [GO:0042545, GO:0009664]
+      interpro_terms: [IPR017761]
+      explicit_genes: [g123, g456]
+```
+
+Ключи панели можно переопределять для встроенного id; `annotation_regex`
+применяется к `description`, `go_terms`/`interpro_terms` — к
+TERM2GENE-таблицам, `explicit_genes` добавляет гены вручную.
+
+## Excel-книга
+
+Для каждой панели создаётся `results/gene_panels/<panel>.xlsx`:
+
+- `README` — пороги, консенсус методов, направления, инструкция по фильтрам,
+  ограничения интерпретации и предупреждения сборки;
+- `Genes` — гены панели, аннотация, доказательства (`annotation`/`GO`/
+  `InterPro`/`explicit`), термины, семейства, категории и сводка по моделям;
+- `DE_significant` — строки `ген × модель`, значимые хотя бы одним методом
+  (`padj < padj_threshold` и `|log2FC| >= lfc_threshold`);
+- `DE_full` — все гены панели × все модели (если `genes × models` не
+  превышает `max_excel_rows` и лимит Excel; иначе лист пропускается с
+  предупреждением, полная матрица остаётся в `<panel>_de_full.tsv.gz`);
+- `Model_summary` — число значимых генов по моделям (`any`/`majority2`/`all3`,
+  up/down), счётчики категорий и топ релевантных терминов FGSEA/ORA;
+- `Enrichment` — FGSEA/ORA по терминам, релевантным панели (по ID терминов и
+  regex названий), с `leading_edge`, пересечением с генами панели, `padj`/`NES`
+  или `p_adjust`/`FoldEnrichment`/`Count`;
+- `Cross_model_top` — гены, отсортированные по числу моделей значимости;
+- `Gene_families` — членство в семействах и другие члены семейства в организме
+  (для `shared_orthofinder_db_diamond` — гомология, для `diamond_self_clusters`
+  — внутривидовые паралоги; последние включаются только при
+  `include_self_clusters: true`);
+- `Sources` — параметры панели, версии, даты, счётчики строк и SHA-256
+  манифестов/входных таблиц.
+
+Все листы имеют закреплённую шапку и автофильтр; для `consensus`/`direction`
+применена подсветка. Рядом пишутся TSV:
+`<panel>_genes.tsv`, `<panel>_de_significant.tsv`, `<panel>_de_full.tsv.gz`,
+`<panel>_model_summary.tsv`, `<panel>_enrichment.tsv`,
+`<panel>_cross_model_top.tsv`, `<panel>_families.tsv`,
+`<panel>_sources.tsv`, а также общий `gene_panels.manifest.json` и `README.txt`.
+
+## Методы, консенсус и направления
+
+- Три инференциальных метода: `DESeq2 + apeglm` (shrunken log2FC),
+  `limma-voom`, `limma-trend` (unshrunken log2FC). Они используют одни и те же
+  образцы и **не являются независимой валидацией**.
+- `consensus`: `all3` = 3 значимых метода, `majority2` = ровно 2, `any` = ровно
+  1, `none` = 0. Для фильтра «>= 2 методов» используйте булевы `is_majority2` и
+  `is_all3`.
+- Направление всегда относительно числителя контраста (`numerator` vs
+  `denominator`): `log2FC > 0` = выше в numerator; `direction` — up/down/mixed
+  по значимым методам, `direction_primary` — знак DESeq2+apeglm (или первого
+  доступного метода).
+- Отсутствующие значения записываются как явные `NA`, без заполнения нулями.
+
+## CLI
+
+```bash
+# список встроенных панелей
+python bin/rtrans-gene-panel --list-builtin
+
+# все встроенные панели по результатам и конфигу
+python bin/rtrans-gene-panel --config config/config.yaml --results results \
+  --out results/gene_panels --all-builtin
+
+# только панель клеточной стенки
+python bin/rtrans-gene-panel --config config/config.yaml --results results \
+  --out results/gene_panels --panel cell_wall
+
+# разовая пользовательская панель без правки config.yaml
+python bin/rtrans-gene-panel --results results --config config/config.yaml \
+  --out /tmp/my_panel --panel my_panel \
+  --annotation-regex "laccase|expansin" --go-terms GO:0042545 --genes g123
+```
+
+CLI читает только manifest-declared файлы (`modern_de.manifest.json`,
+`enrichplot.manifest.json`, `gene_families.manifest.json`) и аннотацию
+(`--annotation`, либо путь из конфига/кэша). Выходная директория управляется
+целиком: при запуске она очищается от старых файлов, чтобы манифест и
+`bin/check_results.py` оставались согласованными.
+
+## Snakemake
+
+```bash
+# один раз собрать панели, не перезапуская весь пайплайн
+snakemake gene_panels_all --cores 1
+```
+
+Цель `gene_panels_all` включена в общий `all` только когда шаг разрешён явно;
+результаты покрываются `run_manifest.json` и проверяются
+`python bin/check_results.py --results results --config config/config.yaml`.
+
+## Ограничения
+
+Панель — тематический фильтр кандидатов, а не доказательство функции.
+Ортогруппа (`OG...`) — контекст гомологии, не название функции; проверяйте
+аннотацию, экспрессию и литературу. FGSEA/ORA в книге ограничены терминами,
+релевантными панели (по ID и regex названий); полные таблицы обогащения
+остаются в `results/models/<slug>/modern/` и `results/models/<slug>/enrichplot/`.

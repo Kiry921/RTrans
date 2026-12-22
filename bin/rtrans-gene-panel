@@ -1,0 +1,13 @@
+#!/usr/bin/env python3
+"""CLI wrapper for building thematic RTrans gene-panel Excel workbooks."""
+
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "workflow" / "scripts"))
+
+from gene_panels import _main  # noqa: E402
+
+if __name__ == "__main__":
+    sys.exit(_main())

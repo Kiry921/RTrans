@@ -437,6 +437,26 @@ def _validate_gene_lookup_config(config):
     return errors
 
 
+def _validate_gene_panels_config(config):
+    """Validate optional steps.gene_panels flag and `gene_panels:` options."""
+    errors = []
+    steps = config.get("steps")
+    if isinstance(steps, dict) and "gene_panels" in steps and not isinstance(
+        steps["gene_panels"], bool
+    ):
+        errors.append("`steps.gene_panels` must be a boolean")
+    try:
+        from gene_panels import normalize_gene_panels_config
+    except Exception as exc:  # pragma: no cover - import failure path
+        errors.append(f"cannot validate gene_panels configuration: {exc}")
+        return errors
+    try:
+        normalize_gene_panels_config(config.get("gene_panels"))
+    except ValueError as exc:
+        errors.append(str(exc))
+    return errors
+
+
 def _validate_de_excel_config(config):
     """Validate optional `de_excel:` options and steps.de_excel (issue #27).
 
@@ -2764,6 +2784,12 @@ def validate_workflow_config(
     checks.append({
         "name": "gene_families_config",
         "status": "failed" if len(errors) > gf_before else "passed",
+    })
+    gp_before = len(errors)
+    errors.extend(_validate_gene_panels_config(config))
+    checks.append({
+        "name": "gene_panels_config",
+        "status": "failed" if len(errors) > gp_before else "passed",
     })
     ov_before = len(errors)
     errors.extend(_validate_overview_config(config))
