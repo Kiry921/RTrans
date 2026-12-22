@@ -75,7 +75,8 @@ RESOURCES = (
 
 
 def fetch_functional_db(root, out_dir=None, *, chunk_size=DEFAULT_CHUNK_SIZE,
-                        retries=DEFAULT_RETRIES, refresh=False, only=None):
+                        retries=DEFAULT_RETRIES, refresh=False, only=None,
+                        timeout=120):
     root = Path(root).resolve()
     out = Path(out_dir) if out_dir else root / "resources" / "functional_db"
     if not out.is_absolute():
@@ -93,7 +94,7 @@ def fetch_functional_db(root, out_dir=None, *, chunk_size=DEFAULT_CHUNK_SIZE,
         try:
             meta = download_file_chunked(
                 spec["url"], dest, chunk_size=chunk_size, retries=retries,
-                refresh=refresh,
+                refresh=refresh, timeout=timeout,
             )
             entry.update({
                 "status": "ok",
@@ -148,12 +149,14 @@ def main(argv=None):
     ap.add_argument("--out-dir", default=None, help="cache directory (default: resources/functional_db)")
     ap.add_argument("--chunk-size", type=int, default=DEFAULT_CHUNK_SIZE)
     ap.add_argument("--retries", type=int, default=DEFAULT_RETRIES)
+    ap.add_argument("--timeout", type=float, default=120.0)
     ap.add_argument("--refresh", action="store_true")
     ap.add_argument("--only", action="append", default=[], help="resource id or group (repeatable)")
     args = ap.parse_args(argv)
     manifest, out = fetch_functional_db(
         args.root, args.out_dir, chunk_size=args.chunk_size,
         retries=args.retries, refresh=args.refresh, only=args.only or None,
+        timeout=args.timeout,
     )
     print(json.dumps({
         "status": manifest["status"],
