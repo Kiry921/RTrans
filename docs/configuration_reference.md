@@ -945,6 +945,10 @@ Root schema constraints:
 
 - **Type:** `string` | `null`
 
+#### `plant_annotation.external_db_dir`
+
+- **Type:** `string` | `null`
+
 ### `regulator_activity`
 
 - **Required:** no

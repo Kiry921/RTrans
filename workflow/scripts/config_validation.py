@@ -475,7 +475,7 @@ def _validate_advanced_steps_config(config):
         "de_uncertainty": {"padj_threshold", "lfc_threshold", "padj_thresholds", "lfc_thresholds"},
         "enrichment_modules": {"padj_threshold", "jaccard_threshold", "max_terms", "min_leading_edge"},
         "pathway_activity_de": {"padj_threshold"},
-        "plant_annotation": {"tf_mapping", "cazy_mapping", "mapman_mapping"},
+        "plant_annotation": {"tf_mapping", "cazy_mapping", "mapman_mapping", "external_db_dir"},
         "regulator_activity": {"tf_targets", "min_targets", "top_targets", "min_correlation"},
         "contrast_meta": {"contrast_groups", "padj_threshold", "lfc_threshold"},
         "robustness": {"models", "padj_threshold", "lfc_threshold", "surrogate_pcs", "max_models"},

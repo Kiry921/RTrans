@@ -822,12 +822,116 @@ def _classify_functional(description, tf_fams, cazy_fams):
     return _unique_ordered(classes)
 
 
+def _load_planttfdb_orthology_mapping(root, results, cfg, ext_db_dir):
+    """Map PlantTFDB TF families onto organism genes via shared OrthoFinder DB."""
+    tf_dir = Path(ext_db_dir) / "planttfdb"
+    if not tf_dir.is_dir():
+        return {}, None
+    species_map = {
+        "Ath": "arabidopsis", "Mtr": "medicago",
+        "Lus": "linum", "Ahy": "amaranthus",
+    }
+    ref_tf = defaultdict(lambda: defaultdict(set))
+    for code, pk in species_map.items():
+        p = tf_dir / f"{code}_TF_list.txt.gz"
+        if not p.is_file():
+            p = tf_dir / f"{code}_TF_list.txt"
+        if not p.is_file():
+            continue
+        try:
+            opener = gzip.open if str(p).endswith(".gz") else open
+            with opener(p, "rt", encoding="utf-8-sig", newline="") as fh:
+                reader = csv.DictReader(fh, delimiter="\t")
+                for row in reader:
+                    gid = _clean_str(row.get("Gene_ID"))
+                    fam = _clean_str(row.get("Family"))
+                    if gid and fam:
+                        ref_tf[pk][gid].add(fam)
+        except Exception:
+            continue
+    if not ref_tf:
+        return {}, None
+    # shared DB members
+    db_path = None
+    gf_cfg = cfg.get("gene_families") if isinstance(cfg.get("gene_families"), dict) else {}
+    shared = gf_cfg.get("shared_db")
+    if isinstance(shared, dict):
+        db_path = shared.get("path")
+    elif isinstance(shared, str):
+        db_path = shared
+    if not db_path:
+        # try gene_families manifest sources
+        mf = results / "gene_families" / "gene_families.manifest.json"
+        if mf.is_file():
+            try:
+                man = _read_json(mf)
+                for src in man.get("sources") or []:
+                    if isinstance(src, dict) and src.get("db_path"):
+                        db_path = src["db_path"]
+                        break
+            except Exception:
+                pass
+    if not isinstance(db_path, str) or not db_path.strip():
+        return {}, None
+    dp = Path(db_path)
+    if not dp.is_absolute():
+        dp = root / dp
+    members_file = dp / "members.tsv"
+    if not members_file.is_file():
+        return {}, None
+    family_tf = defaultdict(set)
+    try:
+        with open(members_file, "r", encoding="utf-8-sig", newline="") as fh:
+            for row in csv.DictReader(fh, delimiter="\t"):
+                pk = _clean_str(row.get("profile_key"))
+                if pk not in ref_tf:
+                    continue
+                gid = _clean_str(row.get("gene_id"))
+                fam = _clean_str(row.get("family_id"))
+                if gid and fam and gid in ref_tf[pk]:
+                    family_tf[fam].update(ref_tf[pk][gid])
+    except Exception:
+        return {}, None
+    if not family_tf:
+        return {}, None
+    # Kuban/organism gene -> family from gene_families output
+    gene_family = {}
+    gf_manifest = results / "gene_families" / "gene_families.manifest.json"
+    if gf_manifest.is_file():
+        try:
+            gf = _read_json(gf_manifest)
+            rel = _find_declared(gf, ["gene_families.tsv"])
+            if rel:
+                p = gf_manifest.parent / rel
+                if p.is_file():
+                    with open(p, "r", encoding="utf-8-sig", newline="") as fh:
+                        for row in csv.DictReader(fh, delimiter="\t"):
+                            gid = _clean_str(row.get("gene_id"))
+                            fid = _clean_str(row.get("family_id"))
+                            src = _clean_str(row.get("family_source"))
+                            if gid and fid and src != "diamond_self_clusters":
+                                gene_family[gid] = fid
+        except Exception:
+            pass
+    mapping = {}
+    for gid, fam in gene_family.items():
+        fams = family_tf.get(fam)
+        if fams:
+            mapping[gid] = set(fams)
+    return mapping, tf_dir
+
+
 def generate_plant_annotation(root, results_dir, config=None, config_path=None,
                               models=None, out_dir=None):
     root = Path(root).resolve()
     results = _results_abs(root, results_dir)
     cfg = _load_cfg(config, config_path)
     opts = cfg.get("plant_annotation") if isinstance(cfg.get("plant_annotation"), dict) else {}
+    ext_db_cfg = opts.get("external_db_dir") or "resources/functional_db"
+    ext_db_dir = Path(ext_db_cfg)
+    if not ext_db_dir.is_absolute():
+        ext_db_dir = root / ext_db_dir
+    tfdb_mapping, tfdb_dir = _load_planttfdb_orthology_mapping(root, results, cfg, ext_db_dir)
     out = Path(out_dir) if out_dir else results / "plant_annotation"
     if not out.is_absolute():
         out = root / out
@@ -872,10 +976,18 @@ def generate_plant_annotation(root, results_dir, config=None, config_path=None,
         mapman = []
         if "tf" in ext_maps:
             tf = _unique_ordered(list(ext_maps["tf"].get(gid, ())) + tf)
+        tfdb_fams = sorted(tfdb_mapping.get(gid, ()))
+        if tfdb_fams:
+            tf = _unique_ordered(tfdb_fams + tf)
         if "cazy" in ext_maps:
             cazy = _unique_ordered(list(ext_maps["cazy"].get(gid, ())) + cazy)
         if "mapman" in ext_maps:
             mapman = sorted(ext_maps["mapman"].get(gid, ()))
+        evidence_parts = ["rule_based"]
+        if ext_maps:
+            evidence_parts.append("external_mapping")
+        if tfdb_fams:
+            evidence_parts.append("planttfdb_orthology")
         rows.append({
             "gene_id": gid,
             "symbol": rec.get("symbol") or gid,
@@ -884,8 +996,8 @@ def generate_plant_annotation(root, results_dir, config=None, config_path=None,
             "cazy_family": ";".join(cazy),
             "functional_class": ";".join(func),
             "mapman_bin": ";".join(mapman) if mapman else None,
-            "evidence_source": "rule_based" if not ext_maps else "rule_based+external_mapping",
-            "external_mapping_used": bool(ext_maps),
+            "evidence_source": "+".join(evidence_parts),
+            "external_mapping_used": bool(ext_maps or tfdb_fams),
         })
         for fam in tf:
             summary[f"tf_family:{fam}"] += 1
@@ -913,9 +1025,14 @@ def generate_plant_annotation(root, results_dir, config=None, config_path=None,
             "n_cazy_genes": sum(1 for r in rows if r["cazy_family"]),
             "n_unclassified": summary.get("unclassified", 0),
             "external_mappings": {k: display_path(v, root) for k, v in ext.items()},
+            "planttfdb": {
+                "dir": display_path(tfdb_dir, root) if tfdb_dir else None,
+                "genes_with_orthology_tf_family": len(tfdb_mapping),
+                "n_families": len({f for fams in tfdb_mapping.values() for f in fams}),
+            },
             "notes": [
                 "TF family and CAZy/functional classes are rule-based candidates derived from annotation descriptions; verify before publication.",
-                "External mapping tables (tf_mapping/cazy_mapping/mapman_mapping) are used when configured.",
+                "External mapping tables (tf_mapping/cazy_mapping/mapman_mapping) and cached PlantTFDB TF lists (via shared OrthoFinder orthology) are used when available.",
             ],
         },
         warnings,

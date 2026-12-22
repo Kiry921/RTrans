@@ -67,6 +67,21 @@ external_validation:
   replication_tables: {}
 ```
 
+## Загрузка внешних баз
+
+Публичные базы скачиваются чанками (по умолчанию 64 КБ, `Range`/resume,
+retry, SHA-256) в `resources/functional_db/`:
+
+```bash
+python bin/rtrans-fetch-functional-db --root . --chunk-size 65536
+```
+
+Кэшируются PlantTFDB TF-списки (Arabidopsis, Medicago truncatula, Linum,
+Amaranthus), CAZy data archive и MapMan X9.0 diagrams. `plant_annotation`
+автоматически использует PlantTFDB TF-семейства, перенесённые через общую
+OrthoFinder-базу (`planttfdb_orthology`), а также локальные
+`tf_mapping`/`cazy_mapping`/`mapman_mapping`, если они заданы.
+
 ## Ограничения
 
 - `de_uncertainty`: для DESeq2 CI приближённый (MLE `lfcSE` при shrunken LFC);

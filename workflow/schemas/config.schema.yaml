@@ -600,6 +600,7 @@ properties:
       tf_mapping: {type: [string, "null"]}
       cazy_mapping: {type: [string, "null"]}
       mapman_mapping: {type: [string, "null"]}
+      external_db_dir: {type: [string, "null"]}
   regulator_activity:
     type: object
     additionalProperties: false
