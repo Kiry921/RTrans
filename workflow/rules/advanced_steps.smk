@@ -7,7 +7,7 @@
 
 rule de_uncertainty:
     input:
-        unpack(advanced_step_inputs("de_uncertainty")),
+        unpack(advanced_step_inputs_for("de_uncertainty")),
     output:
         manifest = norm_smk_path(os.path.join(RESULTS, "de_uncertainty", "de_uncertainty.manifest.json")),
     params:
@@ -35,7 +35,7 @@ rule de_uncertainty:
 
 rule enrichment_modules:
     input:
-        unpack(advanced_step_inputs("enrichment_modules")),
+        unpack(advanced_step_inputs_for("enrichment_modules")),
     output:
         manifest = norm_smk_path(os.path.join(RESULTS, "enrichment_modules", "enrichment_modules.manifest.json")),
     params:
@@ -63,7 +63,7 @@ rule enrichment_modules:
 
 rule pathway_activity_de:
     input:
-        unpack(advanced_step_inputs("pathway_activity_de")),
+        unpack(advanced_step_inputs_for("pathway_activity_de")),
     output:
         manifest = norm_smk_path(os.path.join(RESULTS, "pathway_activity_de", "pathway_activity_de.manifest.json")),
     params:
@@ -91,7 +91,7 @@ rule pathway_activity_de:
 
 rule plant_annotation:
     input:
-        unpack(advanced_step_inputs("plant_annotation")),
+        unpack(advanced_step_inputs_for("plant_annotation")),
     output:
         manifest = norm_smk_path(os.path.join(RESULTS, "plant_annotation", "plant_annotation.manifest.json")),
     params:
@@ -119,7 +119,7 @@ rule plant_annotation:
 
 rule regulator_activity:
     input:
-        unpack(advanced_step_inputs("regulator_activity")),
+        unpack(advanced_step_inputs_for("regulator_activity")),
     output:
         manifest = norm_smk_path(os.path.join(RESULTS, "regulator_activity", "regulator_activity.manifest.json")),
     params:
@@ -147,7 +147,7 @@ rule regulator_activity:
 
 rule contrast_meta:
     input:
-        unpack(advanced_step_inputs("contrast_meta")),
+        unpack(advanced_step_inputs_for("contrast_meta")),
     output:
         manifest = norm_smk_path(os.path.join(RESULTS, "contrast_meta", "contrast_meta.manifest.json")),
     params:
@@ -175,7 +175,7 @@ rule contrast_meta:
 
 rule robustness:
     input:
-        unpack(advanced_step_inputs("robustness")),
+        unpack(advanced_step_inputs_for("robustness")),
     output:
         manifest = norm_smk_path(os.path.join(RESULTS, "robustness", "robustness.manifest.json")),
     params:
@@ -203,7 +203,7 @@ rule robustness:
 
 rule isoform_dtu:
     input:
-        unpack(advanced_step_inputs("isoform_dtu")),
+        unpack(advanced_step_inputs_for("isoform_dtu")),
     output:
         manifest = norm_smk_path(os.path.join(RESULTS, "isoform_dtu", "isoform_dtu.manifest.json")),
     params:
@@ -231,7 +231,7 @@ rule isoform_dtu:
 
 rule external_validation:
     input:
-        unpack(advanced_step_inputs("external_validation")),
+        unpack(advanced_step_inputs_for("external_validation")),
     output:
         manifest = norm_smk_path(os.path.join(RESULTS, "external_validation", "external_validation.manifest.json")),
     params:
@@ -259,7 +259,7 @@ rule external_validation:
 
 rule reporting_checklist:
     input:
-        unpack(advanced_step_inputs("reporting_checklist")),
+        unpack(advanced_step_inputs_for("reporting_checklist")),
     output:
         manifest = norm_smk_path(os.path.join(RESULTS, "reporting_checklist", "reporting_checklist.manifest.json")),
     params:

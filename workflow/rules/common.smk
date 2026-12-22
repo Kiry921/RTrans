@@ -653,6 +653,13 @@ def advanced_all_targets():
     return out
 
 
+def advanced_step_inputs_for(step):
+    """Return a zero/wildcard-arg input callable for Snakemake unpack()."""
+    def _inputs(wildcards=None):
+        return advanced_step_inputs(step)
+    return _inputs
+
+
 def advanced_step_inputs(step):
     inputs = {
         "config": norm_smk_path(os.path.join(ROOT, "config", "config.yaml")),
