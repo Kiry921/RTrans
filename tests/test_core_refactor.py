@@ -441,7 +441,7 @@ class StepRegistryTests(unittest.TestCase):
     def test_flag_specs_defaults_and_order(self):
         self.assertEqual(step_registry.FLAG_SPECS[0].id, "prepare")
         self.assertEqual(step_registry.FLAG_SPECS[-1].id, "profile_topgo_enriched")
-        self.assertEqual(len(step_registry.FLAG_SPECS), 43)
+        self.assertEqual(len(step_registry.FLAG_SPECS), 44)
         self.assertTrue(step_registry.default_for_flag("prepare"))
         self.assertFalse(step_registry.default_for_flag("wgcna"))
         self.assertFalse(step_registry.default_for_flag("survival"))

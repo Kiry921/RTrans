@@ -36,7 +36,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -496,9 +495,7 @@ def build_shared_family_db(
     warnings = []
     registry_rows = []
     fasta_records = []
-    reference_rows = []
     protein_rows = []
-    members_all = []
 
     for sp in species:
         fasta_path = Path(sp["fasta_path"])

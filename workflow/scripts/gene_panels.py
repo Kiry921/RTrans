@@ -44,12 +44,10 @@ numerator: positive log2FC means higher in numerator vs denominator.
 from __future__ import annotations
 
 import argparse
-import base64
 import csv
 import gzip
 import json
 import math
-import os
 import re
 import shutil
 import sys
@@ -64,7 +62,7 @@ except ImportError:  # pragma: no cover - dependency error path
 
 from rtrans_core.hashing import sha256_file
 from rtrans_core.io import atomic_write_json
-from rtrans_core.paths import display_path, resolve_config_path
+from rtrans_core.paths import display_path
 
 SCHEMA_VERSION = 1
 STEP_NAME = "gene_panels"
@@ -1286,7 +1284,6 @@ def load_families(results_dir, include_self_clusters=False):
     except Exception as exc:
         info["warnings"].append(f"cannot parse gene_families manifest: {exc}")
         return info
-    declared = _manifest_files(manifest)
     membership_rel = _find_declared(manifest, ["gene_families.tsv"])
     index_rel = _find_declared(manifest, ["family_index.tsv"])
     if not membership_rel:

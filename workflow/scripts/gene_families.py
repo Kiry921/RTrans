@@ -88,7 +88,7 @@ _DIAMOND_DEFAULTS = {
     "extra_args": [],
 }
 
-_FALLBACK_DEFAULTS = {
+_FALLBACK_DEFAULTS: dict[str, object] = {
     "enabled": True,
     "threads": None,
     "evalue": 1e-5,

@@ -272,10 +272,6 @@ class GenePanelGenerationTests(unittest.TestCase):
                 sig_lines = fh.read().splitlines()
             header = sig_lines[0].split("\t")
             self.assertEqual(len(sig_lines) - 1, 3)  # G1/G2 model1, G1 model2, G2 model1
-            idx_gene = header.index("gene_id")
-            idx_model = header.index("model_slug")
-            idx_cons = header.index("consensus")
-            idx_dir = header.index("direction")
             records = [dict(zip(header, line.split("\t"))) for line in sig_lines[1:]]
             g1m1 = [r for r in records if r["gene_id"] == "G1" and r["model_slug"] == "org_a_vs_control"][0]
             self.assertEqual(g1m1["consensus"], "all3")
