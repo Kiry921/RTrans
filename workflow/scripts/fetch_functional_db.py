@@ -76,7 +76,7 @@ RESOURCES = (
 
 def fetch_functional_db(root, out_dir=None, *, chunk_size=DEFAULT_CHUNK_SIZE,
                         retries=DEFAULT_RETRIES, refresh=False, only=None,
-                        timeout=120):
+                        timeout=120, workers=1):
     root = Path(root).resolve()
     out = Path(out_dir) if out_dir else root / "resources" / "functional_db"
     if not out.is_absolute():
@@ -94,7 +94,7 @@ def fetch_functional_db(root, out_dir=None, *, chunk_size=DEFAULT_CHUNK_SIZE,
         try:
             meta = download_file_chunked(
                 spec["url"], dest, chunk_size=chunk_size, retries=retries,
-                refresh=refresh, timeout=timeout,
+                refresh=refresh, timeout=timeout, workers=workers,
             )
             entry.update({
                 "status": "ok",
@@ -129,6 +129,7 @@ def fetch_functional_db(root, out_dir=None, *, chunk_size=DEFAULT_CHUNK_SIZE,
         "created": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
         "chunk_size": int(chunk_size),
         "retries": int(retries),
+        "workers": int(workers),
         "out_dir": str(out),
         "resources": resources,
         "files": sorted(files),
@@ -150,13 +151,15 @@ def main(argv=None):
     ap.add_argument("--chunk-size", type=int, default=DEFAULT_CHUNK_SIZE)
     ap.add_argument("--retries", type=int, default=DEFAULT_RETRIES)
     ap.add_argument("--timeout", type=float, default=120.0)
+    ap.add_argument("--workers", type=int, default=1,
+                    help="parallel Range workers (default 1; use e.g. 16 with --chunk-size 16384 for slow servers)")
     ap.add_argument("--refresh", action="store_true")
     ap.add_argument("--only", action="append", default=[], help="resource id or group (repeatable)")
     args = ap.parse_args(argv)
     manifest, out = fetch_functional_db(
         args.root, args.out_dir, chunk_size=args.chunk_size,
         retries=args.retries, refresh=args.refresh, only=args.only or None,
-        timeout=args.timeout,
+        timeout=args.timeout, workers=args.workers,
     )
     print(json.dumps({
         "status": manifest["status"],

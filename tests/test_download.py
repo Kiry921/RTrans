@@ -65,6 +65,14 @@ class DownloadTests(unittest.TestCase):
                 # cached second call does not redownload
                 meta2 = download_file_chunked(f"http://127.0.0.1:{port}/file.bin", dest)
                 self.assertEqual(meta2["mode"], "cached")
+                # parallel Range workers
+                dest3 = Path(td) / "parallel.bin"
+                meta3 = download_file_chunked(
+                    f"http://127.0.0.1:{port}/file.bin", dest3,
+                    chunk_size=1024, workers=4, retries=2,
+                )
+                self.assertEqual(dest3.read_bytes(), _RangeHandler.payload)
+                self.assertEqual(meta3["sha256"], hashlib.sha256(_RangeHandler.payload).hexdigest())
         finally:
             srv.shutdown()
             srv.server_close()

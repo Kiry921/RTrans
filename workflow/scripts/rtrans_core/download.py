@@ -8,6 +8,7 @@ place atomically and its SHA-256/size are returned.
 """
 from __future__ import annotations
 
+import concurrent.futures
 import hashlib
 import os
 import time
@@ -64,6 +65,46 @@ def _download_range(url, part_path, start, end, timeout):
         return data, status
 
 
+def _download_parallel_range(url, dest, length, chunk_size, workers, retries,
+                             timeout, sleep_seconds):
+    """Fetch all byte ranges in parallel and assemble in order."""
+    ranges = []
+    offset = 0
+    idx = 0
+    while offset < length:
+        end = min(offset + chunk_size - 1, length - 1)
+        ranges.append((idx, offset, end))
+        offset = end + 1
+        idx += 1
+
+    def fetch(item):
+        i, start, end = item
+        last_err = None
+        for attempt in range(max(1, int(retries))):
+            try:
+                data, status = _download_range(url, None, start, end, timeout)
+                if status == 206 and len(data) == (end - start + 1):
+                    return i, data
+                if status == 200 and len(data) == length:
+                    # Server returned the whole file; slice our range.
+                    return i, data[start:end + 1]
+                raise RuntimeError(f"unexpected status/size {status}/{len(data)}")
+            except Exception as exc:
+                last_err = exc
+                time.sleep(min(30.0, sleep_seconds * (attempt + 1)))
+        raise RuntimeError(f"range {start}-{end} failed: {last_err}")
+
+    results = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, int(workers))) as ex:
+        for i, data in ex.map(fetch, ranges):
+            results[i] = data
+    part = dest.with_name(dest.name + ".part")
+    with open(part, "wb") as fh:
+        for i in range(len(ranges)):
+            fh.write(results[i])
+    return part
+
+
 def download_file_chunked(
     url,
     dest,
@@ -74,6 +115,7 @@ def download_file_chunked(
     expected_sha256=None,
     refresh=False,
     sleep_seconds=2.0,
+    workers=1,
 ):
     """Download ``url`` to ``dest`` in chunks and return provenance metadata."""
     dest = Path(dest)
@@ -100,7 +142,15 @@ def download_file_chunked(
     if refresh and part.exists():
         part.unlink()
     last_error = None
-    if accept_ranges and length:
+    if accept_ranges and length and int(workers) > 1:
+        if refresh and part.exists():
+            part.unlink()
+        part = _download_parallel_range(
+            url, dest, int(length), int(chunk_size), int(workers),
+            int(retries), timeout, sleep_seconds,
+        )
+        accept_ranges = True
+    elif accept_ranges and length:
         offset = part.stat().st_size if part.exists() else 0
         if offset > length:
             part.unlink()
