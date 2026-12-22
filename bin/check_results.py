@@ -548,6 +548,17 @@ def main() -> int:
             n_real, n_listed, probs, _ = check_step_dir(gp_dir, args.allow_empty)
             total_problems += len(probs)
             rows.append(("(gene_panels)", "gene_panels", n_real, n_listed, probs))
+        for adv_step in (
+            "de_uncertainty", "enrichment_modules", "pathway_activity_de",
+            "plant_annotation", "regulator_activity", "contrast_meta",
+            "robustness", "isoform_dtu", "external_validation",
+            "reporting_checklist",
+        ):
+            adv_dir = res / adv_step
+            if adv_dir.exists():
+                n_real, n_listed, probs, _ = check_step_dir(adv_dir, args.allow_empty)
+                total_problems += len(probs)
+                rows.append((f"({adv_step})", adv_step, n_real, n_listed, probs))
         pub_dir = res / "publication"
         if pub_dir.exists():
             n_real, n_listed, probs, _ = check_step_dir(pub_dir, args.allow_empty)

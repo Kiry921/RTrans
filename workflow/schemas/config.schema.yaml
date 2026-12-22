@@ -267,6 +267,16 @@ properties:
       gene_families: {type: boolean}
       gene_lookup: {type: boolean}
       gene_panels: {type: boolean}
+      de_uncertainty: {type: boolean}
+      enrichment_modules: {type: boolean}
+      pathway_activity_de: {type: boolean}
+      plant_annotation: {type: boolean}
+      regulator_activity: {type: boolean}
+      contrast_meta: {type: boolean}
+      robustness: {type: boolean}
+      isoform_dtu: {type: boolean}
+      external_validation: {type: boolean}
+      reporting_checklist: {type: boolean}
       annotation_coverage: {type: boolean}
       qc: {type: boolean}
       survival: {type: boolean}
@@ -548,6 +558,125 @@ properties:
           Safe row limit for the DE_full Excel sheet; when genes x models
           exceeds it (or Excel limits) the sheet is skipped with an explicit
           warning and the full matrix remains in <panel>_de_full.tsv.gz.
+  de_uncertainty:
+    type: object
+    additionalProperties: false
+    description: >-
+      Opt-in DE uncertainty/sensitivity step: approximate 95% LFC CIs, method
+      consensus and threshold sensitivity across padj/LFC grids.
+    properties:
+      padj_threshold: {type: number, minimum: 0, maximum: 1, default: 0.05}
+      lfc_threshold: {type: number, minimum: 0, default: 1.0}
+      padj_thresholds:
+        type: array
+        items: {type: number, minimum: 0, maximum: 1}
+      lfc_thresholds:
+        type: array
+        items: {type: number, minimum: 0}
+  enrichment_modules:
+    type: object
+    additionalProperties: false
+    description: >-
+      Opt-in clustering of enriched terms into leading-edge overlap modules.
+    properties:
+      padj_threshold: {type: number, minimum: 0, maximum: 1, default: 0.1}
+      jaccard_threshold: {type: number, minimum: 0, maximum: 1, default: 0.25}
+      max_terms: {type: integer, minimum: 1, default: 250}
+      min_leading_edge: {type: integer, minimum: 1, default: 1}
+  pathway_activity_de:
+    type: object
+    additionalProperties: false
+    description: >-
+      Opt-in limma differential activity on GSVA/ssGSEA pathway score matrices.
+    properties:
+      padj_threshold: {type: number, minimum: 0, maximum: 1, default: 0.05}
+  plant_annotation:
+    type: object
+    additionalProperties: false
+    description: >-
+      Opt-in rule-based TF family / CAZy / functional classification with
+      optional external mapping tables.
+    properties:
+      tf_mapping: {type: [string, "null"]}
+      cazy_mapping: {type: [string, "null"]}
+      mapman_mapping: {type: [string, "null"]}
+  regulator_activity:
+    type: object
+    additionalProperties: false
+    description: >-
+      Opt-in ULM/AUCell-like TF activity inference from an external TF-target
+      GMT/TSV or an explicit co-expression proxy.
+    properties:
+      tf_targets: {type: [string, "null"]}
+      min_targets: {type: integer, minimum: 2, default: 5}
+      top_targets: {type: integer, minimum: 2, default: 50}
+      min_correlation: {type: number, minimum: 0, maximum: 1, default: 0.5}
+  contrast_meta:
+    type: object
+    additionalProperties: false
+    description: >-
+      Opt-in direction-aware consistency summaries across configured groups of
+      related contrasts.
+    properties:
+      contrast_groups:
+        type: object
+        additionalProperties:
+          type: array
+          items: {type: string}
+      padj_threshold: {type: number, minimum: 0, maximum: 1, default: 0.05}
+      lfc_threshold: {type: number, minimum: 0, default: 1.0}
+  robustness:
+    type: object
+    additionalProperties: false
+    description: >-
+      Opt-in leave-one-sample-out and PCA surrogate sensitivity diagnostics.
+    properties:
+      models:
+        oneOf:
+          - type: string
+          - type: array
+            items: {type: string}
+      padj_threshold: {type: number, minimum: 0, maximum: 1, default: 0.05}
+      lfc_threshold: {type: number, minimum: 0, default: 1.0}
+      surrogate_pcs: {type: integer, minimum: 0, default: 2}
+      max_models: {type: integer, minimum: 0, default: 0}
+  isoform_dtu:
+    type: object
+    additionalProperties: false
+    description: >-
+      Opt-in exploratory transcript-level DE/usage analysis from a declared
+      transcript count matrix (explicit unavailable status when absent).
+    properties:
+      transcript_counts: {type: [string, "null"]}
+      bam_dir: {type: [string, "null"]}
+      annotation_gff3: {type: [string, "null"]}
+      cores: {type: integer, minimum: 1, default: 16}
+      models:
+        oneOf:
+          - type: string
+          - type: array
+            items: {type: string}
+      padj_threshold: {type: number, minimum: 0, maximum: 1, default: 0.05}
+      lfc_threshold: {type: number, minimum: 0, default: 0.5}
+  external_validation:
+    type: object
+    additionalProperties: false
+    description: >-
+      Opt-in ortholog evidence from the shared family DB and optional external
+      DE replication tables.
+    properties:
+      shared_db: {type: [string, "null"]}
+      reference_species:
+        type: array
+        items: {type: string}
+      replication_tables:
+        type: object
+        additionalProperties: {type: string}
+  reporting_checklist:
+    type: object
+    additionalProperties: false
+    description: >-
+      Opt-in automatic reporting/reproducibility checklist.
   gene_families:
     type: object
     additionalProperties: false

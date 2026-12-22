@@ -627,6 +627,64 @@ def gene_panels_inputs(wildcards=None):
     return inputs
 
 
+ADVANCED_STEP_NAMES = (
+    "de_uncertainty", "enrichment_modules", "pathway_activity_de",
+    "plant_annotation", "regulator_activity", "contrast_meta",
+    "robustness", "isoform_dtu", "external_validation",
+    "reporting_checklist",
+)
+
+
+def advanced_step_targets(step):
+    state = plan_step_state(step)
+    if state is not None:
+        if state.get("enabled"):
+            return [norm_smk_path(os.path.join(RESULTS, step, f"{step}.manifest.json"))]
+        return []
+    if not step_enabled(step, False):
+        return []
+    return [norm_smk_path(os.path.join(RESULTS, step, f"{step}.manifest.json"))]
+
+
+def advanced_all_targets():
+    out = []
+    for step in ADVANCED_STEP_NAMES:
+        out.extend(advanced_step_targets(step))
+    return out
+
+
+def advanced_step_inputs(step):
+    inputs = {
+        "config": norm_smk_path(os.path.join(ROOT, "config", "config.yaml")),
+        "plan": norm_smk_path(ANALYSIS_PLAN_TARGET),
+        "scripts": norm_smk_paths(script_list(
+            "advanced_steps.py", "step_pathway_activity_de.R",
+            "step_robustness.R", "step_isoform_dtu.R", "gene_panels.py",
+            "analysis_plan.py",
+        )),
+    }
+    for i, cfg_file in enumerate(CONFIG_SOURCES):
+        inputs[f"config_source_{i}"] = norm_smk_path(cfg_file)
+    for m in MODELS:
+        mp = plan_model_manifests(m["slug"])
+        modern_rel = mp.get("modern") or f"models/{m['slug']}/modern/modern_de.manifest.json"
+        inputs[f"modern_{m['slug']}"] = _plan_result_path(modern_rel)
+    if (plan_step_state("annotation_resources") or {}).get("enabled"):
+        inputs["annotation_manifest"] = norm_smk_path(ANNOTATION_MANIFEST)
+    if (plan_step_state("gene_families") or {}).get("enabled"):
+        inputs["gene_families_manifest"] = norm_smk_path(os.path.join(
+            RESULTS, "gene_families", "gene_families.manifest.json"
+        ))
+    for i, p in enumerate(custom_annotation_local_inputs(ORGANISM, ROOT)):
+        inputs[f"custom_input_{i}"] = norm_smk_path(p)
+    if step == "isoform_dtu":
+        iso_cfg = config.get("isoform_dtu") or {}
+        tc = iso_cfg.get("transcript_counts") if isinstance(iso_cfg, dict) else None
+        if isinstance(tc, str) and tc.strip():
+            inputs["transcript_counts"] = norm_smk_path(_root_path(tc.strip()))
+    return inputs
+
+
 def wgcna_targets():
     state = plan_step_state("wgcna")
     if state is not None and state.get("enabled"):
@@ -908,6 +966,7 @@ def pipeline_output_targets():
         + gene_families_targets()
         + gene_lookup_targets()
         + gene_panels_targets()
+        + advanced_all_targets()
         + wgcna_targets()
         + qc_targets()
         + survival_targets()

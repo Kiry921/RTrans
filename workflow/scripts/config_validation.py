@@ -457,6 +457,81 @@ def _validate_gene_panels_config(config):
     return errors
 
 
+def _validate_advanced_steps_config(config):
+    """Validate opt-in advanced interpretation flags/sections."""
+    errors = []
+    steps = config.get("steps")
+    advanced_ids = (
+        "de_uncertainty", "enrichment_modules", "pathway_activity_de",
+        "plant_annotation", "regulator_activity", "contrast_meta",
+        "robustness", "isoform_dtu", "external_validation",
+        "reporting_checklist",
+    )
+    if isinstance(steps, dict):
+        for sid in advanced_ids:
+            if sid in steps and not isinstance(steps[sid], bool):
+                errors.append(f"`steps.{sid}` must be a boolean")
+    section_keys = {
+        "de_uncertainty": {"padj_threshold", "lfc_threshold", "padj_thresholds", "lfc_thresholds"},
+        "enrichment_modules": {"padj_threshold", "jaccard_threshold", "max_terms", "min_leading_edge"},
+        "pathway_activity_de": {"padj_threshold"},
+        "plant_annotation": {"tf_mapping", "cazy_mapping", "mapman_mapping"},
+        "regulator_activity": {"tf_targets", "min_targets", "top_targets", "min_correlation"},
+        "contrast_meta": {"contrast_groups", "padj_threshold", "lfc_threshold"},
+        "robustness": {"models", "padj_threshold", "lfc_threshold", "surrogate_pcs", "max_models"},
+        "isoform_dtu": {"transcript_counts", "bam_dir", "annotation_gff3", "cores", "models", "padj_threshold", "lfc_threshold"},
+        "external_validation": {"shared_db", "reference_species", "replication_tables"},
+        "reporting_checklist": set(),
+    }
+    for sid, allowed in section_keys.items():
+        sec = config.get(sid)
+        if sec is None:
+            continue
+        if not isinstance(sec, dict):
+            errors.append(f"`{sid}` must be a mapping")
+            continue
+        unknown = sorted(set(sec) - allowed)
+        if unknown:
+            errors.append(f"unknown `{sid}` configuration key(s): {', '.join(unknown)}")
+        for key in ("padj_threshold", "lfc_threshold", "jaccard_threshold", "min_correlation"):
+            if key in sec:
+                val = sec[key]
+                if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
+                    errors.append(f"`{sid}.{key}` must be a finite number")
+                elif key in ("padj_threshold", "jaccard_threshold", "min_correlation") and not (0 <= val <= 1):
+                    errors.append(f"`{sid}.{key}` must be between 0 and 1")
+                elif key == "lfc_threshold" and val < 0:
+                    errors.append(f"`{sid}.{key}` must be >= 0")
+        for key in ("max_terms", "min_leading_edge", "min_targets", "top_targets", "surrogate_pcs", "max_models", "cores"):
+            if key in sec:
+                val = sec[key]
+                if isinstance(val, bool) or not isinstance(val, int) or val < 0:
+                    errors.append(f"`{sid}.{key}` must be an integer >= 0")
+        for key in ("padj_thresholds", "lfc_thresholds"):
+            if key in sec:
+                val = sec[key]
+                if not isinstance(val, list) or not val:
+                    errors.append(f"`{sid}.{key}` must be a non-empty list of numbers")
+                else:
+                    for v in val:
+                        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+                            errors.append(f"`{sid}.{key}` must contain finite numbers")
+                            break
+        if sid == "contrast_meta" and "contrast_groups" in sec:
+            cg = sec["contrast_groups"]
+            if not isinstance(cg, dict):
+                errors.append("`contrast_meta.contrast_groups` must be a mapping")
+            else:
+                for g, vals in cg.items():
+                    if not isinstance(vals, (list, tuple, str)):
+                        errors.append(f"`contrast_meta.contrast_groups.{g}` must be a list of model slugs")
+        if sid == "isoform_dtu" and "transcript_counts" in sec:
+            tc = sec["transcript_counts"]
+            if tc is not None and (not isinstance(tc, str) or not tc.strip()):
+                errors.append("`isoform_dtu.transcript_counts` must be a non-empty string or null")
+    return errors
+
+
 def _validate_de_excel_config(config):
     """Validate optional `de_excel:` options and steps.de_excel (issue #27).
 
@@ -2790,6 +2865,12 @@ def validate_workflow_config(
     checks.append({
         "name": "gene_panels_config",
         "status": "failed" if len(errors) > gp_before else "passed",
+    })
+    adv_before = len(errors)
+    errors.extend(_validate_advanced_steps_config(config))
+    checks.append({
+        "name": "advanced_steps_config",
+        "status": "failed" if len(errors) > adv_before else "passed",
     })
     ov_before = len(errors)
     errors.extend(_validate_overview_config(config))

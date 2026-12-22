@@ -148,7 +148,7 @@ def _make_fixture(root):
                 if model_idx == 1:
                     padj = 0.2
             elif g == "G5":
-                lfc, padj = (-2.5, 0.001), (-2.0, 0.002)
+                lfc, padj = -2.5, 0.001
             rows.append([g, lfc, padj, g])
         return rows
 

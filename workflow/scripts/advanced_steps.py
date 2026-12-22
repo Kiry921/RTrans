@@ -1,0 +1,1802 @@
+"""Advanced opt-in RNA-seq interpretation steps for RTrans.
+
+Implements lightweight, manifest-declared steps that build on the existing
+modern_de / enrichplot / gene_families / gene_panels outputs:
+
+* de_uncertainty      -- LFC confidence intervals, method consensus and
+                         threshold sensitivity;
+* enrichment_modules  -- leading-edge overlap modules of enriched terms;
+* plant_annotation    -- rule-based TF family / CAZy / functional classes
+                         with optional external mapping tables;
+* regulator_activity  -- ULM/AUCell-like TF activity from a TF-target prior
+                         (external GMT/TSV or explicit co-expression fallback);
+* contrast_meta       -- direction-aware consistency across contrast groups;
+* external_validation -- ortholog evidence from the shared family database
+                         and optional external DE replication tables;
+* reporting_checklist -- automatic reporting/reproducibility checklist.
+
+R-based steps (pathway_activity_de, robustness, isoform_dtu) live in their
+own scripts and use the same manifest/output conventions.
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import gzip
+import json
+import math
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from collections import Counter, OrderedDict, defaultdict
+from datetime import datetime, timezone
+from pathlib import Path
+
+from rtrans_core.io import atomic_write_json
+from rtrans_core.paths import display_path
+
+from gene_panels import (
+    _clean_str,
+    _collection_from_filename,
+    _find_declared,
+    _manifest_files,
+    _parse_float,
+    _parse_leading_edge,
+    _read_json,
+    _tsv_cell,
+    _unique_ordered,
+    _write_tsv,
+    find_annotation_path,
+    load_annotations,
+    resolve_models,
+)
+
+SCHEMA_VERSION = 1
+STEP_NAMES = (
+    "de_uncertainty",
+    "enrichment_modules",
+    "pathway_activity_de",
+    "plant_annotation",
+    "regulator_activity",
+    "contrast_meta",
+    "robustness",
+    "isoform_dtu",
+    "external_validation",
+    "reporting_checklist",
+)
+
+
+def _now_iso():
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def _load_cfg(config=None, config_path=None):
+    if isinstance(config, dict):
+        return dict(config)
+    if config_path:
+        from gene_panels import load_config_yaml
+        return load_config_yaml(config_path)
+    return {}
+
+
+def _results_abs(root, results_dir):
+    p = Path(results_dir)
+    if not p.is_absolute():
+        p = Path(root) / p
+    return p.resolve()
+
+
+def _clean_dir(out_dir):
+    out_dir = Path(out_dir)
+    if out_dir.exists():
+        for child in sorted(out_dir.iterdir(), key=lambda x: x.name):
+            if child.is_dir():
+                shutil.rmtree(child)
+            else:
+                child.unlink()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    return out_dir
+
+
+def _write_manifest(out_dir, manifest):
+    atomic_write_json(Path(out_dir) / f"{manifest['step']}.manifest.json", manifest)
+    return Path(out_dir) / f"{manifest['step']}.manifest.json"
+
+
+def _finish_manifest(step, out_dir, files, payload, warnings=None):
+    files = sorted(set(files))
+    sizes = {}
+    for rel in files:
+        p = Path(out_dir) / rel
+        if p.is_file():
+            sizes[rel] = p.stat().st_size
+    manifest = {
+        "schema_version": SCHEMA_VERSION,
+        "step": step,
+        "status": "ok" if not warnings else "ok",
+        "status_detail": "ok",
+        "created": _now_iso(),
+        "files": files,
+        "file_sizes": sizes,
+        "warnings": warnings or [],
+        "fallbacks": [],
+    }
+    manifest.update(payload)
+    _write_manifest(out_dir, manifest)
+    return manifest
+
+
+def _warn(code, message, severity="warning", details=None):
+    entry = {"code": code, "severity": severity, "message": message}
+    if details:
+        entry["details"] = details
+    return entry
+
+
+# ---------------------------------------------------------------------------
+# Shared DE helpers
+# ---------------------------------------------------------------------------
+def _read_de_full(path, method_key):
+    """Read all rows of a declared DE table with effect/padj/uncertainty."""
+    path = Path(path)
+    out = {}
+    if not path.is_file():
+        return out, [f"declared DE table missing: {path}"]
+    with open(path, "r", encoding="utf-8-sig", newline="") as fh:
+        reader = csv.DictReader(fh, delimiter="\t")
+        header = reader.fieldnames or []
+        if "gene_id" not in header:
+            return out, [f"DE table has no gene_id column: {path.name}"]
+        if method_key.startswith("deseq2"):
+            eff_candidates = ("log2FoldChange", "logFC", "log2FC")
+        else:
+            eff_candidates = ("logFC", "log2FoldChange", "log2FC")
+        eff_col = next((c for c in eff_candidates if c in header), None)
+        if not eff_col:
+            return out, [f"DE table {path.name} has no log2FC column"]
+        for row in reader:
+            gid = _clean_str(row.get("gene_id"))
+            if not gid:
+                continue
+            rec = {
+                "log2FC": _parse_float(row.get(eff_col)),
+                "padj": _parse_float(row.get("padj") or row.get("FDR") or row.get("fdr") or row.get("qvalue")),
+                "pvalue": _parse_float(row.get("pvalue") or row.get("p_value") or row.get("PValue")),
+                "lfcSE": _parse_float(row.get("lfcSE") or row.get("SE") or row.get("se")),
+                "stat": _parse_float(row.get("stat") or row.get("t") or row.get("z")),
+                "t": _parse_float(row.get("t")),
+                "symbol": _clean_str(row.get("symbol")) or gid,
+            }
+            out[gid] = rec
+    return out, []
+
+
+def _de_paths(manifest, modern_dir):
+    paths = {}
+    for key, default in (
+        ("deseq2_apeglm", "de_deseq2_apeglm.tsv"),
+        ("limma_voom", "de_limma_voom.tsv"),
+        ("limma_trend", "de_limma_trend.tsv"),
+    ):
+        candidates = []
+        if key == "deseq2_apeglm":
+            out = _clean_str(manifest.get("deseq2_output_file"))
+            if out:
+                candidates.append(out)
+        candidates.append(default)
+        rel = _find_declared(manifest, candidates)
+        if rel:
+            paths[key] = Path(modern_dir) / rel
+    return paths
+
+
+_T_CRIT_95 = {
+    1: 12.706, 2: 4.303, 3: 3.182, 4: 2.776, 5: 2.571, 6: 2.447,
+    7: 2.365, 8: 2.306, 9: 2.262, 10: 2.228, 11: 2.201, 12: 2.179,
+    13: 2.160, 14: 2.145, 15: 2.131, 16: 2.120, 17: 2.110, 18: 2.101,
+    19: 2.093, 20: 2.086, 21: 2.080, 22: 2.074, 23: 2.069, 24: 2.064,
+    25: 2.060, 26: 2.056, 27: 2.052, 28: 2.048, 29: 2.045, 30: 2.042,
+}
+
+
+def _tcrit95(df):
+    df = int(max(1, min(1000, round(df))))
+    if df <= 30:
+        return _T_CRIT_95[df]
+    if df >= 120:
+        return 1.960
+    # smooth interpolation between table values
+    lo = 30
+    hi = 120
+    frac = (df - lo) / (hi - lo)
+    return 2.042 * (1 - frac) + 1.960 * frac
+
+
+def _ci_for(method_key, rec, df):
+    lfc = rec.get("log2FC")
+    if lfc is None:
+        return None, None, None
+    if method_key == "deseq2_apeglm":
+        se = rec.get("lfcSE")
+        if se is None and rec.get("stat") not in (None, 0):
+            se = abs(lfc / rec["stat"])
+        if se is None:
+            return None, None, None
+        half = 1.959964 * se
+        return lfc - half, lfc + half, se
+    tval = rec.get("t") if rec.get("t") is not None else rec.get("stat")
+    if tval in (None, 0):
+        return None, None, None
+    se = abs(lfc / tval)
+    half = _tcrit95(df) * se
+    return lfc - half, lfc + half, se
+
+
+def _bh_padj(pvals):
+    """Benjamini-Hochberg FDR for a list of floats/None."""
+    idx = [(i, p) for i, p in enumerate(pvals) if p is not None and math.isfinite(p)]
+    idx.sort(key=lambda x: x[1])
+    n = len(idx)
+    out = [None] * len(pvals)
+    prev = 1.0
+    for rank in range(n, 0, -1):
+        i, p = idx[rank - 1]
+        val = min(prev, p * n / rank)
+        val = min(1.0, max(0.0, val))
+        out[i] = val
+        prev = val
+    return out
+
+
+def _norm_cdf(z):
+    return 0.5 * (1.0 + math.erf(z / math.sqrt(2.0)))
+
+
+# ---------------------------------------------------------------------------
+# 1. de_uncertainty
+# ---------------------------------------------------------------------------
+def generate_de_uncertainty(root, results_dir, config=None, config_path=None,
+                            models=None, out_dir=None):
+    root = Path(root).resolve()
+    results = _results_abs(root, results_dir)
+    cfg = _load_cfg(config, config_path)
+    opts = cfg.get("de_uncertainty") if isinstance(cfg.get("de_uncertainty"), dict) else {}
+    padj_main = float(opts.get("padj_threshold", 0.05))
+    lfc_main = float(opts.get("lfc_threshold", 1.0))
+    padj_grid = opts.get("padj_thresholds") or [0.01, 0.05, 0.1]
+    lfc_grid = opts.get("lfc_thresholds") or [0.0, 0.5, 1.0, 1.5]
+    padj_grid = sorted({float(x) for x in padj_grid})
+    lfc_grid = sorted({float(x) for x in lfc_grid})
+    out = Path(out_dir) if out_dir else results / "de_uncertainty"
+    if not out.is_absolute():
+        out = root / out
+    out = _clean_dir(out)
+    model_list = resolve_models(results, cfg, models)
+    warnings = []
+    summary_rows = []
+    detail_path = out / "de_uncertainty.tsv.gz"
+    n_detail = 0
+    loose_padj = max(padj_grid) if padj_grid else padj_main
+    loose_lfc = min(lfc_grid) if lfc_grid else lfc_main
+    detail_cols = [
+        "model_slug", "model_name", "group", "gene_id", "symbol",
+        "direction_primary", "consensus", "direction", "n_methods_sig",
+        "log2FC_deseq2_apeglm", "lfcSE_deseq2_apeglm",
+        "ci_low_deseq2_apeglm", "ci_high_deseq2_apeglm",
+        "padj_deseq2_apeglm", "sig_deseq2_apeglm",
+        "log2FC_limma_voom", "ci_low_limma_voom", "ci_high_limma_voom",
+        "padj_limma_voom", "sig_limma_voom",
+        "log2FC_limma_trend", "ci_low_limma_trend", "ci_high_limma_trend",
+        "padj_limma_trend", "sig_limma_trend",
+        "ci_primary_low", "ci_primary_high",
+    ]
+    with gzip.open(detail_path, "wt", encoding="utf-8", newline="\n") as fh:
+        writer = csv.writer(fh, delimiter="\t", lineterminator="\n")
+        writer.writerow(detail_cols)
+        for model in model_list:
+            slug = model["slug"]
+            manifest = model.get("manifest")
+            if not isinstance(manifest, dict):
+                warnings.append(_warn("missing_manifest", f"{slug}: modern_de.manifest.json missing"))
+                continue
+            modern_dir = results / "models" / slug / "modern"
+            paths = _de_paths(manifest, modern_dir)
+            tables = {}
+            for mk in ("deseq2_apeglm", "limma_voom", "limma_trend"):
+                p = paths.get(mk)
+                if not p:
+                    warnings.append(_warn("missing_method", f"{slug}: method {mk} not declared"))
+                    tables[mk] = {}
+                    continue
+                data, w = _read_de_full(p, mk)
+                for msg in w:
+                    warnings.append(_warn("de_read", f"{slug}: {msg}"))
+                tables[mk] = data
+            n_samples = int(_parse_float(manifest.get("n_samples_used")) or 0)
+            design_cols = manifest.get("design_columns") or []
+            df = max(1, n_samples - len(design_cols)) if n_samples and design_cols else max(1, n_samples - 2)
+            all_genes = set()
+            for t in tables.values():
+                all_genes.update(t)
+            # threshold summary counters: (method, pthr, lthr) -> [n, up, down]
+            counters = defaultdict(lambda: [0, 0, 0])
+            for gid in all_genes:
+                recs = {mk: tables[mk].get(gid, {}) for mk in tables}
+                # main significance
+                sig_flags = {}
+                sig_lfcs = {}
+                for mk, rec in recs.items():
+                    lfc = rec.get("log2FC")
+                    padj = rec.get("padj")
+                    sig = (lfc is not None and padj is not None and
+                           padj < padj_main and abs(lfc) >= lfc_main)
+                    sig_flags[mk] = sig
+                    if sig:
+                        sig_lfcs[mk] = lfc
+                n_sig = sum(1 for v in sig_flags.values() if v)
+                consensus = "all3" if n_sig == 3 else ("majority2" if n_sig == 2 else ("any" if n_sig == 1 else "none"))
+                if n_sig:
+                    up = sum(1 for val in sig_lfcs.values() if val > 0)
+                    down = sum(1 for val in sig_lfcs.values() if val < 0)
+                    direction = "up" if up > down else ("down" if down > up else "mixed")
+                else:
+                    direction = "none"
+                # primary direction
+                prim = recs.get("deseq2_apeglm", {}).get("log2FC")
+                if prim is None:
+                    for mk in ("limma_voom", "limma_trend"):
+                        prim = recs.get(mk, {}).get("log2FC")
+                        if prim is not None:
+                            break
+                direction_primary = "up" if (prim or 0) > 0 else ("down" if (prim or 0) < 0 else "none")
+                # threshold grid
+                for mk, rec in recs.items():
+                    lfc = rec.get("log2FC")
+                    padj = rec.get("padj")
+                    if lfc is None or padj is None:
+                        continue
+                    for pthr in padj_grid:
+                        for lthr in lfc_grid:
+                            if padj < pthr and abs(lfc) >= lthr:
+                                c = counters[(mk, pthr, lthr)]
+                                c[0] += 1
+                                if lfc > 0:
+                                    c[1] += 1
+                                elif lfc < 0:
+                                    c[2] += 1
+                    for pthr in padj_grid:
+                        for lthr in lfc_grid:
+                            if padj < pthr and abs(lfc) >= lthr:
+                                pass
+                # consensus counters at grid (requires all 3 methods availability)
+                for pthr in padj_grid:
+                    for lthr in lfc_grid:
+                        flags = []
+                        for mk, rec in recs.items():
+                            lfc = rec.get("log2FC")
+                            padj = rec.get("padj")
+                            flags.append(lfc is not None and padj is not None and padj < pthr and abs(lfc) >= lthr)
+                        for label, need in (("any", 1), ("majority2", 2), ("all3", 3)):
+                            if sum(flags) >= need:
+                                c = counters[(label, pthr, lthr)]
+                                c[0] += 1
+                                # direction from primary lfc
+                                if prim is not None:
+                                    if prim > 0:
+                                        c[1] += 1
+                                    elif prim < 0:
+                                        c[2] += 1
+                # detail row if at least one method passes loose threshold
+                loose_any = any(
+                    (rec.get("log2FC") is not None and rec.get("padj") is not None and
+                     rec["padj"] < loose_padj and abs(rec["log2FC"]) >= loose_lfc)
+                    for rec in recs.values()
+                )
+                if not loose_any:
+                    continue
+                row = {
+                    "model_slug": slug,
+                    "model_name": model["name"],
+                    "group": model.get("group") or "",
+                    "gene_id": gid,
+                    "symbol": recs.get("deseq2_apeglm", {}).get("symbol") or gid,
+                    "direction_primary": direction_primary,
+                    "consensus": consensus,
+                    "direction": direction,
+                    "n_methods_sig": n_sig,
+                }
+                for mk in ("deseq2_apeglm", "limma_voom", "limma_trend"):
+                    rec = recs.get(mk, {})
+                    lfc = rec.get("log2FC")
+                    padj = rec.get("padj")
+                    lo, hi, se = _ci_for(mk, rec, df)
+                    row[f"log2FC_{mk}"] = lfc
+                    if mk == "deseq2_apeglm":
+                        row[f"lfcSE_{mk}"] = se
+                    row[f"ci_low_{mk}"] = lo
+                    row[f"ci_high_{mk}"] = hi
+                    row[f"padj_{mk}"] = padj
+                    row[f"sig_{mk}"] = bool(sig_flags.get(mk))
+                # primary CI: deseq2 if available else limma_voom/trend
+                for mk in ("deseq2_apeglm", "limma_voom", "limma_trend"):
+                    if row.get(f"ci_low_{mk}") is not None:
+                        row["ci_primary_low"] = row.get(f"ci_low_{mk}")
+                        row["ci_primary_high"] = row.get(f"ci_high_{mk}")
+                        break
+                writer.writerow([_tsv_cell(row.get(c)) for c in detail_cols])
+                n_detail += 1
+            for (label, pthr, lthr), (n, up, down) in sorted(counters.items()):
+                summary_rows.append({
+                    "model_slug": slug,
+                    "model_name": model["name"],
+                    "method": label,
+                    "padj_threshold": pthr,
+                    "lfc_threshold": lthr,
+                    "n_significant": n,
+                    "n_up": up,
+                    "n_down": down,
+                })
+    summary_cols = [
+        "model_slug", "model_name", "method", "padj_threshold",
+        "lfc_threshold", "n_significant", "n_up", "n_down",
+    ]
+    summary_path = out / "de_uncertainty_summary.tsv"
+    _write_tsv(summary_path, summary_cols, summary_rows)
+    manifest = _finish_manifest(
+        "de_uncertainty", out,
+        [detail_path.name, summary_path.name],
+        {
+            "thresholds": {"padj_threshold": padj_main, "lfc_threshold": lfc_main,
+                           "padj_thresholds": padj_grid, "lfc_thresholds": lfc_grid},
+            "n_models": len(model_list),
+            "n_detail_rows": n_detail,
+            "n_summary_rows": len(summary_rows),
+            "notes": [
+                "DESeq2 CI uses log2FoldChange +/- 1.959964*lfcSE (MLE SE with shrunken LFC; approximate).",
+                "limma CI uses logFC +/- t(0.975, residual df)*SE with SE=abs(logFC/t); residual df = n_samples_used - length(design_columns).",
+            ],
+        },
+        warnings,
+    )
+    return manifest, out
+
+
+# ---------------------------------------------------------------------------
+# 2. enrichment_modules
+# ---------------------------------------------------------------------------
+def _load_model_enrichment_terms(model, results):
+    slug = model["slug"]
+    manifest = model.get("manifest")
+    if not isinstance(manifest, dict):
+        return []
+    modern_dir = results / "models" / slug / "modern"
+    rows = []
+    for rel in _manifest_files(manifest):
+        if not Path(rel).name.startswith("fgsea_") or not rel.endswith(".tsv"):
+            continue
+        p = modern_dir / rel
+        if not p.is_file():
+            continue
+        coll = _collection_from_filename(rel, "fgsea")
+        with open(p, "r", encoding="utf-8-sig", newline="") as fh:
+            for r in csv.DictReader(fh, delimiter="\t"):
+                tid = _clean_str(r.get("pathway"))
+                if not tid:
+                    continue
+                rows.append({
+                    "enrichment_type": "FGSEA",
+                    "collection": coll,
+                    "term_id": tid,
+                    "term_name": _clean_str(r.get("pathway_name")) or tid,
+                    "padj": _parse_float(r.get("padj")),
+                    "NES": _parse_float(r.get("NES")),
+                    "direction": "up" if (_parse_float(r.get("NES")) or 0) > 0 else (
+                        "down" if (_parse_float(r.get("NES")) or 0) < 0 else "NA"
+                    ),
+                    "leading_edge": _parse_leading_edge(r.get("leadingEdge")),
+                })
+    ep_path = results / "models" / slug / "enrichplot" / "enrichplot.manifest.json"
+    if ep_path.is_file():
+        try:
+            ep = _read_json(ep_path)
+        except Exception:
+            ep = None
+        if isinstance(ep, dict):
+            for rel in _manifest_files(ep):
+                if not Path(rel).name.startswith("ora_") or not rel.endswith(".tsv"):
+                    continue
+                p = ep_path.parent / rel
+                if not p.is_file():
+                    continue
+                coll = _collection_from_filename(rel, "ora")
+                with open(p, "r", encoding="utf-8-sig", newline="") as fh:
+                    for r in csv.DictReader(fh, delimiter="\t"):
+                        tid = _clean_str(r.get("ID") or r.get("term_id"))
+                        if not tid:
+                            continue
+                        rows.append({
+                            "enrichment_type": "ORA",
+                            "collection": coll,
+                            "term_id": tid,
+                            "term_name": _clean_str(r.get("Description") or r.get("term_name")) or tid,
+                            "padj": _parse_float(r.get("p.adjust")),
+                            "NES": None,
+                            "direction": "both",
+                            "leading_edge": _parse_leading_edge(r.get("geneID") or r.get("leadingEdge")),
+                        })
+    return rows
+
+
+def _cluster_terms(terms, jaccard_threshold):
+    """Greedy/Jaccard clustering of term rows with leading-edge gene sets."""
+    n = len(terms)
+    parent = list(range(n))
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a, b):
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    gene_sets = [set(t["leading_edge"]) for t in terms]
+    # inverted index to avoid all-pairs set intersections
+    gene_to_terms = defaultdict(list)
+    for i, gs in enumerate(gene_sets):
+        for g in gs:
+            gene_to_terms[g].append(i)
+    seen_pairs = set()
+    for idxs in gene_to_terms.values():
+        if len(idxs) < 2:
+            continue
+        for a_i in range(len(idxs)):
+            for b_i in range(a_i + 1, len(idxs)):
+                a, b = idxs[a_i], idxs[b_i]
+                if a > b:
+                    a, b = b, a
+                pair = (a, b)
+                if pair in seen_pairs:
+                    continue
+                seen_pairs.add(pair)
+                sa, sb = gene_sets[a], gene_sets[b]
+                if not sa or not sb:
+                    continue
+                inter = len(sa & sb)
+                if inter == 0:
+                    continue
+                jac = inter / len(sa | sb)
+                if jac >= jaccard_threshold:
+                    union(a, b)
+    groups = defaultdict(list)
+    for i in range(n):
+        groups[find(i)].append(i)
+    modules = []
+    for members in groups.values():
+        mrows = [terms[i] for i in members]
+        mrows.sort(key=lambda r: (
+            0 if r.get("padj") is not None else 1,
+            r.get("padj") if r.get("padj") is not None else 1e9,
+            -(abs(r.get("NES") or 0.0)),
+            r.get("term_id") or "",
+        ))
+        rep = mrows[0]
+        le = set()
+        for r in mrows:
+            le.update(r["leading_edge"])
+        modules.append({
+            "representative": rep,
+            "terms": mrows,
+            "leading_edge": sorted(le),
+        })
+    modules.sort(key=lambda m: (
+        0 if m["representative"].get("padj") is not None else 1,
+        m["representative"].get("padj") if m["representative"].get("padj") is not None else 1e9,
+        -(abs(m["representative"].get("NES") or 0.0)),
+        m["representative"].get("term_id") or "",
+    ))
+    return modules
+
+
+def generate_enrichment_modules(root, results_dir, config=None, config_path=None,
+                                models=None, out_dir=None):
+    root = Path(root).resolve()
+    results = _results_abs(root, results_dir)
+    cfg = _load_cfg(config, config_path)
+    opts = cfg.get("enrichment_modules") if isinstance(cfg.get("enrichment_modules"), dict) else {}
+    padj_cut = float(opts.get("padj_threshold", 0.1))
+    jac_thr = float(opts.get("jaccard_threshold", 0.25))
+    max_terms = int(opts.get("max_terms", 250))
+    min_le = int(opts.get("min_leading_edge", 1))
+    out = Path(out_dir) if out_dir else results / "enrichment_modules"
+    if not out.is_absolute():
+        out = root / out
+    out = _clean_dir(out)
+    model_list = resolve_models(results, cfg, models)
+    warnings = []
+    term_rows = []
+    module_rows = []
+    for model in model_list:
+        slug = model["slug"]
+        rows = _load_model_enrichment_terms(model, results)
+        if not rows:
+            continue
+        # Keep relevant significant rows; if none pass threshold, keep top 50.
+        filtered = [
+            r for r in rows
+            if r.get("padj") is not None and r["padj"] <= padj_cut
+            and len(r["leading_edge"]) >= min_le
+        ]
+        if not filtered:
+            filtered = sorted(
+                [r for r in rows if r.get("padj") is not None],
+                key=lambda r: (r["padj"], -(abs(r.get("NES") or 0.0))),
+            )[:50]
+        # deduplicate by (collection, term_id), keep best
+        best = {}
+        for r in filtered:
+            key = (r["collection"], r["term_id"])
+            if key not in best or (r.get("padj") or 1e9) < (best[key].get("padj") or 1e9):
+                best[key] = r
+        rows = list(best.values())
+        rows.sort(key=lambda r: (
+            r.get("padj") if r.get("padj") is not None else 1e9,
+            -(abs(r.get("NES") or 0.0)),
+            r.get("term_id") or "",
+        ))
+        rows = rows[:max_terms]
+        modules = _cluster_terms(rows, jac_thr)
+        for m_idx, mod in enumerate(modules, start=1):
+            mid = f"M{m_idx:03d}"
+            rep = mod["representative"]
+            for t in mod["terms"]:
+                term_rows.append({
+                    "model_slug": slug,
+                    "model_name": model["name"],
+                    "collection": t["collection"],
+                    "enrichment_type": t["enrichment_type"],
+                    "module_id": mid,
+                    "is_representative": t is rep,
+                    "term_id": t["term_id"],
+                    "term_name": t["term_name"],
+                    "direction": t["direction"],
+                    "padj": t["padj"],
+                    "NES": t["NES"],
+                    "n_leading_edge": len(t["leading_edge"]),
+                    "leading_edge": ";".join(t["leading_edge"]),
+                })
+            module_rows.append({
+                "model_slug": slug,
+                "model_name": model["name"],
+                "module_id": mid,
+                "n_terms": len(mod["terms"]),
+                "n_collections": len({t["collection"] for t in mod["terms"]}),
+                "representative_term_id": rep["term_id"],
+                "representative_term_name": rep["term_name"],
+                "representative_collection": rep["collection"],
+                "direction": rep["direction"],
+                "best_padj": rep["padj"],
+                "best_NES": rep["NES"],
+                "n_leading_edge_genes": len(mod["leading_edge"]),
+                "terms": ";".join(f"{t['term_id']}:{t['term_name']}" for t in mod["terms"]),
+                "leading_edge_genes": ";".join(mod["leading_edge"][:200]),
+            })
+    term_cols = [
+        "model_slug", "model_name", "collection", "enrichment_type",
+        "module_id", "is_representative", "term_id", "term_name",
+        "direction", "padj", "NES", "n_leading_edge", "leading_edge",
+    ]
+    module_cols = [
+        "model_slug", "model_name", "module_id", "n_terms", "n_collections",
+        "representative_term_id", "representative_term_name",
+        "representative_collection", "direction", "best_padj", "best_NES",
+        "n_leading_edge_genes", "terms", "leading_edge_genes",
+    ]
+    terms_path = out / "enrichment_modules_terms.tsv"
+    modules_path = out / "enrichment_modules.tsv"
+    _write_tsv(terms_path, term_cols, term_rows)
+    _write_tsv(modules_path, module_cols, module_rows)
+    manifest = _finish_manifest(
+        "enrichment_modules", out, [terms_path.name, modules_path.name],
+        {
+            "options": {"padj_threshold": padj_cut, "jaccard_threshold": jac_thr,
+                        "max_terms": max_terms, "min_leading_edge": min_le},
+            "n_models": len(model_list),
+            "n_modules": len(module_rows),
+            "n_term_rows": len(term_rows),
+            "notes": [
+                "Terms are clustered by Jaccard overlap of leading-edge genes within each model.",
+                "Module representative is the term with smallest padj (then largest |NES|).",
+            ],
+        },
+        warnings,
+    )
+    return manifest, out
+
+
+# ---------------------------------------------------------------------------
+# 3. plant_annotation
+# ---------------------------------------------------------------------------
+TF_RULES = [
+    ("MYB", r"\bMYB\b|myb[\s_-]*(?:transcription factor|family|domain)|MYB-related|MYB-like"),
+    ("NAC", r"\bNAC\b|NAC[\s_-]*(?:transcription factor|domain)|NAM domain"),
+    ("WRKY", r"\bWRKY\b|WRKY[\s_-]*transcription factor"),
+    ("bHLH", r"\bbHLH\b|basic helix-loop-helix"),
+    ("AP2/ERF", r"\bAP2\b|\bERF\b|ethylene-responsive transcription factor|AP2/ERF|AP2-like"),
+    ("bZIP", r"\bbZIP\b|basic leucine zipper"),
+    ("C2H2", r"\bC2H2\b|zinc finger protein.{0,40}(?:C2H2|ZFP)|C2H2-type"),
+    ("C3H", r"\bC3H\b|CCCH"),
+    ("MADS", r"\bMADS\b|MADS-box"),
+    ("GRAS", r"\bGRAS\b|GRAS domain"),
+    ("HD-ZIP", r"homeobox|homeodomain|HD-ZIP"),
+    ("ARF", r"auxin response factor|\bARF\b"),
+    ("SBP", r"\bSBP\b|\bSPL\b|SQUAMOSA promoter"),
+    ("TCP", r"\bTCP\b|TCP transcription factor"),
+    ("HSF", r"heat shock transcription factor|\bHSF\b"),
+    ("Dof", r"\bDof\b|Dof zinc finger"),
+    ("B3", r"\bB3\b|B3 domain"),
+    ("GATA", r"\bGATA\b|GATA transcription factor"),
+    ("NF-Y", r"\bNF-Y\b|nuclear factor Y"),
+    ("TALE", r"\bTALE\b|three-amino-acid-loop-extension|KNOX|BELL"),
+    ("Trihelix", r"trihelix"),
+    ("WOX", r"\bWOX\b|WUSCHEL"),
+    ("YABBY", r"\bYABBY\b|YABBY domain"),
+    ("LSD", r"\bLSD\b|LESION SIMULATING DISEASE"),
+    ("E2F/DP", r"E2F|DP transcription factor"),
+    ("BES1/BZR1", r"BES1|BZR1|brassinosteroid.{0,30}transcription"),
+    ("S1Fa-like", r"S1Fa"),
+    ("Nin-like", r"Nin-like|NIN-like"),
+]
+TF_FALLBACK = r"transcription factor|transcriptional regulator|DNA-binding protein"
+CAZY_GH = re.compile(r"glycoside hydrolase(?:\s+superfamily)?(?:,\s*family|\s+family)\s*(\d+)", re.I)
+CAZY_GT = re.compile(r"glycosyltransferase(?:\s+family|\s+family\s+)?\s*(\d+)", re.I)
+CAZY_PL = re.compile(r"(?:polysaccharide lyase|pectate lyase|pectin lyase)(?:,\s*family|\s+family)?\s*(\d+)", re.I)
+CAZY_CE = re.compile(r"(?:carbohydrate esterase|pectinesterase|acetylxylan esterase)(?:,\s*family|\s+family)?\s*(\d+)", re.I)
+
+
+def _classify_tf(description):
+    text = description or ""
+    families = []
+    for fam, pat in TF_RULES:
+        if re.search(pat, text, re.I):
+            families.append(fam)
+    if not families and re.search(TF_FALLBACK, text, re.I):
+        families = ["other_TF"]
+    return _unique_ordered(families)
+
+
+def _classify_cazy(description):
+    text = description or ""
+    fams = []
+    for rx, prefix in ((CAZY_GH, "GH"), (CAZY_GT, "GT"), (CAZY_PL, "PL"), (CAZY_CE, "CE")):
+        for m in rx.finditer(text):
+            fams.append(f"{prefix}{m.group(1)}")
+    # conservative named cell-wall enzyme classes when no numeric family
+    if not fams:
+        if re.search(r"pectinesterase|pectin methylesterase", text, re.I) and not re.search(r"inhibitor", text, re.I):
+            fams.append("CE8")
+        elif re.search(r"polygalacturonase", text, re.I):
+            fams.append("GH28")
+        elif re.search(r"pectate lyase|pectin lyase", text, re.I):
+            fams.append("PL1/PL9/PL10")
+        elif re.search(r"xyloglucan endotransglucosylase|beta-glucanase", text, re.I):
+            fams.append("GH16")
+        elif re.search(r"cellulose synthase", text, re.I):
+            fams.append("GT2")
+        elif re.search(r"glycosyltransferase 61", text, re.I):
+            fams.append("GT61")
+    return _unique_ordered(fams)
+
+
+def _classify_functional(description, tf_fams, cazy_fams):
+    text = description or ""
+    classes = []
+    if re.search(r"lignin|cinnamyl|cinnamate|4-coumarate|laccase|dirigent|DESIGUAL|phenylcoumaran", text, re.I):
+        classes.append("lignin_phenylpropanoid")
+    if re.search(r"cell wall|cellulose|hemicellulose|xyloglucan|xylan|pectin|pectate|polygalacturon|expansin|arabinogalactan|extensin|fasciclin|callose|glucan synthase|glucanase|chitinase", text, re.I):
+        classes.append("cell_wall")
+    if tf_fams:
+        classes.append("transcription_factor")
+    if cazy_fams:
+        classes.append("carbohydrate_active_enzyme")
+    if re.search(r"peroxidase|glutathione S-transferase|cytochrome P450|UDP-glycosyltransferase|flavonoid|chalcone|anthocyan|isoflavone|terpene synthase", text, re.I):
+        classes.append("secondary_metabolism_defense")
+    if re.search(r"kinase|phosphatase|receptor-like|calcium|G-protein|auxin|abscisic acid|ethylene|jasmon|salicyl", text, re.I):
+        classes.append("signaling_hormone")
+    if re.search(r"transporter|channel|permease|ABC transporter|MFS|sugar transporter|aquaporin", text, re.I):
+        classes.append("transport")
+    if re.search(r"photosynth|chlorophyll|rubisco|photosystem|electron transport", text, re.I):
+        classes.append("photosynthesis_energy")
+    if re.search(r"ribosom|translation|elongation factor|proteasome|ubiquitin|chaperone|heat shock protein", text, re.I):
+        classes.append("protein_metabolism_folding")
+    if re.search(r"DNA replication|DNA repair|histone|chromatin|cell cycle|mitosis|meiosis", text, re.I):
+        classes.append("DNA_chromatin_cell_cycle")
+    if re.search(r"transcription factor|RNA polymerase|splicing|RNA processing|ribonuclease", text, re.I) and "transcription_factor" not in classes:
+        classes.append("RNA_processing_transcription")
+    return _unique_ordered(classes)
+
+
+def generate_plant_annotation(root, results_dir, config=None, config_path=None,
+                              models=None, out_dir=None):
+    root = Path(root).resolve()
+    results = _results_abs(root, results_dir)
+    cfg = _load_cfg(config, config_path)
+    opts = cfg.get("plant_annotation") if isinstance(cfg.get("plant_annotation"), dict) else {}
+    out = Path(out_dir) if out_dir else results / "plant_annotation"
+    if not out.is_absolute():
+        out = root / out
+    out = _clean_dir(out)
+    ann_path = find_annotation_path(root, results, cfg)
+    annotations, ann_warn = load_annotations(ann_path)
+    warnings = [_warn("annotation_warning", m) for m in ann_warn]
+    if not annotations:
+        warnings.append(_warn("annotation_unavailable", "annotation table not found"))
+    # optional external mapping tables
+    ext = {}
+    for key, cfg_key in (("tf", "tf_mapping"), ("cazy", "cazy_mapping"), ("mapman", "mapman_mapping")):
+        p = opts.get(cfg_key)
+        if isinstance(p, str) and p.strip():
+            pp = Path(p)
+            if not pp.is_absolute():
+                pp = root / pp
+            if pp.is_file():
+                ext[key] = pp
+            else:
+                warnings.append(_warn("missing_external_mapping", f"{cfg_key} not found: {pp}"))
+    ext_maps = {k: defaultdict(set) for k in ext}
+    for key, pp in ext.items():
+        try:
+            with open(pp, "r", encoding="utf-8-sig", newline="") as fh:
+                reader = csv.DictReader(fh, delimiter="\t")
+                for row in reader:
+                    gid = _clean_str(row.get("gene_id"))
+                    val = _clean_str(row.get("value") or row.get("family") or row.get("bin") or row.get("mapman_bin"))
+                    if gid and val:
+                        ext_maps[key][gid].add(val)
+        except Exception as exc:
+            warnings.append(_warn("external_mapping_error", f"{pp}: {exc}"))
+    rows = []
+    summary = Counter()
+    for gid in sorted(annotations):
+        rec = annotations[gid]
+        desc = rec.get("description") or ""
+        tf = _classify_tf(desc)
+        cazy = _classify_cazy(desc)
+        func = _classify_functional(desc, tf, cazy)
+        mapman = []
+        if "tf" in ext_maps:
+            tf = _unique_ordered(list(ext_maps["tf"].get(gid, ())) + tf)
+        if "cazy" in ext_maps:
+            cazy = _unique_ordered(list(ext_maps["cazy"].get(gid, ())) + cazy)
+        if "mapman" in ext_maps:
+            mapman = sorted(ext_maps["mapman"].get(gid, ()))
+        rows.append({
+            "gene_id": gid,
+            "symbol": rec.get("symbol") or gid,
+            "description": desc,
+            "tf_family": ";".join(tf),
+            "cazy_family": ";".join(cazy),
+            "functional_class": ";".join(func),
+            "mapman_bin": ";".join(mapman) if mapman else None,
+            "evidence_source": "rule_based" if not ext_maps else "rule_based+external_mapping",
+            "external_mapping_used": bool(ext_maps),
+        })
+        for fam in tf:
+            summary[f"tf_family:{fam}"] += 1
+        for fam in cazy:
+            summary[f"cazy_family:{fam}"] += 1
+        for cl in func:
+            summary[f"functional_class:{cl}"] += 1
+        if not tf and not cazy and not func:
+            summary["unclassified"] += 1
+    cols = [
+        "gene_id", "symbol", "description", "tf_family", "cazy_family",
+        "functional_class", "mapman_bin", "evidence_source",
+        "external_mapping_used",
+    ]
+    ann_out = out / "functional_annotations.tsv"
+    _write_tsv(ann_out, cols, rows)
+    sum_rows = [{"category": k, "count": v} for k, v in sorted(summary.items())]
+    sum_out = out / "functional_annotation_summary.tsv"
+    _write_tsv(sum_out, ["category", "count"], sum_rows)
+    manifest = _finish_manifest(
+        "plant_annotation", out, [ann_out.name, sum_out.name],
+        {
+            "n_genes": len(rows),
+            "n_tf_genes": sum(1 for r in rows if r["tf_family"]),
+            "n_cazy_genes": sum(1 for r in rows if r["cazy_family"]),
+            "n_unclassified": summary.get("unclassified", 0),
+            "external_mappings": {k: display_path(v, root) for k, v in ext.items()},
+            "notes": [
+                "TF family and CAZy/functional classes are rule-based candidates derived from annotation descriptions; verify before publication.",
+                "External mapping tables (tf_mapping/cazy_mapping/mapman_mapping) are used when configured.",
+            ],
+        },
+        warnings,
+    )
+    return manifest, out
+
+
+# ---------------------------------------------------------------------------
+# 4. regulator_activity
+# ---------------------------------------------------------------------------
+def _read_tf_targets_file(path, root):
+    p = Path(path)
+    if not p.is_absolute():
+        p = root / p
+    targets = defaultdict(set)
+    if not p.is_file():
+        return targets, f"TF-target file not found: {p}"
+    with open(p, "r", encoding="utf-8-sig", newline="") as fh:
+        first = fh.readline()
+        if not first:
+            return targets, "TF-target file is empty"
+        fh.seek(0)
+        if first.startswith("#") or "\t" not in first:
+            # GMT
+            for line in fh:
+                if not line.strip() or line.startswith("#"):
+                    continue
+                parts = line.rstrip("\n").split("\t")
+                if len(parts) < 3:
+                    continue
+                tf = _clean_str(parts[0])
+                for g in parts[2:]:
+                    gid = _clean_str(g)
+                    if tf and gid:
+                        targets[tf].add(gid)
+        else:
+            reader = csv.DictReader(fh, delimiter="\t")
+            header = reader.fieldnames or []
+            tf_col = next((c for c in ("tf_id", "tf", "regulator", "source") if c in header), None)
+            tg_col = next((c for c in ("target_id", "target", "gene_id") if c in header), None)
+            if not tf_col or not tg_col:
+                return targets, "TF-target TSV needs tf_id/regulator and target_id/gene_id columns"
+            for row in reader:
+                tf = _clean_str(row.get(tf_col))
+                tg = _clean_str(row.get(tg_col))
+                if tf and tg:
+                    targets[tf].add(tg)
+    return targets, None
+
+
+def _build_coexpression_prior(cfg, root, results, tf_genes, top_targets, min_corr):
+    """Build explicit co-expression TF-target proxy from log2 CPM."""
+    import numpy as np
+    # Try counts table from config; fallback to first available cpm_matrix.
+    counts_cfg = cfg.get("counts") if isinstance(cfg.get("counts"), dict) else {}
+    counts_path = counts_cfg.get("table")
+    samples_path = cfg.get("samples")
+    sample_names = None
+    if isinstance(samples_path, str) and samples_path.strip():
+        sp = Path(samples_path)
+        if not sp.is_absolute():
+            sp = root / sp
+        if sp.is_file():
+            try:
+                with open(sp, "r", encoding="utf-8-sig", newline="") as fh:
+                    reader = csv.DictReader(fh, delimiter="\t")
+                    if reader.fieldnames and "Sample names" in reader.fieldnames:
+                        sample_names = [r["Sample names"].strip() for r in reader if r.get("Sample names", "").strip()]
+            except Exception:
+                sample_names = None
+    matrix = None
+    genes = []
+    if isinstance(counts_path, str) and counts_path.strip():
+        cp = Path(counts_path)
+        if not cp.is_absolute():
+            cp = root / cp
+        if cp.is_file():
+            with open(cp, "r", encoding="utf-8-sig", newline="") as fh:
+                reader = csv.reader(fh, delimiter="\t")
+                header = next(reader)
+                # identify gene column and sample columns
+                sample_set = set(sample_names or [])
+                if sample_set:
+                    cols = [i for i, h in enumerate(header) if h in sample_set]
+                else:
+                    cols = list(range(1, len(header)))
+                gi = 0
+                data_rows = []
+                for row in reader:
+                    if len(row) <= gi:
+                        continue
+                    gid = _clean_str(row[gi])
+                    if not gid:
+                        continue
+                    try:
+                        vals = [float(row[i]) for i in cols]
+                    except Exception:
+                        continue
+                    data_rows.append((gid, vals))
+                if data_rows:
+                    genes = [x[0] for x in data_rows]
+                    matrix = np.array([x[1] for x in data_rows], dtype=np.float64)
+    if matrix is None:
+        # fallback to cpm_matrix.tsv from first model manifest
+        for m in resolve_models(results, cfg, None):
+            p = results / "models" / m["slug"] / "modern" / "cpm_matrix.tsv"
+            if p.is_file():
+                with open(p, "r", encoding="utf-8-sig", newline="") as fh:
+                    reader = csv.reader(fh, delimiter="\t")
+                    header = next(reader)
+                    cols = list(range(1, len(header)))
+                    rows = []
+                    for row in reader:
+                        gid = _clean_str(row[0])
+                        if not gid:
+                            continue
+                        try:
+                            vals = [float(row[i]) for i in cols]
+                        except Exception:
+                            continue
+                        rows.append((gid, vals))
+                    if rows:
+                        genes = [x[0] for x in rows]
+                        matrix = np.array([x[1] for x in rows], dtype=np.float64)
+                break
+    if matrix is None or matrix.size == 0:
+        return {}, "no count/CPM matrix available for co-expression prior"
+    # CPM if raw counts; log2(x+1)
+    col_sums = matrix.sum(axis=0)
+    cpm = matrix / np.where(col_sums > 0, col_sums, 1.0) * 1e6
+    logm = np.log2(cpm + 1.0)
+    gene_to_idx = {g: i for i, g in enumerate(genes)}
+    # filter to genes with variance > 0
+    var = logm.var(axis=1)
+    keep = np.where(var > 0)[0]
+    if len(keep) == 0:
+        return {}, "all genes have zero variance in count/CPM matrix"
+    sub = logm[keep, :]
+    sub = (sub - sub.mean(axis=1, keepdims=True)) / sub.std(axis=1, keepdims=True)
+    tf_idx = [(tf, gene_to_idx[tf]) for tf in tf_genes if tf in gene_to_idx and var[gene_to_idx[tf]] > 0]
+    if not tf_idx:
+        return {}, "no annotated TF genes present in count/CPM matrix"
+    tf_mat = logm[[i for _, i in tf_idx], :]
+    tf_mat = (tf_mat - tf_mat.mean(axis=1, keepdims=True)) / tf_mat.std(axis=1, keepdims=True)
+    corr = tf_mat @ sub.T / logm.shape[1]
+    # map keep positions back to gene names
+    keep_genes = [genes[i] for i in keep]
+    targets = {}
+    for r_i, (tf, tf_gene_idx) in enumerate(tf_idx):
+        order = np.argsort(-corr[r_i])
+        chosen = []
+        for j in order:
+            g = keep_genes[j]
+            if g == tf:
+                continue
+            if corr[r_i, j] < min_corr:
+                break
+            chosen.append(g)
+            if len(chosen) >= top_targets:
+                break
+        if len(chosen) >= 5:
+            targets[tf] = set(chosen)
+    return targets, None
+
+
+def generate_regulator_activity(root, results_dir, config=None, config_path=None,
+                                models=None, out_dir=None):
+    root = Path(root).resolve()
+    results = _results_abs(root, results_dir)
+    cfg = _load_cfg(config, config_path)
+    opts = cfg.get("regulator_activity") if isinstance(cfg.get("regulator_activity"), dict) else {}
+    out = Path(out_dir) if out_dir else results / "regulator_activity"
+    if not out.is_absolute():
+        out = root / out
+    out = _clean_dir(out)
+    warnings = []
+    min_targets = int(opts.get("min_targets", 5))
+    top_targets = int(opts.get("top_targets", 50))
+    min_corr = float(opts.get("min_correlation", 0.5))
+    # TF annotations from plant_annotation output or rule-based on annotation.
+    ann_path = find_annotation_path(root, results, cfg)
+    annotations, _ = load_annotations(ann_path)
+    tf_family = {}
+    for gid, rec in annotations.items():
+        fams = _classify_tf(rec.get("description") or "")
+        if fams:
+            tf_family[gid] = ";".join(fams)
+    pa_manifest = results / "plant_annotation" / "plant_annotation.manifest.json"
+    if pa_manifest.is_file():
+        pa_file = results / "plant_annotation" / "functional_annotations.tsv"
+        if pa_file.is_file():
+            try:
+                with open(pa_file, "r", encoding="utf-8-sig", newline="") as fh:
+                    for row in csv.DictReader(fh, delimiter="\t"):
+                        gid = _clean_str(row.get("gene_id"))
+                        fam = _clean_str(row.get("tf_family"))
+                        if gid and fam:
+                            tf_family[gid] = fam
+            except Exception as exc:
+                warnings.append(_warn("plant_annotation_read", str(exc)))
+    tf_genes = sorted(tf_family)
+    # Prior source: external file or co-expression fallback
+    prior_source = "coexpression_prior"
+    targets = {}
+    tf_targets_cfg = opts.get("tf_targets")
+    if isinstance(tf_targets_cfg, str) and tf_targets_cfg.strip():
+        targets, err = _read_tf_targets_file(tf_targets_cfg, root)
+        if err:
+            warnings.append(_warn("tf_targets_unavailable", err))
+        elif targets:
+            prior_source = "external_tf_targets"
+    if not targets:
+        targets, err = _build_coexpression_prior(cfg, root, results, tf_genes, top_targets, min_corr)
+        if err:
+            warnings.append(_warn("prior_unavailable", err))
+        else:
+            warnings.append(_warn(
+                "coexpression_prior_fallback",
+                "External plant TF-target prior was not configured; regulator activity uses an explicit co-expression TF-target proxy (top correlated genes). Interpret as TF-module activity, not validated direct targets.",
+                severity="info",
+            ))
+    targets = {tf: set(tgs) for tf, tgs in targets.items() if len(tgs) >= min_targets}
+    prior_path = out / "tf_targets_used.tsv.gz"
+    with gzip.open(prior_path, "wt", encoding="utf-8", newline="\n") as fh:
+        writer = csv.writer(fh, delimiter="\t", lineterminator="\n")
+        writer.writerow(["tf_id", "tf_family", "target_id", "prior_source"])
+        for tf in sorted(targets):
+            for tg in sorted(targets[tf]):
+                writer.writerow([tf, tf_family.get(tf, ""), tg, prior_source])
+    model_list = resolve_models(results, cfg, models)
+    rows = []
+    summary = []
+    detail_cols = [
+        "model_slug", "model_name", "group", "tf_id", "tf_symbol", "tf_family",
+        "prior_source", "n_targets", "n_targets_in_model",
+        "ulm_score", "ulm_pvalue", "ulm_padj", "aucell_score",
+        "tf_log2FC", "tf_padj", "tf_direction",
+    ]
+    for model in model_list:
+        slug = model["slug"]
+        manifest = model.get("manifest")
+        if not isinstance(manifest, dict):
+            warnings.append(_warn("missing_manifest", f"{slug}: modern_de.manifest.json missing"))
+            continue
+        modern_dir = results / "models" / slug / "modern"
+        paths = _de_paths(manifest, modern_dir)
+        p = paths.get("deseq2_apeglm")
+        de, w = _read_de_full(p, "deseq2_apeglm") if p else ({}, ["missing DE table"])
+        for msg in w:
+            warnings.append(_warn("de_read", f"{slug}: {msg}"))
+        if not de:
+            continue
+        # statistic vector: DESeq2 stat, fallback signed -log10(padj)
+        stats = {}
+        for gid, rec in de.items():
+            val = rec.get("stat")
+            if val is None:
+                lfc, padj = rec.get("log2FC"), rec.get("padj")
+                if lfc is not None and padj is not None and padj > 0:
+                    val = (1 if lfc > 0 else -1) * (-math.log10(max(padj, 1e-300)))
+            if val is not None and math.isfinite(val):
+                stats[gid] = val
+        if not stats:
+            continue
+        vals = list(stats.values())
+        mean = sum(vals) / len(vals)
+        var = sum((v - mean) ** 2 for v in vals) / max(1, len(vals) - 1)
+        sd = math.sqrt(var) if var > 0 else 1.0
+        zmap = {g: (v - mean) / sd for g, v in stats.items()}
+        # rank map for AUCell-like score (0..1)
+        ranked = sorted(stats, key=lambda g: stats[g])
+        n_all = max(1, len(ranked))
+        rankmap = {g: i / n_all for i, g in enumerate(ranked)}
+        tf_rows = []
+        for tf in sorted(targets):
+            tgs = [g for g in targets[tf] if g in zmap]
+            if len(tgs) < min_targets:
+                continue
+            mean_z = sum(zmap[g] for g in tgs) / len(tgs)
+            ulm = mean_z * math.sqrt(len(tgs))
+            pval = 2.0 * (1.0 - _norm_cdf(abs(ulm)))
+            auc = sum(rankmap[g] for g in tgs) / len(tgs)
+            tf_de = de.get(tf, {})
+            tf_lfc = tf_de.get("log2FC")
+            tf_padj = tf_de.get("padj")
+            tf_dir = "up" if (tf_lfc or 0) > 0 else ("down" if (tf_lfc or 0) < 0 else "none")
+            tf_rows.append({
+                "model_slug": slug, "model_name": model["name"],
+                "group": model.get("group") or "",
+                "tf_id": tf, "tf_symbol": tf_de.get("symbol") or tf,
+                "tf_family": tf_family.get(tf, ""), "prior_source": prior_source,
+                "n_targets": len(targets[tf]), "n_targets_in_model": len(tgs),
+                "ulm_score": ulm, "ulm_pvalue": pval, "ulm_padj": None,
+                "aucell_score": auc, "tf_log2FC": tf_lfc, "tf_padj": tf_padj,
+                "tf_direction": tf_dir,
+            })
+        padjs = _bh_padj([r["ulm_pvalue"] for r in tf_rows])
+        for r, padj in zip(tf_rows, padjs):
+            r["ulm_padj"] = padj
+        tf_rows.sort(key=lambda r: (
+            r["ulm_padj"] if r["ulm_padj"] is not None else 1e9,
+            -(abs(r["ulm_score"] or 0.0)),
+        ))
+        rows.extend(tf_rows)
+        if tf_rows:
+            top = tf_rows[0]
+            summary.append({
+                "model_slug": slug, "model_name": model["name"],
+                "n_tfs": len(tf_rows),
+                "n_tfs_padj_lt_0.05": sum(1 for r in tf_rows if r["ulm_padj"] is not None and r["ulm_padj"] < 0.05),
+                "top_tf_id": top["tf_id"], "top_tf_family": top["tf_family"],
+                "top_tf_ulm_score": top["ulm_score"],
+                "top_tf_ulm_padj": top["ulm_padj"],
+            })
+    detail_path = out / "regulator_activity.tsv.gz"
+    with gzip.open(detail_path, "wt", encoding="utf-8", newline="\n") as fh:
+        writer = csv.writer(fh, delimiter="\t", lineterminator="\n")
+        writer.writerow(detail_cols)
+        for row in rows:
+            writer.writerow([_tsv_cell(row.get(c)) for c in detail_cols])
+    summary_cols = [
+        "model_slug", "model_name", "n_tfs", "n_tfs_padj_lt_0.05",
+        "top_tf_id", "top_tf_family", "top_tf_ulm_score", "top_tf_ulm_padj",
+    ]
+    sum_path = out / "regulator_activity_summary.tsv"
+    _write_tsv(sum_path, summary_cols, summary)
+    manifest = _finish_manifest(
+        "regulator_activity", out,
+        [detail_path.name, sum_path.name, prior_path.name],
+        {
+            "prior_source": prior_source,
+            "n_tf_genes": len(tf_genes),
+            "n_tfs_with_prior": len(targets),
+            "n_models": len(model_list),
+            "n_rows": len(rows),
+            "options": {"min_targets": min_targets, "top_targets": top_targets,
+                        "min_correlation": min_corr},
+            "notes": [
+                "ULM score = mean standardized gene statistic over targets * sqrt(n_targets); p-value from normal approximation; BH FDR across TFs per model.",
+                "AUCell-like score = mean rank quantile of targets in the model statistic ranking.",
+                "If prior_source=coexpression_prior, TF-target links are a co-expression proxy, not experimentally validated direct targets.",
+            ],
+        },
+        warnings,
+    )
+    return manifest, out
+
+
+# ---------------------------------------------------------------------------
+# 5. contrast_meta
+# ---------------------------------------------------------------------------
+def generate_contrast_meta(root, results_dir, config=None, config_path=None,
+                           models=None, out_dir=None):
+    root = Path(root).resolve()
+    results = _results_abs(root, results_dir)
+    cfg = _load_cfg(config, config_path)
+    opts = cfg.get("contrast_meta") if isinstance(cfg.get("contrast_meta"), dict) else {}
+    padj_cut = float(opts.get("padj_threshold", 0.05))
+    lfc_cut = float(opts.get("lfc_threshold", 1.0))
+    out = Path(out_dir) if out_dir else results / "contrast_meta"
+    if not out.is_absolute():
+        out = root / out
+    out = _clean_dir(out)
+    model_list = resolve_models(results, cfg, models)
+    warnings = []
+    # group mapping
+    configured_groups = opts.get("contrast_groups") or {}
+    groups = OrderedDict()
+    if isinstance(configured_groups, dict) and configured_groups:
+        for g, slugs in configured_groups.items():
+            if isinstance(slugs, str):
+                slugs = [slugs]
+            groups[str(g)] = [str(s) for s in (slugs or [])]
+    else:
+        for m in model_list:
+            groups.setdefault(m.get("group") or "all", []).append(m["slug"])
+    slug_to_group = {}
+    for g, slugs in groups.items():
+        for s in slugs:
+            slug_to_group[s] = g
+    model_by_slug = {m["slug"]: m for m in model_list}
+    # accumulate per group/gene
+    accum = defaultdict(lambda: {
+        "n_models": 0, "n_finite": 0, "sum_lfc": 0.0, "sum_score": 0.0,
+        "n_sig": 0, "n_up": 0, "n_down": 0, "min_padj": None,
+        "best_abs_lfc": None, "symbol": None,
+    })
+    group_models = defaultdict(list)
+    for slug in sorted(slug_to_group):
+        g = slug_to_group[slug]
+        model = model_by_slug.get(slug)
+        if not model or not isinstance(model.get("manifest"), dict):
+            warnings.append(_warn("missing_model", f"{slug}: not configured or manifest missing"))
+            continue
+        manifest = model["manifest"]
+        modern_dir = results / "models" / slug / "modern"
+        paths = _de_paths(manifest, modern_dir)
+        p = paths.get("deseq2_apeglm") or paths.get("limma_voom") or paths.get("limma_trend")
+        if not p:
+            warnings.append(_warn("missing_de", f"{slug}: no declared DE table"))
+            continue
+        de, w = _read_de_full(p, "deseq2_apeglm" if paths.get("deseq2_apeglm") else "limma_voom")
+        for msg in w:
+            warnings.append(_warn("de_read", f"{slug}: {msg}"))
+        if not de:
+            continue
+        group_models[g].append(slug)
+        for gid, rec in de.items():
+            lfc, padj = rec.get("log2FC"), rec.get("padj")
+            a = accum[(g, gid)]
+            a["n_models"] += 1
+            a["symbol"] = a["symbol"] or rec.get("symbol") or gid
+            if lfc is not None and padj is not None and padj > 0:
+                a["n_finite"] += 1
+                a["sum_lfc"] += lfc
+                score = (1 if lfc > 0 else (-1 if lfc < 0 else 0)) * (-math.log10(max(padj, 1e-300)))
+                a["sum_score"] += score
+                if a["min_padj"] is None or padj < a["min_padj"]:
+                    a["min_padj"] = padj
+                if a["best_abs_lfc"] is None or abs(lfc) > a["best_abs_lfc"]:
+                    a["best_abs_lfc"] = abs(lfc)
+                if padj < padj_cut and abs(lfc) >= lfc_cut:
+                    a["n_sig"] += 1
+                    if lfc > 0:
+                        a["n_up"] += 1
+                    elif lfc < 0:
+                        a["n_down"] += 1
+    rows = []
+    for (g, gid), a in accum.items():
+        nf = a["n_finite"]
+        mean_lfc = a["sum_lfc"] / nf if nf else None
+        meta_score = a["sum_score"] / nf if nf else None
+        if a["n_up"] + a["n_down"] == 0:
+            direction = "none"
+        elif a["n_up"] > a["n_down"]:
+            direction = "up"
+        elif a["n_down"] > a["n_up"]:
+            direction = "down"
+        else:
+            direction = "mixed"
+        consistency = (
+            max(a["n_up"], a["n_down"]) / (a["n_up"] + a["n_down"])
+            if (a["n_up"] + a["n_down"]) else None
+        )
+        rows.append({
+            "group": g, "gene_id": gid, "symbol": a["symbol"] or gid,
+            "n_models": a["n_models"], "n_models_finite": nf,
+            "n_models_significant": a["n_sig"], "n_up": a["n_up"],
+            "n_down": a["n_down"], "direction": direction,
+            "consistency": consistency, "mean_log2fc": mean_lfc,
+            "meta_score": meta_score, "min_padj": a["min_padj"],
+            "max_abs_log2fc": a["best_abs_lfc"], "rank": None,
+        })
+    # ranks per group
+    by_group = defaultdict(list)
+    for r in rows:
+        by_group[r["group"]].append(r)
+    for g, grs in by_group.items():
+        grs.sort(key=lambda r: (
+            -r["n_models_significant"],
+            -(abs(r["meta_score"]) if r["meta_score"] is not None else 0.0),
+            r["gene_id"],
+        ))
+        for i, r in enumerate(grs, start=1):
+            r["rank"] = i
+    rows.sort(key=lambda r: (r["group"], r["rank"]))
+    cols = [
+        "group", "rank", "gene_id", "symbol", "n_models", "n_models_finite",
+        "n_models_significant", "n_up", "n_down", "direction",
+        "consistency", "mean_log2fc", "meta_score", "min_padj",
+        "max_abs_log2fc",
+    ]
+    genes_path = out / "contrast_meta_genes.tsv"
+    _write_tsv(genes_path, cols, rows)
+    summary_rows = []
+    for g, slugs in groups.items():
+        present = group_models.get(g, [])
+        summary_rows.append({
+            "group": g,
+            "n_configured_models": len(slugs),
+            "n_models_with_de": len(present),
+            "models": ";".join(present),
+            "n_genes": len(by_group.get(g, [])),
+            "n_genes_significant_any": sum(1 for r in by_group.get(g, []) if r["n_models_significant"] > 0),
+        })
+    sum_path = out / "contrast_meta_summary.tsv"
+    _write_tsv(
+        sum_path,
+        ["group", "n_configured_models", "n_models_with_de", "models",
+         "n_genes", "n_genes_significant_any"],
+        summary_rows,
+    )
+    manifest = _finish_manifest(
+        "contrast_meta", out, [genes_path.name, sum_path.name],
+        {
+            "options": {"padj_threshold": padj_cut, "lfc_threshold": lfc_cut,
+                        "contrast_groups": {g: s for g, s in groups.items()}},
+            "n_groups": len(groups),
+            "n_rows": len(rows),
+            "notes": [
+                "Contrast groups combine related models; samples are reused across models, so meta_score/rank are consistency summaries, not independent meta-analysis p-values.",
+                "meta_score = mean over models of sign(log2FC) * -log10(padj).",
+            ],
+        },
+        warnings,
+    )
+    return manifest, out
+
+
+# ---------------------------------------------------------------------------
+# 6. external_validation
+# ---------------------------------------------------------------------------
+def generate_external_validation(root, results_dir, config=None, config_path=None,
+                                 models=None, out_dir=None):
+    root = Path(root).resolve()
+    results = _results_abs(root, results_dir)
+    cfg = _load_cfg(config, config_path)
+    opts = cfg.get("external_validation") if isinstance(cfg.get("external_validation"), dict) else {}
+    out = Path(out_dir) if out_dir else results / "external_validation"
+    if not out.is_absolute():
+        out = root / out
+    out = _clean_dir(out)
+    warnings = []
+    # gene -> family from gene_families output
+    fam_manifest_path = results / "gene_families" / "gene_families.manifest.json"
+    gene_family = {}
+    if fam_manifest_path.is_file():
+        try:
+            gf = _read_json(fam_manifest_path)
+            rel = _find_declared(gf, ["gene_families.tsv"])
+            if rel:
+                p = fam_manifest_path.parent / rel
+                if p.is_file():
+                    with open(p, "r", encoding="utf-8-sig", newline="") as fh:
+                        for row in csv.DictReader(fh, delimiter="\t"):
+                            gid = _clean_str(row.get("gene_id"))
+                            fid = _clean_str(row.get("family_id"))
+                            src = _clean_str(row.get("family_source"))
+                            if gid and fid and src != "diamond_self_clusters":
+                                gene_family[gid] = fid
+        except Exception as exc:
+            warnings.append(_warn("gene_families_read", str(exc)))
+    # shared DB members
+    db_path = opts.get("shared_db")
+    if not isinstance(db_path, str) or not db_path.strip():
+        gf_cfg = cfg.get("gene_families") if isinstance(cfg.get("gene_families"), dict) else {}
+        shared = gf_cfg.get("shared_db")
+        if isinstance(shared, dict):
+            db_path = shared.get("path")
+        elif isinstance(shared, str):
+            db_path = shared
+    reference_species = opts.get("reference_species") or ["medicago", "arabidopsis", "linum", "amaranthus"]
+    members_by_family = defaultdict(list)
+    if isinstance(db_path, str) and db_path.strip():
+        dp = Path(db_path)
+        if not dp.is_absolute():
+            dp = root / dp
+        members_file = dp / "members.tsv"
+        if members_file.is_file():
+            try:
+                with open(members_file, "r", encoding="utf-8-sig", newline="") as fh:
+                    for row in csv.DictReader(fh, delimiter="\t"):
+                        fam = _clean_str(row.get("family_id"))
+                        pk = _clean_str(row.get("profile_key"))
+                        if fam and pk in reference_species:
+                            members_by_family[fam].append({
+                                "family_id": fam,
+                                "reference_species": pk,
+                                "reference_code": _clean_str(row.get("code")) or "",
+                                "reference_gene_id": _clean_str(row.get("gene_id")) or "",
+                                "reference_protein_id": _clean_str(row.get("protein_id")) or "",
+                            })
+            except Exception as exc:
+                warnings.append(_warn("shared_db_read", str(exc)))
+        else:
+            warnings.append(_warn("shared_db_members_missing", f"members.tsv not found in {dp}"))
+    else:
+        warnings.append(_warn("shared_db_not_configured", "gene_families.shared_db path not configured"))
+    ortholog_rows = []
+    for gid, fam in sorted(gene_family.items()):
+        for m in members_by_family.get(fam, []):
+            ortholog_rows.append({
+                "gene_id": gid,
+                "family_id": fam,
+                "reference_species": m["reference_species"],
+                "reference_code": m["reference_code"],
+                "reference_gene_id": m["reference_gene_id"],
+                "reference_protein_id": m["reference_protein_id"],
+            })
+    orth_cols = [
+        "gene_id", "family_id", "reference_species", "reference_code",
+        "reference_gene_id", "reference_protein_id",
+    ]
+    orth_path = out / "external_validation_orthologs.tsv.gz"
+    with gzip.open(orth_path, "wt", encoding="utf-8", newline="\n") as fh:
+        writer = csv.writer(fh, delimiter="\t", lineterminator="\n")
+        writer.writerow(orth_cols)
+        for row in ortholog_rows:
+            writer.writerow([_tsv_cell(row.get(c)) for c in orth_cols])
+    # optional replication tables
+    rep_cfg = opts.get("replication_tables") or {}
+    rep_rows = []
+    if isinstance(rep_cfg, dict):
+        for name, path in rep_cfg.items():
+            pp = Path(path)
+            if not pp.is_absolute():
+                pp = root / pp
+            if not pp.is_file():
+                warnings.append(_warn("replication_missing", f"{name}: {pp} not found"))
+                continue
+            try:
+                with open(pp, "r", encoding="utf-8-sig", newline="") as fh:
+                    reader = csv.DictReader(fh, delimiter="\t")
+                    header = reader.fieldnames or []
+                    eff_col = next((c for c in ("log2FC", "log2FoldChange", "logFC") if c in header), None)
+                    padj_col = next((c for c in ("padj", "p.adjust", "FDR") if c in header), None)
+                    if "gene_id" not in header or not eff_col:
+                        warnings.append(_warn("replication_format", f"{name}: need gene_id and log2FC/logFC"))
+                        continue
+                    for row in reader:
+                        gid = _clean_str(row.get("gene_id"))
+                        lfc = _parse_float(row.get(eff_col))
+                        padj = _parse_float(row.get(padj_col)) if padj_col else None
+                        if gid and lfc is not None:
+                            rep_rows.append({
+                                "source": name, "gene_id": gid,
+                                "external_log2FC": lfc, "external_padj": padj,
+                            })
+            except Exception as exc:
+                warnings.append(_warn("replication_read", f"{name}: {exc}"))
+    rep_path = out / "external_validation_replication.tsv"
+    _write_tsv(rep_path, ["source", "gene_id", "external_log2FC", "external_padj"], rep_rows)
+    summary_rows = [
+        {"metric": "genes_with_family", "value": len(gene_family)},
+        {"metric": "ortholog_rows", "value": len(ortholog_rows)},
+        {"metric": "families_with_reference_members", "value": len(members_by_family)},
+        {"metric": "replication_rows", "value": len(rep_rows)},
+    ]
+    sum_path = out / "external_validation_summary.tsv"
+    _write_tsv(sum_path, ["metric", "value"], summary_rows)
+    manifest = _finish_manifest(
+        "external_validation", out,
+        [orth_path.name, rep_path.name, sum_path.name],
+        {
+            "n_genes_with_family": len(gene_family),
+            "n_ortholog_rows": len(ortholog_rows),
+            "n_replication_rows": len(rep_rows),
+            "reference_species": reference_species,
+            "shared_db": display_path(db_path, root) if isinstance(db_path, str) else None,
+            "notes": [
+                "Orthologs are reference members of the same shared OrthoFinder family; orthology is homology context, not functional proof.",
+                "Replication concordance requires user-provided external DE tables; none are inferred automatically.",
+            ],
+        },
+        warnings,
+    )
+    return manifest, out
+
+
+# ---------------------------------------------------------------------------
+# 7. reporting_checklist
+# ---------------------------------------------------------------------------
+def generate_reporting_checklist(root, results_dir, config=None, config_path=None,
+                                 models=None, out_dir=None):
+    root = Path(root).resolve()
+    results = _results_abs(root, results_dir)
+    cfg = _load_cfg(config, config_path)
+    out = Path(out_dir) if out_dir else results / "reporting_checklist"
+    if not out.is_absolute():
+        out = root / out
+    out = _clean_dir(out)
+    rows = []
+
+    def add(item, status, value, evidence, note=""):
+        rows.append({"item": item, "status": status, "value": value,
+                     "evidence": evidence, "note": note})
+
+    model_list = resolve_models(results, cfg, models)
+    add("organism", "ok" if cfg.get("organism") or cfg.get("species") else "warning",
+        str(cfg.get("organism") or cfg.get("species") or ""), "config")
+    # samples count
+    samples_n = 0
+    sp = cfg.get("samples")
+    if isinstance(sp, str):
+        p = Path(sp)
+        if not p.is_absolute():
+            p = root / p
+        if p.is_file():
+            with open(p, "r", encoding="utf-8-sig", newline="") as fh:
+                reader = csv.reader(fh, delimiter="\t")
+                next(reader, [])
+                samples_n = sum(1 for row in reader if row and row[0].strip())
+            add("samples_table", "ok" if samples_n else "warning", f"{samples_n} rows",
+                display_path(p, root), "first column sample names")
+        else:
+            add("samples_table", "missing", "not found", str(p))
+    else:
+        add("samples_table", "missing", "not configured", "config.samples")
+    add("models", "ok" if model_list else "missing", f"{len(model_list)} models", "config.models")
+    # DE methods declared
+    method_counts = Counter()
+    for m in model_list:
+        man = m.get("manifest")
+        if not isinstance(man, dict):
+            continue
+        modern_dir = results / "models" / m["slug"] / "modern"
+        for mk in _de_paths(man, modern_dir):
+            method_counts[mk] += 1
+    add("de_methods", "ok" if method_counts else "missing",
+        "; ".join(f"{k}={v}" for k, v in sorted(method_counts.items())),
+        "modern_de.manifest.json")
+    add("multiple_testing", "ok", "BH FDR (padj) in DE tables; fgsea/ORA adjusted p-values",
+        "modern_de manifests", "verify thresholds in methods")
+    add("effect_shrinkage", "ok" if method_counts.get("deseq2_apeglm") else "warning",
+        "DESeq2 + apeglm" if method_counts.get("deseq2_apeglm") else "not declared",
+        "modern_de.manifest.json")
+    # optional advanced steps
+    for sid in STEP_NAMES:
+        if sid == "reporting_checklist":
+            continue
+        st = results / sid / f"{sid}.manifest.json"
+        enabled = bool((cfg.get("steps") or {}).get(sid))
+        if st.is_file():
+            add(f"step:{sid}", "ok", "manifest present", display_path(st, root))
+        elif enabled:
+            add(f"step:{sid}", "warning", "enabled but manifest missing", display_path(st, root))
+        else:
+            add(f"step:{sid}", "not_configured", "not enabled", "config.steps")
+    # provenance
+    rm = results / "run_manifest.json"
+    if rm.is_file():
+        try:
+            m = _read_json(rm)
+            add("run_manifest", "ok", f"run_id={m.get('run_id')}; status={m.get('status')}",
+                display_path(rm, root), f"git_sha={m.get('git',{}).get('sha')}")
+        except Exception as exc:
+            add("run_manifest", "warning", f"unreadable: {exc}", display_path(rm, root))
+    else:
+        add("run_manifest", "not_configured", "missing", display_path(rm, root))
+    # data/code availability
+    add("data_availability", "manual", "document raw data accession/repository", "publication methods",
+        "RTrans cannot infer external repository accessions from local config")
+    add("code_availability", "manual", "RTrans git SHA + analysis_plan.json + manifests", "run_manifest.json",
+        "include commit and environment lock in publication")
+    add("limitations", "manual", "same samples reused across DE/enrichment methods; orthogroups/TF activity are candidates, not independent validation",
+        "methods_and_limitations.md")
+    cols = ["item", "status", "value", "evidence", "note"]
+    out_path = out / "reporting_checklist.tsv"
+    _write_tsv(out_path, cols, rows)
+    manifest = _finish_manifest(
+        "reporting_checklist", out, [out_path.name],
+        {
+            "n_items": len(rows),
+            "n_ok": sum(1 for r in rows if r["status"] == "ok"),
+            "n_warning": sum(1 for r in rows if r["status"] == "warning"),
+            "n_manual": sum(1 for r in rows if r["status"] == "manual"),
+        },
+        [],
+    )
+    return manifest, out
+
+
+# ---------------------------------------------------------------------------
+# R-step dispatch
+# ---------------------------------------------------------------------------
+R_STEP_SCRIPTS = {
+    "pathway_activity_de": "step_pathway_activity_de.R",
+    "robustness": "step_robustness.R",
+    "isoform_dtu": "step_isoform_dtu.R",
+}
+
+
+def run_r_step(step, root, results_dir, out_dir, config, config_path=None, models=None):
+    root = Path(root).resolve()
+    script = root / "workflow" / "scripts" / R_STEP_SCRIPTS[step]
+    if not script.is_file():
+        raise FileNotFoundError(f"R script not found: {script}")
+    rscript = os.environ.get("RSCRIPT") or shutil.which("Rscript")
+    if not rscript:
+        raise RuntimeError("Rscript executable not found in PATH")
+    cfg = _load_cfg(config, config_path)
+    import yaml
+    tmp_cfg = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            "w", suffix=".yaml", delete=False, encoding="utf-8", newline="\n"
+        ) as fh:
+            yaml.safe_dump(cfg, fh, sort_keys=False, allow_unicode=True)
+            tmp_cfg = fh.name
+        cmd = [
+            rscript, str(script),
+            "--root", str(root),
+            "--results-dir", str(results_dir),
+            "--config", tmp_cfg,
+            "--out-dir", str(out_dir),
+        ]
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        if r.stdout:
+            print(r.stdout.rstrip())
+        if r.stderr:
+            print(r.stderr.rstrip(), file=sys.stderr)
+        if r.returncode != 0:
+            raise RuntimeError(
+                f"R step {step} failed with exit code {r.returncode}: {r.stderr[-1000:]}"
+            )
+        manifest_path = Path(out_dir) / f"{step}.manifest.json"
+        if not manifest_path.is_file():
+            raise RuntimeError(f"R step {step} did not write manifest: {manifest_path}")
+        return json.loads(manifest_path.read_text(encoding="utf-8")), Path(out_dir)
+    finally:
+        if tmp_cfg and os.path.exists(tmp_cfg):
+            try:
+                os.unlink(tmp_cfg)
+            except OSError:
+                pass
+
+
+# ---------------------------------------------------------------------------
+# CLI dispatch
+# ---------------------------------------------------------------------------
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Run an advanced RTrans interpretation step.")
+    ap.add_argument("--step", required=True, choices=STEP_NAMES)
+    ap.add_argument("--root", required=True)
+    ap.add_argument("--results-dir", required=True)
+    ap.add_argument("--out-dir", default=None)
+    ap.add_argument("--config", default=None)
+    ap.add_argument("--config-b64", default=None)
+    ap.add_argument("--models-b64", default=None)
+    args = ap.parse_args(argv)
+    import base64
+    cfg = None
+    if args.config_b64:
+        cfg = json.loads(base64.b64decode(args.config_b64).decode("utf-8"))
+    elif args.config:
+        from gene_panels import load_config_yaml
+        cfg = load_config_yaml(args.config)
+    models = None
+    if args.models_b64:
+        models = json.loads(base64.b64decode(args.models_b64).decode("utf-8"))
+    funcs = {
+        "de_uncertainty": generate_de_uncertainty,
+        "enrichment_modules": generate_enrichment_modules,
+        "plant_annotation": generate_plant_annotation,
+        "regulator_activity": generate_regulator_activity,
+        "contrast_meta": generate_contrast_meta,
+        "external_validation": generate_external_validation,
+        "reporting_checklist": generate_reporting_checklist,
+    }
+    fn = funcs.get(args.step)
+    if fn is None:
+        if args.step not in R_STEP_SCRIPTS:
+            print(f"error: unknown advanced step: {args.step}", file=sys.stderr)
+            return 2
+        manifest, out_dir = run_r_step(
+            args.step,
+            root=args.root,
+            results_dir=args.results_dir,
+            out_dir=args.out_dir or str(Path(args.results_dir) / args.step),
+            config=cfg,
+            config_path=args.config,
+            models=models,
+        )
+    else:
+        manifest, out_dir = fn(
+            root=args.root,
+            results_dir=args.results_dir,
+            config=cfg,
+            config_path=args.config,
+            models=models,
+            out_dir=args.out_dir,
+        )
+    print(json.dumps({
+        "step": manifest.get("step"),
+        "status": manifest.get("status"),
+        "manifest": str(Path(out_dir) / f"{manifest['step']}.manifest.json"),
+        "files": manifest.get("files"),
+        "warnings": len(manifest.get("warnings") or []),
+    }, ensure_ascii=False, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

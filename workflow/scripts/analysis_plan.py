@@ -631,6 +631,30 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
     else:
         enabled["gene_panels"] = True
 
+    # Advanced opt-in interpretation steps (all require modern_de; annotation/
+    # family dependencies are added below when enabled).
+    advanced_step_ids = (
+        "de_uncertainty", "enrichment_modules", "pathway_activity_de",
+        "plant_annotation", "regulator_activity", "contrast_meta",
+        "robustness", "isoform_dtu", "external_validation",
+        "reporting_checklist",
+    )
+    for sid in advanced_step_ids:
+        flag_path, flag_val, flag_src = flags[sid]
+        if not flag_val:
+            enabled[sid] = False
+            skip_reasons[sid] = _skip(
+                _SKIP_DISABLED, f"{flag_path}=false ({flag_src})"
+            )
+        elif not enabled["modern_de"]:
+            enabled[sid] = False
+            skip_reasons[sid] = _skip(
+                _SKIP_PREREQ,
+                "requires enabled step `modern_de` (steps.modern_de=false)",
+            )
+        else:
+            enabled[sid] = True
+
     # overview (unified offline entry point results/index.html + findings and
     # family views; reads only active manifest-declared outputs)
     flag_path, flag_val, flag_src = flags["overview"]
@@ -772,6 +796,8 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         or enabled["annotation_coverage"]
         or enabled["gene_families"]
         or enabled["gene_panels"]
+        or enabled.get("plant_annotation")
+        or enabled.get("regulator_activity")
         or (enabled["wgcna"] and not legacy_applicable)
     )
     enabled["annotation_resources"] = annotation_needed
@@ -1488,6 +1514,111 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         outputs_root=[result_root(r) for r in gene_panels_rels],
     )
 
+    # Advanced opt-in interpretation steps.  Outputs are manifest-declared;
+    # the plan lists the deterministic primary outputs for provenance.
+    advanced_outputs = {
+        "de_uncertainty": [
+            "de_uncertainty/de_uncertainty.manifest.json",
+            "de_uncertainty/de_uncertainty.tsv.gz",
+            "de_uncertainty/de_uncertainty_summary.tsv",
+        ],
+        "enrichment_modules": [
+            "enrichment_modules/enrichment_modules.manifest.json",
+            "enrichment_modules/enrichment_modules.tsv",
+            "enrichment_modules/enrichment_modules_terms.tsv",
+        ],
+        "pathway_activity_de": [
+            "pathway_activity_de/pathway_activity_de.manifest.json",
+            "pathway_activity_de/pathway_activity_de.tsv.gz",
+            "pathway_activity_de/pathway_activity_de_summary.tsv",
+        ],
+        "plant_annotation": [
+            "plant_annotation/plant_annotation.manifest.json",
+            "plant_annotation/functional_annotations.tsv",
+            "plant_annotation/functional_annotation_summary.tsv",
+        ],
+        "regulator_activity": [
+            "regulator_activity/regulator_activity.manifest.json",
+            "regulator_activity/regulator_activity.tsv.gz",
+            "regulator_activity/regulator_activity_summary.tsv",
+            "regulator_activity/tf_targets_used.tsv.gz",
+        ],
+        "contrast_meta": [
+            "contrast_meta/contrast_meta.manifest.json",
+            "contrast_meta/contrast_meta_genes.tsv",
+            "contrast_meta/contrast_meta_summary.tsv",
+        ],
+        "robustness": [
+            "robustness/robustness.manifest.json",
+            "robustness/robustness_genes.tsv.gz",
+            "robustness/robustness_summary.tsv",
+        ],
+        "isoform_dtu": [
+            "isoform_dtu/isoform_dtu.manifest.json",
+        ],
+        "external_validation": [
+            "external_validation/external_validation.manifest.json",
+            "external_validation/external_validation_orthologs.tsv.gz",
+            "external_validation/external_validation_replication.tsv",
+            "external_validation/external_validation_summary.tsv",
+        ],
+        "reporting_checklist": [
+            "reporting_checklist/reporting_checklist.manifest.json",
+            "reporting_checklist/reporting_checklist.tsv",
+        ],
+    }
+    for sid in advanced_step_ids:
+        outputs = advanced_outputs[sid]
+        step_inputs = [
+            "config/config.yaml",
+            "workflow/scripts/advanced_steps.py",
+            "workflow/scripts/step_pathway_activity_de.R",
+            "workflow/scripts/step_robustness.R",
+            "workflow/scripts/step_isoform_dtu.R",
+            "workflow/rules/advanced_steps.smk",
+        ]
+        for slug in slugs:
+            step_inputs.append(
+                result_root(f"models/{slug}/modern/modern_de.manifest.json")
+            )
+        if enabled.get("annotation_resources") and annotation_manifest_in:
+            step_inputs.append(annotation_manifest_in)
+        if enabled.get("gene_families"):
+            step_inputs.append(
+                result_root("gene_families/gene_families.manifest.json")
+            )
+        for local_input in custom_annotation_local_inputs(profile, root):
+            shown = _display_path(local_input, root)
+            if shown and shown not in step_inputs:
+                step_inputs.append(shown)
+        iso_cfg = cfg.get("isoform_dtu") if isinstance(cfg.get("isoform_dtu"), dict) else {}
+        tc = iso_cfg.get("transcript_counts")
+        if isinstance(tc, str) and tc.strip():
+            tc_path = Path(tc.strip())
+            if not tc_path.is_absolute():
+                tc_path = root / tc_path
+            shown = _display_path(tc_path, root)
+            if shown and shown not in step_inputs:
+                step_inputs.append(shown)
+        step_deps = ["modern_de"]
+        if sid in ("plant_annotation", "regulator_activity", "external_validation"):
+            if enabled.get("annotation_resources"):
+                step_deps.append("annotation_resources")
+        if sid == "external_validation" and enabled.get("gene_families"):
+            step_deps.append("gene_families")
+        if sid == "regulator_activity" and enabled.get("plant_annotation"):
+            step_deps.append("plant_annotation")
+        add_step(
+            sid,
+            kind="modern",
+            scope="global",
+            applicable=True,
+            depends_on=step_deps,
+            inputs=step_inputs,
+            outputs_results_rel=outputs,
+            outputs_root=[result_root(r) for r in outputs],
+        )
+
     # wgcna
     wgcna_inputs = [wgcna_groups_in]
     if legacy_applicable:
@@ -1772,8 +1903,11 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
             "modern_de_design", "modern_de_de", "modern_de_genesets",
             "modern_de_plots", "modern_de", "de_comparison", "de_excel",
             "enrichplot_viz", "cross_model", "gene_families", "gene_lookup",
-            "gene_panels", "wgcna", "survival", "time_course", "reports",
-            "dashboard", "overview",
+            "gene_panels", "de_uncertainty", "enrichment_modules",
+            "pathway_activity_de", "plant_annotation", "regulator_activity",
+            "contrast_meta", "robustness", "isoform_dtu",
+            "external_validation", "reporting_checklist", "wgcna",
+            "survival", "time_course", "reports", "dashboard", "overview",
         ]
     )
     run_manifest_deps = [
@@ -1859,6 +1993,16 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
             "dashboard": copy.deepcopy(cfg.get("dashboard") or {}),
             "gene_families": copy.deepcopy(cfg.get("gene_families") or {}),
             "gene_panels": copy.deepcopy(cfg.get("gene_panels") or {}),
+            "de_uncertainty": copy.deepcopy(cfg.get("de_uncertainty") or {}),
+            "enrichment_modules": copy.deepcopy(cfg.get("enrichment_modules") or {}),
+            "pathway_activity_de": copy.deepcopy(cfg.get("pathway_activity_de") or {}),
+            "plant_annotation": copy.deepcopy(cfg.get("plant_annotation") or {}),
+            "regulator_activity": copy.deepcopy(cfg.get("regulator_activity") or {}),
+            "contrast_meta": copy.deepcopy(cfg.get("contrast_meta") or {}),
+            "robustness": copy.deepcopy(cfg.get("robustness") or {}),
+            "isoform_dtu": copy.deepcopy(cfg.get("isoform_dtu") or {}),
+            "external_validation": copy.deepcopy(cfg.get("external_validation") or {}),
+            "reporting_checklist": copy.deepcopy(cfg.get("reporting_checklist") or {}),
             "overview": copy.deepcopy(cfg.get("overview") or {}),
             "de_excel": copy.deepcopy(cfg.get("de_excel") or {}),
             "survival": copy.deepcopy(cfg.get("survival") or {}),

@@ -22,6 +22,7 @@ pipeline (kept in `legacy/` as a reference implementation).
 | [docs/methods_and_limitations.md](docs/methods_and_limitations.md) | users/reviewers | scientific methods, assumptions, limits and capability statuses |
 | [docs/overview_and_gene_families.md](docs/overview_and_gene_families.md) | users | unified `results/index.html` overview, findings feed and external gene-family sources (`gene_families`, `overview`) |
 | [docs/gene_panels.md](docs/gene_panels.md) | users | opt-in thematic gene-panel Excel/TSV exports (`gene_panels`, `bin/rtrans-gene-panel`) |
+| [docs/advanced_steps.md](docs/advanced_steps.md) | users | opt-in advanced interpretation steps (`de_uncertainty`, `enrichment_modules`, `pathway_activity_de`, `plant_annotation`, `regulator_activity`, `contrast_meta`, `robustness`, `isoform_dtu`, `external_validation`, `reporting_checklist`) |
 | [docs/developer_architecture.md](docs/developer_architecture.md) | developers | architecture, contracts, testing/CI and migration summary (English) |
 | [docs/architecture.md](docs/architecture.md) | developers (RU) | detailed Russian migration journal, audits and implementation evidence |
 | [docs/feasibility/README.md](docs/feasibility/README.md) | reviewers | feasibility-only scoping notes for alternative splicing (#25) and multi-omics (#26) |
@@ -60,6 +61,7 @@ Every capability is explicitly labelled with one of these statuses:
 | External gene-family sources (`gene_families_all`, `steps.gene_families`) | implemented | issue #60; HGNC Gene Groups, Ensembl BioMart paralogue groups, AmaranthusGDB eggNOG/PFAM, MapMan bins, custom family/orthogroup imports, shared OrthoFinder database with DIAMOND projection and optional de novo MCL fallback (`bin/rtrans-gene-family-db`); cached provenance under `resources/annotation_cache/<code>/families/`, normalized `results/gene_families/*`; see [docs/gene_family_db.md](docs/gene_family_db.md) |
 | Unified offline overview and findings (`overview_all`, `steps.overview`) | implemented | issue #61; `results/index.html` with biological + QC findings, gene-family browser, links to existing detailed reports; `results/overview/*` JSON/TSV/manifest; see [docs/overview_and_gene_families.md](docs/overview_and_gene_families.md) |
 | Thematic gene-panel Excel/TSV exports (`gene_panels_all`, `steps.gene_panels`, `bin/rtrans-gene-panel`) | opt-in | candidate panels `cell_wall`/`lignin`/`phenylpropanoid` + custom panels; filterable workbooks with DE, enrichment, cross-model and family sheets; `results/gene_panels/*`; see [docs/gene_panels.md](docs/gene_panels.md) |
+| Advanced interpretation steps (`advanced_all`, individual `*_all` targets, `steps.<step>`) | opt-in | `de_uncertainty`, `enrichment_modules`, `pathway_activity_de`, `plant_annotation`, `regulator_activity`, `contrast_meta`, `robustness`, `isoform_dtu`, `external_validation`, `reporting_checklist`; see [docs/advanced_steps.md](docs/advanced_steps.md) |
 | Offline interactive dashboard (`dashboard_all`, `steps.dashboard`) | implemented | issue #18; self-contained HTML with static fallback, explicit data caps |
 | Quarto reports (`reports_all`) | implemented | per-model HTML reports and summary report |
 | WGCNA (`wgcna_all`, `steps.wgcna` + `wgcna_groups`) | implemented | any organism; enabled explicitly by config |
@@ -131,6 +133,7 @@ snakemake de_excel_joint_all --cores 1
 snakemake gene_families_all --cores 1
 snakemake gene_lookup_all --cores 1
 snakemake gene_panels_all --cores 1   # only when steps.gene_panels/gene_panels.enabled is enabled
+snakemake advanced_all --cores 4      # only for explicitly enabled advanced steps
 snakemake all --cores 8
 
 # 4. Open results/index.html and validate results/provenance

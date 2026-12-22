@@ -38,6 +38,16 @@ python bin/gen_config_reference.py --check
 | `de_comparison` | no | `object` |  |
 | `dashboard` | no | `object` |  |
 | `gene_panels` | no | `object` |  |
+| `de_uncertainty` | no | `object` |  |
+| `enrichment_modules` | no | `object` |  |
+| `pathway_activity_de` | no | `object` |  |
+| `plant_annotation` | no | `object` |  |
+| `regulator_activity` | no | `object` |  |
+| `contrast_meta` | no | `object` |  |
+| `robustness` | no | `object` |  |
+| `isoform_dtu` | no | `object` |  |
+| `external_validation` | no | `object` |  |
+| `reporting_checklist` | no | `object` |  |
 | `gene_families` | no | `object` |  |
 | `overview` | no | `object` |  |
 | `de_excel` | no | `object` |  |
@@ -470,6 +480,46 @@ Root schema constraints:
 
 - **Type:** `boolean`
 
+#### `steps.de_uncertainty`
+
+- **Type:** `boolean`
+
+#### `steps.enrichment_modules`
+
+- **Type:** `boolean`
+
+#### `steps.pathway_activity_de`
+
+- **Type:** `boolean`
+
+#### `steps.plant_annotation`
+
+- **Type:** `boolean`
+
+#### `steps.regulator_activity`
+
+- **Type:** `boolean`
+
+#### `steps.contrast_meta`
+
+- **Type:** `boolean`
+
+#### `steps.robustness`
+
+- **Type:** `boolean`
+
+#### `steps.isoform_dtu`
+
+- **Type:** `boolean`
+
+#### `steps.external_validation`
+
+- **Type:** `boolean`
+
+#### `steps.reporting_checklist`
+
+- **Type:** `boolean`
+
 #### `steps.annotation_coverage`
 
 - **Type:** `boolean`
@@ -800,6 +850,267 @@ Root schema constraints:
 - **Default:** `800000`
 - **Constraints:** minimum: `1`
 - **Description:** Safe row limit for the DE_full Excel sheet; when genes x models exceeds it (or Excel limits) the sheet is skipped with an explicit warning and the full matrix remains in <panel>_de_full.tsv.gz.
+
+### `de_uncertainty`
+
+- **Required:** no
+- **Type:** `object`
+- **Constraints:** additionalProperties: not allowed
+- **Description:** Opt-in DE uncertainty/sensitivity step: approximate 95% LFC CIs, method consensus and threshold sensitivity across padj/LFC grids.
+
+#### `de_uncertainty.padj_threshold`
+
+- **Type:** `number`
+- **Default:** `0.05`
+- **Constraints:** minimum: `0`; maximum: `1`
+
+#### `de_uncertainty.lfc_threshold`
+
+- **Type:** `number`
+- **Default:** `1.0`
+- **Constraints:** minimum: `0`
+
+#### `de_uncertainty.padj_thresholds`
+
+- **Type:** `array`
+- **Array items:** `number`
+- **Item minimum:** `0`
+
+#### `de_uncertainty.lfc_thresholds`
+
+- **Type:** `array`
+- **Array items:** `number`
+- **Item minimum:** `0`
+
+### `enrichment_modules`
+
+- **Required:** no
+- **Type:** `object`
+- **Constraints:** additionalProperties: not allowed
+- **Description:** Opt-in clustering of enriched terms into leading-edge overlap modules.
+
+#### `enrichment_modules.padj_threshold`
+
+- **Type:** `number`
+- **Default:** `0.1`
+- **Constraints:** minimum: `0`; maximum: `1`
+
+#### `enrichment_modules.jaccard_threshold`
+
+- **Type:** `number`
+- **Default:** `0.25`
+- **Constraints:** minimum: `0`; maximum: `1`
+
+#### `enrichment_modules.max_terms`
+
+- **Type:** `integer`
+- **Default:** `250`
+- **Constraints:** minimum: `1`
+
+#### `enrichment_modules.min_leading_edge`
+
+- **Type:** `integer`
+- **Default:** `1`
+- **Constraints:** minimum: `1`
+
+### `pathway_activity_de`
+
+- **Required:** no
+- **Type:** `object`
+- **Constraints:** additionalProperties: not allowed
+- **Description:** Opt-in limma differential activity on GSVA/ssGSEA pathway score matrices.
+
+#### `pathway_activity_de.padj_threshold`
+
+- **Type:** `number`
+- **Default:** `0.05`
+- **Constraints:** minimum: `0`; maximum: `1`
+
+### `plant_annotation`
+
+- **Required:** no
+- **Type:** `object`
+- **Constraints:** additionalProperties: not allowed
+- **Description:** Opt-in rule-based TF family / CAZy / functional classification with optional external mapping tables.
+
+#### `plant_annotation.tf_mapping`
+
+- **Type:** `string` | `null`
+
+#### `plant_annotation.cazy_mapping`
+
+- **Type:** `string` | `null`
+
+#### `plant_annotation.mapman_mapping`
+
+- **Type:** `string` | `null`
+
+### `regulator_activity`
+
+- **Required:** no
+- **Type:** `object`
+- **Constraints:** additionalProperties: not allowed
+- **Description:** Opt-in ULM/AUCell-like TF activity inference from an external TF-target GMT/TSV or an explicit co-expression proxy.
+
+#### `regulator_activity.tf_targets`
+
+- **Type:** `string` | `null`
+
+#### `regulator_activity.min_targets`
+
+- **Type:** `integer`
+- **Default:** `5`
+- **Constraints:** minimum: `2`
+
+#### `regulator_activity.top_targets`
+
+- **Type:** `integer`
+- **Default:** `50`
+- **Constraints:** minimum: `2`
+
+#### `regulator_activity.min_correlation`
+
+- **Type:** `number`
+- **Default:** `0.5`
+- **Constraints:** minimum: `0`; maximum: `1`
+
+### `contrast_meta`
+
+- **Required:** no
+- **Type:** `object`
+- **Constraints:** additionalProperties: not allowed
+- **Description:** Opt-in direction-aware consistency summaries across configured groups of related contrasts.
+
+#### `contrast_meta.contrast_groups`
+
+- **Type:** `object`
+- **Constraints:** additionalProperties schema: `{"items": {"type": "string"}, "type": "array"}`
+
+#### `contrast_meta.padj_threshold`
+
+- **Type:** `number`
+- **Default:** `0.05`
+- **Constraints:** minimum: `0`; maximum: `1`
+
+#### `contrast_meta.lfc_threshold`
+
+- **Type:** `number`
+- **Default:** `1.0`
+- **Constraints:** minimum: `0`
+
+### `robustness`
+
+- **Required:** no
+- **Type:** `object`
+- **Constraints:** additionalProperties: not allowed
+- **Description:** Opt-in leave-one-sample-out and PCA surrogate sensitivity diagnostics.
+
+#### `robustness.models`
+
+- **Type:** `oneOf`
+
+`robustness.models` accepts one of the following variants:
+
+1. type `string`
+2. type `array` — items type `string`
+
+#### `robustness.padj_threshold`
+
+- **Type:** `number`
+- **Default:** `0.05`
+- **Constraints:** minimum: `0`; maximum: `1`
+
+#### `robustness.lfc_threshold`
+
+- **Type:** `number`
+- **Default:** `1.0`
+- **Constraints:** minimum: `0`
+
+#### `robustness.surrogate_pcs`
+
+- **Type:** `integer`
+- **Default:** `2`
+- **Constraints:** minimum: `0`
+
+#### `robustness.max_models`
+
+- **Type:** `integer`
+- **Default:** `0`
+- **Constraints:** minimum: `0`
+
+### `isoform_dtu`
+
+- **Required:** no
+- **Type:** `object`
+- **Constraints:** additionalProperties: not allowed
+- **Description:** Opt-in exploratory transcript-level DE/usage analysis from a declared transcript count matrix (explicit unavailable status when absent).
+
+#### `isoform_dtu.transcript_counts`
+
+- **Type:** `string` | `null`
+
+#### `isoform_dtu.bam_dir`
+
+- **Type:** `string` | `null`
+
+#### `isoform_dtu.annotation_gff3`
+
+- **Type:** `string` | `null`
+
+#### `isoform_dtu.cores`
+
+- **Type:** `integer`
+- **Default:** `16`
+- **Constraints:** minimum: `1`
+
+#### `isoform_dtu.models`
+
+- **Type:** `oneOf`
+
+`isoform_dtu.models` accepts one of the following variants:
+
+1. type `string`
+2. type `array` — items type `string`
+
+#### `isoform_dtu.padj_threshold`
+
+- **Type:** `number`
+- **Default:** `0.05`
+- **Constraints:** minimum: `0`; maximum: `1`
+
+#### `isoform_dtu.lfc_threshold`
+
+- **Type:** `number`
+- **Default:** `0.5`
+- **Constraints:** minimum: `0`
+
+### `external_validation`
+
+- **Required:** no
+- **Type:** `object`
+- **Constraints:** additionalProperties: not allowed
+- **Description:** Opt-in ortholog evidence from the shared family DB and optional external DE replication tables.
+
+#### `external_validation.shared_db`
+
+- **Type:** `string` | `null`
+
+#### `external_validation.reference_species`
+
+- **Type:** `array`
+- **Array items:** `string`
+
+#### `external_validation.replication_tables`
+
+- **Type:** `object`
+- **Constraints:** additionalProperties schema: `{"type": "string"}`
+
+### `reporting_checklist`
+
+- **Required:** no
+- **Type:** `object`
+- **Constraints:** additionalProperties: not allowed
+- **Description:** Opt-in automatic reporting/reproducibility checklist.
 
 ### `gene_families`
 

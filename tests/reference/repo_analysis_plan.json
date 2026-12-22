@@ -1709,6 +1709,350 @@
         "detail": "gene_panels=false (default)"
       }
     },
+    "de_uncertainty": {
+      "id": "de_uncertainty",
+      "kind": "modern",
+      "scope": "global",
+      "applicable": true,
+      "enabled": false,
+      "flag": "de_uncertainty",
+      "flag_value": false,
+      "flag_source": "default",
+      "manifest_key": null,
+      "depends_on": [
+        "modern_de"
+      ],
+      "inputs": [
+        "config/config.yaml",
+        "workflow/scripts/advanced_steps.py",
+        "workflow/scripts/step_pathway_activity_de.R",
+        "workflow/scripts/step_robustness.R",
+        "workflow/scripts/step_isoform_dtu.R",
+        "workflow/rules/advanced_steps.smk",
+        "results/models/m1c_vs_m1b/modern/modern_de.manifest.json",
+        "results/models/days_to_last_follow_up/modern/modern_de.manifest.json",
+        "results/models/days_to_recurrence/modern/modern_de.manifest.json",
+        "results/models/bone_vs_ln/modern/modern_de.manifest.json",
+        "resources/annotation_cache/hsa/annotation.manifest.json",
+        "results/gene_families/gene_families.manifest.json"
+      ],
+      "outputs": [],
+      "results_outputs": [],
+      "skip_reason": {
+        "code": "disabled_by_config",
+        "detail": "de_uncertainty=false (default)"
+      }
+    },
+    "enrichment_modules": {
+      "id": "enrichment_modules",
+      "kind": "modern",
+      "scope": "global",
+      "applicable": true,
+      "enabled": false,
+      "flag": "enrichment_modules",
+      "flag_value": false,
+      "flag_source": "default",
+      "manifest_key": null,
+      "depends_on": [
+        "modern_de"
+      ],
+      "inputs": [
+        "config/config.yaml",
+        "workflow/scripts/advanced_steps.py",
+        "workflow/scripts/step_pathway_activity_de.R",
+        "workflow/scripts/step_robustness.R",
+        "workflow/scripts/step_isoform_dtu.R",
+        "workflow/rules/advanced_steps.smk",
+        "results/models/m1c_vs_m1b/modern/modern_de.manifest.json",
+        "results/models/days_to_last_follow_up/modern/modern_de.manifest.json",
+        "results/models/days_to_recurrence/modern/modern_de.manifest.json",
+        "results/models/bone_vs_ln/modern/modern_de.manifest.json",
+        "resources/annotation_cache/hsa/annotation.manifest.json",
+        "results/gene_families/gene_families.manifest.json"
+      ],
+      "outputs": [],
+      "results_outputs": [],
+      "skip_reason": {
+        "code": "disabled_by_config",
+        "detail": "enrichment_modules=false (default)"
+      }
+    },
+    "pathway_activity_de": {
+      "id": "pathway_activity_de",
+      "kind": "modern",
+      "scope": "global",
+      "applicable": true,
+      "enabled": false,
+      "flag": "pathway_activity_de",
+      "flag_value": false,
+      "flag_source": "default",
+      "manifest_key": null,
+      "depends_on": [
+        "modern_de"
+      ],
+      "inputs": [
+        "config/config.yaml",
+        "workflow/scripts/advanced_steps.py",
+        "workflow/scripts/step_pathway_activity_de.R",
+        "workflow/scripts/step_robustness.R",
+        "workflow/scripts/step_isoform_dtu.R",
+        "workflow/rules/advanced_steps.smk",
+        "results/models/m1c_vs_m1b/modern/modern_de.manifest.json",
+        "results/models/days_to_last_follow_up/modern/modern_de.manifest.json",
+        "results/models/days_to_recurrence/modern/modern_de.manifest.json",
+        "results/models/bone_vs_ln/modern/modern_de.manifest.json",
+        "resources/annotation_cache/hsa/annotation.manifest.json",
+        "results/gene_families/gene_families.manifest.json"
+      ],
+      "outputs": [],
+      "results_outputs": [],
+      "skip_reason": {
+        "code": "disabled_by_config",
+        "detail": "pathway_activity_de=false (default)"
+      }
+    },
+    "plant_annotation": {
+      "id": "plant_annotation",
+      "kind": "modern",
+      "scope": "global",
+      "applicable": true,
+      "enabled": false,
+      "flag": "plant_annotation",
+      "flag_value": false,
+      "flag_source": "default",
+      "manifest_key": null,
+      "depends_on": [
+        "modern_de",
+        "annotation_resources"
+      ],
+      "inputs": [
+        "config/config.yaml",
+        "workflow/scripts/advanced_steps.py",
+        "workflow/scripts/step_pathway_activity_de.R",
+        "workflow/scripts/step_robustness.R",
+        "workflow/scripts/step_isoform_dtu.R",
+        "workflow/rules/advanced_steps.smk",
+        "results/models/m1c_vs_m1b/modern/modern_de.manifest.json",
+        "results/models/days_to_last_follow_up/modern/modern_de.manifest.json",
+        "results/models/days_to_recurrence/modern/modern_de.manifest.json",
+        "results/models/bone_vs_ln/modern/modern_de.manifest.json",
+        "resources/annotation_cache/hsa/annotation.manifest.json",
+        "results/gene_families/gene_families.manifest.json"
+      ],
+      "outputs": [],
+      "results_outputs": [],
+      "skip_reason": {
+        "code": "disabled_by_config",
+        "detail": "plant_annotation=false (default)"
+      }
+    },
+    "regulator_activity": {
+      "id": "regulator_activity",
+      "kind": "modern",
+      "scope": "global",
+      "applicable": true,
+      "enabled": false,
+      "flag": "regulator_activity",
+      "flag_value": false,
+      "flag_source": "default",
+      "manifest_key": null,
+      "depends_on": [
+        "modern_de",
+        "annotation_resources"
+      ],
+      "inputs": [
+        "config/config.yaml",
+        "workflow/scripts/advanced_steps.py",
+        "workflow/scripts/step_pathway_activity_de.R",
+        "workflow/scripts/step_robustness.R",
+        "workflow/scripts/step_isoform_dtu.R",
+        "workflow/rules/advanced_steps.smk",
+        "results/models/m1c_vs_m1b/modern/modern_de.manifest.json",
+        "results/models/days_to_last_follow_up/modern/modern_de.manifest.json",
+        "results/models/days_to_recurrence/modern/modern_de.manifest.json",
+        "results/models/bone_vs_ln/modern/modern_de.manifest.json",
+        "resources/annotation_cache/hsa/annotation.manifest.json",
+        "results/gene_families/gene_families.manifest.json"
+      ],
+      "outputs": [],
+      "results_outputs": [],
+      "skip_reason": {
+        "code": "disabled_by_config",
+        "detail": "regulator_activity=false (default)"
+      }
+    },
+    "contrast_meta": {
+      "id": "contrast_meta",
+      "kind": "modern",
+      "scope": "global",
+      "applicable": true,
+      "enabled": false,
+      "flag": "contrast_meta",
+      "flag_value": false,
+      "flag_source": "default",
+      "manifest_key": null,
+      "depends_on": [
+        "modern_de"
+      ],
+      "inputs": [
+        "config/config.yaml",
+        "workflow/scripts/advanced_steps.py",
+        "workflow/scripts/step_pathway_activity_de.R",
+        "workflow/scripts/step_robustness.R",
+        "workflow/scripts/step_isoform_dtu.R",
+        "workflow/rules/advanced_steps.smk",
+        "results/models/m1c_vs_m1b/modern/modern_de.manifest.json",
+        "results/models/days_to_last_follow_up/modern/modern_de.manifest.json",
+        "results/models/days_to_recurrence/modern/modern_de.manifest.json",
+        "results/models/bone_vs_ln/modern/modern_de.manifest.json",
+        "resources/annotation_cache/hsa/annotation.manifest.json",
+        "results/gene_families/gene_families.manifest.json"
+      ],
+      "outputs": [],
+      "results_outputs": [],
+      "skip_reason": {
+        "code": "disabled_by_config",
+        "detail": "contrast_meta=false (default)"
+      }
+    },
+    "robustness": {
+      "id": "robustness",
+      "kind": "modern",
+      "scope": "global",
+      "applicable": true,
+      "enabled": false,
+      "flag": "robustness",
+      "flag_value": false,
+      "flag_source": "default",
+      "manifest_key": null,
+      "depends_on": [
+        "modern_de"
+      ],
+      "inputs": [
+        "config/config.yaml",
+        "workflow/scripts/advanced_steps.py",
+        "workflow/scripts/step_pathway_activity_de.R",
+        "workflow/scripts/step_robustness.R",
+        "workflow/scripts/step_isoform_dtu.R",
+        "workflow/rules/advanced_steps.smk",
+        "results/models/m1c_vs_m1b/modern/modern_de.manifest.json",
+        "results/models/days_to_last_follow_up/modern/modern_de.manifest.json",
+        "results/models/days_to_recurrence/modern/modern_de.manifest.json",
+        "results/models/bone_vs_ln/modern/modern_de.manifest.json",
+        "resources/annotation_cache/hsa/annotation.manifest.json",
+        "results/gene_families/gene_families.manifest.json"
+      ],
+      "outputs": [],
+      "results_outputs": [],
+      "skip_reason": {
+        "code": "disabled_by_config",
+        "detail": "robustness=false (default)"
+      }
+    },
+    "isoform_dtu": {
+      "id": "isoform_dtu",
+      "kind": "modern",
+      "scope": "global",
+      "applicable": true,
+      "enabled": false,
+      "flag": "isoform_dtu",
+      "flag_value": false,
+      "flag_source": "default",
+      "manifest_key": null,
+      "depends_on": [
+        "modern_de"
+      ],
+      "inputs": [
+        "config/config.yaml",
+        "workflow/scripts/advanced_steps.py",
+        "workflow/scripts/step_pathway_activity_de.R",
+        "workflow/scripts/step_robustness.R",
+        "workflow/scripts/step_isoform_dtu.R",
+        "workflow/rules/advanced_steps.smk",
+        "results/models/m1c_vs_m1b/modern/modern_de.manifest.json",
+        "results/models/days_to_last_follow_up/modern/modern_de.manifest.json",
+        "results/models/days_to_recurrence/modern/modern_de.manifest.json",
+        "results/models/bone_vs_ln/modern/modern_de.manifest.json",
+        "resources/annotation_cache/hsa/annotation.manifest.json",
+        "results/gene_families/gene_families.manifest.json"
+      ],
+      "outputs": [],
+      "results_outputs": [],
+      "skip_reason": {
+        "code": "disabled_by_config",
+        "detail": "isoform_dtu=false (default)"
+      }
+    },
+    "external_validation": {
+      "id": "external_validation",
+      "kind": "modern",
+      "scope": "global",
+      "applicable": true,
+      "enabled": false,
+      "flag": "external_validation",
+      "flag_value": false,
+      "flag_source": "default",
+      "manifest_key": null,
+      "depends_on": [
+        "modern_de",
+        "annotation_resources",
+        "gene_families"
+      ],
+      "inputs": [
+        "config/config.yaml",
+        "workflow/scripts/advanced_steps.py",
+        "workflow/scripts/step_pathway_activity_de.R",
+        "workflow/scripts/step_robustness.R",
+        "workflow/scripts/step_isoform_dtu.R",
+        "workflow/rules/advanced_steps.smk",
+        "results/models/m1c_vs_m1b/modern/modern_de.manifest.json",
+        "results/models/days_to_last_follow_up/modern/modern_de.manifest.json",
+        "results/models/days_to_recurrence/modern/modern_de.manifest.json",
+        "results/models/bone_vs_ln/modern/modern_de.manifest.json",
+        "resources/annotation_cache/hsa/annotation.manifest.json",
+        "results/gene_families/gene_families.manifest.json"
+      ],
+      "outputs": [],
+      "results_outputs": [],
+      "skip_reason": {
+        "code": "disabled_by_config",
+        "detail": "external_validation=false (default)"
+      }
+    },
+    "reporting_checklist": {
+      "id": "reporting_checklist",
+      "kind": "modern",
+      "scope": "global",
+      "applicable": true,
+      "enabled": false,
+      "flag": "reporting_checklist",
+      "flag_value": false,
+      "flag_source": "default",
+      "manifest_key": null,
+      "depends_on": [
+        "modern_de"
+      ],
+      "inputs": [
+        "config/config.yaml",
+        "workflow/scripts/advanced_steps.py",
+        "workflow/scripts/step_pathway_activity_de.R",
+        "workflow/scripts/step_robustness.R",
+        "workflow/scripts/step_isoform_dtu.R",
+        "workflow/rules/advanced_steps.smk",
+        "results/models/m1c_vs_m1b/modern/modern_de.manifest.json",
+        "results/models/days_to_last_follow_up/modern/modern_de.manifest.json",
+        "results/models/days_to_recurrence/modern/modern_de.manifest.json",
+        "results/models/bone_vs_ln/modern/modern_de.manifest.json",
+        "resources/annotation_cache/hsa/annotation.manifest.json",
+        "results/gene_families/gene_families.manifest.json"
+      ],
+      "outputs": [],
+      "results_outputs": [],
+      "skip_reason": {
+        "code": "disabled_by_config",
+        "detail": "reporting_checklist=false (default)"
+      }
+    },
     "wgcna": {
       "id": "wgcna",
       "kind": "wgcna",
@@ -2506,6 +2850,40 @@
       "enrichplot_viz",
       "gene_families"
     ],
+    "de_uncertainty": [
+      "modern_de"
+    ],
+    "enrichment_modules": [
+      "modern_de"
+    ],
+    "pathway_activity_de": [
+      "modern_de"
+    ],
+    "plant_annotation": [
+      "modern_de",
+      "annotation_resources"
+    ],
+    "regulator_activity": [
+      "modern_de",
+      "annotation_resources"
+    ],
+    "contrast_meta": [
+      "modern_de"
+    ],
+    "robustness": [
+      "modern_de"
+    ],
+    "isoform_dtu": [
+      "modern_de"
+    ],
+    "external_validation": [
+      "modern_de",
+      "annotation_resources",
+      "gene_families"
+    ],
+    "reporting_checklist": [
+      "modern_de"
+    ],
     "wgcna": [
       "prepare"
     ],
@@ -2662,6 +3040,46 @@
       "code": "disabled_by_config",
       "detail": "gene_panels=false (default)"
     },
+    "de_uncertainty": {
+      "code": "disabled_by_config",
+      "detail": "de_uncertainty=false (default)"
+    },
+    "enrichment_modules": {
+      "code": "disabled_by_config",
+      "detail": "enrichment_modules=false (default)"
+    },
+    "pathway_activity_de": {
+      "code": "disabled_by_config",
+      "detail": "pathway_activity_de=false (default)"
+    },
+    "plant_annotation": {
+      "code": "disabled_by_config",
+      "detail": "plant_annotation=false (default)"
+    },
+    "regulator_activity": {
+      "code": "disabled_by_config",
+      "detail": "regulator_activity=false (default)"
+    },
+    "contrast_meta": {
+      "code": "disabled_by_config",
+      "detail": "contrast_meta=false (default)"
+    },
+    "robustness": {
+      "code": "disabled_by_config",
+      "detail": "robustness=false (default)"
+    },
+    "isoform_dtu": {
+      "code": "disabled_by_config",
+      "detail": "isoform_dtu=false (default)"
+    },
+    "external_validation": {
+      "code": "disabled_by_config",
+      "detail": "external_validation=false (default)"
+    },
+    "reporting_checklist": {
+      "code": "disabled_by_config",
+      "detail": "reporting_checklist=false (default)"
+    },
     "wgcna": {
       "code": "disabled_by_config",
       "detail": "wgcna=false (config)"
@@ -2721,6 +3139,16 @@
       "refresh": false
     },
     "gene_panels": {},
+    "de_uncertainty": {},
+    "enrichment_modules": {},
+    "pathway_activity_de": {},
+    "plant_annotation": {},
+    "regulator_activity": {},
+    "contrast_meta": {},
+    "robustness": {},
+    "isoform_dtu": {},
+    "external_validation": {},
+    "reporting_checklist": {},
     "overview": {
       "padj_threshold": 0.05,
       "lfc_threshold": 1.0,

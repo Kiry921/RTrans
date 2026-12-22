@@ -33,6 +33,7 @@ include: os.path.join(ROOT, "workflow", "rules", "cross_model.smk")
 include: os.path.join(ROOT, "workflow", "rules", "gene_families.smk")
 include: os.path.join(ROOT, "workflow", "rules", "gene_lookup.smk")
 include: os.path.join(ROOT, "workflow", "rules", "gene_panels.smk")
+include: os.path.join(ROOT, "workflow", "rules", "advanced_steps.smk")
 include: os.path.join(ROOT, "workflow", "rules", "wgcna.smk")
 include: os.path.join(ROOT, "workflow", "rules", "reports.smk")
 include: os.path.join(ROOT, "workflow", "rules", "dashboard.smk")
@@ -201,6 +202,61 @@ rule gene_lookup_all:
 rule gene_panels_all:
     input:
         gene_panels_targets()
+
+
+rule advanced_all:
+    input:
+        advanced_all_targets()
+
+
+rule de_uncertainty_all:
+    input:
+        advanced_step_targets("de_uncertainty")
+
+
+rule enrichment_modules_all:
+    input:
+        advanced_step_targets("enrichment_modules")
+
+
+rule pathway_activity_de_all:
+    input:
+        advanced_step_targets("pathway_activity_de")
+
+
+rule plant_annotation_all:
+    input:
+        advanced_step_targets("plant_annotation")
+
+
+rule regulator_activity_all:
+    input:
+        advanced_step_targets("regulator_activity")
+
+
+rule contrast_meta_all:
+    input:
+        advanced_step_targets("contrast_meta")
+
+
+rule robustness_all:
+    input:
+        advanced_step_targets("robustness")
+
+
+rule isoform_dtu_all:
+    input:
+        advanced_step_targets("isoform_dtu")
+
+
+rule external_validation_all:
+    input:
+        advanced_step_targets("external_validation")
+
+
+rule reporting_checklist_all:
+    input:
+        advanced_step_targets("reporting_checklist")
 
 
 rule reports_all:

@@ -1204,6 +1204,40 @@ def collect_warnings_and_fallbacks(root, config: dict, plan: dict,
                 **({"details": entry.get("details")} if isinstance(entry.get("details"), dict) else {}),
             )
 
+    # Advanced interpretation step warnings (generic manifest ingestion).
+    for adv_step in (
+        "de_uncertainty", "enrichment_modules", "pathway_activity_de",
+        "plant_annotation", "regulator_activity", "contrast_meta",
+        "robustness", "isoform_dtu", "external_validation",
+        "reporting_checklist",
+    ):
+        adv_manifest = _read_json_if_exists(
+            results_abs / adv_step / f"{adv_step}.manifest.json"
+        )
+        if not isinstance(adv_manifest, dict):
+            continue
+        for w in adv_manifest.get("warnings") or []:
+            if isinstance(w, dict):
+                code = w.get("code") or f"{adv_step}_warning"
+                msg = w.get("message") or f"{adv_step} warning {code}"
+                sev = w.get("severity") or "warning"
+                details = w.get("details") if isinstance(w.get("details"), dict) else {}
+                _add_warning(
+                    warnings, f"{adv_step}_{code}", adv_step, msg,
+                    severity=sev, **({"details": details} if details else {}),
+                )
+            elif str(w or "").strip():
+                _add_warning(
+                    warnings, f"{adv_step}_warning", adv_step, str(w),
+                    severity="warning",
+                )
+        if adv_manifest.get("status") == "unavailable":
+            _add_warning(
+                warnings, f"{adv_step}_unavailable", adv_step,
+                adv_manifest.get("status_detail") or f"{adv_step} unavailable",
+                severity="warning",
+            )
+
     # Annotation coverage unavailable statuses.
     cov_dir = results_abs / "annotation_coverage"
     cov_manifest = _read_json_if_exists(cov_dir / "annotation_coverage.manifest.json")
