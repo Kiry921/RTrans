@@ -822,6 +822,34 @@ def _classify_functional(description, tf_fams, cazy_fams):
     return _unique_ordered(classes)
 
 
+def _resolve_shared_db_path(root, results, cfg):
+    """Resolve the shared OrthoFinder DB directory from config or manifest."""
+    db_path = None
+    gf_cfg = cfg.get("gene_families") if isinstance(cfg.get("gene_families"), dict) else {}
+    shared = gf_cfg.get("shared_db")
+    if isinstance(shared, dict):
+        db_path = shared.get("path")
+    elif isinstance(shared, str):
+        db_path = shared
+    if not db_path:
+        mf = results / "gene_families" / "gene_families.manifest.json"
+        if mf.is_file():
+            try:
+                man = _read_json(mf)
+                for src in man.get("sources") or []:
+                    if isinstance(src, dict) and src.get("db_path"):
+                        db_path = src["db_path"]
+                        break
+            except Exception:
+                pass
+    if not isinstance(db_path, str) or not db_path.strip():
+        return None
+    dp = Path(db_path)
+    if not dp.is_absolute():
+        dp = root / dp
+    return dp
+
+
 def _load_planttfdb_orthology_mapping(root, results, cfg, ext_db_dir):
     """Map PlantTFDB TF families onto organism genes via shared OrthoFinder DB."""
     tf_dir = Path(ext_db_dir) / "planttfdb"
@@ -852,30 +880,9 @@ def _load_planttfdb_orthology_mapping(root, results, cfg, ext_db_dir):
     if not ref_tf:
         return {}, None
     # shared DB members
-    db_path = None
-    gf_cfg = cfg.get("gene_families") if isinstance(cfg.get("gene_families"), dict) else {}
-    shared = gf_cfg.get("shared_db")
-    if isinstance(shared, dict):
-        db_path = shared.get("path")
-    elif isinstance(shared, str):
-        db_path = shared
-    if not db_path:
-        # try gene_families manifest sources
-        mf = results / "gene_families" / "gene_families.manifest.json"
-        if mf.is_file():
-            try:
-                man = _read_json(mf)
-                for src in man.get("sources") or []:
-                    if isinstance(src, dict) and src.get("db_path"):
-                        db_path = src["db_path"]
-                        break
-            except Exception:
-                pass
-    if not isinstance(db_path, str) or not db_path.strip():
+    dp = _resolve_shared_db_path(root, results, cfg)
+    if dp is None:
         return {}, None
-    dp = Path(db_path)
-    if not dp.is_absolute():
-        dp = root / dp
     members_file = dp / "members.tsv"
     if not members_file.is_file():
         return {}, None
@@ -1083,6 +1090,202 @@ def _read_tf_targets_file(path, root):
     return targets, None
 
 
+def _normalize_evidence_filter(value):
+    if value is None:
+        return None
+    if isinstance(value, str):
+        items = [x.strip() for x in value.split(",") if x.strip()]
+    elif isinstance(value, (list, tuple, set)):
+        items = [str(x).strip() for x in value if str(x).strip()]
+    else:
+        return None
+    if not items or any(x.lower() == "all" for x in items):
+        return None
+    return {x.lower() for x in items}
+
+
+def _evidence_base_tokens(text):
+    tokens = set()
+    for part in str(text or "").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        tokens.add(part.split(" (")[0].strip().lower())
+    return tokens
+
+
+def _build_plantregmap_orthology_prior(root, results, cfg, opts, tf_genes,
+                                       max_targets_per_tf):
+    """Project PlantRegMap TF-target edges onto organism genes via orthogroups."""
+    info = {"configured": False}
+    raw = opts.get("plantregmap_file")
+    if not isinstance(raw, str) or not raw.strip():
+        return {}, info, None
+    info["configured"] = True
+    p = Path(raw.strip())
+    if not p.is_absolute():
+        p = root / p
+    info["path"] = display_path(p, root)
+    if not p.is_file():
+        return {}, info, f"PlantRegMap table not found: {p}"
+    source_profile = _clean_str(opts.get("plantregmap_profile")) or "arabidopsis"
+    info["source_profile"] = source_profile
+    evidence_filter = _normalize_evidence_filter(opts.get("plantregmap_evidence"))
+    info["evidence_filter"] = sorted(evidence_filter) if evidence_filter else "all"
+    info["max_targets_per_tf"] = int(max_targets_per_tf)
+
+    dp = _resolve_shared_db_path(root, results, cfg)
+    if dp is None:
+        return {}, info, "shared OrthoFinder DB path not configured/found"
+    members_file = dp / "members.tsv"
+    if not members_file.is_file():
+        return {}, info, f"shared DB members.tsv not found: {members_file}"
+    source_gene_to_family = {}
+    try:
+        with open(members_file, "r", encoding="utf-8-sig", newline="") as fh:
+            for row in csv.DictReader(fh, delimiter="\t"):
+                pk = _clean_str(row.get("profile_key"))
+                if pk != source_profile:
+                    continue
+                gid = _clean_str(row.get("gene_id"))
+                fam = _clean_str(row.get("family_id"))
+                if not gid or not fam:
+                    continue
+                if source_profile == "arabidopsis":
+                    gid = gid.upper()
+                source_gene_to_family[gid] = fam
+    except Exception as exc:
+        return {}, info, f"failed to read shared DB members: {exc}"
+    if not source_gene_to_family:
+        return {}, info, f"no genes for source profile '{source_profile}' in shared DB"
+    info["n_source_genes"] = len(source_gene_to_family)
+
+    gene_family_path = None
+    gf_manifest = results / "gene_families" / "gene_families.manifest.json"
+    if gf_manifest.is_file():
+        try:
+            gf = _read_json(gf_manifest)
+            rel = _find_declared(gf, ["gene_families.tsv"])
+            if rel:
+                cand = gf_manifest.parent / rel
+                if cand.is_file():
+                    gene_family_path = cand
+        except Exception:
+            pass
+    if gene_family_path is None:
+        cand = results / "gene_families" / "gene_families.tsv"
+        if cand.is_file():
+            gene_family_path = cand
+    if gene_family_path is None:
+        return {}, info, "gene_families.tsv not found (run gene_families first)"
+    gene_family = {}
+    try:
+        with open(gene_family_path, "r", encoding="utf-8-sig", newline="") as fh:
+            for row in csv.DictReader(fh, delimiter="\t"):
+                gid = _clean_str(row.get("gene_id"))
+                fam = _clean_str(row.get("family_id"))
+                src = _clean_str(row.get("family_source"))
+                if gid and fam and src != "diamond_self_clusters":
+                    gene_family[gid] = fam
+    except Exception as exc:
+        return {}, info, f"failed to read gene_families.tsv: {exc}"
+    if not gene_family:
+        return {}, info, "no shared-orthology gene-family mappings available"
+
+    tf_set = set(tf_genes or ())
+    family_to_targets = defaultdict(set)
+    family_to_tfs = defaultdict(set)
+    for gid, fam in gene_family.items():
+        family_to_targets[fam].add(gid)
+        if gid in tf_set:
+            family_to_tfs[fam].add(gid)
+    if not family_to_tfs:
+        return {}, info, "no annotated TF genes map to shared orthogroups"
+
+    pair_support = defaultdict(int)
+    n_source_edges = 0
+    n_accepted = 0
+    n_mapped = 0
+    try:
+        with open(p, "r", encoding="utf-8-sig", newline="") as fh:
+            for line in fh:
+                if not line.strip() or line.startswith("#"):
+                    continue
+                parts = line.rstrip("\n").split("\t")
+                if len(parts) < 3:
+                    continue
+                if parts[0].lower() in {"tf_id", "tf", "regulator"}:
+                    continue
+                n_source_edges += 1
+                if evidence_filter is not None:
+                    ev_tokens = _evidence_base_tokens(",".join(parts[3:]))
+                    if not (ev_tokens & evidence_filter):
+                        continue
+                n_accepted += 1
+                tf_gid = _clean_str(parts[0])
+                tg_gid = _clean_str(parts[2])
+                if source_profile == "arabidopsis":
+                    tf_gid = tf_gid.upper()
+                    tg_gid = tg_gid.upper()
+                tf_fam = source_gene_to_family.get(tf_gid)
+                tg_fam = source_gene_to_family.get(tg_gid)
+                if not tf_fam or not tg_fam:
+                    continue
+                if tf_fam not in family_to_tfs or tg_fam not in family_to_targets:
+                    continue
+                pair_support[(tf_fam, tg_fam)] += 1
+                n_mapped += 1
+    except Exception as exc:
+        return {}, info, f"failed to read PlantRegMap table: {exc}"
+    info["n_source_edges"] = n_source_edges
+    info["n_accepted_edges"] = n_accepted
+    info["n_mapped_edges"] = n_mapped
+    info["n_family_pairs"] = len(pair_support)
+    if not pair_support:
+        return {}, info, "no PlantRegMap edges mapped to shared orthogroups"
+
+    ft_to_fg_support = defaultdict(dict)
+    for (ft, fg), support in pair_support.items():
+        ft_to_fg_support[ft][fg] = support
+    cap = int(max_targets_per_tf) if max_targets_per_tf else 0
+    targets = {}
+    n_edges = 0
+    for ft, fg_support in ft_to_fg_support.items():
+        ktfs = family_to_tfs.get(ft)
+        if not ktfs:
+            continue
+        candidates = []
+        for fg, support in fg_support.items():
+            ktgs = family_to_targets.get(fg)
+            if not ktgs:
+                continue
+            fsize = len(ktgs)
+            for gid in ktgs:
+                candidates.append((support, fsize, gid))
+        if not candidates:
+            continue
+        candidates.sort(key=lambda x: (-x[0], x[1], x[2]))
+        ranked = []
+        seen = set()
+        for _support, _fsize, gid in candidates:
+            if gid in seen:
+                continue
+            seen.add(gid)
+            ranked.append(gid)
+            if cap > 0 and len(ranked) >= cap:
+                break
+        for ktf in ktfs:
+            tgs = [gid for gid in ranked if gid != ktf]
+            if tgs:
+                targets[ktf] = set(tgs)
+                n_edges += len(tgs)
+    info["n_tfs_with_prior"] = len(targets)
+    info["n_edges"] = n_edges
+    if not targets:
+        return {}, info, "PlantRegMap orthology projection yielded no TF-target edges"
+    return targets, info, None
+
+
 def _build_coexpression_prior(cfg, root, results, tf_genes, top_targets, min_corr):
     """Build explicit co-expression TF-target proxy from log2 CPM."""
     import numpy as np
@@ -1212,6 +1415,7 @@ def generate_regulator_activity(root, results_dir, config=None, config_path=None
     min_targets = int(opts.get("min_targets", 5))
     top_targets = int(opts.get("top_targets", 50))
     min_corr = float(opts.get("min_correlation", 0.5))
+    max_targets_per_tf = int(opts.get("max_targets_per_tf", 500))
     # TF annotations from plant_annotation output or rule-based on annotation.
     ann_path = find_annotation_path(root, results, cfg)
     annotations, _ = load_annotations(ann_path)
@@ -1234,8 +1438,9 @@ def generate_regulator_activity(root, results_dir, config=None, config_path=None
             except Exception as exc:
                 warnings.append(_warn("plant_annotation_read", str(exc)))
     tf_genes = sorted(tf_family)
-    # Prior source: external file or co-expression fallback
+    # Prior source: external file, PlantRegMap orthology projection, or co-expression fallback
     prior_source = "coexpression_prior"
+    prior_info = {}
     targets = {}
     tf_targets_cfg = opts.get("tf_targets")
     if isinstance(tf_targets_cfg, str) and tf_targets_cfg.strip():
@@ -1245,15 +1450,25 @@ def generate_regulator_activity(root, results_dir, config=None, config_path=None
         elif targets:
             prior_source = "external_tf_targets"
     if not targets:
+        targets, prior_info, err = _build_plantregmap_orthology_prior(
+            root, results, cfg, opts, tf_genes, max_targets_per_tf,
+        )
+        if err:
+            warnings.append(_warn("plantregmap_prior_unavailable", err))
+        elif targets:
+            prior_source = "plantregmap_orthology"
+    if not targets:
         targets, err = _build_coexpression_prior(cfg, root, results, tf_genes, top_targets, min_corr)
         if err:
             warnings.append(_warn("prior_unavailable", err))
         else:
-            warnings.append(_warn(
-                "coexpression_prior_fallback",
-                "External plant TF-target prior was not configured; regulator activity uses an explicit co-expression TF-target proxy (top correlated genes). Interpret as TF-module activity, not validated direct targets.",
-                severity="info",
-            ))
+            msg = (
+                "External plant TF-target prior was not configured or yielded no usable edges; "
+                "regulator activity uses an explicit co-expression TF-target proxy (top correlated genes). "
+                "Interpret as TF-module activity, not validated direct targets."
+            )
+            warnings.append(_warn("coexpression_prior_fallback", msg, severity="info"))
+    n_tfs_before_min = len(targets)
     targets = {tf: set(tgs) for tf, tgs in targets.items() if len(tgs) >= min_targets}
     prior_path = out / "tf_targets_used.tsv.gz"
     with gzip.open(prior_path, "wt", encoding="utf-8", newline="\n") as fh:
@@ -1364,16 +1579,21 @@ def generate_regulator_activity(root, results_dir, config=None, config_path=None
         [detail_path.name, sum_path.name, prior_path.name],
         {
             "prior_source": prior_source,
+            "prior_info": prior_info,
             "n_tf_genes": len(tf_genes),
+            "n_tfs_with_prior_before_min_filter": n_tfs_before_min,
             "n_tfs_with_prior": len(targets),
             "n_models": len(model_list),
             "n_rows": len(rows),
             "options": {"min_targets": min_targets, "top_targets": top_targets,
-                        "min_correlation": min_corr},
+                        "min_correlation": min_corr,
+                        "max_targets_per_tf": max_targets_per_tf},
             "notes": [
                 "ULM score = mean standardized gene statistic over targets * sqrt(n_targets); p-value from normal approximation; BH FDR across TFs per model.",
                 "AUCell-like score = mean rank quantile of targets in the model statistic ranking.",
+                "If prior_source=plantregmap_orthology, PlantRegMap TF-target edges are projected via shared OrthoFinder orthogroups onto organism genes, capped per TF by orthogroup support and size.",
                 "If prior_source=coexpression_prior, TF-target links are a co-expression proxy, not experimentally validated direct targets.",
+                "Overlapping target sets between TFs are allowed; activity scores are not independent.",
             ],
         },
         warnings,

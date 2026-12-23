@@ -71,6 +71,34 @@ RESOURCES = (
         "url": "https://www.plabipd.de/img/mapman_Xall/X9.0_Lignin.zip",
         "note": "MapMan X9.0 monolignol/lignin diagram",
     },
+    {
+        "id": "plantregmap_merged_ath",
+        "group": "plantregmap",
+        "rel": "plantregmap/regulation_merged_Ath.txt",
+        "url": "ftp://ftp.cbi.pku.edu.cn/pub/database/PlantRegMap/08-download/Arabidopsis_thaliana/binding/regulation_merged_Ath.txt",
+        "note": "PlantRegMap Arabidopsis merged TF-target regulations (FunTFBS/ChIP-seq/literature/motif evidence)",
+    },
+    {
+        "id": "plantregmap_funtfbs_ath",
+        "group": "plantregmap",
+        "rel": "plantregmap/regulation_from_FunTFBS_Ath.txt",
+        "url": "ftp://ftp.cbi.pku.edu.cn/pub/database/PlantRegMap/08-download/Arabidopsis_thaliana/binding/regulation_from_FunTFBS_Ath.txt",
+        "note": "PlantRegMap Arabidopsis FunTFBS TF-target regulations",
+    },
+    {
+        "id": "plantregmap_merged_mtr",
+        "group": "plantregmap",
+        "rel": "plantregmap/regulation_merged_Mtr.txt",
+        "url": "ftp://ftp.cbi.pku.edu.cn/pub/database/PlantRegMap/08-download/Medicago_truncatula/binding/regulation_merged_Mtr.txt",
+        "note": "PlantRegMap Medicago truncatula merged TF-target regulations",
+    },
+    {
+        "id": "plantregmap_funtfbs_mtr",
+        "group": "plantregmap",
+        "rel": "plantregmap/regulation_from_FunTFBS_Mtr.txt",
+        "url": "ftp://ftp.cbi.pku.edu.cn/pub/database/PlantRegMap/08-download/Medicago_truncatula/binding/regulation_from_FunTFBS_Mtr.txt",
+        "note": "PlantRegMap Medicago truncatula FunTFBS TF-target regulations",
+    },
 )
 
 
@@ -136,7 +164,8 @@ def fetch_functional_db(root, out_dir=None, *, chunk_size=DEFAULT_CHUNK_SIZE,
         "file_sizes": file_sizes,
         "warnings": warnings,
         "notes": [
-            "PlantRegMap TF-target interactions require a separate downloadable table; not fetched by default.",
+            "PlantRegMap TF-target tables are hosted on the public CBI FTP mirror; cached copies are projected to organism genes via shared OrthoFinder orthogroups in regulator_activity when configured.",
+            "CAZy data archive lists protein-accession to family assignments; gene-level CAZy classification still requires sequences/HMMs or rule-based annotation descriptions.",
             "MapMan archives are diagram/ontology resources; gene-level MapMan bins require Mercator or an external mapping table.",
         ],
     }

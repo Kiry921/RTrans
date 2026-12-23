@@ -689,6 +689,11 @@ def advanced_step_inputs(step):
         tc = iso_cfg.get("transcript_counts") if isinstance(iso_cfg, dict) else None
         if isinstance(tc, str) and tc.strip():
             inputs["transcript_counts"] = norm_smk_path(_root_path(tc.strip()))
+    if step == "regulator_activity":
+        reg_cfg = config.get("regulator_activity") or {}
+        prm = reg_cfg.get("plantregmap_file") if isinstance(reg_cfg, dict) else None
+        if isinstance(prm, str) and prm.strip():
+            inputs["plantregmap_file"] = norm_smk_path(_root_path(prm.strip()))
     return inputs
 
 

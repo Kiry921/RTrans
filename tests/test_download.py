@@ -105,6 +105,12 @@ class DownloadTests(unittest.TestCase):
             self.assertIn("chunk_size", manifest)
             self.assertEqual(manifest["status"], "ok")
             self.assertTrue(manifest["files"])
+            manifest2, out2 = ffd.fetch_functional_db(
+                root, only=["plantregmap"], chunk_size=1024,
+            )
+            self.assertEqual(manifest2["status"], "ok")
+            self.assertEqual(len(manifest2["resources"]), 4)
+            self.assertTrue(any(r["id"] == "plantregmap_merged_ath" for r in manifest2["resources"]))
 
 
 if __name__ == "__main__":

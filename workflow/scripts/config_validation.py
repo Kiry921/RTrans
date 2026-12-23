@@ -476,7 +476,11 @@ def _validate_advanced_steps_config(config):
         "enrichment_modules": {"padj_threshold", "jaccard_threshold", "max_terms", "min_leading_edge"},
         "pathway_activity_de": {"padj_threshold"},
         "plant_annotation": {"tf_mapping", "cazy_mapping", "mapman_mapping", "external_db_dir"},
-        "regulator_activity": {"tf_targets", "min_targets", "top_targets", "min_correlation"},
+        "regulator_activity": {
+            "tf_targets", "plantregmap_file", "plantregmap_profile",
+            "plantregmap_evidence", "max_targets_per_tf",
+            "min_targets", "top_targets", "min_correlation",
+        },
         "contrast_meta": {"contrast_groups", "padj_threshold", "lfc_threshold"},
         "robustness": {"models", "padj_threshold", "lfc_threshold", "surrogate_pcs", "max_models"},
         "isoform_dtu": {"transcript_counts", "bam_dir", "annotation_gff3", "cores", "models", "padj_threshold", "lfc_threshold"},

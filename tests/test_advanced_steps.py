@@ -1,5 +1,6 @@
 import csv
 import gzip
+import json
 import sys
 import tempfile
 import unittest
@@ -138,6 +139,74 @@ class AdvancedPythonStepsTests(unittest.TestCase):
             with open(out / "reporting_checklist.tsv", encoding="utf-8") as fh:
                 rows = list(csv.DictReader(fh, delimiter="\t"))
             self.assertTrue(any(r["item"] == "samples_table" for r in rows))
+
+    def test_plantregmap_orthology_prior_projection_and_evidence_filter(self):
+        with tempfile.TemporaryDirectory() as td:
+            root, config_path, results = _add_advanced_fixture(td)
+            cfg = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+            # produce plant_annotation tf_family table for TF1/TF2
+            adv.generate_plant_annotation(root, results, config=cfg, config_path=config_path)
+            # shared orthogroups: OG1 includes TF1/G1/G2, OG2 TF2/G3/G4, OG3 G5/G6
+            db = root / "shared_db"
+            _write(db / "members.tsv", _tsv(
+                ["family_id", "profile_key", "code", "gene_id", "protein_id"],
+                [
+                    ["OG1", "arabidopsis", "ath", "AT1G01010", "AT1G01010.1"],
+                    ["OG1", "arabidopsis", "ath", "AT1G01011", "AT1G01011.1"],
+                    ["OG2", "arabidopsis", "ath", "AT1G02010", "AT1G02010.1"],
+                    ["OG3", "arabidopsis", "ath", "AT1G03010", "AT1G03010.1"],
+                    ["OG1", "medicago", "mtr", "MTR1G01010", "MTR1G01010.1"],
+                ],
+            ))
+            gf_dir = results / "gene_families"
+            gf_dir.mkdir(parents=True, exist_ok=True)
+            _write(gf_dir / "gene_families.tsv", _tsv(
+                ["family_id", "family_name", "family_source", "family_source_version", "gene_id", "gene_symbol"],
+                [
+                    ["OG1", "OG1", "shared_orthofinder_db_diamond", "v", "TF1", "TF1"],
+                    ["OG1", "OG1", "shared_orthofinder_db_diamond", "v", "G1", "G1"],
+                    ["OG1", "OG1", "shared_orthofinder_db_diamond", "v", "G2", "G2"],
+                    ["OG2", "OG2", "shared_orthofinder_db_diamond", "v", "TF2", "TF2"],
+                    ["OG2", "OG2", "shared_orthofinder_db_diamond", "v", "G3", "G3"],
+                    ["OG2", "OG2", "shared_orthofinder_db_diamond", "v", "G4", "G4"],
+                    ["OG3", "OG3", "shared_orthofinder_db_diamond", "v", "G5", "G5"],
+                    ["OG3", "OG3", "shared_orthofinder_db_diamond", "v", "G6", "G6"],
+                    ["self_x", "self_x", "diamond_self_clusters", "v", "G7", "G7"],
+                ],
+            ))
+            _write(gf_dir / "gene_families.manifest.json", json.dumps({"files": ["gene_families.tsv"]}))
+            prm = root / "regulation_merged_Ath.txt"
+            prm.write_text(
+                "AT1G01010\tregulates\tAT1G02010\tArabidopsis thaliana\tFunTFBS, motif\n"
+                "AT1G01011\tregulates\tAT1G02010\tArabidopsis thaliana\tChIP-seq (seedling)\n"
+                "AT1G01010\tregulates\tAT1G03010\tArabidopsis thaliana\tmotif\n"
+                "AT1G02010\tregulates\tAT1G03010\tArabidopsis thaliana\tliterature\n",
+                encoding="utf-8",
+            )
+            cfg["regulator_activity"] = {
+                "plantregmap_file": str(prm),
+                "plantregmap_profile": "arabidopsis",
+                "plantregmap_evidence": ["FunTFBS", "literature", "ChIP-seq"],
+                "max_targets_per_tf": 500,
+                "min_targets": 2,
+                "top_targets": 5,
+                "min_correlation": 0.5,
+            }
+            config_path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+            m, out = adv.generate_regulator_activity(root, results, config=cfg, config_path=config_path)
+            self.assertEqual(m["prior_source"], "plantregmap_orthology")
+            self.assertEqual(m["prior_info"]["n_family_pairs"], 2)
+            self.assertEqual(m["prior_info"]["evidence_filter"], ["chip-seq", "funtfbs", "literature"])
+            self.assertEqual(m["n_tfs_with_prior"], 2)
+            with gzip.open(out / "tf_targets_used.tsv.gz", "rt", encoding="utf-8") as fh:
+                rows = list(csv.DictReader(fh, delimiter="\t"))
+            targets = {}
+            for r in rows:
+                targets.setdefault(r["tf_id"], set()).add(r["target_id"])
+                self.assertEqual(r["prior_source"], "plantregmap_orthology")
+            self.assertEqual(targets["TF1"], {"TF2", "G3", "G4"})
+            self.assertEqual(targets["TF2"], {"G5", "G6"})
+            self.assertFalse(any(w["code"] == "coexpression_prior_fallback" for w in m["warnings"]))
 
     def test_isoform_unavailable_manifest_contract(self):
         self.assertIn("isoform_dtu", adv.STEP_NAMES)

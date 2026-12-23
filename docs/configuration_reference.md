@@ -960,6 +960,30 @@ Root schema constraints:
 
 - **Type:** `string` | `null`
 
+#### `regulator_activity.plantregmap_file`
+
+- **Type:** `string` | `null`
+
+#### `regulator_activity.plantregmap_profile`
+
+- **Type:** `string` | `null`
+
+#### `regulator_activity.plantregmap_evidence`
+
+- **Type:** `oneOf`
+
+`regulator_activity.plantregmap_evidence` accepts one of the following variants:
+
+1. type `null`
+2. type `string`
+3. type `array` — items type `string`
+
+#### `regulator_activity.max_targets_per_tf`
+
+- **Type:** `integer`
+- **Default:** `500`
+- **Constraints:** minimum: `2`
+
 #### `regulator_activity.min_targets`
 
 - **Type:** `integer`

@@ -77,7 +77,11 @@ class AdvancedStepsWiringTests(unittest.TestCase):
         cfg_ok["de_uncertainty"] = {"padj_thresholds": [0.01, 0.05], "lfc_thresholds": [0, 1]}
         cfg_ok["enrichment_modules"] = {"jaccard_threshold": 0.3, "max_terms": 100}
         cfg_ok["plant_annotation"] = {"tf_mapping": None, "cazy_mapping": None, "mapman_mapping": None}
-        cfg_ok["regulator_activity"] = {"min_targets": 5, "top_targets": 50, "min_correlation": 0.5}
+        cfg_ok["regulator_activity"] = {
+            "min_targets": 5, "top_targets": 50, "min_correlation": 0.5,
+            "plantregmap_file": None, "plantregmap_profile": "arabidopsis",
+            "plantregmap_evidence": ["FunTFBS", "literature"], "max_targets_per_tf": 500,
+        }
         cfg_ok["contrast_meta"] = {"contrast_groups": {"org": ["m1c_vs_m1b"]}}
         cfg_ok["robustness"] = {"models": "all", "surrogate_pcs": 2}
         cfg_ok["isoform_dtu"] = {"transcript_counts": None, "models": ["m1c_vs_m1b"]}

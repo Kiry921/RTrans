@@ -1591,10 +1591,20 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
             shown = _display_path(local_input, root)
             if shown and shown not in step_inputs:
                 step_inputs.append(shown)
-        if sid == "plant_annotation":
+        if sid in ("plant_annotation", "regulator_activity"):
             func_manifest = root / "resources" / "functional_db" / "functional_resources.manifest.json"
             if func_manifest.is_file():
                 shown = _display_path(func_manifest, root)
+                if shown and shown not in step_inputs:
+                    step_inputs.append(shown)
+        if sid == "regulator_activity":
+            reg_cfg = cfg.get("regulator_activity") if isinstance(cfg.get("regulator_activity"), dict) else {}
+            prm = reg_cfg.get("plantregmap_file")
+            if isinstance(prm, str) and prm.strip():
+                prm_path = Path(prm.strip())
+                if not prm_path.is_absolute():
+                    prm_path = root / prm_path
+                shown = _display_path(prm_path, root)
                 if shown and shown not in step_inputs:
                     step_inputs.append(shown)
         iso_cfg = cfg.get("isoform_dtu") if isinstance(cfg.get("isoform_dtu"), dict) else {}
@@ -1610,7 +1620,7 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         if sid in ("plant_annotation", "regulator_activity", "external_validation"):
             if enabled.get("annotation_resources"):
                 step_deps.append("annotation_resources")
-        if sid in ("external_validation", "plant_annotation") and enabled.get("gene_families"):
+        if sid in ("external_validation", "plant_annotation", "regulator_activity") and enabled.get("gene_families"):
             step_deps.append("gene_families")
         if sid == "regulator_activity" and enabled.get("plant_annotation"):
             step_deps.append("plant_annotation")

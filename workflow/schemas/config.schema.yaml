@@ -609,6 +609,15 @@ properties:
       GMT/TSV or an explicit co-expression proxy.
     properties:
       tf_targets: {type: [string, "null"]}
+      plantregmap_file: {type: [string, "null"]}
+      plantregmap_profile: {type: [string, "null"]}
+      plantregmap_evidence:
+        oneOf:
+          - type: "null"
+          - type: string
+          - type: array
+            items: {type: string}
+      max_targets_per_tf: {type: integer, minimum: 2, default: 500}
       min_targets: {type: integer, minimum: 2, default: 5}
       top_targets: {type: integer, minimum: 2, default: 50}
       min_correlation: {type: number, minimum: 0, maximum: 1, default: 0.5}
