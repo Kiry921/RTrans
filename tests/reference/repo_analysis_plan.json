@@ -1823,7 +1823,8 @@
       "manifest_key": null,
       "depends_on": [
         "modern_de",
-        "annotation_resources"
+        "annotation_resources",
+        "gene_families"
       ],
       "inputs": [
         "config/config.yaml",
@@ -1858,7 +1859,8 @@
       "manifest_key": null,
       "depends_on": [
         "modern_de",
-        "annotation_resources"
+        "annotation_resources",
+        "gene_families"
       ],
       "inputs": [
         "config/config.yaml",
@@ -2861,11 +2863,13 @@
     ],
     "plant_annotation": [
       "modern_de",
-      "annotation_resources"
+      "annotation_resources",
+      "gene_families"
     ],
     "regulator_activity": [
       "modern_de",
-      "annotation_resources"
+      "annotation_resources",
+      "gene_families"
     ],
     "contrast_meta": [
       "modern_de"
