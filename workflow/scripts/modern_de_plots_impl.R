@@ -18,7 +18,9 @@ modern_de_plots_stage <- function(ctx, design_state, de_state) {
     library(ggrepel)
   })
 
-  modern_de_reset_plots_dir(out_dir)
+  # Output/stale-file cleanup is handled by the caller's transactional commit
+  # (issue #63); the plots directory is replaced as an owned directory there.
+  dir.create(file.path(out_dir, "plots"), recursive = TRUE, showWarnings = FALSE)
 
   produced <- character()
   out_file <- function(name) {

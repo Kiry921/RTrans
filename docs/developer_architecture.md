@@ -118,6 +118,14 @@ developers:
   metadata), `time_course` (mandatory explicit time/unit metadata). All three
   have schema blocks, validators, plan wiring, synthetic fixtures and tests;
   without their config blocks they are `not_configured`.
+- **opt-in advanced interpretation:** `advanced_steps` (issues #69/#70) uses a
+  shared manifest status schema (`ok`/`partial`/`empty`/`unavailable`/`error`/
+  `skipped`) derived from actual inputs/results across Python and R steps;
+  `reporting_checklist` reads status/detail and `run_manifest` ingests non-`ok`
+  manifests. `plant_annotation`, `regulator_activity` (heuristic, not validated
+  ULM/AUCell) and `isoform_dtu` (exploratory limma, not DRIMSeq/DEXSeq DTU)
+  carry `method_class`/`evidence_level=exploratory`, labels and caveats. See
+  `docs/advanced_steps.md`.
 - **experimental:** custom gene sets/ID orthology mapping (`custom_gene_sets`,
   `id_mappings`, #28) and benchmark tooling (#11/#33). Implemented/tested, but
   outside the default `all` DAG or requiring validation of external mappings;
@@ -135,8 +143,9 @@ developers:
 | Configuration | `bin/rtrans-params-to-yaml.py`, `workflow/scripts/analysis_plan.py`, `config_validation.py`, `workflow/schemas/config.schema.yaml`, `workflow/organisms.yaml` | Excel→YAML converter; consistency hashes; plan; strict schema |
 | Annotation | `annotation_resources` rules/scripts, `workflow/scripts/annotation_coverage.R`, custom sets/ID mappings | cache under `resources/annotation_cache/<code>/` |
 | Legacy steps | `prepare`, `de`, `enrichment`, `heatmaps`, `indetails`, `kegg_viz`, `profile`, `summaries` | only legacy organisms; scratch under hidden `results/.legacy/`, canonical links/copies |
-| Modern DE | `modern_de_design` → `modern_de_de` → `modern_de_genesets`/`modern_de_plots` → `modern_de`; monolithic `step_modern_de.R` kept compatible | DESeq2+apeglm/MLE, limma-voom/trend, fgsea/GSVA/ssGSEA, plots; per-stage manifests/state |
+| Modern DE | `modern_de_design` → `modern_de_de` → `modern_de_genesets`/`modern_de_plots` → `modern_de`; monolithic `step_modern_de.R` kept compatible | DESeq2+apeglm/MLE, limma-voom/trend, fgsea/GSVA/ssGSEA, plots; per-stage manifests/state; transactional staging commits (#63); MSigDB species resolver/cache keys (#65) |
 | Counting | `workflow/scripts/count_io.R`, `count_cache.R` | strict validated raw counts; shared cache `auto`/`"on"`/`"off"` |
+| Advanced (opt-in) | `advanced_steps.py`, `step_pathway_activity_de.R`, `step_robustness.R`, `step_isoform_dtu.R`, `run_manifest.py` | explicit manifest status schema (#69), exploratory labels/caveats and declared-sample/NA policy for `isoform_dtu` (#70); `docs/advanced_steps.md` |
 | Downstream modern | `de_comparison`, `de_excel`, `enrichplot_viz`, `cross_model`, `gene_families`, `gene_lookup`, `qc`, `dashboard`, `overview`, `publication` | manifest-declared inputs only; explicit statuses/caveats; `gene_families` caches external providers with provenance; `overview` writes `results/index.html` and must run before `run_manifest` |
 | Reports | `report_params`, `summary_report_params`, Quarto `reports/*.qmd` | HTML per model and summary |
 | Provenance | `run_manifest`, `check_run.py`, `rtrans compare` (`bin/rtrans.py`), `publication` | archives, integrity, comparison and editable publication package |
@@ -167,6 +176,7 @@ of issues and outcomes:
 | #43 | Synthetic metadata templates for opt-in designs and `check_config.py` onboarding validation | `examples/metadata/README.md` and tests |
 | #49 | Documentation split/localization: concise English README, user/config/methods/developer pages, generated configuration reference, link/stale-example checks | this page, `bin/check_docs.py`, `bin/gen_config_reference.py` |
 | #60, #61, #62 | External gene-family sources/cache (`gene_families`), unified offline overview (`results/index.html`, findings + family browser) and gene-card family membership | `docs/overview_and_gene_families.md`, sections 46–47 of `docs/architecture.md` |
+| #63, #64, #65, #69, #70 | Transactional R stage commits preserving outputs/state on failed reruns; DE comparison MLE threshold vs shrunken effect LFC columns/fallback; MSigDB species resolver/cache keys without silent human fallback; advanced-step manifest status schema; exploratory labels/caveats and isoform declared-sample/NA policy | this page, `docs/advanced_steps.md`, `docs/methods_and_limitations.md`, R/Python tests |
 
 Where a journal entry is not present in `docs/architecture.md`, the issue
 implementation and tests in the repository are authoritative; the journal is
@@ -212,6 +222,7 @@ Rscript tests/test_modern_de_stages.R
 Rscript tests/test_annotation_coverage.R
 Rscript tests/test_qc.R
 Rscript tests/test_de_comparison.R
+Rscript tests/test_advanced_steps.R
 Rscript tests/test_cross_model.R
 Rscript tests/test_paired_designs.R
 Rscript tests/test_survival.R

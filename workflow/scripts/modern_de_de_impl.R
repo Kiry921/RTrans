@@ -17,7 +17,6 @@ modern_de_de_stage <- function(ctx, design_state) {
   features <- ctx$features
   has_feature <- function(f) f %in% features
   out_dir <- if (!is.null(ctx$out_dir)) ctx$out_dir else design_state$out_dir
-  read_dir <- if (!is.null(ctx$read_out_dir)) ctx$read_out_dir else design_state$out_dir
 
   pkgs <- "data.table"
   if (!two_sample_mode) {
@@ -27,7 +26,8 @@ modern_de_de_stage <- function(ctx, design_state) {
   modern_de_require_stage_packages(pkgs, "de")
   suppressPackageStartupMessages(library(data.table))
 
-  modern_de_clean_owned(out_dir, "^de_(deseq2_(apeglm|mle)|limma_voom|limma_trend|log2fc_only)\\.tsv$")
+  # Output/stale-file cleanup is handled by the caller's transactional commit
+  # (issue #63); this stage only writes its new files into out_dir.
   dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 
   produced <- character()

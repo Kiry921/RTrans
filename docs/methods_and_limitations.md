@@ -75,6 +75,17 @@ organism).
   (`ok`, `skipped (...)/failed (...)`) are recorded. ORA/enrichplot consumes
   only the active DE manifest and declared tables; it never scans directories.
   Empty/unavailable collections are not reported as zero enrichment.
+- **MSigDB species (issue #65):** the MSigDB species is resolved from
+  `org$msigdb_species` through a shared alias/scientific-name resolver (with a
+  recognizable profile-code fallback; no silent fallback to human). Supported
+  examples include human/mouse/rat/fly/zebrafish/worm and other msigdbr
+  species; `fly`/`worm` map to the scientific names accepted by `msigdbr`.
+  Unsupported or missing species fails explicitly before writing stage outputs
+  or cache keys. The cache key includes database mode and canonical species
+  (`resources/cache/msigdb/msigdb_msigdbr_<species>_<collection>.rds`), and the
+  requested/resolved species, `msigdbr` query argument and database mode are
+  recorded in the gene-set state, stage manifest and final `modern_de` manifest.
+  `enrichplot_viz` uses the same resolver.
 - **Limitations:** statistical results are associations under the assumed
   model (negative binomial for DESeq2, limma variance models); they are not
   causal claims. Design/confounding limitations are diagnosed in QC but not
@@ -107,6 +118,18 @@ metadata profiles/pairing candidates are informational.
   significant-set intersection/Jaccard and UpSet-style intersections at
   explicit thresholds (`padj < padj_cutoff`, `|log2FC| >= lfc_cutoff`;
   defaults 0.05 and 1.0).
+- **LFC column policy (issue #64):** significance, overlap/Jaccard, UpSet
+  intersections and sign-disagreement metrics use `threshold_lfc_column`:
+  unshrunken `log2FoldChange_MLE` for DESeq2+apeglm when present, the
+  `log2FoldChange` column for explicit `de_deseq2_mle.tsv`, and `logFC` for
+  limma. Correlations/effect-size summaries use `effect_lfc_column` (shrunken
+  `log2FoldChange` for apeglm). Older apeglm tables without
+  `log2FoldChange_MLE` fall back to shrunken `log2FoldChange` only with an
+  explicit warning and `threshold_lfc_fallback=TRUE`/note. The actually used
+  columns and policy are recorded in `de_method_overview.tsv`,
+  `de_method_pairs.tsv`, `de_sign_disagreements.tsv`,
+  `de_comparison_thresholds.tsv`, `de_comparison.html` and
+  `de_comparison.manifest.json`. p-values still come from the DESeq2 MLE test.
 - **Critical limitation:** agreement among methods on the same samples is
   **not independent validation** (RU: «согласие методов не является
   независимой валидацией»). All methods reuse the same counts, samples,
@@ -382,6 +405,51 @@ error. Time metadata is never inferred from column names or `paired:`.
   small/sparse designs should be interpreted as exploratory; irregular/extreme
   schedules require cautious interpretation; results are associations, not
   causality.
+
+## Advanced interpretation steps (`advanced_steps`, opt-in)
+
+**Status:** opt-in; exploratory where explicitly labelled. Detailed inputs,
+configuration, outputs and caveats are in
+[docs/advanced_steps.md](advanced_steps.md).
+
+- **Manifest status schema (issue #69):** advanced-step manifests use explicit
+  `status`/`status_detail` values `ok`, `partial`, `empty`, `unavailable`,
+  `error` and `skipped`, derived from actual essential inputs and result rows
+  (not hard-coded `ok`). Missing essential inputs are `unavailable`, zero
+  result rows are `empty`, warning-severity warnings with non-empty results are
+  `partial` (info warnings such as ignored metadata columns do not downgrade
+  `ok`), and exceptions write an `error` manifest. `reporting_checklist` reads
+  the manifest status/detail and exposes non-`ok` states as warnings/errors;
+  `run_manifest` ingests non-`ok` advanced manifests into warnings/fallbacks.
+- **`plant_annotation` (rule-based TF/CAZy):** heuristic rule-based functional
+  annotation (with optional PlantTFDB/CAZy/MapMan mapping or orthology priors);
+  manifests/tables carry `method_class`/`evidence_level=exploratory` and
+  `caveats`. TF and CAZy calls are heuristic evidence, not validated
+  enzymatic/regulatory assignments.
+- **`regulator_activity`:** TF activity uses a mean-z/mean-rank heuristic with
+  normal-approximation p-values that ignores correlation among target genes and
+  is not validated ULM/AUCell. Legacy columns (`ulm_score`, `aucell_score`, etc.)
+  are kept for backward compatibility but are heuristic proxies; tables also
+  carry `heuristic_*` columns plus `method_class`/`evidence_level=exploratory`.
+  Manifests record `prior_provenance`/`prior_source` (e.g.
+  `plantregmap_orthology` is a coarse many-to-many orthology prior copied
+  across TFs in an orthogroup; co-expression prior is an unvalidated proxy)
+  and explicit caveats.
+- **`isoform_dtu`:** exploratory limma transcript-level DE and transcript-usage
+  sensitivity analysis, **not** a formal DTU test (DRIMSeq/DEXSeq/stageR are not
+  implemented). When transcript counts are generated from BAMs,
+  `GenomicAlignments::summarizeOverlaps` uses `mode="Union"`,
+  `ignore.strand=TRUE`, `singleEnd=FALSE`, `inter.feature=FALSE` (overlapping/
+  antisense transcripts are not resolved and no fragment-length/paired-end
+  model is applied). Transcript-table sample columns are restricted to declared
+  sample IDs (samples table / `modern_de` `samples_used`); arbitrary metadata
+  columns are ignored and recorded. NA/non-finite transcript counts are not
+  zero-imputed: rows are excluded (`na_policy=exclude_rows`) and counted in the
+  manifest. Outputs/manifests carry exploratory labels and caveats.
+- **UI scope:** `overview`, gene cards and `dashboard` currently do not display
+  `plant_annotation`, `regulator_activity` or `isoform_dtu` results; their
+  exploratory labels/caveats live in the advanced manifests/tables and
+  `reporting_checklist` (a future UI consumer must propagate them).
 
 ## Run provenance, comparison and publication
 

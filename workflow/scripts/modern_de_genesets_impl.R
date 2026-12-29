@@ -157,7 +157,8 @@ modern_de_genesets_stage <- function(ctx, design_state, de_state) {
   modern_de_require_stage_packages(pkgs, "genesets")
   suppressPackageStartupMessages(library(data.table))
 
-  modern_de_clean_owned(out_dir, "^(fgsea|ssgsea|gsva)_.*\\.tsv$")
+  # Output/stale-file cleanup is handled by the caller's transactional commit
+  # (issue #63); this stage only writes its new files into out_dir.
   dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 
   produced <- character()

@@ -155,6 +155,8 @@ jobs:
         run: Rscript tests/test_survival.R
       - name: R time-course analysis tests
         run: Rscript tests/test_time_course.R
+      - name: R advanced step status/exploratory tests
+        run: Rscript tests/test_advanced_steps.R
 
   bioc-integration:
     name: Bioconductor integration and numerical regression (pinned R 4.5 / Bioc 3.22)

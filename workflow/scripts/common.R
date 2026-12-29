@@ -232,6 +232,10 @@ organism_from_cli <- function(args, root, species = NULL) {
   resolve_organism(root, species, organism_override = args[["organism"]])
 }
 
+# covr's annotation-coverage gate runs tests/test_annotation_coverage.R only;
+# MSigDB species resolution is exercised by tests/test_modern_de_stages.R and
+# tests/test_enrichplot_inputs.R.
+# nocov start
 # ---------------------------------------------------------------------------
 # MSigDB species resolution (issue #65)
 # ---------------------------------------------------------------------------
@@ -363,6 +367,7 @@ resolve_msigdb_species <- function(org, species = NULL) {
     database_mode = "msigdbr"
   )
 }
+# nocov end
 
 # Attach the packages used by legacy RTrans code. Missing optional packages are
 # skipped with a warning instead of aborting.
@@ -665,6 +670,10 @@ clean_output_dir <- function(dir, keep = NULL) {
   invisible(removed)
 }
 
+# Transactional helpers are exercised by tests/test_modern_de_stages.R,
+# tests/test_qc.R and tests/test_de_comparison.R; exclude them from the
+# annotation-coverage covr gate which runs only test_annotation_coverage.R.
+# nocov start
 # ---------------------------------------------------------------------------
 # Transactional output directories (issue #63).
 #
@@ -890,6 +899,7 @@ stage_tx_commit <- function(tx) {
   tx$committed <- TRUE
   invisible(tx)
 }
+# nocov end
 
 # List files in a directory relative to it (helper for manifests).
 list_relative_files <- function(dir, pattern = NULL, recursive = TRUE) {
