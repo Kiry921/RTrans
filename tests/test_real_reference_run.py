@@ -1,6 +1,10 @@
+import importlib.util
 import json
+import subprocess
 import sys
+import tempfile
 import unittest
+from pathlib import Path
 
 import yaml
 
@@ -161,6 +165,103 @@ class RealReferenceRunTests(unittest.TestCase):
             cfg["modern_de"]["gene_sets"],
             ["interpro", "lus_go_bp", "lus_go_cc", "lus_go_mf", "lus_kegg"],
         )
+
+    def test_baseline_refresh_policy_and_pre_release_freshness(self):
+        b = self.baseline
+        policy = b.get("baseline_policy") or {}
+        self.assertTrue(policy.get("refresh_policy"))
+        self.assertIn("release_tag", policy.get("refresh_on") or [])
+        self.assertGreater(int(policy.get("max_age_days") or 0), 0)
+        self.assertIn("workflow/", policy.get("workflow_paths") or [])
+
+        readiness = ROOT / "bin" / "check_release_readiness.py"
+        refresher = ROOT / "tests" / "reference" / "refresh_real_atlant_baseline.py"
+        self.assertTrue(readiness.is_file())
+        self.assertTrue(refresher.is_file())
+
+        # Synthetic stale baseline (unknown commit) must be visible and fail
+        # the pre-release --require-fresh check.
+        stale = json.loads(json.dumps(b))
+        stale["provenance"]["code_commit"] = "0" * 40
+        with tempfile.TemporaryDirectory() as td:
+            stale_path = Path(td) / "baseline.json"
+            stale_path.write_text(json.dumps(stale), encoding="utf-8")
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(readiness),
+                    "--repo",
+                    str(ROOT),
+                    "--baseline",
+                    str(stale_path),
+                    "--json",
+                    "--require-fresh",
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(proc.returncode, 1, proc.stderr)
+            payload = json.loads(proc.stdout)
+            self.assertEqual(payload["status"], "stale")
+            self.assertTrue(payload["reasons"])
+
+        # The committed baseline must be fresh under the recorded policy.
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(readiness),
+                "--repo",
+                str(ROOT),
+                "--baseline",
+                str(BASELINE),
+                "--json",
+                "--require-fresh",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        current = json.loads(proc.stdout)
+        self.assertEqual(current["status"], "fresh", current["reasons"])
+        self.assertLessEqual(
+            float(current["age_days"]), float(policy["max_age_days"])
+        )
+
+    def test_baseline_refresh_and_comparison_helpers(self):
+        refresher = ROOT / "tests" / "reference" / "refresh_real_atlant_baseline.py"
+        spec = importlib.util.spec_from_file_location("refresh_real_atlant_baseline", refresher)
+        self.assertIsNotNone(spec)
+        module = importlib.util.module_from_spec(spec)
+        assert spec and spec.loader
+        spec.loader.exec_module(module)
+        self.assertTrue(hasattr(module, "build_baseline"))
+        old = {
+            "provenance": {"code_commit": "a" * 40},
+            "dataset": {"n_samples": 184, "n_models": 13, "n_genes_qc": 100},
+            "checks": {"check_results_ok": True},
+            "environment": {"lockfile_sha256": "old"},
+            "summaries": {"qc": {"n_genes": 100, "n_samples_total": 184}},
+            "models": [{"slug": "m1", "n_samples_used": 8, "n_genes_tested": 100,
+                        "de_counts": {"deseq2_apeglm": {"status": "ok", "significant": 2}}}],
+            "steps": {"enabled": ["qc"]},
+            "manifest_checksums": [{"path": "qc/qc.manifest.json"}],
+        }
+        new = json.loads(json.dumps(old))
+        new["provenance"]["code_commit"] = "b" * 40
+        new["summaries"]["qc"]["n_genes"] = 120
+        new["models"][0]["de_counts"]["deseq2_apeglm"]["significant"] = 3
+        new["steps"]["enabled"] = ["qc", "overview"]
+        new["manifest_checksums"].append({"path": "overview/overview.manifest.json"})
+        report = module.compare_baselines(old, new)
+        self.assertEqual(report["dataset"]["n_samples"], {"old": 184, "new": 184})
+        self.assertIn("qc", report["summaries"])
+        self.assertEqual(report["summaries"]["qc"]["n_genes"],
+                         {"old": 100, "new": 120})
+        self.assertEqual(report["models"]["m1"]["de_counts"]["deseq2_apeglm"]
+                         ["significant"], {"old": 2, "new": 3})
+        self.assertEqual(report["steps"]["added_enabled"], ["overview"])
+        self.assertIn("overview/overview.manifest.json",
+                      report["manifest_checksums"]["added_paths"])
 
     def test_recipe_and_reference_index_document_the_run(self):
         readme = (REF_DIR / "README.md").read_text(encoding="utf-8")

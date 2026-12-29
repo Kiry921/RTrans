@@ -64,11 +64,54 @@ recorded in `baseline.json` with `/tmp/rtrans_issue36_env`/lock environment.
   significant counts for each inferential DE table (`padj < 0.05` and
   `|log2FC| >= 1`);
 - SHA-256/size for every active `*.manifest.json`, `analysis_plan.json`,
-  `run_manifest.json`, `summary_report_params.json` and `runs/index.json`.
+  `run_manifest.json`, `summary_report_params.json` and `runs/index.json`;
+- `baseline_policy` (refresh policy) and, when present, summaries of newly
+  enabled steps (for example `gene_families`/`overview`).
 
 Regenerate after a deliberate workflow/config change only, review the diff and
 keep the raw-data note. Structural checks live in
 `tests/test_real_reference_run.py`.
+
+## Refresh policy and pre-release check
+
+`baseline.json` records `baseline_policy` (see `provenance` too): refresh on
+every release tag, before a release candidate whenever workflow/reporting/
+annotation-pipeline files changed since the baseline commit, at least every
+180 days, and after any deliberate change to `config.yaml` or the DE/report
+outputs. The baseline is tied to the code commit recorded in
+`provenance.code_commit` (which may precede the docs/baseline commit by one
+non-workflow commit).
+
+Refresh from a completed reference run on the server with the pinned
+environment (defaults keep raw data outside git):
+
+```bash
+python tests/reference/refresh_real_atlant_baseline.py \
+  --repo <checkout> \
+  --results <project_dir>/results \
+  --config <project_dir>/config.yaml \
+  --project-dir <project_dir> \
+  --code-commit "$(git -C <checkout> rev-parse HEAD)" \
+  --output tests/reference/real_atlant_2026/baseline.json \
+  --previous-baseline <old_baseline.json> \
+  --comparison-json /tmp/atlant_baseline_comparison.json
+```
+
+The script re-runs `check_config.py`, `check_results.py` and `check_run.py`,
+recomputes model/DE summaries and manifest checksums, and writes a comparison
+against the previous baseline. Review `docs/validation/real_atlant_baseline_refresh.md`
+(policy, expected changes and remaining limits) before committing the
+baseline diff.
+
+Pre-release readiness check (fails when the baseline is stale relative to
+HEAD under the recorded policy):
+
+```bash
+python bin/check_release_readiness.py --json --require-fresh
+```
+
+`tests/test_real_reference_run.py` verifies the policy, stale-detection
+behavior, refresh/comparison helpers and structural checks.
 
 ## Known limitations of this reference run
 

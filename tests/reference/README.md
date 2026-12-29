@@ -20,8 +20,10 @@
   integration fixture (see `tests/test_bioc_ci.py`).
 
 - `real_atlant_2026/` — compact recipe, configuration snapshot and baseline
-  (metrics, manifest checksums, environment/run provenance) of the full
-  real-data Linum Atlant reference run covering the expanded workflow
-  (`snakemake all`, `check_results`, `check_run`), issue #42. Raw counts and
-  annotation tables are not stored in git; see its `README.md` and
-  `tests/test_real_reference_run.py`.
+  (metrics, manifest checksums, environment/run provenance, refresh policy) of
+  the full real-data Linum Atlant reference run covering the expanded workflow
+  (`snakemake all`, `check_results`, `check_run`), issue #42, refreshed on the
+  current code per #56. Raw counts and annotation tables are not stored in
+  git; see its `README.md`, `tests/test_real_reference_run.py` and
+  `tests/reference/refresh_real_atlant_baseline.py`. Pre-release freshness is
+  checked by `python bin/check_release_readiness.py --require-fresh`.
