@@ -448,6 +448,10 @@ def main() -> int:
                     tc_html = step_dir / tc_html_name
                     if tc_html.exists():
                         probs = probs + check_html(tc_html)
+            if label == "(batch_sensitivity)":
+                bs_html = step_dir / "batch_sensitivity.html"
+                if bs_html.exists():
+                    probs = probs + check_html(bs_html)
             total_problems += len(probs)
             rows.append((label, step_dir.name, n_real, n_listed, probs))
         for label, rel in reports:
@@ -602,6 +606,14 @@ def main() -> int:
                     probs = probs + check_html(tc_html)
             total_problems += len(probs)
             rows.append(("(time_course)", "time_course", n_real, n_listed, probs))
+        bs_dir = res / "batch_sensitivity"
+        if bs_dir.exists():
+            n_real, n_listed, probs, _ = check_step_dir(bs_dir, args.allow_empty)
+            bs_html = bs_dir / "batch_sensitivity.html"
+            if bs_html.exists():
+                probs = probs + check_html(bs_html)
+            total_problems += len(probs)
+            rows.append(("(batch_sensitivity)", "batch_sensitivity", n_real, n_listed, probs))
 
     width = max([len("model")] + [len(str(r[0])) for r in rows]) if rows else 10
     print(f"{'model':<{width}}  {'step':<38} {'real':>5} {'manifest':>8}  status")

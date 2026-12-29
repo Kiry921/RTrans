@@ -174,6 +174,11 @@ defaults:
     rule: time_course
     threads: {default: 1}
     mem_mb: {config_key: resources.time_course_mem_mb, default: 8000}
+  batch_sensitivity:
+    rule_file: workflow/rules/batch_sensitivity.smk
+    rule: batch_sensitivity
+    threads: {default: 1}
+    mem_mb: {config_key: resources.batch_sensitivity_mem_mb, default: 8000}
   run_manifest:
     rule_file: workflow/rules/run_manifest.smk
     rule: run_manifest

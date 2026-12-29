@@ -351,6 +351,7 @@ properties:
       qc: {type: boolean}
       survival: {type: boolean}
       time_course: {type: boolean}
+      batch_sensitivity: {type: boolean}
       run_manifest: {type: boolean}
       reports: {type: boolean}
       publication: {type: boolean}
@@ -1345,6 +1346,138 @@ properties:
         minimum: 1
         default: 20
         description: Number of top genes shown in the HTML report (full TSV tables are not truncated).
+
+  batch_sensitivity:
+    type: object
+    additionalProperties: false
+    description: >-
+      Opt-in explicit batch-effect modelling and sensitivity configuration
+      (issue #45, step steps.batch_sensitivity / target
+      batch_sensitivity_all). Declares the tested categorical effect
+      (factor/numerator/denominator), known batch/technical covariates
+      (batch_columns) and optional guarded surrogate-variable estimation
+      (surrogates). Counts and expression values are never modified or
+      batch-corrected: known batch columns and estimated surrogate factors
+      are added as design covariates only in adjusted models, and every
+      unadjusted vs adjusted comparison, guard status and limitation is
+      recorded in results/batch_sensitivity/ (TSVs, standalone HTML report,
+      manifest). Without a `batch_sensitivity:` block the step is skipped
+      with skip reason `not_configured`.
+    required: [effect]
+    properties:
+      effect:
+        type: object
+        additionalProperties: false
+        description: >-
+          Explicit tested effect: categorical factor with numerator vs
+          denominator levels (contrast numerator - denominator; never
+          inferred).
+        required: [factor, numerator, denominator]
+        properties:
+          factor: {type: string, minLength: 1}
+          numerator: {type: string, minLength: 1}
+          denominator: {type: string, minLength: 1}
+      batch_columns:
+        type: array
+        items: {type: string, minLength: 1}
+        uniqueItems: true
+        default: []
+        description: >-
+          Known batch/technical covariate columns included as fixed-effect
+          covariates in adjusted designs only (~ effect + batch_columns).
+          Categorical columns use reference_levels or an alphabetical
+          reference; numeric columns are continuous per unit. Constant or
+          empty columns are excluded explicitly and recorded. Must not
+          include the tested effect factor.
+      reference_levels:
+        type: object
+        additionalProperties: {type: string, minLength: 1}
+        description: >-
+          Optional explicit reference level per categorical predictor
+          (tested effect factor or batch_columns), mapping column -> level.
+      surrogates:
+        type: object
+        additionalProperties: false
+        description: >-
+          Optional surrogate-variable estimation. Disabled by default
+          (enabled: false); requires explicit opt-in and passes explicit
+          guards (min samples, missingness, confounded design, rank,
+          residual df, requested count/variance threshold, package
+          availability). residual_svd is deterministic base-R SVD of
+          reduced-model residuals; sva uses sva::svaseq with an explicit seed
+          and no silent fallback between methods. Guarded/failed estimation
+          produces explicit status and no surrogate model.
+        properties:
+          enabled:
+            type: boolean
+            default: false
+          method:
+            type: string
+            enum: [residual_svd, sva]
+            default: residual_svd
+          n_surrogates:
+            type: [integer, "null"]
+            minimum: 1
+            description: >-
+              Explicit number of surrogate variables to use (must be
+              <= max_surrogates and available residual rank/df); when null,
+              residual_svd selects components with variance proportion >=
+              variance_threshold up to max_surrogates and sva::svaseq selects
+              its own count (guarded by max_surrogates).
+          max_surrogates:
+            type: integer
+            minimum: 1
+            default: 2
+          variance_threshold:
+            type: number
+            exclusiveMinimum: 0
+            maximum: 1
+            default: 0.5
+            description: >-
+              Minimum variance proportion of a residual SVD component for
+              automatic selection when n_surrogates is null (residual_svd).
+          seed:
+            type: integer
+            default: 1
+            description: Seed recorded and used for sva::svaseq reproducibility.
+      padj_threshold:
+        type: number
+        exclusiveMinimum: 0
+        maximum: 1
+        default: 0.05
+      lfc_threshold:
+        type: number
+        minimum: 0
+        default: 1.0
+      min_samples:
+        type: integer
+        minimum: 3
+        default: 6
+        description: Minimum complete samples required after explicit exclusions.
+      min_residual_df:
+        type: integer
+        minimum: 1
+        default: 3
+        description: >-
+          Minimum residual degrees of freedom required for fitted designs and
+          after adding surrogate variables (guard).
+      max_missing_fraction:
+        type: number
+        minimum: 0
+        exclusiveMaximum: 1
+        default: 0.2
+        description: >-
+          Guard: maximum fraction of samples with missing effect/batch metadata
+          that may be excluded explicitly; exceeding it is a fatal data guard.
+      confounding_threshold:
+        type: number
+        minimum: 0
+        maximum: 1
+        default: 0.8
+        description: >-
+          Association threshold (Cramer's V or eta^2) at which batch-effect
+          association is flagged; complete confounding is flagged at >= 0.999
+          or deterministic/nested level mapping.
 
   run_manifest:
     type: object

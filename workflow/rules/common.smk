@@ -886,6 +886,42 @@ def time_course_inputs(wildcards=None):
     }
 
 
+def batch_sensitivity_config_b64():
+    """Pass the explicit `batch_sensitivity:` configuration to the step."""
+    return base64.b64encode(
+        json.dumps(config.get("batch_sensitivity", {}) or {}, ensure_ascii=False,
+                   default=str).encode("utf-8")
+    ).decode("ascii")
+
+
+def batch_sensitivity_targets():
+    state = plan_step_state("batch_sensitivity")
+    if state is not None:
+        if state.get("enabled"):
+            return [norm_smk_path(os.path.join(
+                RESULTS, "batch_sensitivity", "batch_sensitivity.manifest.json"
+            ))]
+        return []
+    if not step_enabled("batch_sensitivity"):
+        return []
+    if not isinstance(config.get("batch_sensitivity"), dict) or not config.get("batch_sensitivity"):
+        return []
+    return [norm_smk_path(os.path.join(
+        RESULTS, "batch_sensitivity", "batch_sensitivity.manifest.json"
+    ))]
+
+
+def batch_sensitivity_inputs(wildcards=None):
+    return {
+        "config": norm_smk_path(os.path.join(ROOT, "config", "config.yaml")),
+        "samples": norm_smk_path(os.path.join(ROOT, config["samples"])),
+        "scripts": norm_smk_paths(script_list(
+            "step_batch_sensitivity.R", "batch_sensitivity.R",
+            "batch_sensitivity_metadata.py", "common.R", "count_io.R",
+        )),
+    }
+
+
 def report_targets():
     state = plan_step_state("reports")
     if state is None or not state.get("enabled"):
@@ -986,6 +1022,7 @@ def pipeline_output_targets():
         + qc_targets()
         + survival_targets()
         + time_course_targets()
+        + batch_sensitivity_targets()
         + report_targets()
         + publication_targets()
         + dashboard_targets()

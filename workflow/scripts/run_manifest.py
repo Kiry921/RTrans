@@ -982,6 +982,36 @@ def collect_warnings_and_fallbacks(root, config: dict, plan: dict,
                     severity="warning",
                 )
 
+    # Batch-effect sensitivity warnings/guards (issue #45; counts are never
+    # modified - record explicit flags/warnings and any accidental modification).
+    batch_manifest = _read_json_if_exists(
+        results_abs / "batch_sensitivity" / "batch_sensitivity.manifest.json"
+    )
+    if isinstance(batch_manifest, dict):
+        for item in batch_manifest.get("warnings") or []:
+            if isinstance(item, dict):
+                code = str(item.get("code") or "batch_sensitivity_warning")
+                msg = str(item.get("message") or "")
+                sev = str(item.get("severity") or "warning")
+            else:
+                code, msg, sev = "batch_sensitivity_warning", str(item), "warning"
+            _add_warning(warnings, code, "batch_sensitivity", msg or code, severity=sev)
+        if batch_manifest.get("counts_modified") is True:
+            _add_warning(
+                warnings, "batch_sensitivity_counts_modified", "batch_sensitivity",
+                "batch_sensitivity manifest reports counts_modified=true; counts must "
+                "never be modified silently - review batch_sensitivity outputs",
+                severity="warning",
+            )
+        surr = batch_manifest.get("surrogates")
+        if isinstance(surr, dict) and surr.get("enabled") and surr.get("status") != "ok":
+            _add_warning(
+                warnings, "batch_sensitivity_surrogates_not_applied", "batch_sensitivity",
+                f"batch_sensitivity surrogate estimation status={surr.get('status')}: "
+                f"{surr.get('reason') or 'not applied'}",
+                severity="warning", status=surr.get("status"),
+            )
+
     # Annotation resource manifest statuses.
     ann = ((plan.get("resources") or {}).get("annotation") or {})
     ann_manifest = ann.get("manifest") if isinstance(ann.get("manifest"), dict) else None

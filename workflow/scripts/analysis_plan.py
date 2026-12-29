@@ -800,6 +800,33 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
             )
         skip_reasons["time_course"] = _skip(_SKIP_NOT_CONFIGURED, detail)
 
+    # batch_sensitivity (opt-in explicit batch-effect modelling and sensitivity
+    # workflow; issue #45).  Requires an explicit `batch_sensitivity:` block;
+    # known batch columns/surrogates are never inferred or applied automatically.
+    flag_path, flag_val, flag_src = flags["batch_sensitivity"]
+    batch_cfg = cfg.get("batch_sensitivity")
+    has_batch_cfg = isinstance(batch_cfg, dict) and bool(batch_cfg)
+    if flag_src == "config" and not flag_val:
+        enabled["batch_sensitivity"] = False
+        skip_reasons["batch_sensitivity"] = _skip(
+            _SKIP_DISABLED, f"{flag_path}=false ({flag_src})"
+        )
+    elif has_batch_cfg:
+        enabled["batch_sensitivity"] = True
+    else:
+        enabled["batch_sensitivity"] = False
+        if flag_src == "config" and flag_val:
+            detail = (
+                "steps.batch_sensitivity=true requires an explicit `batch_sensitivity:` "
+                "configuration block (effect, batch_columns and/or guarded surrogates)"
+            )
+        else:
+            detail = (
+                "no `batch_sensitivity:` configuration block; batch-effect modelling "
+                "and sensitivity analysis is opt-in and never inferred automatically"
+            )
+        skip_reasons["batch_sensitivity"] = _skip(_SKIP_NOT_CONFIGURED, detail)
+
     # run_manifest (versioned run provenance; organism-independent)
     flag_path, flag_val, flag_src = flags["run_manifest"]
     if flag_val:
@@ -1192,6 +1219,34 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         inputs=time_course_inputs,
         outputs_results_rel=time_course_rels,
         outputs_root=[result_root(r) for r in time_course_rels],
+    )
+
+    # batch_sensitivity (issue #45: explicit batch-effect modelling and
+    # side-by-side sensitivity workflow; opt-in via `batch_sensitivity:`)
+    batch_sensitivity_rels = [
+        "batch_sensitivity/batch_sensitivity.manifest.json",
+        "batch_sensitivity/batch_sensitivity.html",
+        "batch_sensitivity/batch_sensitivity_samples.tsv",
+        "batch_sensitivity/batch_sensitivity_issues.tsv",
+        "batch_sensitivity/batch_sensitivity_diagnostics.tsv",
+        "batch_sensitivity/batch_sensitivity_confounding.tsv",
+        "batch_sensitivity/batch_sensitivity_design.tsv",
+        "batch_sensitivity/batch_sensitivity_surrogate_components.tsv",
+        "batch_sensitivity/batch_sensitivity_surrogates.tsv",
+        "batch_sensitivity/batch_sensitivity_genes.tsv",
+        "batch_sensitivity/batch_sensitivity_summary.tsv",
+        "batch_sensitivity/batch_sensitivity_methods.tsv",
+    ]
+    batch_sensitivity_inputs = [samples_in, "config/config.yaml", *counts_inputs]
+    add_step(
+        "batch_sensitivity",
+        kind="analysis",
+        scope="global",
+        applicable=True,
+        depends_on=[],
+        inputs=batch_sensitivity_inputs,
+        outputs_results_rel=batch_sensitivity_rels,
+        outputs_root=[result_root(r) for r in batch_sensitivity_rels],
     )
 
     # modern_de stages (issue #9): independently rerunnable design -> DE ->
@@ -1737,6 +1792,8 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         reports_inputs.append(result_root("survival/survival.manifest.json"))
     if enabled.get("time_course"):
         reports_inputs.append(result_root("time_course/time_course.manifest.json"))
+    if enabled.get("batch_sensitivity"):
+        reports_inputs.append(result_root("batch_sensitivity/batch_sensitivity.manifest.json"))
     report_ids = []
     for sid in legacy_step_ids:
         sd = step_defs.get(sid)
@@ -1758,6 +1815,8 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         report_ids.append("survival")
     if enabled.get("time_course"):
         report_ids.append("time_course")
+    if enabled.get("batch_sensitivity"):
+        report_ids.append("batch_sensitivity")
     model_report_rels = [
         f"models/{slug}/report/model_report.html" for slug in slugs
     ]
@@ -1966,7 +2025,8 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
             "pathway_activity_de", "plant_annotation", "regulator_activity",
             "contrast_meta", "robustness", "isoform_dtu",
             "external_validation", "reporting_checklist", "wgcna",
-            "survival", "time_course", "reports", "dashboard", "overview",
+            "survival", "time_course", "batch_sensitivity", "reports",
+            "dashboard", "overview",
         ]
     )
     run_manifest_deps = [
@@ -2066,6 +2126,7 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
             "de_excel": copy.deepcopy(cfg.get("de_excel") or {}),
             "survival": copy.deepcopy(cfg.get("survival") or {}),
             "time_course": copy.deepcopy(cfg.get("time_course") or {}),
+            "batch_sensitivity": copy.deepcopy(cfg.get("batch_sensitivity") or {}),
         },
         "expected_outputs": {
             "model_manifests": model_manifests,

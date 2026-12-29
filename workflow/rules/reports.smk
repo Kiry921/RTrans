@@ -75,6 +75,10 @@ def summary_report_inputs(wildcards=None):
         inputs["time_course_manifest"] = os.path.join(
             RESULTS, "time_course", "time_course.manifest.json"
         )
+    if (plan_step_state("batch_sensitivity") or {}).get("enabled"):
+        inputs["batch_sensitivity_manifest"] = os.path.join(
+            RESULTS, "batch_sensitivity", "batch_sensitivity.manifest.json"
+        )
     return inputs
 
 

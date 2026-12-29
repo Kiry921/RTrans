@@ -29,6 +29,7 @@ include: os.path.join(ROOT, "workflow", "rules", "enrichplot.smk")
 include: os.path.join(ROOT, "workflow", "rules", "qc.smk")
 include: os.path.join(ROOT, "workflow", "rules", "survival.smk")
 include: os.path.join(ROOT, "workflow", "rules", "time_course.smk")
+include: os.path.join(ROOT, "workflow", "rules", "batch_sensitivity.smk")
 include: os.path.join(ROOT, "workflow", "rules", "cross_model.smk")
 include: os.path.join(ROOT, "workflow", "rules", "gene_families.smk")
 include: os.path.join(ROOT, "workflow", "rules", "gene_lookup.smk")
@@ -182,6 +183,11 @@ rule survival_all:
 rule time_course_all:
     input:
         time_course_targets()
+
+
+rule batch_sensitivity_all:
+    input:
+        batch_sensitivity_targets()
 
 
 rule cross_model_all:

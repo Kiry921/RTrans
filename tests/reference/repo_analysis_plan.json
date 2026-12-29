@@ -2125,6 +2125,29 @@
         "detail": "no `time_course:` configuration block; longitudinal analysis is opt-in and never inferred from sample columns or paired metadata"
       }
     },
+    "batch_sensitivity": {
+      "id": "batch_sensitivity",
+      "kind": "analysis",
+      "scope": "global",
+      "applicable": true,
+      "enabled": false,
+      "flag": "batch_sensitivity",
+      "flag_value": false,
+      "flag_source": "default",
+      "manifest_key": null,
+      "depends_on": [],
+      "inputs": [
+        "config/samples.tsv",
+        "config/config.yaml",
+        "counts_data/*.txt"
+      ],
+      "outputs": [],
+      "results_outputs": [],
+      "skip_reason": {
+        "code": "not_configured",
+        "detail": "no `batch_sensitivity:` configuration block; batch-effect modelling and sensitivity analysis is opt-in and never inferred automatically"
+      }
+    },
     "reports": {
       "id": "reports",
       "kind": "reports",
@@ -2893,6 +2916,7 @@
     ],
     "survival": [],
     "time_course": [],
+    "batch_sensitivity": [],
     "reports": [
       "de",
       "heatmaps",
@@ -3095,6 +3119,10 @@
     "time_course": {
       "code": "not_configured",
       "detail": "no `time_course:` configuration block; longitudinal analysis is opt-in and never inferred from sample columns or paired metadata"
+    },
+    "batch_sensitivity": {
+      "code": "not_configured",
+      "detail": "no `batch_sensitivity:` configuration block; batch-effect modelling and sensitivity analysis is opt-in and never inferred automatically"
     }
   },
   "inputs": {
@@ -3176,7 +3204,8 @@
       "max_models": null
     },
     "survival": {},
-    "time_course": {}
+    "time_course": {},
+    "batch_sensitivity": {}
   },
   "expected_outputs": {
     "model_manifests": {

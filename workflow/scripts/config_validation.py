@@ -55,6 +55,10 @@ from time_course_metadata import (
     resolve_time_course_config,
     validate_time_course_rows,
 )
+from batch_sensitivity_metadata import (
+    resolve_batch_sensitivity_config as _resolve_batch_sensitivity_config,
+    validate_batch_sensitivity_rows as _validate_batch_sensitivity_rows,
+)
 from step_registry import (
     PRESET_NAMES,
     config_preset,
@@ -2185,6 +2189,197 @@ def _validate_time_course_config(config, root):
     return errors, checks, warnings, summary
 
 
+def _validate_batch_sensitivity_config(config, root):
+    """Validate the opt-in `batch_sensitivity:` block and steps.batch_sensitivity (issue #45).
+
+    Structural errors (missing effect, unknown keys, invalid guards, no
+    adjustment source) are fatal.  Data-level problems (missing effect/batch
+    metadata, constant batch columns, insufficient complete samples,
+    missingness guard, effect/batch confounding) are reported as explicit
+    warnings/errors; samples with missing metadata are excluded explicitly
+    (never imputed) and the confounding diagnostics are advisory - the step
+    itself records side-by-side unadjusted vs adjusted sensitivity summaries
+    and never modifies counts.
+
+    Returns (errors, checks, warnings, summary).
+    """
+    errors = []
+    checks = []
+    warnings = []
+    summary = None
+    before = 0
+    steps = config.get("steps")
+    step_flag_val = None
+    if isinstance(steps, dict) and "batch_sensitivity" in steps:
+        step_flag_val = steps.get("batch_sensitivity")
+        if not isinstance(step_flag_val, bool):
+            errors.append("`steps.batch_sensitivity` must be a boolean")
+    bs = config.get("batch_sensitivity")
+    if bs is None:
+        if isinstance(step_flag_val, bool) and step_flag_val:
+            errors.append(
+                "`steps.batch_sensitivity` is true but no `batch_sensitivity:` configuration "
+                "block is defined; batch-effect sensitivity requires an explicit tested effect "
+                "and adjustment source (known batch columns or guarded surrogates)"
+            )
+        checks.append({
+            "name": "batch_sensitivity_config",
+            "status": "passed" if not errors else "failed",
+            "detail": "not configured (batch-effect sensitivity is opt-in; no automatic adjustment)",
+        })
+        return errors, checks, warnings, summary
+    if not isinstance(bs, dict):
+        errors.append("`batch_sensitivity` must be a mapping")
+        checks.append({"name": "batch_sensitivity_config", "status": "failed",
+                       "detail": "batch_sensitivity is not a mapping"})
+        return errors, checks, warnings, summary
+
+    resolved, struct_errors = _resolve_batch_sensitivity_config(bs)
+    errors.extend(struct_errors)
+
+    samples_cfg = config.get("samples")
+    header = None
+    rows = []
+    if isinstance(samples_cfg, str) and samples_cfg.strip():
+        samples_path = _resolve(root, samples_cfg)
+        if samples_path.exists():
+            try:
+                header, rows = parse_samples_tsv(samples_path)
+            except Exception as exc:
+                errors.append(f"cannot read batch_sensitivity samples file {samples_path}: {exc}")
+    if not struct_errors and header is not None:
+        meta = _validate_batch_sensitivity_rows(header, rows, resolved)
+        summary = meta["summary"]
+        errors.extend(meta["errors"])
+        by_code = {}
+        for issue in meta["issues"]:
+            for code in issue.get("codes") or [issue.get("code")]:
+                by_code.setdefault(code, []).append(issue)
+        for code in sorted(by_code):
+            items = by_code[code]
+            examples = ", ".join(
+                f"{it.get('sample') or '?'}" for it in items[:3]
+            )
+            warnings.append({
+                "code": f"batch_sensitivity_{code}",
+                "component": "batch_sensitivity_metadata",
+                "message": (
+                    f"batch_sensitivity metadata: {code} affects {len(items)} sample(s) "
+                    f"(excluded explicitly, never imputed): {examples}"
+                ),
+                "count": len(items),
+            })
+        for col_info in summary.get("batch_columns") or []:
+            if col_info.get("constant"):
+                warnings.append({
+                    "code": "batch_sensitivity_batch_column_constant",
+                    "component": "batch_sensitivity_metadata",
+                    "message": (
+                        f"batch column {col_info.get('name')!r} is constant/empty and is "
+                        "excluded from the adjustment design (recorded explicitly)"
+                    ),
+                    "column": col_info.get("name"),
+                })
+        if (
+            not any(not c.get("constant") and c.get("type") != "empty"
+                    for c in (summary.get("batch_columns") or []))
+            and not (resolved.get("surrogates") or {}).get("enabled")
+        ):
+            warnings.append({
+                "code": "batch_sensitivity_no_effective_adjustment",
+                "component": "batch_sensitivity_metadata",
+                "message": (
+                    "all configured batch columns are constant/empty and surrogate "
+                    "estimation is disabled; only the unadjusted baseline can be evaluated"
+                ),
+            })
+        for row in meta["confounding"]:
+            if row.get("complete_confounding"):
+                warnings.append({
+                    "code": "batch_sensitivity_confounding_complete",
+                    "component": "batch_sensitivity_metadata",
+                    "message": (
+                        f"complete confounding/association between batch column "
+                        f"{row.get('batch_column')!r} and tested effect "
+                        f"{row.get('effect_factor')!r} ({row.get('method')}="
+                        f"{row.get('estimate')}); the combined effect+batch design is "
+                        "rank-deficient and the effect is not separable from batch"
+                    ),
+                    "batch_column": row.get("batch_column"),
+                    "estimate": row.get("estimate"),
+                })
+            elif row.get("flagged"):
+                warnings.append({
+                    "code": "batch_sensitivity_confounding_strong",
+                    "component": "batch_sensitivity_metadata",
+                    "message": (
+                        f"strong association between batch column "
+                        f"{row.get('batch_column')!r} and tested effect "
+                        f"{row.get('effect_factor')!r} ({row.get('method')}="
+                        f"{row.get('estimate')} >= {row.get('threshold')}); "
+                        "adjusted effect may remove part of the tested effect"
+                    ),
+                    "batch_column": row.get("batch_column"),
+                    "estimate": row.get("estimate"),
+                })
+        # guard: effective design requires at least one usable adjustment source
+        eff = resolved.get("effect") or {}
+        surr = resolved.get("surrogates") or {}
+        detail_extra = ""
+        if summary is not None:
+            detail_extra = (
+                f"; complete={summary.get('n_complete')}/{summary.get('n_rows')}, "
+                f"excluded_fraction={summary.get('excluded_fraction')}, "
+                f"flagged_confounding={summary.get('n_flagged_confounding')}, "
+                f"complete_confounding={summary.get('n_complete_confounding')}"
+            )
+        checks_detail = (
+            "configured: effect={}:{}_vs_{}, batch_columns={!r}, surrogates_enabled={}"
+            .format(
+                eff.get("factor"), eff.get("numerator"), eff.get("denominator"),
+                list(resolved.get("batch_columns") or []),
+                bool(surr.get("enabled")),
+            )
+            + detail_extra
+        )
+    else:
+        eff = resolved.get("effect") or {}
+        surr = resolved.get("surrogates") or {}
+        checks_detail = (
+            "configured: effect={}:{}_vs_{}, batch_columns={!r}, surrogates_enabled={}"
+            .format(
+                eff.get("factor"), eff.get("numerator"), eff.get("denominator"),
+                list(resolved.get("batch_columns") or []),
+                bool(surr.get("enabled")),
+            )
+        )
+
+    checks.append({
+        "name": "batch_sensitivity_config",
+        "status": "failed" if len(errors) > before else "passed",
+        "detail": checks_detail,
+    })
+    if summary is not None:
+        metadata_warning = bool(
+            summary.get("n_issues")
+            or summary.get("n_flagged_confounding")
+            or any(c.get("constant") for c in (summary.get("batch_columns") or []))
+        )
+        checks.append({
+            "name": "batch_sensitivity_metadata",
+            "status": "warning" if metadata_warning else "passed",
+            "detail": (
+                f"rows={summary.get('n_rows')}, complete={summary.get('n_complete')}, "
+                f"excluded={summary.get('n_excluded')}, "
+                f"missing_effect={summary.get('n_excluded_missing_effect')}, "
+                f"missing_batch={summary.get('n_excluded_missing_batch')}, "
+                f"flagged_confounding={summary.get('n_flagged_confounding')}, "
+                f"complete_confounding={summary.get('n_complete_confounding')}"
+            ),
+        })
+    return errors, checks, warnings, summary
+
+
 def validate_schema(config, root, schema_path=None) -> None:
     schema_path = Path(schema_path) if schema_path else Path(root) / "workflow" / "schemas" / "config.schema.yaml"
     if not schema_path.exists():
@@ -2965,6 +3160,8 @@ def _effective_design(config, predictor_selection):
         design["survival"] = copy.deepcopy(config.get("survival"))
     if config.get("time_course") is not None:
         design["time_course"] = copy.deepcopy(config.get("time_course"))
+    if config.get("batch_sensitivity") is not None:
+        design["batch_sensitivity"] = copy.deepcopy(config.get("batch_sensitivity"))
     if predictor_selection is not None:
         design["predictors"] = {
             "mode": predictor_selection.get("mode"),
@@ -3027,7 +3224,9 @@ def format_validation_report(report, include_checks=True) -> str:
         # useful as a pre-flight report before running the workflow.
         metadata_checks = {
             "paired_config", "survival_config", "survival_metadata",
-            "time_course_config", "time_course_metadata", "preset_config",
+            "time_course_config", "time_course_metadata",
+            "batch_sensitivity_config", "batch_sensitivity_metadata",
+            "preset_config",
         }
         if checks:
             lines.append("  checks:")
@@ -3270,6 +3469,12 @@ def validate_workflow_config(
     errors.extend(time_course_errors)
     checks.extend(time_course_checks)
     warnings.extend(time_course_warnings)
+    batch_errors, batch_checks, batch_warnings, _batch_summary = (
+        _validate_batch_sensitivity_config(config, root)
+    )
+    errors.extend(batch_errors)
+    checks.extend(batch_checks)
+    warnings.extend(batch_warnings)
     resources_cfg = config.get("resources")
     if isinstance(resources_cfg, dict) and "mem_mb" in resources_cfg:
         warnings.append({

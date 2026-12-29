@@ -664,3 +664,42 @@ if (file.exists(tc_manifest_path) && (file.exists(tc_html_path) || file.exists(t
   cat("\nМанифест/HTML `time_course/time_course.manifest.json` / `time_course/time_course.html` отсутствует (шаг не запускался, не сконфигурирован блок `time_course:` или отключён `steps.time_course`).\n")
 }
 ```
+
+## Анализ чувствительности к батч-эффекту с явными ковариатами и защитами (`batch_sensitivity`)
+
+```{r batch_sensitivity, results='asis'}
+bs_manifest_path <- file.path(res, "batch_sensitivity", "batch_sensitivity.manifest.json")
+bs_html_path <- file.path(res, "batch_sensitivity", "batch_sensitivity.html")
+if (file.exists(bs_manifest_path) && file.exists(bs_html_path)) {
+  bs <- tryCatch(jsonlite::fromJSON(bs_manifest_path, simplifyVector = FALSE),
+                 error = function(e) NULL)
+  if (!is.null(bs)) {
+    bs_eff <- bs$effect
+    bs_surr <- bs$surrogates
+    cat(sprintf("\nОтдельный отчёт чувствительности к батч-эффекту: [batch_sensitivity/batch_sensitivity.html](../batch_sensitivity/batch_sensitivity.html). Статус: **%s**. Тестируемый эффект: `%s: %s vs %s`. Использованные колонки батча: %s; исключённые колонки батча: %s. Суррогатные переменные: enabled=%s, method=%s, status=%s, выбрано=%s (причина: %s). Сырые счётчики и экспрессия не изменялись: `counts_modified=%s`.\n\n",
+                if (!is.null(bs$status)) as.character(bs$status) else "?",
+                if (!is.null(bs_eff$factor)) as.character(bs_eff$factor) else "?",
+                if (!is.null(bs_eff$numerator)) as.character(bs_eff$numerator) else "?",
+                if (!is.null(bs_eff$denominator)) as.character(bs_eff$denominator) else "?",
+                if (length(bs$batch_columns_used)) paste(as.character(unlist(bs$batch_columns_used)), collapse = ", ") else "нет",
+                if (length(bs$batch_columns_excluded)) paste(vapply(bs$batch_columns_excluded, function(x) sprintf("%s (%s)", as.character(x$column), as.character(x$reason)), character(1)), collapse = "; ") else "нет",
+                if (!is.null(bs_surr$enabled)) tolower(as.character(isTRUE(bs_surr$enabled))) else "false",
+                if (!is.null(bs_surr$method)) as.character(bs_surr$method) else "?",
+                if (!is.null(bs_surr$status)) as.character(bs_surr$status) else "?",
+                if (!is.null(bs_surr$n_selected)) as.character(bs_surr$n_selected) else "?",
+                if (!is.null(bs_surr$reason)) as.character(bs_surr$reason) else "",
+                tolower(as.character(isTRUE(bs$counts_modified)))))
+    cat("\nМодели: попарное OLS-сравнение log2(CPM+1) на одних и тех же полных наблюдениях — unadjusted (~ effect, базовая линия), known_batch (~ effect + batch_columns), surrogate (~ effect + surrogates) и batch_surrogate (~ effect + batch + surrogates); BH FDR внутри модели. Сводка side-by-side (с/без поправки) и конфандинг батча с эффектом описаны в `batch_sensitivity/batch_sensitivity_summary.tsv`, `batch_sensitivity/batch_sensitivity_confounding.tsv` и `batch_sensitivity/batch_sensitivity_design.tsv`. Никакая поправка не выбирается автоматически, сырые счётчики не модифицируются; ограничения и рекомендации — в `batch_sensitivity/batch_sensitivity_methods.tsv` и `batch_sensitivity/batch_sensitivity.html`.\n\n")
+    if (length(bs$warnings)) {
+      bwdf <- do.call(rbind, lapply(bs$warnings, function(w) data.frame(
+        `Код` = if (!is.null(w$code)) as.character(w$code) else "",
+        `Уровень` = if (!is.null(w$severity)) as.character(w$severity) else "",
+        `Сообщение` = if (!is.null(w$message)) as.character(w$message) else "",
+        check.names = FALSE)))
+      show_table(bwdf, caption = "Предупреждения и ограничения batch-effect sensitivity анализа")
+    }
+  }
+} else {
+  cat("\nМанифест/HTML `batch_sensitivity/batch_sensitivity.manifest.json` / `batch_sensitivity/batch_sensitivity.html` отсутствует (шаг не запускался, не сконфигурирован блок `batch_sensitivity:` или отключён `steps.batch_sensitivity`).\n")
+}
+```

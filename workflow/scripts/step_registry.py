@@ -142,6 +142,7 @@ TOP_LEVEL_FLAG_SPECS = (
     StepFlagSpec("qc", "qc", True, "global"),
     StepFlagSpec("survival", "survival", False, "optin"),
     StepFlagSpec("time_course", "time_course", False, "optin"),
+    StepFlagSpec("batch_sensitivity", "batch_sensitivity", False, "optin"),
     StepFlagSpec("run_manifest", "run_manifest", True, "global"),
     StepFlagSpec("publication", "publication", True, "global"),
 )
@@ -380,6 +381,11 @@ TOP_MANIFEST_SPECS = (
     ("de_excel", "(de_excel)", "de_excel/de_excel.manifest.json"),
     ("survival", "(survival)", "survival/survival.manifest.json"),
     ("time_course", "(time_course)", "time_course/time_course.manifest.json"),
+    (
+        "batch_sensitivity",
+        "(batch_sensitivity)",
+        "batch_sensitivity/batch_sensitivity.manifest.json",
+    ),
     ("cross_model", "(cross_model)", "cross_model/cross_model.manifest.json"),
     ("gene_families", "(gene_families)", "gene_families/gene_families.manifest.json"),
     ("gene_lookup", "(gene_lookup)", "gene_lookup/gene_lookup.manifest.json"),
@@ -469,6 +475,7 @@ STEP_ORDER = (
         "wgcna",
         "survival",
         "time_course",
+        "batch_sensitivity",
         "reports",
         "dashboard",
         "overview",
