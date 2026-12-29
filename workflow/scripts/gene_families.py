@@ -1702,8 +1702,10 @@ def _resolve_shared_db_options(options):
 def _query_fasta_path(ctx):
     options = ctx.get("options") or {}
     org = ctx.get("organism") or {}
-    value = _clean(options.get("query_fasta")) or _clean(org.get("proteins_fasta")) or _clean(
-        org.get("proteome_fasta")
+    value = (
+        _clean(options.get("query_fasta"))
+        or _clean(org.get("proteins_fasta"))
+        or _clean(org.get("proteome_fasta"))
     )
     if not value:
         return None
@@ -1751,11 +1753,15 @@ def _run_logged(cmd, log_path):
     with open(log_path, "w", encoding="utf-8", newline="\n") as log:
         log.write("$ " + " ".join(str(x) for x in cmd) + "\n")
         log.flush()
-        proc = subprocess.run([str(x) for x in cmd], stdout=log, stderr=subprocess.STDOUT, text=True)
+        proc = subprocess.run(
+            [str(x) for x in cmd], stdout=log, stderr=subprocess.STDOUT, text=True
+        )
     if proc.returncode != 0:
         tail = ""
         try:
-            tail = "\n".join(log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-20:])
+            tail = "\n".join(
+                log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-20:]
+            )
         except Exception:
             pass
         raise RuntimeError(f"command failed (exit {proc.returncode}): {tail}")
@@ -1791,18 +1797,34 @@ def _diamond_db(ctx, exe, ref_fasta, cache_dir, threads, refresh):
     ref_sha = _sha256_file(ref_fasta)
     version = _exe_version(exe)
     fingerprint = _fingerprint(
-        {"source": "shared_orthofinder_db_diamond", "ref_sha256": ref_sha, "diamond_version": version}
+        {
+            "source": "shared_orthofinder_db_diamond",
+            "ref_sha256": ref_sha,
+            "diamond_version": version,
+        }
     )
     old = _safe_read_json(meta_path)
     dmnd = Path(str(db_prefix) + ".dmnd")
-    if not refresh and dmnd.is_file() and isinstance(old, dict) and old.get("fingerprint") == fingerprint:
+    if (
+        not refresh
+        and dmnd.is_file()
+        and isinstance(old, dict)
+        and old.get("fingerprint") == fingerprint
+    ):
         meta = dict(old)
         meta["cache_hit"] = True
         return db_prefix, meta
     log_path = cache_dir / "diamond_makedb.log"
     cmd = [
-        exe, "makedb", "--in", str(ref_fasta), "-d", str(db_prefix),
-        "--threads", str(max(1, int(threads))), "--quiet",
+        exe,
+        "makedb",
+        "--in",
+        str(ref_fasta),
+        "-d",
+        str(db_prefix),
+        "--threads",
+        str(max(1, int(threads))),
+        "--quiet",
     ]
     _run_logged(cmd, log_path)
     if not dmnd.is_file():
@@ -1838,28 +1860,54 @@ def _diamond_blast(ctx, exe, query_fasta, db_prefix, cache_dir, params, source):
             "query_sha256": q_sha,
             "db_prefix": str(db_prefix),
             "db_mtime": Path(str(db_prefix) + ".dmnd").stat().st_mtime_ns
-            if Path(str(db_prefix) + ".dmnd").is_file() else None,
+            if Path(str(db_prefix) + ".dmnd").is_file()
+            else None,
             "diamond_version": version,
             "params": params,
         }
     )
     old = _safe_read_json(meta_path)
-    if not ctx.get("refresh") and hits_path.is_file() and isinstance(old, dict) and old.get("fingerprint") == fp:
+    if (
+        not ctx.get("refresh")
+        and hits_path.is_file()
+        and isinstance(old, dict)
+        and old.get("fingerprint") == fp
+    ):
         meta = dict(old)
         meta["cache_hit"] = True
         return hits_path, meta
     log_path = cache_dir / "diamond_blastp.log"
     cmd = [
-        exe, "blastp",
-        "--query", str(query_fasta),
-        "--db", str(db_prefix),
-        "--out", str(hits_path),
-        "--outfmt", "6", "qseqid", "sseqid", "pident", "length", "mismatch",
-        "gapopen", "qstart", "qend", "sstart", "send", "evalue", "bitscore",
-        "qlen", "slen",
-        "--evalue", str(params.get("evalue", 1e-5)),
-        "--max-target-seqs", str(int(params.get("max_targets", 25))),
-        "--threads", str(max(1, int(params.get("threads", 1)))),
+        exe,
+        "blastp",
+        "--query",
+        str(query_fasta),
+        "--db",
+        str(db_prefix),
+        "--out",
+        str(hits_path),
+        "--outfmt",
+        "6",
+        "qseqid",
+        "sseqid",
+        "pident",
+        "length",
+        "mismatch",
+        "gapopen",
+        "qstart",
+        "qend",
+        "sstart",
+        "send",
+        "evalue",
+        "bitscore",
+        "qlen",
+        "slen",
+        "--evalue",
+        str(params.get("evalue", 1e-5)),
+        "--max-target-seqs",
+        str(int(params.get("max_targets", 25))),
+        "--threads",
+        str(max(1, int(params.get("threads", 1)))),
         "--quiet",
         _diamond_mode_flag(params.get("mode", "sensitive")),
     ] + _diamond_extra_args(params.get("extra_args"))
@@ -1888,8 +1936,20 @@ def _diamond_blast(ctx, exe, query_fasta, db_prefix, cache_dir, params, source):
 
 def _parse_diamond_hits(hits_path):
     cols = [
-        "qseqid", "sseqid", "pident", "length", "mismatch", "gapopen",
-        "qstart", "qend", "sstart", "send", "evalue", "bitscore", "qlen", "slen",
+        "qseqid",
+        "sseqid",
+        "pident",
+        "length",
+        "mismatch",
+        "gapopen",
+        "qstart",
+        "qend",
+        "sstart",
+        "send",
+        "evalue",
+        "bitscore",
+        "qlen",
+        "slen",
     ]
     hits = []
     path = Path(hits_path)
@@ -1933,7 +1993,10 @@ def _filter_diamond_hits(hits, params, exclude_self=False):
             continue
         key = (h["qseqid"], h["sseqid"])
         prev = best.get(key)
-        if prev is None or (h["evalue_f"], -h["bitscore_f"]) < (prev["evalue_f"], -prev["bitscore_f"]):
+        if prev is None or (h["evalue_f"], -h["bitscore_f"]) < (
+            prev["evalue_f"],
+            -prev["bitscore_f"],
+        ):
             best[key] = h
     return list(best.values())
 
@@ -1989,7 +2052,9 @@ def _provider_shared_db(ctx):
     try:
         members, _ = gfdb._read_tsv(db["path"] / "members.tsv")
     except Exception as exc:
-        return _source_result(source, "error", f"cannot read shared_db members.tsv: {exc}", version=release)
+        return _source_result(
+            source, "error", f"cannot read shared_db members.tsv: {exc}", version=release
+        )
     rows = []
     unmapped = 0
     ambiguous = 0
@@ -2075,11 +2140,15 @@ def _provider_shared_db_diamond(ctx):
         )
     ref_fasta = db["path"] / "reference_proteins.faa"
     if not ref_fasta.is_file():
-        return _source_result(source, "error", f"reference_proteins.faa not found: {ref_fasta}", version=release)
+        return _source_result(
+            source, "error", f"reference_proteins.faa not found: {ref_fasta}", version=release
+        )
     try:
         pf_rows, _ = gfdb._read_tsv(db["path"] / "protein_family.tsv")
     except Exception as exc:
-        return _source_result(source, "error", f"cannot read protein_family.tsv: {exc}", version=release)
+        return _source_result(
+            source, "error", f"cannot read protein_family.tsv: {exc}", version=release
+        )
     ref_to_family = {_clean(r.get("reference_id")): _clean(r.get("family_id")) for r in pf_rows}
     # Parse query proteins and map them to genes.
     query_proteins = {}
@@ -2089,7 +2158,9 @@ def _provider_shared_db_diamond(ctx):
         query_proteins[protein_id] = gid
         query_genes.add(gid)
     if not query_genes:
-        return _source_result(source, "empty", "query proteome contains no proteins", version=release)
+        return _source_result(
+            source, "empty", "query proteome contains no proteins", version=release
+        )
     cache_dir = Path(ctx["cache_dir"]) / source
     warnings = []
     try:
@@ -2114,8 +2185,10 @@ def _provider_shared_db_diamond(ctx):
         n_hits_mapped += 1
         rec = by_gene.setdefault(gene, {})
         prev = rec.get(fam)
-        if prev is None or h["bitscore_f"] > prev["bitscore"] or (
-            h["bitscore_f"] == prev["bitscore"] and h["evalue_f"] < prev["evalue"]
+        if (
+            prev is None
+            or h["bitscore_f"] > prev["bitscore"]
+            or (h["bitscore_f"] == prev["bitscore"] and h["evalue_f"] < prev["evalue"])
         ):
             rec[fam] = {
                 "bitscore": h["bitscore_f"],
@@ -2230,8 +2303,15 @@ def _run_mcl_clusters(edges, exe, inflation, threads, cache_dir, min_size):
             fh.write(f"{a}\t{b}\t{w:.6g}\n")
             fh.write(f"{b}\t{a}\t{w:.6g}\n")
     cmd = [
-        exe, str(graph_path), "--abc", "-I", str(float(inflation)),
-        "-o", str(out_path), "-te", str(max(1, int(threads))),
+        exe,
+        str(graph_path),
+        "--abc",
+        "-I",
+        str(float(inflation)),
+        "-o",
+        str(out_path),
+        "-te",
+        str(max(1, int(threads))),
     ]
     _run_logged(cmd, log_path)
     if not out_path.is_file():
@@ -2269,7 +2349,9 @@ def _provider_diamond_self_clusters(ctx):
             "query proteome FASTA is not configured (set organism.proteins_fasta or gene_families.query_fasta)",
         )
     if not query_fasta.is_file():
-        return _source_result(source, "unavailable", f"query proteome FASTA not found: {query_fasta}")
+        return _source_result(
+            source, "unavailable", f"query proteome FASTA not found: {query_fasta}"
+        )
     exe = _exe_path(cfg.get("executable"), "diamond")
     if not exe:
         return _source_result(
@@ -2277,13 +2359,15 @@ def _provider_diamond_self_clusters(ctx):
             "unavailable",
             f"diamond executable not found: {cfg.get('executable') or 'diamond'}",
         )
-    regex = cfg.get("query_id_regex") or (ctx.get("organism") or {}).get("proteins_gene_id_regex") or (
-        ctx.get("organism") or {}
-    ).get("protein_id_regex")
-    strip = bool(cfg.get("query_strip_version") or (ctx.get("organism") or {}).get("proteins_strip_version"))
-    collapsed, raw_count, skipped = gfdb.collapse_proteome(
-        query_fasta, regex, strip, min_length=1
+    regex = (
+        cfg.get("query_id_regex")
+        or (ctx.get("organism") or {}).get("proteins_gene_id_regex")
+        or (ctx.get("organism") or {}).get("protein_id_regex")
     )
+    strip = bool(
+        cfg.get("query_strip_version") or (ctx.get("organism") or {}).get("proteins_strip_version")
+    )
+    collapsed, raw_count, skipped = gfdb.collapse_proteome(query_fasta, regex, strip, min_length=1)
     exclude = set(ctx.get("mapped_genes") or set())
     remaining = {g: rec for g, rec in collapsed.items() if g not in exclude}
     if not remaining:
