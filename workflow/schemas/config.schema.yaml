@@ -28,19 +28,89 @@ properties:
             description: >-
               Optional local path or URL to the organism protein FASTA used by
               shared-family-database DIAMOND projection and de novo clustering.
+          annotation_tsv:
+            type: [string, object, "null"]
+            description: >-
+              Optional external annotation table (local path or URL, or a
+              mapping {path|url, sha256?, release?}) with gene_id/symbol/
+              description/biotype/entrez columns. Pin its checksum with
+              organism.annotation_tsv_sha256 or organism.pins for reproducible
+              runs (issue #37).
+          annotation_tsv_sha256:
+            type: [string, "null"]
+            description: >-
+              Optional SHA-256 checksum pin for organism.annotation_tsv
+              (64 hex characters). A mismatch is a fatal annotation pin error.
+          pins:
+            type: [object, "null"]
+            description: >-
+              Explicit external-resource pins for reproducible annotation runs
+              (issue #37). Pins are verified before use; a checksum or release
+              mismatch is a fatal error (never a silent fallback). Unpinned
+              sources are still recorded in annotation.manifest.json with
+              observed URL/release/fetch date/SHA-256 for drift detection.
+              Inline keys (ensembl.release, ensembl.sha256,
+              annotation_tsv_sha256) are accepted as aliases; conflicting
+              inline and pins values are rejected.
+            properties:
+              ensembl_release:
+                type: [string, integer, "null"]
+                description: >-
+                  Ensembl (or Ensembl Genomes) release number, e.g. "115" or
+                  "release-115". Switches Ensembl FTP URLs from current/ to
+                  release-<N>/ and fails if the listing/file does not match.
+              ensembl_url:
+                type: [string, "null"]
+                description: >-
+                  Explicit Ensembl/custom GTF (or archive) URL pin. For custom
+                  sources a conflicting ensembl.url is an error.
+              ensembl_sha256:
+                type: [string, "null"]
+                description: SHA-256 pin of the custom/local Ensembl GTF or archive (64 hex characters).
+              annotation_tsv_sha256:
+                type: [string, "null"]
+                description: SHA-256 pin of the external annotation table.
+              urls:
+                type: [object, "null"]
+                description: >-
+                  Explicit URL pins keyed by source id (ensembl, annotation_tsv,
+                  plant_reactome, go_gaf, go_tsv, or a custom_gene_sets/
+                  id_mappings id). Conflicting profile URLs are an error.
+                additionalProperties: {type: [string, "null"]}
+              sha256:
+                type: [object, "null"]
+                description: >-
+                  SHA-256 pins keyed by source id, custom collection/mapping id
+                  or exact source URL (e.g. kegg_link, plant_reactome,
+                  wikipathways, "https://.../go.gaf.gz").
+                additionalProperties: {type: [string, "null"]}
+              release:
+                type: [object, "null"]
+                description: >-
+                  Release/version labels keyed by source id (ensembl, kegg, go,
+                  plant_reactome, plaza, wikipathways, or a custom collection/
+                  mapping id). Recorded in annotation.manifest.json; verified
+                  where the source exposes an observable release (Ensembl,
+                  WikiPathways).
+                additionalProperties: {type: [string, integer, "null"]}
+            additionalProperties: false
           custom_gene_sets:
             description: >-
               Declarative custom TERM2GENE/GMT collections (issue #28): list of
-              {id, format: gmt|term2gene, path|url, ... columns ..., id_map?}.
-              Validated by the custom_annotation_config check; local files are
-              declared inputs of annotation_resources.
+              {id, format: gmt|term2gene, path|url, ..., sha256?, release?}.
+              Optional sha256 pins the source file checksum (issue #37); a
+              mismatch is a fatal pin error. Validated by the
+              custom_annotation_config check; local files are declared inputs
+              of annotation_resources.
             type: [array, object, "null"]
           id_mappings:
             description: >-
               Declarative source->target ID/orthology mappings (issue #28):
               list of {id, method: table|diamond, ...}. For diamond, query_fasta
               is the source/reference proteome and subject_fasta the target
-              organism proteome.
+              organism proteome. Optional sha256 (table source) or
+              query_sha256/subject_sha256 (diamond FASTAs) and release pins
+              are supported for reproducible runs (issue #37).
             type: [array, object, "null"]
           id_mapping:
             description: Alias for organism.id_mappings (single mapping or list).

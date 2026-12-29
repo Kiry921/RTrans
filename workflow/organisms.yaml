@@ -35,6 +35,15 @@
 #       For diamond: query_fasta = source/reference proteome whose IDs are in
 #       custom collections, subject_fasta = target organism proteome; canonical
 #       mapping columns are from_id (query/source gene) -> to_id (subject/target gene).
+#   pins:           optional explicit reproducibility pins (issue #37):
+#       pins: {ensembl_release, ensembl_url, ensembl_sha256,
+#              annotation_tsv_sha256, urls: {<source>: <url>},
+#              sha256: {<source|url|id>: <hex>}, release: {<source|id>: <label>}}
+#       Inline aliases: ensembl.release, ensembl.sha256, annotation_tsv_sha256,
+#       per-entry sha256/release in go_gaf/go_tsv/ko_tsv/custom_gene_sets/
+#       id_mappings, plant_reactome/plaza sha256/release.  Pin mismatches are
+#       fatal (never silent fallbacks); see docs/annotation_reproducibility.md
+#       for drift policy and how to update pins deliberately.
 
 version: 1
 

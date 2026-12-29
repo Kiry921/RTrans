@@ -10,6 +10,7 @@ helpers from here.
 from __future__ import annotations
 
 __all__ = [
+    "annotation_bundle",
     "cache",
     "env_lock",
     "hashing",

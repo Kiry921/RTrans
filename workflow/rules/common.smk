@@ -21,6 +21,7 @@ from analysis_plan import (
     MODERN_FEATURES as PLAN_MODERN_FEATURES,
     PROFILE_DBS as PLAN_PROFILE_DBS,
     PUBLICATION_STEP_OUTPUTS,
+    annotation_pin_local_inputs,
     build_analysis_plan,
     custom_annotation_local_inputs,
     resolve_modern_features as _plan_modern_features,
@@ -922,6 +923,8 @@ def annotation_rule_inputs(wildcards=None):
         inputs["wp_gmt"] = WIKIPATHWAYS_GMT
     for i, p in enumerate(custom_annotation_local_inputs(ORGANISM, ROOT)):
         inputs[f"custom_input_{i}"] = norm_smk_path(p)
+    for i, p in enumerate(annotation_pin_local_inputs(ORGANISM, ROOT)):
+        inputs[f"pin_input_{i}"] = norm_smk_path(p)
     return inputs
 
 

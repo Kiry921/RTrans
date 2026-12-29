@@ -1060,8 +1060,9 @@ _CUSTOM_SET_KEYS = {
     "id_map", "id_mapping", "timeout", "sep", "header", "gene_id_column",
     "term_id_column", "term_name_column", "namespace_column", "filter_column",
     "filter_values", "filter_mode", "use_description_as_name",
+    "sha256", "release",
 }
-_ID_MAP_COMMON_KEYS = {"id", "method", "label", "timeout"}
+_ID_MAP_COMMON_KEYS = {"id", "method", "label", "timeout", "sha256", "release"}
 _ID_MAP_TABLE_KEYS = {
     "path", "url", "filename", "sep", "from_column", "to_column",
     "score_column", "evalue_column", "score_direction", "max_targets",
@@ -1071,6 +1072,13 @@ _ID_MAP_DIAMOND_KEYS = {
     "query_fasta", "subject_fasta", "query_filename", "subject_filename",
     "query_id_strip", "subject_id_strip", "executable", "evalue",
     "max_targets", "threads", "mode", "extra_args",
+    "query_sha256", "subject_sha256",
+}
+_SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+_PIN_RELEASE_NUM_RE = re.compile(r"^(release-)?(\d+)$", re.IGNORECASE)
+_PINS_ALLOWED_KEYS = {
+    "ensembl_release", "ensembl_url", "ensembl_sha256",
+    "annotation_tsv_sha256", "urls", "sha256", "release",
 }
 _DIAMOND_MODES = {"fast", "mid-sensitive", "sensitive", "more-sensitive", "very-sensitive"}
 
@@ -1126,6 +1134,30 @@ def _validate_custom_annotation_config(config, root):
         if not p.exists() or not p.is_file():
             errors.append(f"{label}.{field}: custom input file not found: {p}")
 
+    def _check_sha256(value, field, label):
+        if value is None:
+            return
+        if not isinstance(value, str) or not _SHA256_RE.match(value.strip()):
+            errors.append(
+                f"{label}.{field}: must be a 64-character hex SHA-256 string"
+            )
+
+    def _check_release(value, field, label, numeric=False):
+        if value is None:
+            return
+        if isinstance(value, bool) or not isinstance(value, (str, int)):
+            errors.append(f"{label}.{field}: must be a release string or number")
+            return
+        text = str(value).strip()
+        if not text:
+            errors.append(f"{label}.{field}: must not be empty")
+            return
+        if numeric and not _PIN_RELEASE_NUM_RE.match(text):
+            errors.append(
+                f"{label}.{field}: must be a numeric Ensembl release "
+                "(e.g. '115' or 'release-115')"
+            )
+
     raw_maps = org["id_mappings"] if "id_mappings" in org else org.get("id_mapping")
     map_ids = set()
     if raw_maps is not None:
@@ -1161,6 +1193,11 @@ def _validate_custom_annotation_config(config, root):
                 errors.append(f"{label}.timeout: must be a positive number")
             if "label" in ent and not isinstance(ent["label"], str):
                 errors.append(f"{label}.label: must be a string")
+            _check_sha256(ent.get("sha256"), "sha256", label)
+            _check_release(ent.get("release"), "release", label)
+            if method == "diamond":
+                _check_sha256(ent.get("query_sha256"), "query_sha256", label)
+                _check_sha256(ent.get("subject_sha256"), "subject_sha256", label)
             if method == "table":
                 has_path = ent.get("path") not in (None, "")
                 has_url = ent.get("url") not in (None, "")
@@ -1259,6 +1296,8 @@ def _validate_custom_annotation_config(config, root):
                 errors.append(f"{label}.use_description_as_name: must be a boolean")
             if "timeout" in ent and not _is_pos_number(ent["timeout"]):
                 errors.append(f"{label}.timeout: must be a positive number")
+            _check_sha256(ent.get("sha256"), "sha256", label)
+            _check_release(ent.get("release"), "release", label)
             if ent.get("filter_column") not in (None, "") and ent.get("filter_values") in (None, "", []):
                 errors.append(f"{label}.filter_values: required when filter_column is set")
             if "filter_values" in ent and ent["filter_values"] is not None:
@@ -1281,6 +1320,247 @@ def _validate_custom_annotation_config(config, root):
                     errors.append(f"{label}.id_map: must be a mapping id string")
                 elif map_ref.strip() not in map_ids:
                     errors.append(f"{label}.id_map: unknown id mapping {map_ref!r} (define it in organism.id_mappings)")
+    return errors
+
+
+def _validate_annotation_pins_config(config, root):
+    """Validate explicit annotation release/URL/checksum pins (issue #37)."""
+    errors = []
+    org = _custom_effective_organism(config, root)
+    if not isinstance(org, dict) or not org:
+        return errors
+
+    def _sha(value, label):
+        if value is None:
+            return None
+        if not isinstance(value, str) or not _SHA256_RE.match(value.strip()):
+            errors.append(f"`{label}`: must be a 64-character hex SHA-256 string")
+            return None
+        return value.strip().lower()
+
+    def _scalar(value, label):
+        if value is None:
+            return None
+        if isinstance(value, bool) or not isinstance(value, (str, int)):
+            errors.append(f"`{label}`: must be a release string or number")
+            return None
+        text = str(value).strip()
+        if not text:
+            errors.append(f"`{label}`: must not be empty")
+            return None
+        return text
+
+    pins = org.get("pins")
+    if pins is not None and not isinstance(pins, dict):
+        errors.append("`organism.pins` must be a mapping")
+        pins = {}
+    pins = pins or {}
+    for key in pins:
+        if key not in _PINS_ALLOWED_KEYS:
+            errors.append(
+                f"`organism.pins`: unknown key {key!r} "
+                f"(allowed: {sorted(_PINS_ALLOWED_KEYS)})"
+            )
+
+    ens = org.get("ensembl") if isinstance(org.get("ensembl"), dict) else {}
+    urls = pins.get("urls")
+    if urls is not None and not isinstance(urls, dict):
+        errors.append("`organism.pins.urls` must be a mapping of source key -> URL")
+        urls = {}
+    urls = urls or {}
+    for key, value in urls.items():
+        if value is not None and (not isinstance(value, str) or not value.strip()):
+            errors.append(f"`organism.pins.urls.{key}`: must be a non-empty URL/path string")
+
+    shas = pins.get("sha256")
+    if shas is not None and not isinstance(shas, dict):
+        errors.append("`organism.pins.sha256` must be a mapping of source key/URL -> SHA-256")
+        shas = {}
+    shas = shas or {}
+    for key, value in shas.items():
+        if value is not None:
+            _sha(value, f"organism.pins.sha256.{key}")
+
+    release_map = pins.get("release")
+    if release_map is not None and not isinstance(release_map, dict):
+        errors.append("`organism.pins.release` must be a mapping of source key -> release")
+        release_map = {}
+    release_map = release_map or {}
+    for key, value in release_map.items():
+        _scalar(value, f"organism.pins.release.{key}")
+
+    # ---- Ensembl release pin -------------------------------------------------
+    rel_values = []
+    for value, label in (
+        (ens.get("release"), "organism.ensembl.release"),
+        (pins.get("ensembl_release"), "organism.pins.ensembl_release"),
+        (release_map.get("ensembl"), "organism.pins.release.ensembl"),
+    ):
+        if value is None:
+            continue
+        if isinstance(value, bool) or not isinstance(value, (str, int)):
+            errors.append(f"`{label}`: must be a numeric Ensembl release")
+            continue
+        match = _PIN_RELEASE_NUM_RE.match(str(value).strip())
+        if not match:
+            errors.append(
+                f"`{label}`: must be a numeric Ensembl release "
+                "(e.g. '115' or 'release-115')"
+            )
+        else:
+            rel_values.append(match.group(2))
+    if len(set(rel_values)) > 1:
+        errors.append(
+            "Ensembl release pin conflict: "
+            f"{sorted(set(rel_values))!r}; keep a single release"
+        )
+
+    # ---- URL pins ------------------------------------------------------------
+    ens_urls = []
+    for value, label in (
+        (ens.get("url"), "organism.ensembl.url"),
+        (pins.get("ensembl_url"), "organism.pins.ensembl_url"),
+        (urls.get("ensembl"), "organism.pins.urls.ensembl"),
+    ):
+        if value is None:
+            continue
+        if not isinstance(value, str) or not value.strip():
+            errors.append(f"`{label}`: must be a non-empty URL string")
+        else:
+            ens_urls.append(value.strip())
+    if len(set(ens_urls)) > 1:
+        errors.append(
+            "URL pin conflict for ensembl: "
+            f"{sorted(set(ens_urls))!r}; keep a single URL"
+        )
+
+    # ---- Ensembl checksum pin ------------------------------------------------
+    ens_shas = []
+    for value, label in (
+        (ens.get("sha256"), "organism.ensembl.sha256"),
+        (pins.get("ensembl_sha256"), "organism.pins.ensembl_sha256"),
+        (shas.get("ensembl"), "organism.pins.sha256.ensembl"),
+        (shas.get("gtf"), "organism.pins.sha256.gtf"),
+    ):
+        if value is None:
+            continue
+        normalized = _sha(value, label)
+        if normalized:
+            ens_shas.append(normalized)
+    if len(set(ens_shas)) > 1:
+        errors.append(
+            "SHA-256 pin conflict for ensembl: "
+            f"{sorted(set(ens_shas))!r}; keep a single checksum"
+        )
+
+    # ---- annotation_tsv pins -------------------------------------------------
+    ann_raw = org.get("annotation_tsv")
+    ann_entry_sha = None
+    ann_entry_release = None
+    ann_url = None
+    if isinstance(ann_raw, dict):
+        ann_entry_sha = ann_raw.get("sha256")
+        ann_entry_release = ann_raw.get("release")
+        ann_url = ann_raw.get("url") or ann_raw.get("path")
+        if ann_entry_sha is not None:
+            _sha(ann_entry_sha, "organism.annotation_tsv.sha256")
+        _scalar(ann_entry_release, "organism.annotation_tsv.release")
+        if not ann_raw.get("url") and not ann_raw.get("path"):
+            errors.append("`organism.annotation_tsv`: mapping must define url or path")
+    elif ann_raw is not None and not isinstance(ann_raw, str):
+        errors.append("`organism.annotation_tsv`: must be a path/URL string or mapping")
+    elif isinstance(ann_raw, str):
+        ann_url = ann_raw
+
+    ann_shas = []
+    for value, label in (
+        (ann_entry_sha, "organism.annotation_tsv.sha256"),
+        (org.get("annotation_tsv_sha256"), "organism.annotation_tsv_sha256"),
+        (pins.get("annotation_tsv_sha256"), "organism.pins.annotation_tsv_sha256"),
+        (shas.get("annotation_tsv"), "organism.pins.sha256.annotation_tsv"),
+    ):
+        if value is None:
+            continue
+        normalized = _sha(value, label)
+        if normalized:
+            ann_shas.append(normalized)
+    if len(set(ann_shas)) > 1:
+        errors.append(
+            "SHA-256 pin conflict for annotation_tsv: "
+            f"{sorted(set(ann_shas))!r}; keep a single checksum"
+        )
+    if isinstance(ann_url, str) and ann_url.strip() and urls.get("annotation_tsv"):
+        if ann_url.strip() != str(urls["annotation_tsv"]).strip():
+            errors.append(
+                "URL pin mismatch for annotation_tsv: "
+                f"pinned {urls['annotation_tsv']!r} but profile configures {ann_url!r}"
+            )
+
+    # ---- per-source entry pins ----------------------------------------------
+    def _check_entry(ent, label, sha_fields=("sha256",)):
+        if not isinstance(ent, dict):
+            return
+        for field in sha_fields:
+            if ent.get(field) is not None:
+                _sha(ent.get(field), f"{label}.{field}")
+        if ent.get("release") is not None:
+            _scalar(ent.get("release"), f"{label}.release")
+
+    for key in ("go_gaf", "go_tsv", "ko_tsv"):
+        raw = org.get(key)
+        if raw is None:
+            continue
+        entries = raw if isinstance(raw, list) else [raw]
+        for idx, ent in enumerate(entries):
+            _check_entry(ent, f"organism.{key}[{idx}]")
+
+    pr = org.get("plant_reactome")
+    if isinstance(pr, dict):
+        _check_entry(pr, "organism.plant_reactome")
+        if pr.get("url") and urls.get("plant_reactome"):
+            if str(pr["url"]).strip() != str(urls["plant_reactome"]).strip():
+                errors.append(
+                    "URL pin mismatch for plant_reactome: "
+                    f"pinned {urls['plant_reactome']!r} but profile configures {pr['url']!r}"
+                )
+    pz = org.get("plaza")
+    if isinstance(pz, dict):
+        _check_entry(pz, "organism.plaza", sha_fields=("go_sha256", "mapman_sha256"))
+    kegg = org.get("kegg")
+    if isinstance(kegg, dict):
+        _check_entry(kegg, "organism.kegg", sha_fields=())
+
+    # URL pins keyed by custom collection/mapping id must not contradict
+    # configured URLs/paths.
+    for key in ("custom_gene_sets",):
+        raw = org.get(key)
+        entries = raw if isinstance(raw, list) else ([raw] if isinstance(raw, dict) else [])
+        for idx, ent in enumerate(entries):
+            if not isinstance(ent, dict):
+                continue
+            sid = ent.get("id")
+            if isinstance(sid, str) and sid in urls:
+                configured = ent.get("url") or ent.get("path")
+                if configured and str(configured).strip() != str(urls[sid]).strip():
+                    errors.append(
+                        f"URL pin mismatch for custom_gene_sets[{idx}] ({sid}): "
+                        f"pinned {urls[sid]!r} but profile configures {configured!r}"
+                    )
+    raw_maps = org.get("id_mappings") if "id_mappings" in org else org.get("id_mapping")
+    if isinstance(raw_maps, dict):
+        raw_maps = [raw_maps]
+    if isinstance(raw_maps, list):
+        for idx, ent in enumerate(raw_maps):
+            if not isinstance(ent, dict):
+                continue
+            mid = ent.get("id")
+            if isinstance(mid, str) and mid in urls:
+                configured = ent.get("url") or ent.get("path")
+                if configured and str(configured).strip() != str(urls[mid]).strip():
+                    errors.append(
+                        f"URL pin mismatch for id_mappings[{idx}] ({mid}): "
+                        f"pinned {urls[mid]!r} but profile configures {configured!r}"
+                    )
     return errors
 
 
@@ -2969,6 +3249,13 @@ def validate_workflow_config(
     checks.append({
         "name": "custom_annotation_config",
         "status": "failed" if len(errors) > ca_before else "passed",
+    })
+    pin_before = len(errors)
+    errors.extend(_validate_annotation_pins_config(config, root))
+    checks.append({
+        "name": "annotation_pins_config",
+        "status": "failed" if len(errors) > pin_before else "passed",
+        "detail": "explicit Ensembl release/URL/SHA-256 pins validated",
     })
     warnings = []
     survival_errors, survival_checks, survival_warnings, _survival_summary = (

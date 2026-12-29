@@ -26,6 +26,465 @@ sanitize_filename <- function(url, fallback = "download.bin") {
 # downloads go through the command-line client, chunked into cached files.
 CURL_USER_AGENT <- "RTrans-snakemake/1.0"
 
+# ---------------------------------------------------------------------------
+# Pinned external resources, provenance and checksum helpers (issue #37)
+# ---------------------------------------------------------------------------
+# Reproducibility policy:
+#   * explicit pins (Ensembl release, explicit URLs, SHA-256 checksums) are
+#     verified before use; a mismatch is a fatal rtrans_pin_error (never a
+#     silent fallback);
+#   * every source file whose provenance is recorded is checksummed with
+#     SHA-256 and stamped with fetch date and tool version;
+#   * unpinned sources are still recorded with observed URL/release/date/SHA
+#     so drift is visible in annotation.manifest.json.
+ANNOT_TOOL_NAME <- "RTrans annotation_resources (Snakemake workflow)"
+.ANNOT_PROVENANCE <- new.env(parent = emptyenv())
+.ANNOT_ROOT <- new.env(parent = emptyenv())
+
+ann_or <- function(a, b) if (is.null(a) || length(a) == 0) b else a
+
+ann_scalar_chr <- function(x) {
+  if (is.null(x) || !length(x) || is.list(x)) return(NULL)
+  v <- trimws(as.character(x)[1])
+  if (is.na(v) || !nzchar(v) || tolower(v) %in% c("null", "na", "none")) return(NULL)
+  v
+}
+
+ann_pin_abort <- function(...) {
+  stop(structure(
+    class = c("rtrans_pin_error", "error", "condition"),
+    list(message = paste0(...), call = NULL)
+  ))
+}
+
+is_annotation_pin_error <- function(e) inherits(e, "rtrans_pin_error")
+
+ann_pkg_version <- function(pkg) {
+  if (!requireNamespace(pkg, quietly = TRUE)) return(NA_character_)
+  tryCatch(as.character(utils::packageVersion(pkg)), error = function(e) NA_character_)
+}
+
+ann_tool_versions <- function() {
+  list(
+    tool = ANNOT_TOOL_NAME,
+    r_version = R.version.string,
+    packages = list(
+      data.table = ann_pkg_version("data.table"),
+      jsonlite = ann_pkg_version("jsonlite"),
+      digest = ann_pkg_version("digest"),
+      yaml = ann_pkg_version("yaml"),
+      GO.db = ann_pkg_version("GO.db"),
+      AnnotationDbi = ann_pkg_version("AnnotationDbi")
+    )
+  )
+}
+
+ann_tool_version_full <- function(extra = NULL) {
+  tv <- ann_tool_versions()
+  pkgs <- tv$packages
+  ok <- vapply(pkgs, function(x) !is.null(x) && length(x) == 1L && !is.na(x) && nzchar(x), logical(1))
+  parts <- c(
+    tv$tool,
+    tv$r_version,
+    if (any(ok)) paste(sprintf("%s %s", names(pkgs)[ok], unlist(pkgs[ok], use.names = FALSE)), collapse = "; ") else NULL,
+    extra
+  )
+  paste(unlist(parts), collapse = "; ")
+}
+
+ann_tool_version_string <- function(extra = NULL) ann_tool_version_full(extra = extra)
+
+ann_sha256_file <- function(path) {
+  if (is.null(path) || length(path) != 1L || is.na(path) || !file.exists(path) || dir.exists(path)) {
+    return(NA_character_)
+  }
+  if (requireNamespace("digest", quietly = TRUE)) {
+    v <- tryCatch(
+      as.character(digest::digest(object = path, file = TRUE, algo = "sha256")),
+      error = function(e) NA_character_
+    )
+    if (!is.na(v) && nzchar(v)) return(tolower(v))
+  }
+  out <- tryCatch(
+    suppressWarnings(system(sprintf("sha256sum %s 2>/dev/null", shQuote(path)), intern = TRUE)),
+    error = function(e) character()
+  )
+  if (length(out)) {
+    v <- tolower(strsplit(trimws(out[1]), "[[:space:]]+")[[1]][1])
+    if (grepl("^[0-9a-f]{64}$", v)) return(v)
+  }
+  NA_character_
+}
+
+ann_norm_sha256 <- function(x, label = "checksum") {
+  v <- ann_scalar_chr(x)
+  if (is.null(v)) return(NULL)
+  v <- tolower(v)
+  if (!grepl("^[0-9a-f]{64}$", v)) {
+    ann_pin_abort(sprintf("Invalid SHA-256 pin for %s: %s (expected 64 hex characters)", label, x))
+  }
+  v
+}
+
+ann_verify_sha256 <- function(path, expected, label = NULL) {
+  if (is.null(expected) || !length(expected)) return(invisible(TRUE))
+  lbl <- ann_or(label, path)
+  exp <- ann_norm_sha256(expected, lbl)
+  actual <- ann_sha256_file(path)
+  if (is.na(actual) || !nzchar(actual)) {
+    ann_pin_abort(sprintf("Cannot compute SHA-256 for %s (%s) to verify pinned checksum", lbl, path))
+  }
+  if (!identical(tolower(actual), exp)) {
+    ann_pin_abort(sprintf("SHA-256 mismatch for %s: pinned %s, got %s", lbl, exp, actual))
+  }
+  invisible(TRUE)
+}
+
+ann_pins_map <- function(org) {
+  p <- org$pins
+  if (is.null(p) || length(p) == 0) return(list())
+  if (!is.list(p)) ann_pin_abort("Organism `pins` must be a mapping")
+  p
+}
+
+ann_pin_release <- function(org, key = "ensembl", explicit = NULL, numeric_only = identical(key, "ensembl")) {
+  vals <- list()
+  add <- function(v, src) {
+    v <- ann_scalar_chr(v)
+    if (is.null(v)) return(invisible(NULL))
+    vals[[length(vals) + 1L]] <<- list(value = v, source = src)
+    invisible(NULL)
+  }
+  p <- ann_pins_map(org)
+  add(explicit, paste0(key, ".release"))
+  if (identical(key, "ensembl")) {
+    ens <- org$ensembl
+    if (is.list(ens)) add(ens$release, "ensembl.release")
+    add(p$ensembl_release, "pins.ensembl_release")
+  }
+  if (is.list(p$release)) {
+    add(p$release[[key]], paste0("pins.release.", key))
+  } else if (!is.null(p$release) && identical(key, "annotation")) {
+    add(p$release, "pins.release")
+  }
+  if (!length(vals)) return(NULL)
+  norm <- vapply(vals, function(x) {
+    v <- x$value
+    if (numeric_only) {
+      v2 <- sub("^release-", "", v, ignore.case = TRUE)
+      if (!grepl("^[0-9]+$", v2)) {
+        ann_pin_abort(sprintf("Invalid release pin for %s: %s (expected numeric release number)",
+                              key, v))
+      }
+      v2
+    } else {
+      v
+    }
+  }, character(1))
+  if (length(unique(norm)) > 1L) {
+    detail <- paste(sprintf("%s=%s", vapply(vals, `[[`, character(1), "source"), norm),
+                    collapse = ", ")
+    ann_pin_abort(sprintf("Conflicting release pins for %s: %s", key, detail))
+  }
+  unname(norm[[1]])
+}
+
+ann_pin_url <- function(org, key, configured = character()) {
+  p <- ann_pins_map(org)
+  vals <- character()
+  if (is.list(p$urls)) {
+    v <- ann_scalar_chr(p$urls[[key]])
+    if (!is.null(v)) vals <- c(vals, v)
+  }
+  if (identical(key, "ensembl")) {
+    v <- ann_scalar_chr(p$ensembl_url)
+    if (!is.null(v)) vals <- c(vals, v)
+  }
+  vals <- unique(vals)
+  if (length(vals) > 1L) {
+    ann_pin_abort(sprintf("Conflicting URL pins for %s: %s", key, paste(vals, collapse = ", ")))
+  }
+  pin <- if (length(vals)) vals[[1]] else NULL
+  conf <- trimws(as.character(configured))
+  conf <- unique(conf[!is.na(conf) & nzchar(conf)])
+  if (is.null(pin)) return(if (length(conf)) conf else character())
+  if (length(conf) > 1L) {
+    ann_pin_abort(sprintf("URL pin for %s conflicts with %d configured URLs; pin individual entries instead",
+                          key, length(conf)))
+  }
+  if (length(conf) == 1L && !identical(conf, pin)) {
+    ann_pin_abort(sprintf("URL pin mismatch for %s: pinned %s but profile configures %s",
+                          key, pin, conf))
+  }
+  pin
+}
+
+ann_pin_sha256 <- function(org, keys = character(), urls = character(),
+                           explicit = NULL, label = NULL) {
+  p <- ann_pins_map(org)
+  shas <- p$sha256
+  if (!is.null(shas) && !is.list(shas)) {
+    ann_pin_abort("Organism `pins.sha256` must be a mapping of source key/URL to SHA-256")
+  }
+  found <- list()
+  add <- function(v, src) {
+    v <- ann_scalar_chr(v)
+    if (is.null(v)) return(invisible(NULL))
+    found[[length(found) + 1L]] <<- list(sha = ann_norm_sha256(v, paste0(label %||% "", src)),
+                                         source = src)
+    invisible(NULL)
+  }
+  add(explicit, "inline")
+  if (is.list(shas)) {
+    for (k in unique(as.character(keys))) {
+      if (nzchar(k) && k %in% names(shas)) add(shas[[k]], paste0("pins.sha256.", k))
+    }
+    for (u in unique(as.character(urls))) {
+      if (nzchar(u) && u %in% names(shas)) add(shas[[u]], paste0("pins.sha256[", u, "]"))
+    }
+  }
+  if (!length(found)) return(NULL)
+  vals <- vapply(found, `[[`, character(1), "sha")
+  uniq <- unique(vals)
+  if (length(uniq) > 1L) {
+    srcs <- paste(sprintf("%s=%s", vapply(found, `[[`, character(1), "source"), vals),
+                  collapse = ", ")
+    ann_pin_abort(sprintf("Conflicting SHA-256 pins for %s: %s", ann_or(label, "source"), srcs))
+  }
+  uniq[[1]]
+}
+
+`%||%` <- function(a, b) if (is.null(a) || length(a) == 0) b else a
+
+ann_release_token_present <- function(text, release) {
+  rel <- sub("^release-", "", as.character(release), ignore.case = TRUE)
+  tokens <- strsplit(as.character(text), "[[:space:]]+")[[1]]
+  tokens <- tokens[nzchar(tokens)]
+  # Accept ".115.", "release-115", "release_115", "r115." tokens in the URL,
+  # path or filename.
+  pat <- sprintf("(^|[._/_:-])(release[-_]?|r)?%s([._/:-]|$)", rel)
+  any(vapply(tokens, function(tok) {
+    u <- sub("[?#].*$", "", tok)
+    grepl(pat, u, ignore.case = TRUE, perl = TRUE) ||
+      grepl(pat, basename(u), ignore.case = TRUE, perl = TRUE)
+  }, logical(1)))
+}
+
+ann_verify_release <- function(text, release, label = "Ensembl") {
+  if (is.null(release) || !nzchar(as.character(release))) return(invisible(TRUE))
+  if (!ann_release_token_present(text, release)) {
+    ann_pin_abort(sprintf(paste0(
+      "Cannot confirm pinned %s release %s from '%s': filename/URL does not ",
+      "carry an explicit release token (use an explicit URL/filename containing ",
+      "release-%s or .%s. or update the pin)"), label, release, text, release, release))
+  }
+  invisible(TRUE)
+}
+
+ann_write_download_meta <- function(path, url = NULL, extra = list()) {
+  meta <- list(
+    url = url,
+    fetched_utc = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
+    fetched_utc_source = "download",
+    sha256 = ann_sha256_file(path),
+    bytes = as.numeric(file.info(path)$size),
+    tool_version = ann_tool_version_full()
+  )
+  if (is.list(extra)) meta <- c(meta, extra)
+  tryCatch(write_json_file(meta, paste0(path, ".meta.json")),
+           error = function(e) NULL)
+  invisible(meta)
+}
+
+ann_ensure_download_meta <- function(path, url = NULL) {
+  meta_file <- paste0(path, ".meta.json")
+  if (file.exists(meta_file)) return(invisible(TRUE))
+  if (!file.exists(path)) return(invisible(FALSE))
+  meta <- list(
+    url = url,
+    fetched_utc = format(as.POSIXct(file.info(path)$mtime, tz = "UTC"),
+                         "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
+    fetched_utc_source = "file_mtime",
+    sha256 = ann_sha256_file(path),
+    bytes = as.numeric(file.info(path)$size),
+    tool_version = ann_tool_version_full()
+  )
+  tryCatch(write_json_file(meta, meta_file), error = function(e) NULL)
+  invisible(TRUE)
+}
+
+ann_read_download_meta <- function(path) {
+  if (is.null(path) || !length(path)) return(NULL)
+  meta_file <- paste0(path, ".meta.json")
+  if (!file.exists(meta_file)) return(NULL)
+  tryCatch(jsonlite::fromJSON(meta_file, simplifyVector = FALSE), error = function(e) NULL)
+}
+
+ann_rel_path <- function(path) {
+  if (is.null(path) || !length(path) || is.na(path)) return(NULL)
+  p <- normalizePath(path, winslash = "/", mustWork = FALSE)
+  r <- .ANNOT_ROOT$root
+  if (!is.null(r) && nzchar(r)) {
+    prefix <- paste0(sub("/+$", "", r), "/")
+    if (startsWith(tolower(p), tolower(prefix))) return(substring(p, nchar(prefix) + 1L))
+  }
+  p
+}
+
+ann_prov_reset <- function(root = NULL) {
+  if (length(ls(envir = .ANNOT_PROVENANCE, all.names = TRUE))) {
+    rm(list = ls(envir = .ANNOT_PROVENANCE, all.names = TRUE), envir = .ANNOT_PROVENANCE)
+  }
+  .ANNOT_ROOT$root <- if (is.null(root)) NULL else normalizePath(root, winslash = "/", mustWork = FALSE)
+  invisible(NULL)
+}
+
+ann_source_record <- function(path = NULL, url = NULL, release = NULL,
+                              release_source = NULL, source_api = NULL,
+                              tool_version = NULL, role = NULL, label = NULL,
+                              sha256 = NULL, status = NULL, extra = list()) {
+  meta <- if (!is.null(path)) ann_read_download_meta(path) else NULL
+  fetched <- NULL
+  fetched_src <- NULL
+  if (!is.null(meta) && !is.null(meta$fetched_utc)) {
+    fetched <- as.character(meta$fetched_utc)[1]
+    fetched_src <- ann_or(ann_scalar_chr(meta$fetched_utc_source), "download_metadata")
+  } else if (!is.null(path) && file.exists(path)) {
+    fetched <- format(as.POSIXct(file.info(path)$mtime, tz = "UTC"),
+                      "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+    fetched_src <- "file_mtime"
+  }
+  url_out <- ann_scalar_chr(url)
+  if (is.null(url_out) && !is.null(meta)) url_out <- ann_scalar_chr(meta$url)
+  sha <- ann_scalar_chr(sha256)
+  if (is.null(sha) && !is.null(path) && file.exists(path)) sha <- ann_sha256_file(path)
+  if (!is.null(path) && !is.na(path) && file.exists(path)) {
+    # Prefer a live checksum of the actual file over a stale recorded one.
+    live <- ann_sha256_file(path)
+    if (!is.na(live) && nzchar(live)) sha <- live
+  }
+  rel <- if (!is.null(path)) ann_rel_path(path) else NULL
+  rec <- list(
+    role = role,
+    label = label,
+    source_url = url_out,
+    source_api = source_api,
+    release = ann_scalar_chr(release),
+    release_source = if (!is.null(release)) ann_or(release_source, "configured") else NULL,
+    fetched_utc = fetched,
+    fetched_utc_source = fetched_src,
+    sha256 = sha,
+    bytes = if (!is.null(path) && file.exists(path)) as.numeric(file.info(path)$size) else NULL,
+    source_file = rel,
+    tool_version = ann_or(tool_version, ann_tool_version_full()),
+    status = status
+  )
+  if (is.list(extra)) rec <- c(rec, extra)
+  rec
+}
+
+ann_prov_add <- function(collection, record) {
+  for (coll in unique(as.character(collection))) {
+    if (is.na(coll) || !nzchar(coll)) next
+    cur <- get0(coll, envir = .ANNOT_PROVENANCE, inherits = FALSE)
+    if (is.null(cur)) cur <- list()
+    cur[[length(cur) + 1L]] <- record
+    assign(coll, cur, envir = .ANNOT_PROVENANCE)
+  }
+  invisible(record)
+}
+
+ann_prov_records <- function(collection) {
+  rec <- get0(collection, envir = .ANNOT_PROVENANCE, inherits = FALSE)
+  if (is.null(rec)) list() else rec
+}
+
+ann_prov_load_previous <- function(manifest_path, collection = "annotation") {
+  if (!file.exists(manifest_path)) return(invisible(FALSE))
+  old <- tryCatch(jsonlite::fromJSON(manifest_path, simplifyVector = FALSE),
+                  error = function(e) NULL)
+  if (!is.list(old)) return(invisible(FALSE))
+  recs <- NULL
+  if (identical(collection, "annotation")) {
+    if (is.list(old$annotation) && is.list(old$annotation$sources)) {
+      recs <- old$annotation$sources
+    }
+  } else if (is.list(old$collections) && is.list(old$collections[[collection]]) &&
+             is.list(old$collections[[collection]]$provenance) &&
+             is.list(old$collections[[collection]]$provenance$sources)) {
+    recs <- old$collections[[collection]]$provenance$sources
+  }
+  if (!length(recs)) return(invisible(FALSE))
+  for (r in recs) {
+    if (is.list(r)) ann_prov_add(collection, r)
+  }
+  invisible(TRUE)
+}
+
+ann_prov_dedup <- function(records) {
+  if (!length(records)) return(records)
+  keys <- vapply(records, function(r) {
+    paste(ann_or(r$role, ""), ann_or(r$source_url, ""), ann_or(r$sha256, ""),
+          ann_or(r$source_file, ""), sep = "|")
+  }, character(1))
+  records[!duplicated(keys)]
+}
+
+ann_prov_field <- function(records, field) {
+  vals <- vapply(records, function(r) {
+    v <- r[[field]]
+    if (is.null(v) || !length(v)) NA_character_ else as.character(v)[1]
+  }, character(1))
+  vals[!is.na(vals) & nzchar(vals)]
+}
+
+ann_prov_summary <- function(collection, status_entry = NULL,
+                             collection_rel = NULL, collection_path = NULL) {
+  recs <- ann_prov_dedup(ann_prov_records(collection))
+  if (!is.list(status_entry)) status_entry <- list()
+  urls <- unique(ann_prov_field(recs, "source_url"))
+  status_url <- ann_scalar_chr(status_entry$source_url)
+  if (!is.null(status_url) && !(status_url %in% urls)) urls <- c(status_url, urls)
+  rel <- ann_scalar_chr(status_entry$release)
+  rel_source <- if (!is.null(rel)) ann_or(ann_scalar_chr(status_entry$release_source), "recorded") else NULL
+  if (is.null(rel)) {
+    rels <- unique(ann_prov_field(recs, "release"))
+    if (length(rels) == 1L) {
+      rel <- rels[[1]]
+      rel_source <- "source"
+    } else if (length(rels) > 1L) {
+      rel <- paste(rels, collapse = "; ")
+      rel_source <- "multiple_sources"
+    }
+  }
+  fetched <- sort(unique(ann_prov_field(recs, "fetched_utc")))
+  src_sha <- unique(ann_prov_field(recs, "sha256"))
+  coll_sha <- NULL
+  if (!is.null(collection_path) && file.exists(collection_path)) {
+    coll_sha <- ann_sha256_file(collection_path)
+    if (is.na(coll_sha) || !nzchar(coll_sha)) coll_sha <- NULL
+  }
+  apis <- unique(ann_prov_field(recs, "source_api"))
+  user_tools <- unique(ann_prov_field(recs, "tool_version"))
+  tools <- unique(c(user_tools, ann_tool_version_full()))
+  list(
+    source_url = if (length(urls)) urls[[1]] else status_url,
+    source_urls = as.list(urls),
+    source_api = if (length(apis)) paste(apis, collapse = "; ") else NULL,
+    release = rel,
+    release_source = rel_source,
+    fetched_utc = if (length(fetched)) fetched[[length(fetched)]] else NULL,
+    fetched_utcs = as.list(fetched),
+    sha256 = if (length(src_sha) == 1L) src_sha[[1]] else if (length(src_sha) > 1L) as.list(src_sha) else NULL,
+    source_sha256 = as.list(src_sha),
+    collection_file = collection_rel,
+    collection_sha256 = coll_sha,
+    tool = ann_tool_version_full(),
+    tool_versions = as.list(tools),
+    sources = recs
+  )
+}
+
 http_content_length <- function(url) {
   tryCatch({
     cmd <- sprintf("curl -4 -sIL --max-time 45 --connect-timeout 25 -A %s %s",
@@ -89,8 +548,15 @@ download_cached <- function(url, dest, force = FALSE, min_bytes = 100,
                             retries = 4L, timeout = 3600L,
                             max_bytes = MAX_DOWNLOAD_BYTES,
                             accept = NULL, referer = NULL,
-                            probe_max_seconds = NULL) {
-  if (!force && file.exists(dest) && file.info(dest)$size >= min_bytes) return(dest)
+                            probe_max_seconds = NULL,
+                            expected_sha256 = NULL, label = NULL) {
+  if (!force && file.exists(dest) && file.info(dest)$size >= min_bytes) {
+    ann_ensure_download_meta(dest, url)
+    if (!is.null(expected_sha256) && length(expected_sha256)) {
+      ann_verify_sha256(dest, expected_sha256, ann_or(label, url))
+    }
+    return(dest)
+  }
   dir.create(dirname(dest), recursive = TRUE, showWarnings = FALSE)
   cl <- http_content_length(url)
   if (!is.na(cl) && cl > max_bytes) {
@@ -122,6 +588,10 @@ download_cached <- function(url, dest, force = FALSE, min_bytes = 100,
       if (!file.rename(tmp, dest)) {
         file.copy(tmp, dest, overwrite = TRUE)
         unlink(tmp)
+      }
+      ann_write_download_meta(dest, url)
+      if (!is.null(expected_sha256) && length(expected_sha256)) {
+        ann_verify_sha256(dest, expected_sha256, ann_or(label, url))
       }
       return(dest)
     }
@@ -280,27 +750,66 @@ extract_archive_gtf <- function(archive, raw_dir, member = NULL, pattern = NULL)
 fetch_organism_gtf <- function(root, org, raw_dir) {
   ens <- org$ensembl
   if (is.null(ens)) return(NULL)
+  release <- ann_pin_release(org, "ensembl")
+  record_gtf <- function(path, url, role, api = NULL, release_val = release,
+                         release_source = NULL) {
+    ann_prov_add("annotation", ann_source_record(
+      path = path, url = url,
+      release = release_val,
+      release_source = if (!is.null(release_val) && is.null(release_source)) "pinned" else release_source,
+      source_api = ann_or(api, "Ensembl FTP/HTTP"),
+      role = role
+    ))
+  }
   local_gtf <- ens$local_path
   if (!is.null(local_gtf) && nzchar(as.character(local_gtf))) {
     lp <- as.character(local_gtf)
     if (!grepl("^(/|[A-Za-z]:)", lp)) lp <- file.path(root, lp)
     if (!file.exists(lp)) stop("GTF local_path not found: ", lp)
-    return(normalizePath(lp, winslash = "/", mustWork = TRUE))
+    lp <- normalizePath(lp, winslash = "/", mustWork = TRUE)
+    expected <- ann_pin_sha256(
+      org, keys = c("ensembl", "gtf"), urls = c(lp, basename(lp)),
+      explicit = ens$sha256, label = "ensembl GTF"
+    )
+    if (!is.null(release)) ann_verify_release(basename(lp), release, "Ensembl")
+    ann_verify_sha256(lp, expected, label = paste0("local GTF ", lp))
+    record_gtf(lp, NULL, role = "local_gtf", api = "local file",
+               release_source = if (!is.null(release)) "pinned" else NULL)
+    return(lp)
   }
   source <- tolower(as.character(if (is.null(ens$source)) "none" else ens$source))
   if (identical(source, "none") || !nzchar(source)) return(NULL)
   if (identical(source, "custom")) {
-    if (is.null(ens$url) || !nzchar(as.character(ens$url))) stop("Custom Ensembl source requires ensembl.url")
-    url <- as.character(ens$url)
+    configured_url <- ann_scalar_chr(ens$url)
+    pinned <- ann_pin_url(org, "ensembl", configured = if (is.null(configured_url)) character() else configured_url)
+    url <- ann_scalar_chr(pinned)
+    if (is.null(url)) {
+      ann_pin_abort("Custom Ensembl source requires ensembl.url (or an explicit pins.urls.ensembl pin)")
+    }
     fname <- if (!is.null(ens$filename) && nzchar(as.character(ens$filename))) as.character(ens$filename) else sanitize_filename(url)
+    if (!is.null(release)) {
+      ann_verify_release(paste0(url, " ", fname), release, "Ensembl")
+    }
+    expected <- ann_pin_sha256(
+      org, keys = c("ensembl", "gtf"),
+      urls = unique(c(url, fname, basename(fname))),
+      explicit = ens$sha256, label = "ensembl GTF"
+    )
     dest <- file.path(raw_dir, fname)
     if (isTRUE(ens$archive_gtf)) {
       dest <- download_cached(url, dest, min_bytes = 1000, timeout = 7200L,
-                              referer = ens$referer, accept = ens$accept)
-      return(extract_archive_gtf(dest, raw_dir, member = ens$archive_member, pattern = ens$archive_pattern))
+                              referer = ens$referer, accept = ens$accept,
+                              expected_sha256 = expected,
+                              label = paste0("Ensembl/custom archive ", fname))
+      record_gtf(dest, url, role = "custom_gtf_archive", api = "custom URL")
+      return(extract_archive_gtf(dest, raw_dir, member = ens$archive_member,
+                                 pattern = ens$archive_pattern))
     }
     dest <- download_cached(url, dest, min_bytes = 1000, timeout = 7200L,
-                            referer = ens$referer, accept = ens$accept)
+                            referer = ens$referer, accept = ens$accept,
+                            expected_sha256 = expected,
+                            label = paste0("Ensembl/custom GTF ", fname))
+    record_gtf(dest, url, role = "custom_gtf", api = "custom URL")
     return(dest)
   }
   base <- switch(source,
@@ -308,6 +817,29 @@ fetch_organism_gtf <- function(root, org, raw_dir) {
                  plants = "https://ftp.ensemblgenomes.ebi.ac.uk/pub/plants/current/gtf",
                  fungi = "https://ftp.ensemblgenomes.ebi.ac.uk/pub/fungi/current/gtf",
                  stop("Unknown ensembl.source: ", source))
+  api_name <- switch(source,
+                     ensembl = "Ensembl FTP release directory",
+                     plants = "Ensembl Genomes Plants FTP release directory",
+                     fungi = "Ensembl Genomes Fungi FTP release directory")
+  if (!is.null(release)) {
+    base <- sub("/current$", paste0("/release-", release), base)
+  }
+  pinned_url <- ann_scalar_chr(ann_pin_url(org, "ensembl", configured = character()))
+  if (!is.null(pinned_url)) {
+    fname <- sanitize_filename(pinned_url, "ensembl.gtf.gz")
+    if (!is.null(release)) ann_verify_release(paste0(pinned_url, " ", fname), release, "Ensembl")
+    expected <- ann_pin_sha256(
+      org, keys = c("ensembl", "gtf"), urls = unique(c(pinned_url, fname, basename(fname))),
+      explicit = ens$sha256, label = "ensembl GTF"
+    )
+    dest <- file.path(raw_dir, fname)
+    download_cached(pinned_url, dest, min_bytes = 50000, timeout = 3600L,
+                    expected_sha256 = expected,
+                    label = paste0("Ensembl GTF ", fname))
+    record_gtf(dest, pinned_url, role = "ensembl_gtf", api = api_name,
+               release_source = if (!is.null(release)) "pinned" else "url_pin")
+    return(dest)
+  }
   sp_dir <- as.character(ens$dir)
   if (is.null(sp_dir) || !nzchar(sp_dir)) {
     sp_dir <- as.character(org$code)
@@ -319,21 +851,58 @@ fetch_organism_gtf <- function(root, org, raw_dir) {
     base_url <- sprintf("%s/%s/", base, org$code)
     listing <- fetch_text_retry(base_url, retries = 4L, timeout = 90L)
   }
-  if (is.null(listing)) stop("Cannot list Ensembl GTF directory: ", base_url)
+  if (is.null(listing)) {
+    if (!is.null(release)) {
+      ann_pin_abort(sprintf("Pinned Ensembl release %s is not available: cannot list %s",
+                            release, base_url))
+    }
+    stop("Cannot list Ensembl GTF directory: ", base_url)
+  }
   files <- unlist(regmatches(listing, gregexpr('href="[^"]+\\.gtf\\.gz"', listing)))
   files <- unique(sub('^href="', "", sub('"$', "", files)))
   files <- files[!grepl("(chr_patch|abinitio|chromosome|\\.chr\\.|_chr\\.)", files)]
   if (!length(files)) stop("No GTF files found at ", base_url)
-  gtf_file <- files[which.min(nchar(files))]
+  if (!is.null(release)) {
+    rel_re <- sprintf("\\.%s\\.gtf\\.gz$", release)
+    cand <- files[grepl(rel_re, files)]
+    if (!length(cand)) {
+      ann_pin_abort(sprintf(
+        "Ensembl release pin mismatch at %s: no GTF file for release %s (found: %s)",
+        base_url, release, paste(utils::head(files, 5), collapse = ", ")
+      ))
+    }
+    gtf_file <- cand[which.min(nchar(cand))]
+    release_val <- release
+    release_src <- "pinned"
+  } else {
+    gtf_file <- files[which.min(nchar(files))]
+    observed <- sub("^.*\\.([0-9]+)\\.gtf\\.gz$", "\\1", gtf_file)
+    release_val <- if (identical(observed, gtf_file)) NULL else observed
+    release_src <- if (!is.null(release_val)) "observed_from_filename" else "not_available"
+  }
+  source_url <- paste0(base_url, gtf_file)
+  expected <- ann_pin_sha256(
+    org, keys = c("ensembl", "gtf"), urls = unique(c(source_url, gtf_file)),
+    explicit = ens$sha256, label = "ensembl GTF"
+  )
   # Reuse a previously cached Ensembl GTF from the legacy layout if present.
   legacy_cached <- file.path(root, "resources", "annotation_cache", sp_dir, gtf_file)
   if (file.exists(legacy_cached) && file.info(legacy_cached)$size > 50000) {
+    ann_verify_sha256(legacy_cached, expected, label = paste0("cached Ensembl GTF ", gtf_file))
     dest <- file.path(raw_dir, gtf_file)
     if (!file.exists(dest)) link_or_copy_file(legacy_cached, dest)
+    ann_ensure_download_meta(dest, source_url)
+    record_gtf(dest, source_url, role = "ensembl_gtf", api = api_name,
+               release_val = release_val, release_source = release_src)
     return(dest)
   }
   dest <- file.path(raw_dir, gtf_file)
-  download_cached(paste0(base_url, gtf_file), dest, min_bytes = 50000, timeout = 3600L)
+  download_cached(source_url, dest, min_bytes = 50000, timeout = 3600L,
+                  expected_sha256 = expected,
+                  label = paste0("Ensembl GTF ", gtf_file))
+  record_gtf(dest, source_url, role = "ensembl_gtf", api = api_name,
+             release_val = release_val, release_source = release_src)
+  dest
 }
 
 # ---------------------------------------------------------------------------
@@ -401,6 +970,31 @@ orgdb_get <- function(pkg) {
   getExportedValue(pkg, pkg)
 }
 
+ann_orgdb_source_record <- function(pkg, role = "orgdb", api = "Bioconductor OrgDb") {
+  if (is.null(pkg) || is.na(pkg) || !nzchar(as.character(pkg))) return(NULL)
+  pkg <- as.character(pkg)
+  installed <- requireNamespace(pkg, quietly = TRUE)
+  ver <- if (installed) tryCatch(as.character(utils::packageVersion(pkg)), error = function(e) NA_character_) else NA_character_
+  built <- tryCatch(as.character(utils::packageDescription(pkg, fields = "Built")),
+                    error = function(e) NA_character_)
+  date <- tryCatch(as.character(utils::packageDescription(pkg, fields = "Date")),
+                   error = function(e) NA_character_)
+  fetched <- if (!is.na(built) && nzchar(built)) built else if (!is.na(date) && nzchar(date)) date else NULL
+  desc_path <- tryCatch(system.file("DESCRIPTION", package = pkg), error = function(e) "")
+  sha <- if (nzchar(desc_path) && file.exists(desc_path)) ann_sha256_file(desc_path) else NULL
+  ann_source_record(
+    path = NULL,
+    url = paste0("Bioconductor package ", pkg),
+    release = if (installed && !is.na(ver)) ver else NULL,
+    release_source = if (installed && !is.na(ver)) "package_version" else NULL,
+    source_api = api,
+    tool_version = ann_tool_version_full(extra = sprintf("%s %s", pkg, ann_or(ver, "not installed"))),
+    role = role,
+    sha256 = sha,
+    extra = list(package = pkg, built = fetched)
+  )
+}
+
 orgdb_annotation_fill <- function(org, ann) {
   od <- org$orgdb
   if (is.null(od) || is.null(od$package)) return(ann)
@@ -410,6 +1004,8 @@ orgdb_annotation_fill <- function(org, ann) {
     warning(sprintf("OrgDb package %s is not installed; annotation relies on GTF/GAF only", pkg))
     return(ann)
   }
+  ann_prov_add("annotation", ann_orgdb_source_record(pkg, role = "orgdb_annotation",
+                                                     api = "Bioconductor OrgDb annotation"))
   keytype <- as.character(if (is.null(od$keytype)) "ENSEMBL" else od$keytype)
   kt <- tryCatch(AnnotationDbi::keytypes(obj), error = function(e) character())
   if (!(keytype %in% kt)) {
@@ -452,21 +1048,59 @@ orgdb_annotation_fill <- function(org, ann) {
 }
 
 read_external_annotation_tsv <- function(root, org) {
-  ap <- org$annotation_tsv
-  if (is.null(ap) || !length(ap) || !nzchar(as.character(ap))) return(NULL)
-  ap <- as.character(ap)[1]
+  ap_raw <- org$annotation_tsv
+  if (is.null(ap_raw) || !length(ap_raw)) return(NULL)
+  entry_sha <- NULL
+  entry_release <- NULL
+  if (is.list(ap_raw)) {
+    entry_sha <- ap_raw$sha256
+    entry_release <- ap_raw$release
+    ap <- ann_scalar_chr(ann_or(ap_raw$url, ap_raw$path))
+  } else {
+    ap <- ann_scalar_chr(ap_raw)
+  }
+  if (is.null(ap)) return(NULL)
   if (!grepl("^(/|[A-Za-z]:|https?://)", ap)) ap <- file.path(root, ap)
+  configured <- ap
+  pinned <- ann_pin_url(org, "annotation_tsv", configured = configured)
+  if (length(pinned)) ap <- pinned[[1]]
+  is_remote <- grepl("^https?://", ap)
+  release <- ann_pin_release(org, "annotation_tsv", explicit = entry_release,
+                             numeric_only = FALSE)
+  expected <- ann_pin_sha256(
+    org,
+    keys = c("annotation_tsv", "annotation_tsv_sha256"),
+    urls = unique(c(ap, basename(ap))),
+    explicit = ann_or(entry_sha, org$annotation_tsv_sha256),
+    label = "annotation_tsv"
+  )
   path <- ap
-  if (grepl("^https?://", ap)) {
-    path <- tryCatch(download_cached(ap, file.path(raw_cache_dir(root), sanitize_filename(ap, "annotation_table.tsv")),
-                                     min_bytes = 20, timeout = 600L),
-                     error = function(e) { warning("annotation_tsv download failed: ", conditionMessage(e)); NULL })
+  if (is_remote) {
+    dest <- file.path(raw_cache_dir(root), sanitize_filename(ap, "annotation_table.tsv"))
+    path <- tryCatch(
+      download_cached(ap, dest, min_bytes = 20, timeout = 600L,
+                      expected_sha256 = expected,
+                      label = paste0("annotation_tsv ", ap)),
+      error = function(e) {
+        if (is_annotation_pin_error(e)) stop(e)
+        warning("annotation_tsv download failed: ", conditionMessage(e)); NULL
+      }
+    )
     if (is.null(path)) return(NULL)
   }
   if (!file.exists(path)) {
     warning("annotation_tsv not found: ", path)
     return(NULL)
   }
+  if (!is_remote) ann_verify_sha256(path, expected, label = paste0("annotation_tsv ", path))
+  ann_prov_add("annotation", ann_source_record(
+    path = path,
+    url = if (is_remote) ap else NULL,
+    release = release,
+    release_source = if (!is.null(release)) "pinned" else NULL,
+    source_api = if (is_remote) "HTTP annotation table" else "local annotation table",
+    role = "annotation_tsv"
+  ))
   dt <- tryCatch(data.table::fread(path, sep = "\t", header = TRUE, fill = TRUE,
                                    colClasses = "character", data.table = FALSE,
                                    showProgress = FALSE, check.names = FALSE),
@@ -521,6 +1155,17 @@ read_external_annotation_tsv <- function(root, org) {
 build_generic_annotation <- function(root, org, raw_dir, cache_dir, force = FALSE) {
   out_file <- file.path(cache_dir, "annotation.tsv")
   if (!force && file.exists(out_file) && file.info(out_file)$size > 100) {
+    if (!length(ann_prov_records("annotation"))) {
+      ann_prov_load_previous(file.path(cache_dir, "annotation.manifest.json"), "annotation")
+    }
+    if (!length(ann_prov_records("annotation"))) {
+      ann_prov_add("annotation", ann_source_record(
+        path = out_file,
+        source_api = "cached annotation table (external sources not re-resolved)",
+        role = "cached_annotation_table",
+        status = "cached"
+      ))
+    }
     return(as.data.frame(data.table::fread(out_file, sep = "\t", data.table = FALSE,
                                            check.names = FALSE, showProgress = FALSE)))
   }
@@ -568,6 +1213,8 @@ build_generic_annotation <- function(root, org, raw_dir, cache_dir, force = FALS
       stop(sprintf("No annotation source available for organism '%s': no GTF/local_path, no annotation_tsv and no installed OrgDb", org$code))
     }
     obj <- orgdb_get(od$package)
+    ann_prov_add("annotation", ann_orgdb_source_record(od$package, role = "orgdb_annotation",
+                                                       api = "Bioconductor OrgDb annotation"))
     keytype <- as.character(if (is.null(od$keytype)) "ENSEMBL" else od$keytype)
     ks <- AnnotationDbi::keys(obj, keytype = keytype)
     tab <- suppressMessages(suppressWarnings(
@@ -601,6 +1248,10 @@ build_generic_annotation <- function(root, org, raw_dir, cache_dir, force = FALS
       empty_sym <- is.na(ann$symbol) | !nzchar(ann$symbol)
       fill_sym <- empty_sym & !is.na(idx) & !is.na(rs$rs_symbol[idx]) & nzchar(rs$rs_symbol[idx])
       ann$symbol[fill_sym] <- rs$rs_symbol[idx][fill_sym]
+      ann_prov_add("annotation", ann_source_record(
+        path = refseq_file, source_api = "legacy RefSeq gene info table",
+        role = "refseq_legacy"
+      ))
     }
   }
   for (cn in c("symbol", "description", "biotype", "entrez")) {
@@ -827,12 +1478,41 @@ build_kegg_rest_sets <- function(org, ann, lookup, raw_dir, sets_dir) {
     return(list(status = "skipped (no KEGG organism code)", n_terms = 0L, n_genes = 0L))
   }
   code <- as.character(code)
+  kegg_release <- ann_pin_release(org, "kegg", explicit = org$kegg$release, numeric_only = FALSE)
   link_url <- sprintf("https://rest.kegg.jp/link/pathway/%s", code)
   list_url <- sprintf("https://rest.kegg.jp/list/pathway/%s", code)
+  link_sha <- ann_pin_sha256(
+    org, keys = c("kegg_link", "kegg_link_pathway"),
+    urls = unique(c(link_url, basename(link_url))), label = "KEGG link/pathway"
+  )
+  list_sha <- ann_pin_sha256(
+    org, keys = c("kegg_list", "kegg_list_pathway"),
+    urls = unique(c(list_url, basename(list_url))), label = "KEGG list/pathway"
+  )
   link_file <- download_cached(link_url, file.path(raw_dir, sprintf("kegg_link_pathway_%s.tsv", code)),
-                               min_bytes = 20, timeout = 300L)
+                               min_bytes = 20, timeout = 300L,
+                               expected_sha256 = link_sha,
+                               label = paste0("KEGG link/pathway/", code))
+  ann_prov_add("kegg", ann_source_record(
+    path = link_file, url = link_url, release = kegg_release,
+    release_source = if (!is.null(kegg_release)) "pinned" else NULL,
+    source_api = "KEGG REST API https://rest.kegg.jp", role = "kegg_link_pathway"
+  ))
   list_file <- tryCatch(download_cached(list_url, file.path(raw_dir, sprintf("kegg_list_pathway_%s.tsv", code)),
-                                        min_bytes = 20, timeout = 300L), error = function(e) NULL)
+                                        min_bytes = 20, timeout = 300L,
+                                        expected_sha256 = list_sha,
+                                        label = paste0("KEGG list/pathway/", code)),
+                        error = function(e) {
+                          if (is_annotation_pin_error(e)) stop(e)
+                          NULL
+                        })
+  if (!is.null(list_file)) {
+    ann_prov_add("kegg", ann_source_record(
+      path = list_file, url = list_url, release = kegg_release,
+      release_source = if (!is.null(kegg_release)) "pinned" else NULL,
+      source_api = "KEGG REST API https://rest.kegg.jp", role = "kegg_list_pathway"
+    ))
+  }
   link <- tryCatch(data.table::fread(link_file, sep = "\t", header = FALSE, quote = "",
                                      showProgress = FALSE, data.table = FALSE, fill = TRUE),
                    error = function(e) NULL)
@@ -870,7 +1550,8 @@ build_kegg_rest_sets <- function(org, ann, lookup, raw_dir, sets_dir) {
   st <- write_sets_tsv(df, file.path(sets_dir, "kegg.tsv.gz"))
   if (st$n_terms == 0) return(list(status = "skipped (no KEGG terms)", n_terms = 0L, n_genes = 0L))
   list(status = "ok (KEGG REST)", n_terms = st$n_terms, n_genes = st$n_genes,
-       source_url = link_url, n_genes_matched = length(unique(gids[keep])))
+       source_url = link_url, release = kegg_release,
+       n_genes_matched = length(unique(gids[keep])))
 }
 
 # KO table parser: supports Linum KOannotation.gene.tsv
@@ -883,9 +1564,23 @@ parse_ko_tsv_sets <- function(org, lookup, raw_dir, sets_dir) {
   kegg_records <- list()
   source_urls <- character()
   for (ent in entries) {
-    url <- as.character(ent$url)
+    ent <- if (is.list(ent)) ent else list(url = ent)
+    url <- ann_scalar_chr(ent$url)
+    if (is.null(url)) next
     fname <- if (!is.null(ent$filename) && nzchar(as.character(ent$filename))) as.character(ent$filename) else sanitize_filename(url, "ko_table.tsv")
-    path <- download_cached(url, file.path(raw_dir, fname), min_bytes = 20, timeout = 1800L)
+    rel <- ann_pin_release(org, "kegg", explicit = ent$release, numeric_only = FALSE)
+    expected <- ann_pin_sha256(
+      org, keys = c("ko_tsv", "kegg"),
+      urls = unique(c(url, basename(url))),
+      explicit = ent$sha256, label = paste0("KO TSV ", url)
+    )
+    path <- download_cached(url, file.path(raw_dir, fname), min_bytes = 20, timeout = 1800L,
+                            expected_sha256 = expected, label = paste0("KO TSV ", url))
+    ann_prov_add("kegg", ann_source_record(
+      path = path, url = url, release = rel,
+      release_source = if (!is.null(rel)) "pinned" else NULL,
+      source_api = "custom KO/pathway TSV", role = "ko_tsv"
+    ))
     source_urls <- c(source_urls, url)
     dt <- tryCatch(data.table::fread(path, sep = "\t", header = TRUE, data.table = TRUE,
                                      showProgress = FALSE), error = function(e) NULL)
@@ -914,9 +1609,26 @@ parse_ko_tsv_sets <- function(org, lookup, raw_dir, sets_dir) {
     # Generic KO -> reference pathway mapping through KEGG REST.
     ko_all <- data.table::rbindlist(ko_records, fill = TRUE)
     link_url <- "https://rest.kegg.jp/link/pathway/ko"
-    link_file <- tryCatch(download_cached(link_url, file.path(raw_dir, "kegg_link_pathway_ko.tsv"),
-                                          min_bytes = 20, timeout = 300L), error = function(e) NULL)
+    ko_link_sha <- ann_pin_sha256(
+      org, keys = c("kegg_link_ko", "kegg_link"),
+      urls = unique(c(link_url, basename(link_url))), label = "KEGG link/pathway/ko"
+    )
+    ko_release <- ann_pin_release(org, "kegg", numeric_only = FALSE)
+    link_file <- tryCatch(
+      download_cached(link_url, file.path(raw_dir, "kegg_link_pathway_ko.tsv"),
+                      min_bytes = 20, timeout = 300L,
+                      expected_sha256 = ko_link_sha, label = "KEGG link/pathway/ko"),
+      error = function(e) {
+        if (is_annotation_pin_error(e)) stop(e)
+        NULL
+      }
+    )
     if (!is.null(link_file)) {
+      ann_prov_add("kegg", ann_source_record(
+        path = link_file, url = link_url, release = ko_release,
+        release_source = if (!is.null(ko_release)) "pinned" else NULL,
+        source_api = "KEGG REST API https://rest.kegg.jp", role = "kegg_link_pathway_ko"
+      ))
       lk <- tryCatch(data.table::fread(link_file, sep = "\t", header = FALSE, quote = "",
                                        showProgress = FALSE, data.table = FALSE, fill = TRUE),
                      error = function(e) NULL)
@@ -941,21 +1653,38 @@ parse_ko_tsv_sets <- function(org, lookup, raw_dir, sets_dir) {
   st <- write_sets_tsv(as.data.frame(kegg_dt[, .(term_id, term_name, namespace, gene_id)]),
                        file.path(sets_dir, "kegg.tsv.gz"))
   list(status = "ok (KO table)", n_terms = st$n_terms, n_genes = st$n_genes,
-       source_url = paste(source_urls, collapse = "; "))
+       source_url = paste(source_urls, collapse = "; "),
+       release = ann_pin_release(org, "kegg", numeric_only = FALSE))
 }
 
 build_plant_reactome_sets <- function(org, lookup, raw_dir, sets_dir) {
   pr <- org$plant_reactome
   if (is.null(pr) || is.null(pr$species) || !nzchar(as.character(pr$species))) return(NULL)
   sp <- as.character(pr$species)
-  url <- if (!is.null(pr$url) && nzchar(as.character(pr$url))) as.character(pr$url) else
-    "https://plantreactome.gramene.org/download/current/Ensembl2PlantReactome.txt"
+  configured_url <- ann_scalar_chr(pr$url)
+  pinned <- ann_pin_url(org, "plant_reactome",
+                        configured = if (is.null(configured_url)) character() else configured_url)
+  url <- ann_scalar_chr(pinned)
+  if (is.null(url)) url <- "https://plantreactome.gramene.org/download/current/Ensembl2PlantReactome.txt"
+  release <- ann_pin_release(org, "plant_reactome", explicit = pr$release, numeric_only = FALSE)
+  expected <- ann_pin_sha256(
+    org, keys = c("plant_reactome", "plant_reactome_url"),
+    urls = unique(c(url, basename(url))),
+    explicit = pr$sha256, label = "Plant Reactome mapping"
+  )
   max_sec <- if (!is.null(pr$max_seconds)) as.numeric(pr$max_seconds) else 900
   to <- if (!is.null(pr$timeout)) as.numeric(pr$timeout) else 3600
   rt <- if (!is.null(pr$retries)) as.integer(pr$retries) else 2L
   path <- download_cached(url, file.path(raw_dir, "Ensembl2PlantReactome.txt"),
                           min_bytes = 1000, timeout = to, retries = rt,
-                          probe_max_seconds = max_sec)
+                          probe_max_seconds = max_sec,
+                          expected_sha256 = expected,
+                          label = "Plant Reactome Ensembl2PlantReactome.txt")
+  ann_prov_add("plant_reactome", ann_source_record(
+    path = path, url = url, release = release,
+    release_source = if (!is.null(release)) "pinned" else NULL,
+    source_api = "Plant Reactome download", role = "ensembl2plantreactome"
+  ))
   dt <- tryCatch(data.table::fread(path, sep = "\t", header = FALSE, quote = "",
                                     showProgress = FALSE, data.table = TRUE, fill = TRUE,
                                     nrows = 5000000L),
@@ -985,7 +1714,8 @@ build_plant_reactome_sets <- function(org, lookup, raw_dir, sets_dir) {
                    namespace = "plant_reactome", gene_id = gids[ok], stringsAsFactors = FALSE)
   df$term_name[!nzchar(df$term_name)] <- df$term_id[!nzchar(df$term_name)]
   st <- write_sets_tsv(df, file.path(sets_dir, "plant_reactome.tsv.gz"))
-  list(status = "ok (Plant Reactome)", n_terms = st$n_terms, n_genes = st$n_genes, source_url = url)
+  list(status = "ok (Plant Reactome)", n_terms = st$n_terms, n_genes = st$n_genes,
+       source_url = url, release = release)
 }
 
 # ---------------------------------------------------------------------------
@@ -999,20 +1729,36 @@ fetch_plaza_sources <- function(org, lookup, raw_dir, sets_dir) {
   sp <- as.character(pz$species)
   base <- if (!is.null(pz$base_url) && nzchar(as.character(pz$base_url))) sub("/+$", "", as.character(pz$base_url)) else
     "https://ftp.psb.ugent.be/pub/plaza/plaza_public_dicots_05"
+  plaza_release <- ann_pin_release(org, "plaza", explicit = pz$release, numeric_only = FALSE)
   gs <- as.character(unlist(org$gene_sets))
   # --- PLAZA GO (only when no faster/species-specific GO source is configured) ---
   no_other_go <- is.null(org$go_quickgo_taxid) && is.null(org$go_gaf) && is.null(org$go_tsv) &&
     !identical(tolower(as.character(org$functional_source$type)), "amaranth_gdb_v3")
   if (no_other_go || isTRUE(pz$use_go)) {
     url <- sprintf("%s/GO/go.%s.csv.gz", base, sp)
+    go_sha <- ann_pin_sha256(
+      org, keys = c("plaza_go", "plaza"),
+      urls = unique(c(url, basename(url))),
+      explicit = pz$go_sha256, label = "PLAZA GO"
+    )
     ok <- tryCatch({
-      path <- download_cached(url, file.path(raw_dir, sprintf("plaza_go_%s.csv.gz", sp)), min_bytes = 100, timeout = 600L)
+      path <- download_cached(url, file.path(raw_dir, sprintf("plaza_go_%s.csv.gz", sp)),
+                              min_bytes = 100, timeout = 600L,
+                              expected_sha256 = go_sha, label = "PLAZA GO")
+      ann_prov_add("go", ann_source_record(
+        path = path, url = url, release = plaza_release,
+        release_source = if (!is.null(plaza_release)) "pinned" else NULL,
+        source_api = "PLAZA FTP (GO)", role = "plaza_go"
+      ))
       cmd <- sprintf("gzip -dc %s | grep -v '^#' | cut -f1,3,8", shQuote(path))
       dt <- data.table::fread(cmd = cmd, sep = "\t", header = FALSE, quote = "", fill = TRUE,
                               showProgress = FALSE, data.table = FALSE,
                               col.names = c("gene_raw", "go_id", "term_name"))
       TRUE
-    }, error = function(e) { warning("PLAZA GO failed: ", conditionMessage(e)); FALSE })
+    }, error = function(e) {
+      if (is_annotation_pin_error(e)) stop(e)
+      warning("PLAZA GO failed: ", conditionMessage(e)); FALSE
+    })
     if (ok && nrow(dt)) {
       ugenes <- unique(as.character(dt$gene_raw))
       mapped <- lookup_ids(lookup, ugenes)
@@ -1030,8 +1776,20 @@ fetch_plaza_sources <- function(org, lookup, raw_dir, sets_dir) {
   # --- PLAZA MapMan ---
   if ("mapman" %in% gs) {
     url <- sprintf("%s/MapMan/mapman.%s.csv.gz", base, sp)
+    mm_sha <- ann_pin_sha256(
+      org, keys = c("plaza_mapman", "mapman"),
+      urls = unique(c(url, basename(url))),
+      explicit = pz$mapman_sha256, label = "PLAZA MapMan"
+    )
     ok <- tryCatch({
-      path <- download_cached(url, file.path(raw_dir, sprintf("plaza_mapman_%s.csv.gz", sp)), min_bytes = 100, timeout = 300L)
+      path <- download_cached(url, file.path(raw_dir, sprintf("plaza_mapman_%s.csv.gz", sp)),
+                              min_bytes = 100, timeout = 300L,
+                              expected_sha256 = mm_sha, label = "PLAZA MapMan")
+      ann_prov_add("mapman", ann_source_record(
+        path = path, url = url, release = plaza_release,
+        release_source = if (!is.null(plaza_release)) "pinned" else NULL,
+        source_api = "PLAZA FTP (MapMan)", role = "plaza_mapman"
+      ))
       cmd <- sprintf("gzip -dc %s | grep -v '^#'", shQuote(path))
       raw <- data.table::fread(cmd = cmd, sep = "\t", header = FALSE, quote = "", fill = TRUE,
                                showProgress = FALSE, data.table = FALSE, colClasses = "character")
@@ -1040,7 +1798,10 @@ fetch_plaza_sources <- function(org, lookup, raw_dir, sets_dir) {
       raw <- raw[, 1:5]
       names(raw) <- c("id", "sp", "gene_raw", "mapman_id", "mapman_description")
       TRUE
-    }, error = function(e) { warning("PLAZA MapMan failed: ", conditionMessage(e)); FALSE })
+    }, error = function(e) {
+      if (is_annotation_pin_error(e)) stop(e)
+      warning("PLAZA MapMan failed: ", conditionMessage(e)); FALSE
+    })
     if (ok && exists("raw") && nrow(raw)) {
       ugenes <- unique(trimws(raw$gene_raw))
       mapped <- lookup_ids(lookup, ugenes)
@@ -1069,6 +1830,43 @@ build_wikipathways_sets <- function(org, lookup, gmt_path, sets_dir) {
   if (is.null(gmt_path) || !nzchar(gmt_path) || !file.exists(gmt_path)) {
     return(list(status = "skipped (WikiPathways GMT not available)", n_terms = 0L, n_genes = 0L))
   }
+  wp_meta <- NULL
+  wp_meta_file <- paste0(gmt_path, ".meta.json")
+  if (file.exists(wp_meta_file)) {
+    wp_meta <- tryCatch(jsonlite::fromJSON(wp_meta_file, simplifyVector = FALSE),
+                        error = function(e) NULL)
+  }
+  wp_sha_expected <- ann_pin_sha256(
+    org, keys = c("wikipathways", "wikipathways_gmt"),
+    urls = unique(c(gmt_path, basename(gmt_path))),
+    label = "WikiPathways GMT"
+  )
+  ann_verify_sha256(gmt_path, wp_sha_expected, label = "WikiPathways GMT")
+  wp_release_pin <- ann_pin_release(org, "wikipathways", numeric_only = FALSE)
+  wp_release_obs <- if (!is.null(wp_meta)) ann_scalar_chr(ann_or(wp_meta$release_date, wp_meta$release)) else NULL
+  if (is.null(wp_release_obs)) {
+    m <- regmatches(basename(gmt_path), regexpr("[0-9]{8}", basename(gmt_path)))
+    if (length(m) && nzchar(m)) wp_release_obs <- m[[1]]
+  }
+  if (!is.null(wp_release_pin)) {
+    if (is.null(wp_release_obs) || !identical(as.character(wp_release_pin), as.character(wp_release_obs))) {
+      ann_pin_abort(sprintf(
+        "WikiPathways release mismatch: pinned %s, observed %s (%s)",
+        wp_release_pin, ann_or(wp_release_obs, "unknown"), gmt_path
+      ))
+    }
+  }
+  ann_prov_add("wikipathways", ann_source_record(
+    path = gmt_path,
+    url = if (!is.null(wp_meta)) ann_scalar_chr(ann_or(wp_meta$source_url, wp_meta$listing_url)) else NULL,
+    release = ann_or(wp_release_pin, wp_release_obs),
+    release_source = if (!is.null(wp_release_pin)) "pinned" else if (!is.null(wp_release_obs)) "observed_metadata" else NULL,
+    source_api = "WikiPathways current GMT (fetch_wikipathways.py)",
+    tool_version = ann_tool_version_full(extra = "fetch_wikipathways.py"),
+    role = "wikipathways_gmt",
+    extra = if (!is.null(wp_meta)) list(meta_file = ann_rel_path(wp_meta_file),
+                                         meta_downloaded_utc = ann_scalar_chr(wp_meta$downloaded_utc)) else list()
+  ))
   lines <- readLines(gmt_path, warn = FALSE, encoding = "UTF-8")
   lines <- lines[nzchar(trimws(lines))]
   if (!length(lines)) return(list(status = "skipped (WikiPathways GMT is empty for species)", n_terms = 0L, n_genes = 0L))
@@ -1164,6 +1962,15 @@ fill_functional_annotation <- function(ann, org, raw_dir) {
                     error = function(e) { warning("Functional archive extraction failed: ", conditionMessage(e)); character() })
   p <- if (length(paths)) unname(paths[[member]]) else NA_character_
   if (!length(p) || is.na(p) || !file.exists(p)) return(ann)
+  ann_prov_add("annotation", ann_source_record(
+    path = functional_archive_path(org, raw_dir),
+    url = ann_scalar_chr(org$ensembl$url),
+    release = ann_pin_release(org, "ensembl"),
+    release_source = if (!is.null(ann_pin_release(org, "ensembl"))) "pinned" else NULL,
+    source_api = "AmaranthusGDB v3 archive",
+    role = "functional_archive_readable_csv",
+    extra = list(archive_member = member)
+  ))
   rd <- tryCatch(data.table::fread(p, sep = ",", header = TRUE, data.table = FALSE,
                                    showProgress = FALSE, check.names = FALSE),
                  error = function(e) NULL)
@@ -1198,10 +2005,23 @@ load_amaranth_functional_sources <- function(org, ann, lookup, raw_dir, sets_dir
                                             c(member_readable, member_eggnog, member_mercator)),
                     error = function(e) { warning("Amaranth archive extraction failed: ", conditionMessage(e)); character() })
   if (!length(paths)) return(res)
+  am_release <- ann_pin_release(org, "ensembl")
+  am_url <- ann_scalar_chr(org$ensembl$url)
+  am_record <- function(coll, role, member) {
+    ann_prov_add(coll, ann_source_record(
+      path = archive, url = am_url,
+      release = am_release,
+      release_source = if (!is.null(am_release)) "pinned" else NULL,
+      source_api = "AmaranthusGDB v3 archive",
+      role = role,
+      extra = list(archive_member = member)
+    ))
+  }
 
   # --- GO from readable CSV ---
   rd_path <- unname(paths[[member_readable]])
   if (!is.na(rd_path) && file.exists(rd_path)) {
+    am_record("go", "amaranthgdb_readable_go", member_readable)
     rd <- tryCatch(data.table::fread(rd_path, sep = ",", header = TRUE, select = c("gene_id", "GOs"),
                                      data.table = TRUE, showProgress = FALSE),
                    error = function(e) NULL)
@@ -1231,6 +2051,7 @@ load_amaranth_functional_sources <- function(org, ann, lookup, raw_dir, sets_dir
   # --- MapMan from Mercator4 result table ---
   mm_path <- unname(paths[[member_mercator]])
   if (!is.na(mm_path) && file.exists(mm_path)) {
+    am_record("mapman", "amaranthgdb_mercator4_mapman", member_mercator)
     mm <- tryCatch(data.table::fread(mm_path, sep = "\t", header = TRUE, quote = "'",
                                      data.table = TRUE, showProgress = FALSE, colClasses = "character"),
                    error = function(e) NULL)
@@ -1269,6 +2090,7 @@ load_amaranth_functional_sources <- function(org, ann, lookup, raw_dir, sets_dir
   # --- KEGG pathways from eggNOG-mapper KEGG_Pathway (map IDs) ---
   eg_path <- unname(paths[[member_eggnog]])
   if (!is.na(eg_path) && file.exists(eg_path)) {
+    am_record("kegg", "amaranthgdb_eggnog_kegg", member_eggnog)
     cmd <- sprintf("grep -v '^##' %s | sed 's/^#query/query/'", shQuote(eg_path))
     eg <- tryCatch(data.table::fread(cmd = cmd, sep = "\t", header = TRUE, quote = "", fill = TRUE,
                                      data.table = TRUE, showProgress = FALSE, colClasses = "character"),
@@ -1288,10 +2110,22 @@ load_amaranth_functional_sources <- function(org, ann, lookup, raw_dir, sets_dir
           pw_dt <- unique(data.table::data.table(gene_id = gene_exp, term_id = raw_pw))
           if (nrow(pw_dt)) {
             map_names <- character()
+            map_url <- "https://rest.kegg.jp/list/pathway/map"
+            map_sha <- ann_pin_sha256(
+              org, keys = c("kegg_list_map", "kegg_list_pathway_map"),
+              urls = unique(c(map_url, basename(map_url))), label = "KEGG list/pathway/map"
+            )
             tryCatch({
-              lf <- download_cached("https://rest.kegg.jp/list/pathway/map",
+              lf <- download_cached(map_url,
                                     file.path(raw_dir, "kegg_list_pathway_map.tsv"),
-                                    min_bytes = 20, timeout = 120L)
+                                    min_bytes = 20, timeout = 120L,
+                                    expected_sha256 = map_sha,
+                                    label = "KEGG list/pathway/map")
+              ann_prov_add("kegg", ann_source_record(
+                path = lf, url = map_url, release = ann_pin_release(org, "kegg", numeric_only = FALSE),
+                release_source = if (!is.null(ann_pin_release(org, "kegg", numeric_only = FALSE))) "pinned" else NULL,
+                source_api = "KEGG REST API https://rest.kegg.jp", role = "kegg_list_pathway_map"
+              ))
               lt <- data.table::fread(lf, sep = "\t", header = FALSE, quote = "",
                                       showProgress = FALSE, data.table = FALSE, fill = TRUE)
               if (nrow(lt) && ncol(lt) >= 2) {
@@ -1299,7 +2133,10 @@ load_amaranth_functional_sources <- function(org, ann, lookup, raw_dir, sets_dir
                 ids <- sub("^map", "map", ids)
                 map_names <- setNames(clean_kegg_pathway_name(lt[[2]]), ids)
               }
-            }, error = function(e) warning("KEGG map pathway names failed: ", conditionMessage(e)))
+            }, error = function(e) {
+              if (is_annotation_pin_error(e)) stop(e)
+              warning("KEGG map pathway names failed: ", conditionMessage(e))
+            })
             tname <- unname(map_names[pw_dt$term_id])
             tname[is.na(tname) | !nzchar(tname)] <- pw_dt$term_id[is.na(tname) | !nzchar(tname)]
             df <- data.frame(term_id = pw_dt$term_id, term_name = tname, namespace = "kegg",
@@ -1380,9 +2217,11 @@ cust_clean_token <- function(x) {
 
 cust_resolve_source <- function(root, raw_dir, s_path = NULL, s_url = NULL,
                                 filename = NULL, default_filename = "custom_input.tsv",
-                                min_bytes = 10, timeout = 1800) {
+                                min_bytes = 10, timeout = 1800,
+                                expected_sha256 = NULL, label = NULL) {
   p <- cust_chr(s_path)
   u <- cust_chr(s_url)
+  src_label <- ann_or(label, ann_or(u, p))
   if (!is.null(p)) {
     pp <- p
     if (!grepl("^(/|[A-Za-z]:)", pp)) pp <- file.path(root, pp)
@@ -1392,15 +2231,18 @@ cust_resolve_source <- function(root, raw_dir, s_path = NULL, s_url = NULL,
                   bytes = NA_real_, sha256 = NA_character_))
     }
     sz <- file.info(pp)$size
+    local_sha <- ann_sha256_file(pp)
     if (is.na(sz) || sz < min_bytes) {
       return(list(ok = FALSE, status = sprintf("source file is empty/too small: %s", p),
                   path = normalizePath(pp, winslash = "/", mustWork = FALSE),
                   source = p, source_type = "local_path",
-                  bytes = as.numeric(sz), sha256 = cust_sha256(pp)))
+                  bytes = as.numeric(sz), sha256 = local_sha))
     }
+    ann_verify_sha256(pp, expected_sha256, label = paste0(src_label, " (", p, ")"))
     return(list(ok = TRUE, status = "ok", path = normalizePath(pp, winslash = "/", mustWork = FALSE),
                 source = p, source_type = "local_path", bytes = as.numeric(sz),
-                sha256 = cust_sha256(pp)))
+                sha256 = local_sha, fetched_utc = NULL,
+                fetched_utc_source = NULL))
   }
   if (!is.null(u)) {
     fname_in <- cust_chr(filename)
@@ -1413,8 +2255,13 @@ cust_resolve_source <- function(root, raw_dir, s_path = NULL, s_url = NULL,
     }
     dest <- file.path(raw_dir, fname)
     fetched <- tryCatch(
-      download_cached(u, dest, min_bytes = min_bytes, timeout = as.integer(timeout)),
-      error = function(e) NULL
+      download_cached(u, dest, min_bytes = min_bytes, timeout = as.integer(timeout),
+                      expected_sha256 = expected_sha256,
+                      label = paste0(src_label, " (", u, ")")),
+      error = function(e) {
+        if (is_annotation_pin_error(e)) stop(e)
+        NULL
+      }
     )
     if (is.null(fetched) || !file.exists(fetched)) {
       return(list(ok = FALSE, status = sprintf("download failed: %s", u),
@@ -1422,10 +2269,14 @@ cust_resolve_source <- function(root, raw_dir, s_path = NULL, s_url = NULL,
                   bytes = NA_real_, sha256 = NA_character_))
     }
     sz <- file.info(fetched)$size
+    meta <- ann_read_download_meta(fetched)
     return(list(ok = TRUE, status = "ok",
                 path = normalizePath(fetched, winslash = "/", mustWork = FALSE),
                 source = u, source_type = "url", bytes = as.numeric(sz),
-                sha256 = cust_sha256(fetched), cache_file = fetched))
+                sha256 = ann_or(ann_sha256_file(fetched), cust_sha256(fetched)),
+                cache_file = fetched,
+                fetched_utc = if (!is.null(meta)) ann_scalar_chr(meta$fetched_utc) else NULL,
+                fetched_utc_source = if (!is.null(meta)) ann_scalar_chr(meta$fetched_utc_source) else NULL))
   }
   list(ok = FALSE, status = "no path or url configured", path = NULL, source = NULL,
        source_type = NULL, bytes = NA_real_, sha256 = NA_character_)
@@ -1433,7 +2284,7 @@ cust_resolve_source <- function(root, raw_dir, s_path = NULL, s_url = NULL,
 
 cust_resolve_ref <- function(root, raw_dir, value, filename = NULL,
                              default_filename = "custom_input.dat", min_bytes = 10,
-                             timeout = 1800) {
+                             timeout = 1800, expected_sha256 = NULL, label = NULL) {
   v <- cust_chr(value)
   if (is.null(v)) {
     return(list(ok = FALSE, status = "source reference is missing", path = NULL,
@@ -1442,10 +2293,12 @@ cust_resolve_ref <- function(root, raw_dir, value, filename = NULL,
   if (grepl("^https?://", v, ignore.case = TRUE)) {
     fname <- cust_chr(filename, sanitize_filename(v, default_filename))
     return(cust_resolve_source(root, raw_dir, NULL, v, fname, default_filename,
-                               min_bytes = min_bytes, timeout = timeout))
+                               min_bytes = min_bytes, timeout = timeout,
+                               expected_sha256 = expected_sha256, label = label))
   }
   cust_resolve_source(root, raw_dir, v, NULL, filename, default_filename,
-                      min_bytes = min_bytes, timeout = timeout)
+                      min_bytes = min_bytes, timeout = timeout,
+                      expected_sha256 = expected_sha256, label = label)
 }
 
 cust_parse_gmt_rows <- function(path, namespace, entry) {
@@ -1608,15 +2461,36 @@ cust_run_table_mapping <- function(ent, id, root, raw_dir, cache_dir, mapping_di
   map_file <- file.path(mapping_dir, paste0(id, ".tsv"))
   file_rel <- file.path("id_mappings", paste0(id, ".tsv"))
   meta <- list(id = id, method = "table", status = "failed (not run)", file = file_rel)
+  expected_sha <- ann_scalar_chr(ent$sha256)
+  if (!is.null(expected_sha)) {
+    expected_sha <- ann_norm_sha256(expected_sha, paste0("id_mapping '", id, "' source"))
+  }
+  release <- ann_scalar_chr(ent$.resolved_release)
   source <- cust_resolve_source(
     root, raw_dir, ent$path, ent$url, ent$filename,
     paste0("id_map_", id, ".tsv"), min_bytes = 5,
-    timeout = cust_num(ent$timeout, 1800)
+    timeout = cust_num(ent$timeout, 1800),
+    expected_sha256 = expected_sha,
+    label = paste0("id_mapping '", id, "' source")
   )
   meta$source_file <- source$source
   meta$source_type <- source$source_type
   meta$source_sha256 <- source$sha256
   meta$source_bytes <- source$bytes
+  meta$source_release <- release
+  meta$source_fetched_utc <- source$fetched_utc
+  meta$tool_version <- ann_tool_version_full()
+  if (isTRUE(source$ok)) {
+    ann_prov_add(paste0("id_map:", id), ann_source_record(
+      path = if (identical(source$source_type, "url")) source$path else source$path,
+      url = if (identical(source$source_type, "url")) source$source else NULL,
+      release = release,
+      release_source = if (!is.null(release)) "configured" else NULL,
+      source_api = if (identical(source$source_type, "url")) "HTTP mapping table" else "local mapping table",
+      role = "id_mapping_source",
+      sha256 = source$sha256
+    ))
+  }
   if (!isTRUE(source$ok)) {
     meta$status <- paste0("failed (", source$status, ")")
     if (file.exists(map_file)) unlink(map_file)
@@ -1705,7 +2579,8 @@ cust_run_table_mapping <- function(ent, id, root, raw_dir, cache_dir, mapping_di
   meta$evalue_column <- evalue_col
   meta$score_direction <- if (!is.null(evalue_col) || !is.null(score_col)) score_dir else NULL
   meta$max_evalue <- if (is.na(max_evalue)) NULL else max_evalue
-  meta$mapping_sha256 <- cust_sha256(map_file)
+  meta$mapping_sha256 <- ann_or(ann_sha256_file(map_file), cust_sha256(map_file))
+  meta$tool_version <- ann_tool_version_full()
   list(map = out_dt, meta = meta)
 }
 
@@ -1722,16 +2597,44 @@ cust_run_diamond_mapping <- function(ent, id, root, raw_dir, cache_dir, mapping_
     if (file.exists(meta_file)) unlink(meta_file)
     return(list(map = cust_mapping_empty(), meta = meta))
   }
+  q_expected <- ann_scalar_chr(ent$query_sha256)
+  if (!is.null(q_expected)) q_expected <- ann_norm_sha256(q_expected, paste0("id_mapping '", id, "' query_fasta"))
+  s_expected <- ann_scalar_chr(ent$subject_sha256)
+  if (!is.null(s_expected)) s_expected <- ann_norm_sha256(s_expected, paste0("id_mapping '", id, "' subject_fasta"))
   q_src <- cust_resolve_ref(root, raw_dir, q_val, ent$query_filename,
                             paste0("diamond_", id, "_query.faa"), min_bytes = 20,
-                            timeout = cust_num(ent$timeout, 1800))
+                            timeout = cust_num(ent$timeout, 1800),
+                            expected_sha256 = q_expected,
+                            label = paste0("id_mapping '", id, "' query_fasta"))
   s_src <- cust_resolve_ref(root, raw_dir, s_val, ent$subject_filename,
                             paste0("diamond_", id, "_subject.faa"), min_bytes = 20,
-                            timeout = cust_num(ent$timeout, 1800))
+                            timeout = cust_num(ent$timeout, 1800),
+                            expected_sha256 = s_expected,
+                            label = paste0("id_mapping '", id, "' subject_fasta"))
+  release <- ann_scalar_chr(ent$.resolved_release)
   meta$query_fasta <- q_src$source
   meta$query_sha256 <- q_src$sha256
   meta$subject_fasta <- s_src$source
   meta$subject_sha256 <- s_src$sha256
+  meta$source_release <- release
+  if (isTRUE(q_src$ok)) {
+    ann_prov_add(paste0("id_map:", id), ann_source_record(
+      path = q_src$path,
+      url = if (identical(q_src$source_type, "url")) q_src$source else NULL,
+      release = release, release_source = if (!is.null(release)) "configured" else NULL,
+      source_api = if (identical(q_src$source_type, "url")) "HTTP query FASTA" else "local query FASTA",
+      role = "id_mapping_query_fasta", sha256 = q_src$sha256
+    ))
+  }
+  if (isTRUE(s_src$ok)) {
+    ann_prov_add(paste0("id_map:", id), ann_source_record(
+      path = s_src$path,
+      url = if (identical(s_src$source_type, "url")) s_src$source else NULL,
+      release = release, release_source = if (!is.null(release)) "configured" else NULL,
+      source_api = if (identical(s_src$source_type, "url")) "HTTP subject FASTA" else "local subject FASTA",
+      role = "id_mapping_subject_fasta", sha256 = s_src$sha256
+    ))
+  }
   if (!isTRUE(q_src$ok) || !isTRUE(s_src$ok)) {
     meta$status <- sprintf("failed (query: %s; subject: %s)", q_src$status, s_src$status)
     if (file.exists(map_file)) unlink(map_file)
@@ -1880,7 +2783,8 @@ cust_run_diamond_mapping <- function(ent, id, root, raw_dir, cache_dir, mapping_
   }
   cust_write_mapping_file(out_dt, map_file)
   meta$status <- "ok (diamond)"
-  meta$file_sha256 <- cust_sha256(map_file)
+  meta$file_sha256 <- ann_or(ann_sha256_file(map_file), cust_sha256(map_file))
+  meta$tool_version_full <- ann_tool_version_full(extra = paste0(ann_or(meta$tool, "diamond"), " ", ann_or(meta$tool_version, "")))
   meta$n_pairs <- as.integer(nrow(out_dt))
   meta$n_query_genes <- as.integer(length(unique(query_ids)))
   meta$n_source_ids <- as.integer(length(unique(out_dt$from_id)))
@@ -1917,11 +2821,47 @@ cust_build_id_mappings <- function(root, org, raw_dir, cache_dir) {
     seen <- c(seen, id)
     method <- tolower(cust_chr(ent$method, "table"))
     file_rel <- file.path("id_mappings", paste0(id, ".tsv"))
+    ent_pinned <- ent
+    # Resolve profile-level release/checksum pins for this mapping id.
+    ent_pinned$.resolved_release <- ann_pin_release(org, id, explicit = ent$release,
+                                                    numeric_only = FALSE)
+    if (identical(method, "table")) {
+      configured_urls <- unique(Filter(Negate(is.null), list(
+        ann_scalar_chr(ent$url), ann_scalar_chr(ent$path)
+      )))
+      pins_sha <- ann_pin_sha256(
+        org, keys = c(id, paste0("id_mapping:", id), "id_mapping"),
+        urls = unique(c(ann_scalar_chr(ent$url), basename(ann_scalar_chr(ent$url) %||% ""))),
+        explicit = ent$sha256, label = paste0("id_mapping '", id, "' source")
+      )
+      ent_pinned$sha256 <- pins_sha
+      p <- ann_pins_map(org)
+      if (is.list(p$urls) && id %in% names(p$urls)) {
+        pin_u <- ann_pin_url(org, id, configured = configured_urls)
+        ent_pinned$url <- pin_u
+        ent_pinned$path <- NULL
+      }
+    } else if (identical(method, "diamond")) {
+      ent_pinned$query_sha256 <- ann_pin_sha256(
+        org, keys = c(paste0(id, ":query"), id, "id_mapping_query"),
+        urls = unique(c(ann_scalar_chr(ent$query_fasta) %||% "",
+                        basename(ann_scalar_chr(ent$query_fasta) %||% ""))),
+        explicit = ent$query_sha256,
+        label = paste0("id_mapping '", id, "' query_fasta")
+      ) %||% ann_scalar_chr(ent$query_sha256)
+      ent_pinned$subject_sha256 <- ann_pin_sha256(
+        org, keys = c(paste0(id, ":subject"), id, "id_mapping_subject"),
+        urls = unique(c(ann_scalar_chr(ent$subject_fasta) %||% "",
+                        basename(ann_scalar_chr(ent$subject_fasta) %||% ""))),
+        explicit = ent$subject_sha256,
+        label = paste0("id_mapping '", id, "' subject_fasta")
+      ) %||% ann_scalar_chr(ent$subject_sha256)
+    }
     res <- tryCatch({
       if (identical(method, "table")) {
-        cust_run_table_mapping(ent, id, root, raw_dir, cache_dir, mapping_dir)
+        cust_run_table_mapping(ent_pinned, id, root, raw_dir, cache_dir, mapping_dir)
       } else if (identical(method, "diamond")) {
-        cust_run_diamond_mapping(ent, id, root, raw_dir, cache_dir, mapping_dir)
+        cust_run_diamond_mapping(ent_pinned, id, root, raw_dir, cache_dir, mapping_dir)
       } else {
         if (file.exists(file.path(mapping_dir, paste0(id, ".tsv")))) {
           unlink(file.path(mapping_dir, paste0(id, ".tsv")))
@@ -1934,6 +2874,7 @@ cust_build_id_mappings <- function(root, org, raw_dir, cache_dir) {
                          status = sprintf("failed (unsupported id mapping method '%s')", method)))
       }
     }, error = function(e) {
+      if (is_annotation_pin_error(e)) stop(e)
       if (file.exists(file.path(mapping_dir, paste0(id, ".tsv")))) {
         unlink(file.path(mapping_dir, paste0(id, ".tsv")))
       }
@@ -1947,6 +2888,12 @@ cust_build_id_mappings <- function(root, org, raw_dir, cache_dir) {
     res$meta$id <- id
     res$meta$method <- method
     res$meta$file <- file_rel
+    if (is.null(res$meta$tool_version_full)) res$meta$tool_version_full <- ann_tool_version_full()
+    res$meta$provenance <- ann_prov_summary(
+      paste0("id_map:", id), res$meta,
+      collection_rel = if (file.exists(file.path(cache_dir, file_rel))) file_rel else NULL,
+      collection_path = file.path(cache_dir, file_rel)
+    )
     results[[id]] <- res
     statuses[[id]] <- res$meta
     annotation_log(sprintf("ID mapping '%s' (%s): %s", id, method, res$meta$status))
@@ -1989,10 +2936,30 @@ cust_build_custom_gene_sets <- function(root, org, lookup, raw_dir, cache_dir, i
       annotation_log(sprintf("Custom gene set '%s': %s", id, statuses[[id]]$status))
       next
     }
+    p_map <- ann_pins_map(org)
+    release <- ann_pin_release(org, id, explicit = ent$release, numeric_only = FALSE)
+    expected_sha <- ann_pin_sha256(
+      org, keys = c(id, paste0("custom:", id), paste0("custom_gene_set:", id),
+                    "custom_gene_sets"),
+      urls = unique(c(ann_scalar_chr(ent$url) %||% "", basename(ann_scalar_chr(ent$url) %||% ""))),
+      explicit = ent$sha256, label = paste0("custom gene set '", id, "'")
+    )
+    s_path <- ent$path
+    s_url <- ent$url
+    if (is.list(p_map$urls) && id %in% names(p_map$urls)) {
+      configured_urls <- unique(Filter(Negate(is.null), list(
+        ann_scalar_chr(ent$url), ann_scalar_chr(ent$path)
+      )))
+      pin_u <- ann_pin_url(org, id, configured = configured_urls)
+      s_url <- pin_u
+      s_path <- NULL
+    }
     source <- cust_resolve_source(
-      root, raw_dir, ent$path, ent$url, ent$filename,
+      root, raw_dir, s_path, s_url, ent$filename,
       paste0("custom_set_", id, ".tsv"), min_bytes = 10,
-      timeout = cust_num(ent$timeout, 1800)
+      timeout = cust_num(ent$timeout, 1800),
+      expected_sha256 = expected_sha,
+      label = paste0("custom gene set '", id, "'")
     )
     meta <- c(base_meta, list(
       source_file = source$source,
@@ -2000,9 +2967,23 @@ cust_build_custom_gene_sets <- function(root, org, lookup, raw_dir, cache_dir, i
       source_url = if (identical(source$source_type, "url")) source$source else NULL,
       source_sha256 = source$sha256,
       source_bytes = source$bytes,
+      source_release = release,
+      source_fetched_utc = source$fetched_utc,
+      tool_version = ann_tool_version_full(),
       id_map = cust_chr(if (is.null(ent$id_map)) ent$id_mapping else ent$id_map),
       status = "failed (not run)"
     ))
+    if (isTRUE(source$ok)) {
+      ann_prov_add(id, ann_source_record(
+        path = source$path,
+        url = if (identical(source$source_type, "url")) source$source else NULL,
+        release = release,
+        release_source = if (!is.null(release)) "configured" else NULL,
+        source_api = if (identical(source$source_type, "url")) "HTTP custom collection" else "local custom collection",
+        role = "custom_gene_set_source",
+        sha256 = source$sha256
+      ))
+    }
     if (!isTRUE(source$ok)) {
       meta$status <- paste0("failed (", source$status, ")")
       meta$n_terms <- 0L; meta$n_genes <- 0L; meta$n_pairs <- 0L
@@ -2117,6 +3098,25 @@ cust_build_custom_gene_sets <- function(root, org, lookup, raw_dir, cache_dir, i
     meta$n_genes <- as.integer(st$n_genes)
     meta$n_pairs <- as.integer(st$n_pairs)
     meta$n_target_genes <- as.integer(length(unique(final$gene_id)))
+    if (!is.null(map_id)) {
+      map_meta <- id_map_results[[map_id]]$meta
+      map_tool <- ann_or(ann_scalar_chr(map_meta$tool_version_full),
+                         ann_scalar_chr(map_meta$tool_version))
+      ann_prov_add(id, ann_source_record(
+        path = NULL,
+        source_api = paste0("ID mapping projection via '", map_id, "'"),
+        role = "id_mapping_projection",
+        release = ann_scalar_chr(map_meta$source_release),
+        release_source = if (!is.null(ann_scalar_chr(map_meta$source_release))) "projection_mapping" else NULL,
+        sha256 = ann_scalar_chr(map_meta$mapping_sha256),
+        tool_version = ann_tool_version_full(extra = map_tool),
+        extra = list(mapping_id = map_id, mapping_file = map_meta$file,
+                     mapping_status = map_meta$status)
+      ))
+      if (!is.null(map_tool) && nzchar(map_tool)) {
+        meta$tool_version <- paste(meta$tool_version, map_tool, sep = "; ")
+      }
+    }
     statuses[[id]] <- meta
     annotation_log(sprintf("Custom gene set '%s' (%s): %d terms, %d genes, %d pairs; source genes mapped %d/%d",
                            id, meta$format, st$n_terms, st$n_genes, st$n_pairs,
@@ -2130,6 +3130,7 @@ cust_build_custom_gene_sets <- function(root, org, lookup, raw_dir, cache_dir, i
 # ---------------------------------------------------------------------------
 build_annotation_resources <- function(root, org, gmt_path = NULL, force = FALSE) {
   root <- normalizePath(root, winslash = "/", mustWork = TRUE)
+  ann_prov_reset(root)
   cache_dir <- organism_cache_dir(root, org)
   raw_dir <- raw_cache_dir(root)
   sets_dir <- file.path(cache_dir, "sets")
@@ -2147,6 +3148,7 @@ build_annotation_resources <- function(root, org, gmt_path = NULL, force = FALSE
   id_mapping_res <- tryCatch(
     cust_build_id_mappings(root, org, raw_dir, cache_dir),
     error = function(e) {
+      if (is_annotation_pin_error(e)) stop(e)
       warning("ID mapping block failed: ", conditionMessage(e))
       list(results = list(), statuses = list())
     }
@@ -2154,6 +3156,7 @@ build_annotation_resources <- function(root, org, gmt_path = NULL, force = FALSE
 
   func_res <- tryCatch(load_amaranth_functional_sources(org, ann, lookup, raw_dir, sets_dir),
                        error = function(e) {
+                         if (is_annotation_pin_error(e)) stop(e)
                          warning("Functional annotation block failed: ", conditionMessage(e))
                          list(go = NULL, mapman_status = NULL, kegg_status = NULL)
                        })
@@ -2170,6 +3173,12 @@ build_annotation_resources <- function(root, org, gmt_path = NULL, force = FALSE
       df <- data.frame(term_id = terms[keep], term_name = terms[keep],
                        namespace = "interpro", gene_id = genes_exp[keep],
                        stringsAsFactors = FALSE)
+      ann_table_path <- file.path(cache_dir, "annotation.tsv")
+      ann_prov_add("interpro", ann_source_record(
+        path = if (file.exists(ann_table_path)) ann_table_path else NULL,
+        source_api = "derived from annotation.tsv descriptions",
+        role = "annotation_description_terms"
+      ))
       st <- write_sets_tsv(df, file.path(sets_dir, "interpro.tsv.gz"))
       collection_status$interpro <- list(
         status = if (st$n_terms > 0) "ok (InterPro descriptions)" else "skipped (no InterPro descriptions)",
@@ -2183,27 +3192,80 @@ build_annotation_resources <- function(root, org, gmt_path = NULL, force = FALSE
   # ---- GO sources ------------------------------------------------------------
   go_sources <- list()
   go_labels <- character()
+  p_map <- ann_pins_map(org)
   # EBI QuickGO download by NCBI taxid (fast mirror-friendly GAF 2.2)
   quickgo_tid <- org$go_quickgo_taxid
   if (!is.null(quickgo_tid) && nzchar(as.character(quickgo_tid))) {
     qurl <- sprintf("https://www.ebi.ac.uk/QuickGO/services/annotation/downloadSearch?taxonId=%s&format=gaf",
                     as.character(quickgo_tid))
     qfname <- sprintf("quickgo_%s.gaf", as.character(quickgo_tid))
-    qpath <- tryCatch(download_cached(qurl, file.path(raw_dir, qfname), min_bytes = 100,
-                                      timeout = 300L, accept = "text/gaf"),
-                      error = function(e) { warning(sprintf("QuickGO download failed (%s): %s", qurl, conditionMessage(e))); NULL })
+    q_expected <- ann_pin_sha256(
+      org, keys = c("go_quickgo", "quickgo", "go"), urls = qurl,
+      explicit = ann_or(org$go_quickgo_sha256, NULL),
+      label = "QuickGO GAF"
+    )
+    q_release <- ann_pin_release(org, "go", numeric_only = FALSE)
+    qpath <- tryCatch(
+      download_cached(qurl, file.path(raw_dir, qfname), min_bytes = 100,
+                      timeout = 300L, accept = "text/gaf",
+                      expected_sha256 = q_expected, label = "QuickGO GAF"),
+      error = function(e) {
+        if (is_annotation_pin_error(e)) stop(e)
+        warning(sprintf("QuickGO download failed (%s): %s", qurl, conditionMessage(e))); NULL
+      }
+    )
     if (!is.null(qpath)) {
+      ann_prov_add("go", ann_source_record(
+        path = qpath, url = qurl, release = q_release,
+        release_source = if (!is.null(q_release)) "pinned" else NULL,
+        source_api = "EBI QuickGO API", role = "quickgo_gaf"
+      ))
       rec <- tryCatch(parse_gaf_go(qpath, lookup, label = qfname), error = function(e) { warning("QuickGO GAF parse failed: ", conditionMessage(e)); NULL })
       if (!is.null(rec) && nrow(rec)) { go_sources[[length(go_sources) + 1L]] <- rec; go_labels <- c(go_labels, paste0("QuickGO taxid:", quickgo_tid)) }
     }
   }
-  go_gafs <- as.character(unlist(org$go_gaf))
-  if (length(go_gafs)) {
-    for (u in go_gafs[nzchar(go_gafs)]) {
-      fname <- sanitize_filename(u, "annotations.gaf.gz")
-      path <- tryCatch(download_cached(u, file.path(raw_dir, fname), min_bytes = 100, timeout = 1800L),
-                       error = function(e) { warning(sprintf("GO GAF download failed (%s): %s", u, conditionMessage(e))); NULL })
+  go_gaf_entries <- org$go_gaf
+  if (is.null(go_gaf_entries)) go_gaf_entries <- list()
+  if (!is.list(go_gaf_entries)) go_gaf_entries <- as.list(as.character(go_gaf_entries))
+  if (is.list(go_gaf_entries) && !is.null(go_gaf_entries$url)) go_gaf_entries <- list(go_gaf_entries)
+  go_gaf_urls <- vapply(go_gaf_entries, function(ent) {
+    if (is.list(ent)) ann_or(ann_scalar_chr(ent$url), "") else ann_or(ann_scalar_chr(ent), "")
+  }, character(1))
+  if (is.list(p_map$urls) && "go_gaf" %in% names(p_map$urls)) {
+    pinned_go_gaf <- ann_pin_url(org, "go_gaf", configured = go_gaf_urls[nzchar(go_gaf_urls)])
+    if (!any(nzchar(go_gaf_urls))) {
+      go_gaf_entries <- list(list(url = pinned_go_gaf))
+      go_gaf_urls <- pinned_go_gaf
+    }
+  }
+  if (length(go_gaf_entries)) {
+    for (idx in seq_along(go_gaf_entries)) {
+      ent <- go_gaf_entries[[idx]]
+      u <- if (is.list(ent)) ann_scalar_chr(ent$url) else ann_scalar_chr(ent)
+      if (is.null(u) || !nzchar(u)) next
+      ent <- if (is.list(ent)) ent else list()
+      fname <- if (!is.null(ent$filename) && nzchar(as.character(ent$filename))) as.character(ent$filename) else sanitize_filename(u, "annotations.gaf.gz")
+      rel <- ann_pin_release(org, "go", explicit = ent$release, numeric_only = FALSE)
+      expected <- ann_pin_sha256(
+        org, keys = c("go_gaf", "go"),
+        urls = unique(c(u, basename(u))),
+        explicit = ent$sha256,
+        label = paste0("GO GAF ", u)
+      )
+      path <- tryCatch(
+        download_cached(u, file.path(raw_dir, fname), min_bytes = 100, timeout = 1800L,
+                        expected_sha256 = expected, label = paste0("GO GAF ", u)),
+        error = function(e) {
+          if (is_annotation_pin_error(e)) stop(e)
+          warning(sprintf("GO GAF download failed (%s): %s", u, conditionMessage(e))); NULL
+        }
+      )
       if (!is.null(path)) {
+        ann_prov_add("go", ann_source_record(
+          path = path, url = u, release = rel,
+          release_source = if (!is.null(rel)) "pinned" else NULL,
+          source_api = "GO GAF 2.x", role = "gaf"
+        ))
         rec <- tryCatch(parse_gaf_go(path, lookup, label = fname), error = function(e) { warning("GAF parse failed: ", conditionMessage(e)); NULL })
         if (!is.null(rec) && nrow(rec)) { go_sources[[length(go_sources) + 1L]] <- rec; go_labels <- c(go_labels, fname) }
       }
@@ -2212,12 +3274,39 @@ build_annotation_resources <- function(root, org, gmt_path = NULL, force = FALSE
   go_tsvs <- org$go_tsv
   if (!is.null(go_tsvs) && length(go_tsvs)) {
     if (is.list(go_tsvs) && !is.null(go_tsvs$url)) go_tsvs <- list(go_tsvs)
+    go_tsv_urls <- vapply(go_tsvs, function(ent) {
+      if (is.list(ent)) ann_or(ann_scalar_chr(ent$url), "") else ann_or(ann_scalar_chr(ent), "")
+    }, character(1))
+    if (is.list(p_map$urls) && "go_tsv" %in% names(p_map$urls)) {
+      pinned_go_tsv <- ann_pin_url(org, "go_tsv", configured = go_tsv_urls[nzchar(go_tsv_urls)])
+      if (length(go_tsvs) == 1L && is.list(go_tsvs[[1]])) go_tsvs[[1]]$url <- pinned_go_tsv
+    }
     for (ent in go_tsvs) {
-      u <- as.character(ent$url)
+      ent <- if (is.list(ent)) ent else list(url = ent)
+      u <- ann_scalar_chr(ent$url)
+      if (is.null(u)) next
       fname <- if (!is.null(ent$filename) && nzchar(as.character(ent$filename))) as.character(ent$filename) else sanitize_filename(u, "go_table.tsv")
-      path <- tryCatch(download_cached(u, file.path(raw_dir, fname), min_bytes = 100, timeout = 1800L),
-                       error = function(e) { warning(sprintf("GO TSV download failed (%s): %s", u, conditionMessage(e))); NULL })
+      rel <- ann_pin_release(org, "go", explicit = ent$release, numeric_only = FALSE)
+      expected <- ann_pin_sha256(
+        org, keys = c("go_tsv", "go"),
+        urls = unique(c(u, basename(u))),
+        explicit = ent$sha256,
+        label = paste0("GO TSV ", u)
+      )
+      path <- tryCatch(
+        download_cached(u, file.path(raw_dir, fname), min_bytes = 100, timeout = 1800L,
+                        expected_sha256 = expected, label = paste0("GO TSV ", u)),
+        error = function(e) {
+          if (is_annotation_pin_error(e)) stop(e)
+          warning(sprintf("GO TSV download failed (%s): %s", u, conditionMessage(e))); NULL
+        }
+      )
       if (is.null(path)) next
+      ann_prov_add("go", ann_source_record(
+        path = path, url = u, release = rel,
+        release_source = if (!is.null(rel)) "pinned" else NULL,
+        source_api = "custom GO TSV", role = "go_tsv"
+      ))
       fmt <- if (!is.null(ent$format)) as.character(ent$format) else "linum_go"
       rec <- tryCatch(if (identical(fmt, "linum_go")) parse_go_tsv_linum(path, lookup) else parse_go_tsv_linum(path, lookup),
                       error = function(e) { warning("GO TSV parse failed: ", conditionMessage(e)); NULL })
@@ -2229,7 +3318,11 @@ build_annotation_resources <- function(root, org, gmt_path = NULL, force = FALSE
     go_labels <- c(go_labels, "AmaranthusGDB readable GO")
   }
   # PLAZA GO (also gives MapMan)
-  plaza_res <- tryCatch(fetch_plaza_sources(org, lookup, raw_dir, sets_dir), error = function(e) { warning("PLAZA block failed: ", conditionMessage(e)); list(go = NULL, mapman = NULL) })
+  plaza_res <- tryCatch(fetch_plaza_sources(org, lookup, raw_dir, sets_dir),
+                        error = function(e) {
+                          if (is_annotation_pin_error(e)) stop(e)
+                          warning("PLAZA block failed: ", conditionMessage(e)); list(go = NULL, mapman = NULL)
+                        })
   if (!is.null(plaza_res$go) && nrow(plaza_res$go)) {
     go_sources[[length(go_sources) + 1L]] <- plaza_res$go
     go_labels <- c(go_labels, "PLAZA GO")
@@ -2241,6 +3334,9 @@ build_annotation_resources <- function(root, org, gmt_path = NULL, force = FALSE
     if (!is.null(rec) && nrow(rec)) {
       go_sources[[length(go_sources) + 1L]] <- rec
       go_labels <- c(go_labels, paste0(org$orgdb$package, " GOALL"))
+      go_pkg <- ann_orgdb_source_record(org$orgdb$package, role = "orgdb_goall",
+                                        api = "Bioconductor OrgDb GOALL")
+      if (!is.null(go_pkg)) ann_prov_add("go", go_pkg)
     }
   }
   if (length(go_sources)) {
@@ -2272,7 +3368,10 @@ build_annotation_resources <- function(root, org, gmt_path = NULL, force = FALSE
     st_kegg <- func_res$kegg_status
   } else if (length(org$ko_tsv)) {
     st_kegg <- tryCatch(parse_ko_tsv_sets(org, lookup, raw_dir, sets_dir),
-                        error = function(e) { warning("KO table block failed: ", conditionMessage(e)); list(status = paste0("failed (", conditionMessage(e), ")"), n_terms = 0L, n_genes = 0L) })
+                        error = function(e) {
+                          if (is_annotation_pin_error(e)) stop(e)
+                          warning("KO table block failed: ", conditionMessage(e)); list(status = paste0("failed (", conditionMessage(e), ")"), n_terms = 0L, n_genes = 0L)
+                        })
     if (is.null(st_kegg)) st_kegg <- list(status = "skipped (empty KO table)", n_terms = 0L, n_genes = 0L)
   } else {
     mode <- tolower(as.character(if (is.null(org$kegg$mode)) "rest" else org$kegg$mode))
@@ -2282,7 +3381,10 @@ build_annotation_resources <- function(root, org, gmt_path = NULL, force = FALSE
       st_kegg <- list(status = "skipped (no KO table/annotation for organism)", n_terms = 0L, n_genes = 0L)
     } else {
       st_kegg <- tryCatch(build_kegg_rest_sets(org, ann, lookup, raw_dir, sets_dir),
-                          error = function(e) { warning("KEGG REST block failed: ", conditionMessage(e)); list(status = paste0("failed (", conditionMessage(e), ")"), n_terms = 0L, n_genes = 0L) })
+                          error = function(e) {
+                            if (is_annotation_pin_error(e)) stop(e)
+                            warning("KEGG REST block failed: ", conditionMessage(e)); list(status = paste0("failed (", conditionMessage(e), ")"), n_terms = 0L, n_genes = 0L)
+                          })
     }
   }
   collection_status$kegg <- st_kegg
@@ -2294,7 +3396,10 @@ build_annotation_resources <- function(root, org, gmt_path = NULL, force = FALSE
   # ---- Plant Reactome --------------------------------------------------------
   if (!is.null(org$plant_reactome)) {
     st_pr <- tryCatch(build_plant_reactome_sets(org, lookup, raw_dir, sets_dir),
-                      error = function(e) { warning("Plant Reactome failed: ", conditionMessage(e)); list(status = paste0("failed (", conditionMessage(e), ")"), n_terms = 0L, n_genes = 0L) })
+                      error = function(e) {
+                        if (is_annotation_pin_error(e)) stop(e)
+                        warning("Plant Reactome failed: ", conditionMessage(e)); list(status = paste0("failed (", conditionMessage(e), ")"), n_terms = 0L, n_genes = 0L)
+                      })
     if (is.null(st_pr)) st_pr <- list(status = "skipped (not configured)", n_terms = 0L, n_genes = 0L)
     collection_status$plant_reactome <- st_pr
   } else {
@@ -2313,7 +3418,10 @@ build_annotation_resources <- function(root, org, gmt_path = NULL, force = FALSE
 
   # ---- WikiPathways ------------------------------------------------------------
   st_wp <- tryCatch(build_wikipathways_sets(org, lookup, gmt_path, sets_dir),
-                    error = function(e) { warning("WikiPathways sets failed: ", conditionMessage(e)); list(status = paste0("failed (", conditionMessage(e), ")"), n_terms = 0L, n_genes = 0L) })
+                    error = function(e) {
+                      if (is_annotation_pin_error(e)) stop(e)
+                      warning("WikiPathways sets failed: ", conditionMessage(e)); list(status = paste0("failed (", conditionMessage(e), ")"), n_terms = 0L, n_genes = 0L)
+                    })
   if (is.null(st_wp)) st_wp <- list(status = "skipped (not applicable for organism)", n_terms = 0L, n_genes = 0L)
   collection_status$wikipathways <- st_wp
 
@@ -2321,6 +3429,7 @@ build_annotation_resources <- function(root, org, gmt_path = NULL, force = FALSE
   custom_res <- tryCatch(
     cust_build_custom_gene_sets(root, org, lookup, raw_dir, cache_dir, id_mapping_res$results),
     error = function(e) {
+      if (is_annotation_pin_error(e)) stop(e)
       warning("Custom gene sets block failed: ", conditionMessage(e))
       list(statuses = list())
     }
@@ -2328,6 +3437,71 @@ build_annotation_resources <- function(root, org, gmt_path = NULL, force = FALSE
   if (length(custom_res$statuses)) {
     for (nm in names(custom_res$statuses)) collection_status[[nm]] <- custom_res$statuses[[nm]]
   }
+
+  # ---- provenance enrichment ---------------------------------------------------
+  for (nm in names(collection_status)) {
+    st <- collection_status[[nm]]
+    if (!is.list(st)) st <- list(status = st)
+    src_key <- if (grepl("^go_(bp|cc|mf)$", nm)) "go" else nm
+    if (!length(ann_prov_records(src_key)) &&
+        (!is.null(st$source_file) || !is.null(st$source_url) ||
+         !is.null(st$source_sha256) || !is.null(st$source_type))) {
+      sf <- ann_scalar_chr(st$source_file)
+      url <- ann_scalar_chr(st$source_url)
+      path <- NULL
+      if (!is.null(sf) && !grepl("^https?://", sf)) {
+        cand <- sf
+        if (!grepl("^(/|[A-Za-z]:)", cand)) cand <- file.path(root, cand)
+        if (file.exists(cand)) path <- cand
+      }
+      srel <- ann_scalar_chr(st$source_release)
+      ann_prov_add(src_key, ann_source_record(
+        path = path, url = url, release = srel,
+        release_source = if (!is.null(srel)) "configured" else NULL,
+        source_api = if (!is.null(url)) "HTTP custom collection" else "local custom collection",
+        role = "custom_gene_set_source",
+        sha256 = ann_scalar_chr(st$source_sha256),
+        tool_version = ann_scalar_chr(st$tool_version),
+        extra = list(source_file = sf, source_type = st$source_type)
+      ))
+    }
+    coll_rel <- NULL
+    coll_path <- NULL
+    if (!identical(nm, "go")) {
+      cand_rel <- paste0("sets/", nm, ".tsv.gz")
+      cand_path <- file.path(cache_dir, cand_rel)
+      if (file.exists(cand_path)) {
+        coll_rel <- cand_rel
+        coll_path <- cand_path
+      }
+    }
+    prov <- ann_prov_summary(src_key, st, collection_rel = coll_rel,
+                             collection_path = coll_path)
+    if (is.null(ann_scalar_chr(st$source_url))) {
+      pu <- ann_scalar_chr(prov$source_url)
+      if (!is.null(pu)) st$source_url <- pu
+    }
+    if (is.null(ann_scalar_chr(st$release)) && !is.null(prov$release)) {
+      st$release <- prov$release
+    }
+    st$provenance <- prov
+    collection_status[[nm]] <- st
+  }
+
+  pins_cfg <- tryCatch(ann_pins_map(org), error = function(e) list())
+  pins_effective <- list(
+    configured = pins_cfg,
+    ensembl_release = tryCatch(ann_pin_release(org, "ensembl"), error = function(e) NULL),
+    ensembl_url = tryCatch({
+      ens <- org$ensembl
+      configured <- if (is.list(ens) && identical(tolower(ann_or(ann_scalar_chr(ens$source), "")), "custom") &&
+                        !is.null(ann_scalar_chr(ens$url))) ann_scalar_chr(ens$url) else character()
+      v <- ann_pin_url(org, "ensembl", configured = configured)
+      if (length(v)) v[[1]] else NULL
+    }, error = function(e) NULL)
+  )
+  ann_table_path <- file.path(cache_dir, "annotation.tsv")
+  ann_sources <- ann_prov_dedup(ann_prov_records("annotation"))
 
   # ---- manifest ----------------------------------------------------------------
   manifest <- list(
@@ -2343,8 +3517,24 @@ build_annotation_resources <- function(root, org, gmt_path = NULL, force = FALSE
     n_genes_with_symbol = sum(!is.na(ann$symbol) & nzchar(ann$symbol)),
     n_genes_with_entrez = sum(!is.na(ann$entrez) & nzchar(ann$entrez)),
     gene_sets = as.list(gs),
+    pins = pins_effective,
+    annotation = list(
+      table = "annotation.tsv",
+      sha256 = if (file.exists(ann_table_path)) ann_sha256_file(ann_table_path) else NULL,
+      bytes = if (file.exists(ann_table_path)) as.numeric(file.info(ann_table_path)$size) else NULL,
+      sources = ann_sources,
+      tool = ann_tool_version_full()
+    ),
     collections = collection_status,
-    id_mappings = id_mapping_res$statuses
+    id_mappings = id_mapping_res$statuses,
+    tool_versions = ann_tool_versions(),
+    provenance_policy = list(
+      checksum_algorithm = "sha256",
+      checksum_mismatch = "fatal (rtrans_pin_error)",
+      release_mismatch = "fatal (rtrans_pin_error)",
+      fetched_utc = "UTC ISO-8601 from _raw/<file>.meta.json sidecar or file mtime",
+      unpinned_sources = "recorded with observed values; drift is visible in this manifest"
+    )
   )
   write_json_file(manifest, file.path(cache_dir, "annotation.manifest.json"))
   annotation_log(sprintf("Done: %d genes; collections: %s", nrow(ann),

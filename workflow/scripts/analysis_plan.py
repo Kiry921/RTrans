@@ -351,6 +351,44 @@ def custom_annotation_local_inputs(profile, root):
     return out
 
 
+def annotation_pin_local_inputs(profile, root):
+    """Local files referenced by profile pins/local annotation sources (#37).
+
+    Includes ensembl.local_path and a local annotation_tsv (string or mapping)
+    so editing them triggers annotation_resources regeneration. URLs are skipped.
+    """
+    out = []
+    seen = set()
+    root = Path(root)
+
+    def _add(value):
+        if not isinstance(value, str):
+            return
+        s = value.strip()
+        if not s or re.match(r"^https?://", s, re.I):
+            return
+        p = Path(s)
+        if not p.is_absolute():
+            p = root / p
+        key = str(p)
+        if key not in seen:
+            seen.add(key)
+            out.append(p)
+
+    if not isinstance(profile, dict):
+        return out
+    ens = profile.get("ensembl")
+    if isinstance(ens, dict):
+        _add(ens.get("local_path"))
+    ann_tsv = profile.get("annotation_tsv")
+    if isinstance(ann_tsv, dict):
+        _add(ann_tsv.get("path"))
+        _add(ann_tsv.get("url"))
+    else:
+        _add(ann_tsv)
+    return out
+
+
 def _annotation_resource_info(cfg, root, profile):
     code = profile.get("code")
     rel = _join_posix("resources/annotation_cache", f"{code}/annotation.manifest.json") if code else None
@@ -373,7 +411,8 @@ def _annotation_resource_info(cfg, root, profile):
         "plant_reactome", "plaza", "functional_source", "wikipathways",
         "gene_sets", "special_sets", "msigdb", "msigdb_species",
         "taxid", "go_quickgo_taxid", "custom_gene_sets", "id_mappings",
-        "id_mapping",
+        "id_mapping", "pins", "annotation_tsv", "annotation_tsv_sha256",
+        "go_quickgo_sha256",
     ]
     info["expected_profile_sources"] = {
         k: copy.deepcopy(profile[k]) for k in source_fields if k in profile
@@ -1038,6 +1077,10 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
     if "wikipathways" in gene_sets_profile:
         ann_inputs.append(wp_gmt_in)
     for p in custom_annotation_local_inputs(profile, root):
+        dp = _display_path(p, root)
+        if dp not in ann_inputs:
+            ann_inputs.append(dp)
+    for p in annotation_pin_local_inputs(profile, root):
         dp = _display_path(p, root)
         if dp not in ann_inputs:
             ann_inputs.append(dp)
