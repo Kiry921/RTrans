@@ -365,7 +365,16 @@ def _parse_orthogroups(tsv_path, species):
                 if not cell:
                     continue
                 for raw_gene in re.split(r"[,;]+", cell):
-                    gene = _clean(raw_gene)
+                    raw_gene = _clean(raw_gene)
+                    # OrthoFinder Orthogroups cells must use the same gene-ID
+                    # normalization as the collapsed proteome. Otherwise a
+                    # common .1/.t1 suffix mismatch silently produces an empty
+                    # membership table.
+                    gene = extract_gene_id(
+                        raw_gene,
+                        sp.get("gene_id_regex"),
+                        bool(sp.get("strip_version")),
+                    )
                     if not gene:
                         continue
                     key = (sp["profile_key"], gene)
@@ -595,6 +604,17 @@ def build_shared_family_db(
         }
     members, stats, parse_warnings = _parse_orthogroups(tsv, species)
     warnings.extend(parse_warnings)
+    if stats["n_unmapped"]:
+        warnings.append(
+            f"{stats['n_unmapped']} Orthogroups gene reference(s) did not match "
+            "collapsed proteomes and were skipped"
+        )
+    if not members:
+        raise ValueError(
+            "Orthogroups produced no usable memberships "
+            f"({stats['n_unmapped']} unmapped gene reference(s) across {stats['n_rows']} rows); "
+            "check gene ID normalization and OrthoFinder column names"
+        )
 
     # Attach family_id to protein_family rows and reference fasta.
     fam_by_ref = {}
@@ -741,6 +761,8 @@ def validate_shared_family_db(db_dir):
     except Exception as exc:
         errors.append(f"cannot read normalized tables: {exc}")
         return {"ok": False, "errors": errors, "counts": counts}
+    if not members:
+        errors.append("members.tsv contains no memberships")
     registry_keys = {_clean(r.get("profile_key")) for r in registry}
     family_ids = {_clean(r.get("family_id")) for r in families}
     member_keys = set()
