@@ -320,6 +320,7 @@ def _validate_qc_config(config):
         "low_detected_factor", "correlation_threshold",
         "clustering_correlation_threshold", "confounding_threshold",
         "outlier_z", "min_samples", "pairing_columns",
+        "sex_check", "sample_identity",
     }
     for key in qc_cfg:
         if key not in allowed:
@@ -359,6 +360,87 @@ def _validate_qc_config(config):
             not isinstance(x, str) or not x.strip() for x in pc
         ):
             errors.append("`qc.pairing_columns` must be a list of non-empty strings")
+    if "sex_check" in qc_cfg:
+        errors.extend(_validate_qc_sex_check(qc_cfg["sex_check"]))
+    if "sample_identity" in qc_cfg:
+        errors.extend(_validate_qc_sample_identity(qc_cfg["sample_identity"]))
+    return errors
+
+
+def _validate_qc_sex_check(sex_cfg):
+    """Validate optional `qc.sex_check` opt-in sex-marker diagnostic (issue #46)."""
+    errors = []
+    if sex_cfg is None:
+        return errors
+    if not isinstance(sex_cfg, dict):
+        errors.append("`qc.sex_check` must be a mapping")
+        return errors
+    allowed = {
+        "enabled", "biological_sex_column", "min_marker_log2_cpm",
+        "min_call_margin",
+    }
+    for key in sex_cfg:
+        if key not in allowed:
+            errors.append(f"unknown `qc.sex_check` configuration key: {key!r}")
+    if "enabled" in sex_cfg:
+        val = sex_cfg["enabled"]
+        if not isinstance(val, bool):
+            errors.append("`qc.sex_check.enabled` must be true or false")
+    if "biological_sex_column" in sex_cfg:
+        val = sex_cfg["biological_sex_column"]
+        if val is not None and (not isinstance(val, str) or not val.strip()):
+            errors.append(
+                "`qc.sex_check.biological_sex_column` must be a non-empty string or null"
+            )
+    for key in ("min_marker_log2_cpm", "min_call_margin"):
+        if key not in sex_cfg:
+            continue
+        val = sex_cfg[key]
+        if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
+            errors.append(f"`qc.sex_check.{key}` must be a finite number")
+        elif val < 0:
+            errors.append(f"`qc.sex_check.{key}` must be >= 0")
+    return errors
+
+
+def _validate_qc_sample_identity(identity_cfg):
+    """Validate optional `qc.sample_identity` opt-in swap/duplicate diagnostic (issue #46)."""
+    errors = []
+    if identity_cfg is None:
+        return errors
+    if not isinstance(identity_cfg, dict):
+        errors.append("`qc.sample_identity` must be a mapping")
+        return errors
+    allowed = {"enabled", "high_similarity_threshold", "duplicate_threshold"}
+    for key in identity_cfg:
+        if key not in allowed:
+            errors.append(f"unknown `qc.sample_identity` configuration key: {key!r}")
+    if "enabled" in identity_cfg:
+        val = identity_cfg["enabled"]
+        if not isinstance(val, bool):
+            errors.append("`qc.sample_identity.enabled` must be true or false")
+    vals = {}
+    for key in ("high_similarity_threshold", "duplicate_threshold"):
+        if key not in identity_cfg:
+            vals[key] = 0.98 if key == "high_similarity_threshold" else 0.999
+            continue
+        val = identity_cfg[key]
+        if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
+            errors.append(f"`qc.sample_identity.{key}` must be a finite number")
+            continue
+        if val < 0 or val > 1:
+            errors.append(f"`qc.sample_identity.{key}` must be in [0, 1]")
+            continue
+        vals[key] = float(val)
+    if (
+        "high_similarity_threshold" in vals
+        and "duplicate_threshold" in vals
+        and vals["duplicate_threshold"] < vals["high_similarity_threshold"]
+    ):
+        errors.append(
+            "`qc.sample_identity.duplicate_threshold` must be >= "
+            "`qc.sample_identity.high_similarity_threshold`"
+        )
     return errors
 
 

@@ -103,6 +103,69 @@ if (length(qc$pairing_columns)) {
   }
 }
 
+read_qc_section <- function(name) {
+  raw <- qc_cfg[[name]]
+  if (is.null(raw)) return(list())
+  if (!is.list(raw)) stop(sprintf("`qc.%s` must be a mapping", name))
+  raw
+}
+read_qc_bool <- function(sec, section, key, default = FALSE) {
+  val <- sec[[key]]
+  if (is.null(val)) return(isTRUE(default))
+  if (is.list(val)) val <- unlist(val, use.names = FALSE)
+  if (!is.logical(val) || length(val) != 1L || is.na(val)) {
+    stop(sprintf("`qc.%s.%s` must be true or false", section, key))
+  }
+  isTRUE(val)
+}
+read_qc_section_num <- function(sec, section, key, default, lower = -Inf, upper = Inf) {
+  val <- sec[[key]]
+  if (is.null(val)) val <- default
+  if (is.list(val)) val <- unlist(val, use.names = FALSE)
+  if (is.logical(val) || !is.numeric(val) || length(val) != 1L || !is.finite(val)) {
+    stop(sprintf("`qc.%s.%s` must be a finite number", section, key))
+  }
+  if (val < lower || val > upper) {
+    stop(sprintf("`qc.%s.%s` must be in [%s, %s]", section, key, lower, upper))
+  }
+  as.numeric(val)
+}
+
+sex_cfg_raw <- read_qc_section("sex_check")
+sex_col_raw <- sex_cfg_raw[["biological_sex_column"]]
+if (is.null(sex_col_raw)) sex_col_raw <- ""
+if (is.list(sex_col_raw)) sex_col_raw <- unlist(sex_col_raw, use.names = FALSE)
+if (!is.character(sex_col_raw) || length(sex_col_raw) != 1L) {
+  stop("`qc.sex_check.biological_sex_column` must be a string or null")
+}
+sex_col <- trimws(sex_col_raw)
+if (tolower(sex_col) %in% c("", "null", "none", "na")) sex_col <- ""
+qc$sex_check <- list(
+  enabled = read_qc_bool(sex_cfg_raw, "sex_check", "enabled", FALSE),
+  biological_sex_column = sex_col,
+  min_marker_log2_cpm = read_qc_section_num(
+    sex_cfg_raw, "sex_check", "min_marker_log2_cpm", 1.0, lower = 0
+  ),
+  min_call_margin = read_qc_section_num(
+    sex_cfg_raw, "sex_check", "min_call_margin", 1.0, lower = 0
+  )
+)
+identity_cfg_raw <- read_qc_section("sample_identity")
+qc$sample_identity <- list(
+  enabled = read_qc_bool(identity_cfg_raw, "sample_identity", "enabled", FALSE),
+  high_similarity_threshold = read_qc_section_num(
+    identity_cfg_raw, "sample_identity", "high_similarity_threshold", 0.98,
+    lower = 0, upper = 1
+  ),
+  duplicate_threshold = read_qc_section_num(
+    identity_cfg_raw, "sample_identity", "duplicate_threshold", 0.999,
+    lower = 0, upper = 1
+  )
+)
+if (qc$sample_identity$duplicate_threshold < qc$sample_identity$high_similarity_threshold) {
+  stop("`qc.sample_identity.duplicate_threshold` must be >= `qc.sample_identity.high_similarity_threshold`")
+}
+
 models <- decode_json_arg("models-b64")
 if (is.null(models)) models <- list()
 if (!is.list(models)) stop("`models-b64` must decode to a list of model specs")
@@ -205,6 +268,12 @@ default_action <- function(category) {
   }
   if (identical(category, "confounding")) {
     return("metadata preserved; review adjustment set/design before modeling")
+  }
+  if (identical(category, "sex")) {
+    return("sample preserved for review (not removed or re-labeled); verify sample identity/swap and metadata before interpreting results")
+  }
+  if (identical(category, "identity")) {
+    return("samples preserved for review (not removed, merged or re-labeled); check for sample swap, duplication or shared replicate/biology")
   }
   "no automatic changes applied; review before interpreting results"
 }
@@ -1060,6 +1129,403 @@ paired_summary_df <- paired_diag$summary
 paired_subjects_df <- paired_diag$subjects
 paired_confounding_df <- paired_diag$confounding
 
+# ---- opt-in sex-marker check (issue #46) ------------------------------------
+# Advisory, organism-aware and strictly opt-in (`qc.sex_check.enabled`).
+# Markers come only from organism profiles that declare `sex_markers.status:
+# validated` (currently human/mouse); other profiles report explicit
+# not_applicable without guessing markers.  Samples are never removed or
+# relabeled and biological sex metadata is never inferred from column values
+# other than the explicit qc.sex_check.biological_sex_column mapping.
+sex_check_limitations <- c(
+  "Sex-marker panels depend on organism, assembly and exact gene IDs: only profiles with validated markers (currently human and mouse, gene symbols) are evaluated; missing/unmatched marker IDs or unsupported organisms report explicit not_applicable without guessing.",
+  "Marker-based calls can be blurred or inverted by tissue/cell-type composition, developmental stage, hormonal status, sex-chromosome aneuploidy/mosaicism and low marker expression; ambiguous calls are reported as ambiguous and never forced to male/female.",
+  "Biological sex metadata is compared only when explicitly configured via qc.sex_check.biological_sex_column; it is never inferred from sample names, and missing/unrecognized values are reported explicitly.",
+  "This diagnostic is advisory: discordant or ambiguous samples are preserved in all QC tables and are never removed or relabeled."
+)
+empty_sex_check_df <- function() {
+  data.frame(
+    sample = character(), biological_sex_column = character(),
+    metadata_raw = character(), metadata_sex = character(),
+    metadata_status = character(),
+    n_x_markers_found = integer(), n_y_markers_found = integer(),
+    x_marker_score = numeric(), y_marker_score = numeric(),
+    marker_call = character(), comparison_status = character(),
+    concordant = logical(), status = character(), note = character(),
+    stringsAsFactors = FALSE
+  )
+}
+sex_check_df <- empty_sex_check_df()
+sex_check_status <- "not_configured"
+sex_check_reason <- ""
+sex_check_profile_key <- if (!is.null(org$profile_key)) as_chr1(org$profile_key) else org_name
+sex_check_profile_markers <- if (is.list(org$sex_markers)) org$sex_markers else list()
+sex_check_profile_ok <- is.list(sex_check_profile_markers) &&
+  identical(tolower(as_chr1(sex_check_profile_markers$status)), "validated")
+marker_genes_from <- function(x) {
+  if (is.null(x)) return(character())
+  x <- trimws(as.character(unlist(x, use.names = FALSE)))
+  x[!is.na(x) & nzchar(x)]
+}
+sex_x_declared <- marker_genes_from(sex_check_profile_markers$x_markers)
+sex_y_declared <- marker_genes_from(sex_check_profile_markers$y_markers)
+sex_x_found <- character()
+sex_y_found <- character()
+sex_col_found <- FALSE
+sex_check_note <- "disabled (opt-in via qc.sex_check.enabled: true)"
+if (isTRUE(qc$sex_check$enabled)) {
+  sex_log <- function(msg) log_msg("qc", sprintf("Sex check: %s", msg))
+  if (!sex_check_profile_ok || !length(sex_x_declared) || !length(sex_y_declared)) {
+    sex_check_status <- "not_applicable"
+    sex_check_reason <- sprintf(
+      "Organism profile '%s' does not define a validated sex marker panel (need sex_markers.status: validated plus x_markers and y_markers); no marker-based sex calls were attempted.",
+      sex_check_profile_key
+    )
+    sex_check_note <- sex_check_reason
+    add_warning(
+      "sex_check_not_applicable", "sex", target = sex_check_profile_key,
+      metric = "sex_check_status", value = "not_applicable",
+      threshold = "organism profile defines validated sex_markers",
+      message = sprintf("Sex-marker check not applicable for organism profile '%s' (no validated marker panel).", sex_check_profile_key),
+      explanation = paste(sex_check_limitations, collapse = " "),
+      severity = "info"
+    )
+    sex_rows <- lapply(seq_len(n_samples), function(i) {
+      data.frame(
+        sample = sample_ids[i],
+        biological_sex_column = if (nzchar(qc$sex_check$biological_sex_column)) qc$sex_check$biological_sex_column else "",
+        metadata_raw = "", metadata_sex = "", metadata_status = "not_evaluated",
+        n_x_markers_found = 0L, n_y_markers_found = 0L,
+        x_marker_score = NA_real_, y_marker_score = NA_real_,
+        marker_call = "not_evaluable", comparison_status = "not_applicable",
+        concordant = NA, status = "not_applicable", note = sex_check_reason,
+        stringsAsFactors = FALSE
+      )
+    })
+    sex_check_df <- do.call(rbind, sex_rows)
+    sex_log(sex_check_reason)
+  } else {
+    # Note: the pairing loop above shadows `counts` with a local table count;
+    # `expr` retains the validated count-matrix gene IDs (rownames).
+    sex_x_found <- intersect(sex_x_declared, rownames(expr))
+    sex_y_found <- intersect(sex_y_declared, rownames(expr))
+    if (!length(sex_x_found) && !length(sex_y_found)) {
+      sex_check_status <- "not_applicable"
+      sex_check_reason <- sprintf(
+        "None of the validated sex marker genes for profile '%s' were found in the count matrix by exact gene ID (declared X: %s; declared Y: %s).",
+        sex_check_profile_key,
+        paste(sex_x_declared, collapse = ", "),
+        paste(sex_y_declared, collapse = ", ")
+      )
+      sex_check_note <- sex_check_reason
+      add_warning(
+        "sex_check_not_applicable", "sex", target = sex_check_profile_key,
+        metric = "sex_check_status", value = "not_applicable_markers_absent",
+        threshold = "at least one validated X or Y marker gene present by exact ID",
+        message = sprintf("Sex-marker check not applicable: no validated marker gene IDs for '%s' were found in the count matrix.", sex_check_profile_key),
+        explanation = paste(sex_check_limitations, collapse = " "),
+        severity = "info"
+      )
+      sex_rows <- lapply(seq_len(n_samples), function(i) {
+        data.frame(
+          sample = sample_ids[i],
+          biological_sex_column = if (nzchar(qc$sex_check$biological_sex_column)) qc$sex_check$biological_sex_column else "",
+          metadata_raw = "", metadata_sex = "", metadata_status = "not_evaluated",
+          n_x_markers_found = 0L, n_y_markers_found = 0L,
+          x_marker_score = NA_real_, y_marker_score = NA_real_,
+          marker_call = "not_evaluable", comparison_status = "not_applicable",
+          concordant = NA, status = "not_applicable", note = sex_check_reason,
+          stringsAsFactors = FALSE
+        )
+      })
+      sex_check_df <- do.call(rbind, sex_rows)
+      sex_log(sex_check_reason)
+    } else {
+      sex_check_status <- "evaluated"
+      sex_col <- qc$sex_check$biological_sex_column
+      sex_col_found <- nzchar(sex_col) && sex_col %in% metadata_cols
+      sex_meta_raw <- rep(NA_character_, n_samples)
+      if (nzchar(sex_col) && !sex_col_found) {
+        add_warning(
+          "sex_check_column_not_found", "sex", target = sex_col,
+          metric = "biological_sex_column", value = "not_found",
+          threshold = "column must exist in samples table metadata columns",
+          message = sprintf("Configured qc.sex_check.biological_sex_column '%s' is not a metadata column in the sample table; metadata comparison is skipped.", sex_col),
+          explanation = "Marker-based calls are still reported; biological sex metadata comparison is not performed and samples are preserved as-is.",
+          severity = "warning"
+        )
+      } else if (sex_col_found) {
+        sex_meta_raw <- normalize_missing(samples[[sex_col]])
+      }
+      sex_x_scores <- if (length(sex_x_found)) {
+        colMeans(expr[sex_x_found, sample_ids, drop = FALSE])
+      } else {
+        stats::setNames(rep(NA_real_, n_samples), sample_ids)
+      }
+      sex_y_scores <- if (length(sex_y_found)) {
+        colMeans(expr[sex_y_found, sample_ids, drop = FALSE])
+      } else {
+        stats::setNames(rep(NA_real_, n_samples), sample_ids)
+      }
+      min_marker <- qc$sex_check$min_marker_log2_cpm
+      min_margin <- qc$sex_check$min_call_margin
+      sex_rows <- list()
+      for (i in seq_len(n_samples)) {
+        xv <- as.numeric(sex_x_scores[[sample_ids[i]]])
+        yv <- as.numeric(sex_y_scores[[sample_ids[i]]])
+        has_x <- is.finite(xv) && xv >= min_marker
+        has_y <- is.finite(yv) && yv >= min_marker
+        male_ok <- is.finite(yv) && yv >= min_marker
+        if (is.finite(xv)) male_ok <- male_ok && (yv - xv) >= min_margin
+        female_ok <- is.finite(xv) && xv >= min_marker
+        if (is.finite(yv)) female_ok <- female_ok && (xv - yv) >= min_margin
+        marker_call <- if (!is.finite(xv) && !is.finite(yv)) {
+          "not_evaluable"
+        } else if (male_ok && !female_ok) {
+          "male"
+        } else if (female_ok && !male_ok) {
+          "female"
+        } else {
+          "ambiguous"
+        }
+        call_note <- sprintf(
+          "x_score=%s; y_score=%s; min_marker_log2_cpm=%.3f; min_call_margin=%.3f",
+          if (is.finite(xv)) format(round(xv, 4)) else "NA",
+          if (is.finite(yv)) format(round(yv, 4)) else "NA",
+          min_marker, min_margin
+        )
+        meta_raw_val <- sex_meta_raw[i]
+        meta_sex <- ""
+        meta_status <- "not_configured"
+        if (nzchar(sex_col) && !sex_col_found) {
+          meta_status <- "not_configured"
+        } else if (sex_col_found) {
+          if (is.na(meta_raw_val)) {
+            meta_status <- "missing"
+          } else {
+            mkey <- tolower(trimws(as.character(meta_raw_val)))
+            if (mkey %in% c("male", "m")) {
+              meta_sex <- "male"; meta_status <- "available"
+            } else if (mkey %in% c("female", "f")) {
+              meta_sex <- "female"; meta_status <- "available"
+            } else {
+              meta_sex <- ""; meta_status <- "ambiguous"
+            }
+          }
+        }
+        comparison_status <- ""
+        concordant <- NA
+        if (marker_call == "not_evaluable") {
+          comparison_status <- "not_evaluable"
+        } else if (identical(meta_status, "ambiguous")) {
+          comparison_status <- "metadata_ambiguous"
+          add_warning(
+            "sex_metadata_ambiguous", "sex", target = sample_ids[i],
+            metric = "biological_sex_metadata", value = as_chr1(meta_raw_val),
+            threshold = "accepted tokens: male/m, female/f",
+            message = sprintf("Sample '%s' has unrecognized biological sex metadata value '%s' in column '%s'; comparison skipped for this sample.", sample_ids[i], as_chr1(meta_raw_val), sex_col),
+            explanation = paste0("Only explicit tokens male/m and female/f are interpreted (no silent guessing). ", paste(sex_check_limitations, collapse = " ")),
+            severity = "info"
+          )
+        } else if (identical(marker_call, "ambiguous")) {
+          comparison_status <- "call_ambiguous"
+          add_warning(
+            "sex_call_ambiguous", "sex", target = sample_ids[i],
+            metric = "sex_marker_call", value = "ambiguous",
+            threshold = sprintf("marker score >= %.3f and margin >= %.3f over opposite marker set", min_marker, min_margin),
+            message = sprintf("Sample '%s' has an ambiguous sex-marker call (%s); no male/female call was forced.", sample_ids[i], call_note),
+            explanation = paste0("Ambiguous marker calls can reflect low marker expression, mixed tissue/cell composition, developmental stage or technical effects and cannot be used to confirm or refute recorded sex. ", paste(sex_check_limitations, collapse = " ")),
+            severity = "info"
+          )
+        } else if (identical(meta_status, "missing")) {
+          comparison_status <- "metadata_unavailable"
+        } else if (identical(meta_status, "not_configured")) {
+          comparison_status <- "metadata_not_configured"
+        } else if (identical(marker_call, meta_sex)) {
+          comparison_status <- "concordant"; concordant <- TRUE
+        } else {
+          comparison_status <- "mismatched"; concordant <- FALSE
+          add_warning(
+            "sex_mismatch", "sex", target = sample_ids[i],
+            metric = "sex_marker_vs_metadata", value = sprintf("%s_vs_%s", marker_call, meta_sex),
+            threshold = "marker-based sex call must match recorded biological sex",
+            message = sprintf("Sample '%s' sex mismatch: marker-based call is '%s' but samples-table column '%s' records '%s' (%s).", sample_ids[i], marker_call, sex_col, meta_sex, call_note),
+            explanation = paste0("A discordant marker/metadata sex pair can indicate a sample swap, mislabeled metadata, contamination or biological/technical factors affecting marker expression. Samples are preserved for review and are not removed or relabeled. ", paste(sex_check_limitations, collapse = " ")),
+            severity = "warning"
+          )
+        }
+        sex_rows[[length(sex_rows) + 1L]] <- data.frame(
+          sample = sample_ids[i],
+          biological_sex_column = if (nzchar(sex_col)) sex_col else "",
+          metadata_raw = if (is.na(meta_raw_val)) "" else as_chr1(meta_raw_val),
+          metadata_sex = meta_sex, metadata_status = meta_status,
+          n_x_markers_found = as.integer(length(sex_x_found)),
+          n_y_markers_found = as.integer(length(sex_y_found)),
+          x_marker_score = if (is.finite(xv)) round(xv, 6) else NA_real_,
+          y_marker_score = if (is.finite(yv)) round(yv, 6) else NA_real_,
+          marker_call = marker_call, comparison_status = comparison_status,
+          concordant = concordant, status = comparison_status,
+          note = call_note, stringsAsFactors = FALSE
+        )
+      }
+      sex_check_df <- do.call(rbind, sex_rows)
+      sex_check_note <- sprintf(
+        "evaluated: %d X marker(s) and %d Y marker(s) found; markers from organism profile '%s' (status=validated)",
+        length(sex_x_found), length(sex_y_found), sex_check_profile_key
+      )
+      sex_log(sex_check_note)
+    }
+  }
+}
+
+# ---- opt-in sample identity / duplicate-expression diagnostics (issue #46) --
+# Advisory pairwise Pearson-correlation diagnostic; self-pairs are excluded and
+# pairs are classified against identical metadata profiles / shared paired
+# subject metadata.  Samples are never removed, merged or relabeled.
+sample_identity_limitations <- c(
+  "High expression similarity is not proof of a sample swap or duplication: expected replicates, paired subject samples, clonal lines or samples sharing tissue/developmental state can correlate strongly; expected pairs are identified only from identical metadata profiles or a shared configured paired.subject_column.",
+  "Pairwise similarity uses Pearson correlation on log2(CPM+1) of the selected top-variable genes (qc.max_genes); few variable genes, zero-variance samples or outlier-driven profiles can distort correlations; undefined correlations are skipped.",
+  "Self-pairs (sample with itself) are excluded from evaluation and reported in the manifest; only pairs at or above the high-similarity threshold are exported to sample_identity_pairs.tsv.",
+  "This diagnostic is advisory: flagged samples/pairs are preserved and are never removed, merged or relabeled; swaps between transcriptionally similar samples may remain undetectable."
+)
+empty_identity_pairs_df <- function() {
+  data.frame(
+    sample_a = character(), sample_b = character(),
+    pearson_correlation = numeric(), pair_class = character(),
+    expected_pair = logical(), duplicate_expression = logical(),
+    warning_code = character(), note = character(),
+    stringsAsFactors = FALSE
+  )
+}
+sample_identity_pairs_df <- empty_identity_pairs_df()
+sample_identity_status <- "not_configured"
+sample_identity_reason <- ""
+sample_identity_summary <- list(
+  n_samples = as.integer(n_samples),
+  n_pairs_total = as.integer(if (n_samples >= 2L) n_samples * (n_samples - 1L) / 2L else 0L),
+  n_self_pairs_excluded = as.integer(n_samples),
+  n_pairs_evaluated = NA_integer_,
+  n_pairs_high_similarity = NA_integer_,
+  n_pairs_unexpected_high_similarity = NA_integer_,
+  n_pairs_expected_high_similarity = NA_integer_,
+  n_pairs_duplicate_expression = NA_integer_
+)
+if (isTRUE(qc$sample_identity$enabled)) {
+  if (n_samples < 2L || is.null(cor_mat) || !identical(cor_status, "ok")) {
+    sample_identity_status <- "skipped"
+    sample_identity_reason <- if (n_samples < 2L) {
+      "fewer than 2 samples: no unordered sample pairs to evaluate"
+    } else {
+      "sample-sample correlation matrix unavailable (insufficient variable genes or skipped correlation step)"
+    }
+    add_warning(
+      "sample_identity_skipped", "identity", target = "sample_identity",
+      metric = "sample_identity_status", value = "skipped",
+      threshold = ">= 2 samples and a computed sample correlation matrix",
+      message = paste0("Sample identity/duplicate-expression diagnostics skipped: ", sample_identity_reason, "."),
+      explanation = paste(sample_identity_limitations, collapse = " "),
+      severity = "info"
+    )
+    sample_identity_summary$n_pairs_evaluated <- 0L
+    sample_identity_summary$n_pairs_high_similarity <- 0L
+    sample_identity_summary$n_pairs_unexpected_high_similarity <- 0L
+    sample_identity_summary$n_pairs_expected_high_similarity <- 0L
+    sample_identity_summary$n_pairs_duplicate_expression <- 0L
+  } else {
+    sample_identity_status <- "evaluated"
+    high_thr <- qc$sample_identity$high_similarity_threshold
+    dup_thr <- qc$sample_identity$duplicate_threshold
+    paired_subject_values <- NULL
+    if (isTRUE(paired_cfg$active) && nzchar(paired_cfg$subject_column) &&
+        paired_cfg$subject_column %in% metadata_cols) {
+      paired_subject_values <- normalize_missing(samples[[paired_cfg$subject_column]])
+    }
+    rows <- list()
+    n_eval <- 0L; n_high <- 0L; n_unexp <- 0L; n_exp <- 0L; n_dup <- 0L
+    for (i in seq_len(n_samples - 1L)) {
+      for (j in seq.int(i + 1L, n_samples)) {
+        r <- as.numeric(cor_mat[i, j])
+        if (!is.finite(r)) next
+        n_eval <- n_eval + 1L
+        reasons <- character()
+        if (!is.null(paired_subject_values)) {
+          a <- paired_subject_values[i]; b <- paired_subject_values[j]
+          if (!is.na(a) && !is.na(b) && identical(as.character(a), as.character(b))) {
+            reasons <- c(reasons, sprintf("same paired subject (%s=%s)", paired_cfg$subject_column, a))
+          }
+        }
+        if (length(metadata_cols)) {
+          eq <- vapply(metadata_cols, function(cn) {
+            a <- meta_raw[[cn]][i]; b <- meta_raw[[cn]][j]
+            !is.na(a) && !is.na(b) && identical(as.character(a), as.character(b))
+          }, logical(1))
+          if (length(eq) && all(eq)) reasons <- c(reasons, "identical metadata profile")
+        }
+        expected <- length(reasons) > 0L
+        pair_class <- if (expected) paste0("expected: ", paste(unique(reasons), collapse = "; ")) else "unexpected"
+        if (r < high_thr) next
+        n_high <- n_high + 1L
+        if (expected) n_exp <- n_exp + 1L else n_unexp <- n_unexp + 1L
+        is_dup <- r >= dup_thr
+        target <- paste(sample_ids[i], sample_ids[j], sep = "|")
+        warning_code <- ""
+        pair_note <- if (expected) pair_class else "different metadata profile/paired subject: unexpected high similarity"
+        if (is_dup) {
+          n_dup <- n_dup + 1L
+          warning_code <- "sample_duplicate_expression"
+          add_warning(
+            "sample_duplicate_expression", "identity", target = target,
+            metric = "pearson_correlation_pair", value = round(r, 4),
+            threshold = sprintf(">= %.4f (duplicate_threshold; high_similarity_threshold=%.4f)", dup_thr, high_thr),
+            message = sprintf("Samples '%s' and '%s' have near-identical expression profiles (Pearson r=%.4f >= duplicate_threshold %.4f; %s).", sample_ids[i], sample_ids[j], r, dup_thr, pair_note),
+            explanation = paste0("Near-identical expression profiles may indicate a duplicated library/sample or technical replicate; duplicated metadata alone does not prove equivalence. Samples are preserved for review and are not removed, merged or relabeled. ", paste(sample_identity_limitations, collapse = " ")),
+            severity = "warning"
+          )
+        } else if (expected) {
+          warning_code <- "sample_high_similarity_expected_pair"
+          add_warning(
+            "sample_high_similarity_expected_pair", "identity", target = target,
+            metric = "pearson_correlation_pair", value = round(r, 4),
+            threshold = sprintf(">= %.4f (high_similarity_threshold)", high_thr),
+            message = sprintf("Samples '%s' and '%s' have high expression similarity (Pearson r=%.4f; expected pair: %s).", sample_ids[i], sample_ids[j], r, pair_note),
+            explanation = paste0("High similarity is expected/reported separately when metadata is identical or samples share a paired subject; still review whether these are intentional replicates. Samples are preserved. ", paste(sample_identity_limitations, collapse = " ")),
+            severity = "info"
+          )
+        } else {
+          warning_code <- "sample_high_similarity_pair"
+          add_warning(
+            "sample_high_similarity_pair", "identity", target = target,
+            metric = "pearson_correlation_pair", value = round(r, 4),
+            threshold = sprintf(">= %.4f (high_similarity_threshold)", high_thr),
+            message = sprintf("Unexpected high expression similarity between samples '%s' and '%s' (Pearson r=%.4f >= %.4f; %s).", sample_ids[i], sample_ids[j], r, high_thr, pair_note),
+            explanation = paste0("High similarity between samples that are not an expected replicate/paired pair can indicate a sample swap, cross-contamination or duplicated library; this is not proof and should be reviewed with metadata/genotyping. Samples are preserved for review and are not removed, merged or relabeled. ", paste(sample_identity_limitations, collapse = " ")),
+            severity = "warning"
+          )
+        }
+        rows[[length(rows) + 1L]] <- data.frame(
+          sample_a = sample_ids[i], sample_b = sample_ids[j],
+          pearson_correlation = round(r, 6), pair_class = pair_class,
+          expected_pair = expected, duplicate_expression = is_dup,
+          warning_code = warning_code, note = pair_note,
+          stringsAsFactors = FALSE
+        )
+      }
+    }
+    sample_identity_pairs_df <- if (length(rows)) do.call(rbind, rows) else empty_identity_pairs_df()
+    sample_identity_summary$n_pairs_evaluated <- as.integer(n_eval)
+    sample_identity_summary$n_pairs_high_similarity <- as.integer(n_high)
+    sample_identity_summary$n_pairs_unexpected_high_similarity <- as.integer(n_unexp)
+    sample_identity_summary$n_pairs_expected_high_similarity <- as.integer(n_exp)
+    sample_identity_summary$n_pairs_duplicate_expression <- as.integer(n_dup)
+    sample_identity_reason <- sprintf(
+      "evaluated %d unordered pair(s) of %d possible (self-pairs excluded: %d); %d pair(s) >= high_similarity_threshold %.4f (%d unexpected, %d expected); %d duplicate_expression",
+      n_eval,
+      as.integer(if (n_samples >= 2L) n_samples * (n_samples - 1L) / 2L else 0L),
+      as.integer(n_samples), n_high, high_thr, n_unexp, n_exp, n_dup
+    )
+    log_msg("qc", sprintf("Sample identity diagnostics: %s", sample_identity_reason))
+  }
+}
+
 # ---- confounding among metadata columns -------------------------------------
 conf_rows <- list()
 conf_pairs <- if (length(metadata_cols) >= 2L) utils::combn(metadata_cols, 2L, simplify = FALSE) else list()
@@ -1777,13 +2243,40 @@ paired_param_value <- if (isTRUE(paired_cfg$active)) {
 } else {
   "(not configured)"
 }
+sex_param_value <- if (isTRUE(qc$sex_check$enabled)) {
+  sprintf("enabled; status=%s; organism_profile=%s; biological_sex_column=%s; markers_found=X:%d,Y:%d",
+          sex_check_status, sex_check_profile_key,
+          if (nzchar(qc$sex_check$biological_sex_column)) qc$sex_check$biological_sex_column else "(none)",
+          length(sex_x_found), length(sex_y_found))
+} else {
+  "(not configured)"
+}
+sex_threshold_value <- sprintf("min_marker_log2_cpm=%.3f; min_call_margin=%.3f",
+                               qc$sex_check$min_marker_log2_cpm,
+                               qc$sex_check$min_call_margin)
+identity_param_value <- if (isTRUE(qc$sample_identity$enabled)) {
+  sprintf("enabled; status=%s; n_pairs_evaluated=%s; n_pairs_high_similarity=%s; n_pairs_duplicate_expression=%s",
+          sample_identity_status,
+          as_chr1(sample_identity_summary$n_pairs_evaluated),
+          as_chr1(sample_identity_summary$n_pairs_high_similarity),
+          as_chr1(sample_identity_summary$n_pairs_duplicate_expression))
+} else {
+  "(not configured)"
+}
+identity_threshold_value <- sprintf("high_similarity_threshold=%.4f; duplicate_threshold=%.4f; self_pairs_excluded=%d",
+                                    qc$sample_identity$high_similarity_threshold,
+                                    qc$sample_identity$duplicate_threshold,
+                                    as.integer(n_samples))
 thresholds_df <- data.frame(
   parameter = c("max_genes", "low_library_factor", "high_library_factor",
                 "low_detected_factor", "correlation_threshold",
                 "clustering_correlation_threshold", "confounding_threshold",
                 "outlier_z", "min_samples", "pairing_columns",
                 "paired_design", "paired_missing_pairs",
-                "paired_duplicate_observations", "paired_subject_confounding"),
+                "paired_duplicate_observations", "paired_subject_confounding",
+                "sex_check", "sex_check_thresholds",
+                "sex_check_limitations", "sample_identity",
+                "sample_identity_thresholds", "sample_identity_limitations"),
   value = c(
     as.character(qc$max_genes),
     as.character(qc$low_library_factor),
@@ -1798,7 +2291,13 @@ thresholds_df <- data.frame(
     paired_param_value,
     "subject x condition cells",
     "> 1 sample per subject x condition cell",
-    "fraction of subjects with a single level of the variable"
+    "fraction of subjects with a single level of the variable",
+    sex_param_value,
+    sex_threshold_value,
+    paste(sex_check_limitations, collapse = " "),
+    identity_param_value,
+    identity_threshold_value,
+    paste(sample_identity_limitations, collapse = " ")
   ),
   rule = c(
     "top-variable genes selected by variance of log2(CPM+1) for PCA/MDS/correlations/clustering",
@@ -1814,7 +2313,13 @@ thresholds_df <- data.frame(
     "explicit paired.subject_column (fixed subject effect); supported designs: paired, repeated_measures; subject_effect=fixed only (random/blocking duplicateCorrelation unsupported)",
     "subject flagged paired_missing_pair when observed condition levels < global condition levels; global paired_unbalanced warning",
     "subject x condition cell with >1 sample flagged paired_duplicate_observation (samples retained, not aggregated)",
-    "complete subject x variable confounding (subject nested in variable, fraction subjects single-level == 1) flagged paired_subject_condition_confounded / paired_subject_variable_nested; partial (0 < fraction < 1) flagged paired_partial_confounding"
+    "complete subject x variable confounding (subject nested in variable, fraction subjects single-level == 1) flagged paired_subject_condition_confounded / paired_subject_variable_nested; partial (0 < fraction < 1) flagged paired_partial_confounding",
+    "opt-in organism-aware X/Y sex-marker diagnostic: validated organism profiles only (currently human/mouse); unsupported profiles report not_applicable; no samples removed/relabeled",
+    "marker call male/female requires marker score >= min_marker_log2_cpm and dominance margin >= min_call_margin over the opposite marker set; otherwise ambiguous; metadata comparison uses explicit biological_sex_column tokens male/m, female/f only",
+    "advisory limitations: tissue/cell-type composition, developmental stage, hormonal status, sex-chromosome aneuploidy/mosaicism, organism/assembly/exact gene-ID marker coverage; metadata never inferred from names",
+    "opt-in sample-identity/duplicate-expression diagnostic on unordered sample pairs (self-pairs excluded); expected pairs = identical metadata profile or shared paired.subject_column; samples never removed/merged/relabeled",
+    "pair flagged sample_high_similarity_pair when unexpected and Pearson r >= high_similarity_threshold; sample_duplicate_expression when r >= duplicate_threshold; expected high-similarity pairs reported as info",
+    "advisory limitations: high similarity is not proof of swap/duplication (replicates/clonal/paired samples can correlate strongly); correlation uses selected top-variable genes; swaps between similar profiles may be undetectable"
   ),
   stringsAsFactors = FALSE
 )
@@ -1837,6 +2342,12 @@ write_tsv(paired_confounding_df, "paired_confounding.tsv")
 write_tsv(confounding_df, "confounding_associations.tsv")
 write_tsv(design_df, "design_rank.tsv")
 write_tsv(thresholds_df, "qc_thresholds.tsv")
+if (isTRUE(qc$sex_check$enabled)) {
+  write_tsv(sex_check_df, "sex_check.tsv")
+}
+if (isTRUE(qc$sample_identity$enabled)) {
+  write_tsv(sample_identity_pairs_df, "sample_identity_pairs.tsv")
+}
 
 warnings_df <- if (length(warnings_list)) {
   do.call(rbind, warnings_list)
@@ -1976,6 +2487,27 @@ report_lines <- c(
   "<h2>Model design rank diagnostics</h2>",
   "<p>Design matrices are built from <code>config$models[]</code> (formula / coefficient / contrast / reference_levels) on complete predictor rows. Rank deficiency, aliasing, constant predictors and ambiguous/invalid effects are reported; model design is not modified automatically.</p>",
   df_to_html(design_df),
+  "<h2>Sex-marker check (opt-in)</h2>",
+  sprintf("<p>Status: <code>%s</code>. %s</p>",
+          html_escape(sex_check_status), html_escape(sex_check_note)),
+  sprintf("<p>Organism profile: <code>%s</code>; validated marker panel: %s. Biological sex metadata column: <code>%s</code>.</p>",
+          html_escape(sex_check_profile_key),
+          if (sex_check_profile_ok) "yes (status: validated)" else "no (not_applicable, no marker guessing)",
+          if (nzchar(qc$sex_check$biological_sex_column)) html_escape(qc$sex_check$biological_sex_column) else "(not configured)"),
+  paste0("<p><strong>Limitations:</strong> ", html_escape(paste(sex_check_limitations, collapse = " ")),
+         " This diagnostic is advisory only: flagged samples are preserved and never removed or relabeled.</p>"),
+  if (isTRUE(qc$sex_check$enabled)) df_to_html(sex_check_df) else "<p class=\"empty\">Sex-marker check is disabled by default (opt-in via <code>qc.sex_check.enabled: true</code>).</p>",
+  "<h2>Sample identity / duplicate-expression diagnostics (opt-in)</h2>",
+  sprintf("<p>Status: <code>%s</code>. %s</p>",
+          html_escape(sample_identity_status), html_escape(sample_identity_reason)),
+  sprintf("<p>Thresholds: high similarity Pearson r >= <code>%.4f</code>; duplicate expression r >= <code>%.4f</code>. Unordered pairs evaluated: %s; self-pairs excluded: %d.</p>",
+          qc$sample_identity$high_similarity_threshold,
+          qc$sample_identity$duplicate_threshold,
+          if (is.na(sample_identity_summary$n_pairs_evaluated)) "NA" else as.character(sample_identity_summary$n_pairs_evaluated),
+          as.integer(n_samples)),
+  paste0("<p><strong>Limitations:</strong> ", html_escape(paste(sample_identity_limitations, collapse = " ")),
+         " Samples are never removed, merged or relabeled.</p>"),
+  if (isTRUE(qc$sample_identity$enabled)) df_to_html(sample_identity_pairs_df) else "<p class=\"empty\">Sample identity diagnostics are disabled by default (opt-in via <code>qc.sample_identity.enabled: true</code>).</p>",
   "<h2>Files</h2>",
   sprintf("<p>All tables are exported as TSV in <code>qc/</code>; the manifest lists every produced file and size. Plot generation: PCA=%s, MDS=%s, correlations=%s, clustering=%s.</p>",
           if (pca_plot_ok) "ok" else "omitted/failed", if (mds_plot_ok) "ok" else "omitted/failed",
@@ -2025,6 +2557,77 @@ paired_manifest_info <- if (isTRUE(paired_cfg$active)) {
 } else {
   list(configured = FALSE, status = "not_configured")
 }
+sex_check_warning_codes <- if (nrow(warnings_df)) {
+  as.list(unique(warnings_df$warning_code[
+    warnings_df$warning_code %in% c(
+      "sex_mismatch", "sex_call_ambiguous", "sex_metadata_ambiguous",
+      "sex_check_not_applicable", "sex_check_column_not_found"
+    )
+  ]))
+} else {
+  list()
+}
+identity_warning_codes <- if (nrow(warnings_df)) {
+  as.list(unique(warnings_df$warning_code[
+    warnings_df$warning_code %in% c(
+      "sample_high_similarity_pair", "sample_high_similarity_expected_pair",
+      "sample_duplicate_expression", "sample_identity_skipped"
+    )
+  ]))
+} else {
+  list()
+}
+sex_check_manifest <- list(
+  enabled = isTRUE(qc$sex_check$enabled),
+  configured = isTRUE(qc$sex_check$enabled),
+  status = sex_check_status,
+  reason = sex_check_reason,
+  organism = org$code,
+  organism_profile = sex_check_profile_key,
+  marker_profile_status = as_chr1(sex_check_profile_markers$status),
+  marker_profile_source = as_chr1(sex_check_profile_markers$source),
+  marker_profile_note = as_chr1(sex_check_profile_markers$note),
+  x_markers_declared = as.list(sex_x_declared),
+  y_markers_declared = as.list(sex_y_declared),
+  x_markers_found = as.list(sex_x_found),
+  y_markers_found = as.list(sex_y_found),
+  biological_sex_column = qc$sex_check$biological_sex_column,
+  biological_sex_column_found = isTRUE(sex_col_found),
+  min_marker_log2_cpm = qc$sex_check$min_marker_log2_cpm,
+  min_call_margin = qc$sex_check$min_call_margin,
+  n_samples = as.integer(n_samples),
+  n_marker_male = as.integer(if (nrow(sex_check_df)) sum(sex_check_df$marker_call == "male") else 0L),
+  n_marker_female = as.integer(if (nrow(sex_check_df)) sum(sex_check_df$marker_call == "female") else 0L),
+  n_marker_ambiguous = as.integer(if (nrow(sex_check_df)) sum(sex_check_df$marker_call == "ambiguous") else 0L),
+  n_marker_not_evaluable = as.integer(if (nrow(sex_check_df)) sum(sex_check_df$marker_call == "not_evaluable") else 0L),
+  n_concordant = as.integer(if (nrow(sex_check_df)) sum(sex_check_df$comparison_status == "concordant", na.rm = TRUE) else 0L),
+  n_mismatched = as.integer(if (nrow(sex_check_df)) sum(sex_check_df$comparison_status == "mismatched", na.rm = TRUE) else 0L),
+  n_metadata_unavailable = as.integer(if (nrow(sex_check_df)) sum(sex_check_df$comparison_status == "metadata_unavailable", na.rm = TRUE) else 0L),
+  n_metadata_ambiguous = as.integer(if (nrow(sex_check_df)) sum(sex_check_df$comparison_status == "metadata_ambiguous", na.rm = TRUE) else 0L),
+  n_metadata_not_configured = as.integer(if (nrow(sex_check_df)) sum(sex_check_df$comparison_status == "metadata_not_configured", na.rm = TRUE) else 0L),
+  n_call_ambiguous = as.integer(if (nrow(sex_check_df)) sum(sex_check_df$comparison_status == "call_ambiguous", na.rm = TRUE) else 0L),
+  warning_codes = sex_check_warning_codes,
+  limitations = as.list(sex_check_limitations)
+)
+sample_identity_manifest <- list(
+  enabled = isTRUE(qc$sample_identity$enabled),
+  configured = isTRUE(qc$sample_identity$enabled),
+  status = sample_identity_status,
+  reason = sample_identity_reason,
+  high_similarity_threshold = qc$sample_identity$high_similarity_threshold,
+  duplicate_threshold = qc$sample_identity$duplicate_threshold,
+  n_samples = as.integer(n_samples),
+  n_pairs_total = as.integer(if (n_samples >= 2L) n_samples * (n_samples - 1L) / 2L else 0L),
+  n_self_pairs_excluded = as.integer(n_samples),
+  n_pairs_evaluated = as.integer(sample_identity_summary$n_pairs_evaluated),
+  n_pairs_high_similarity = as.integer(sample_identity_summary$n_pairs_high_similarity),
+  n_pairs_unexpected_high_similarity = as.integer(sample_identity_summary$n_pairs_unexpected_high_similarity),
+  n_pairs_expected_high_similarity = as.integer(sample_identity_summary$n_pairs_expected_high_similarity),
+  n_pairs_duplicate_expression = as.integer(sample_identity_summary$n_pairs_duplicate_expression),
+  gene_basis = sprintf("Pearson correlation on log2(CPM+1) of %d selected top-variable genes", length(sel_genes)),
+  warning_codes = identity_warning_codes,
+  limitations = as.list(sample_identity_limitations)
+)
 thresholds_list <- list(
   max_genes = qc$max_genes,
   low_library_factor = qc$low_library_factor,
@@ -2037,7 +2640,22 @@ thresholds_list <- list(
   min_samples = qc$min_samples,
   pairing_columns = as.list(qc$pairing_columns),
   paired_fixed_effect_warn_subjects = PAIRED_FIXED_EFFECT_WARN_SUBJECTS,
-  paired_fixed_effect_warn_columns = PAIRED_FIXED_EFFECT_WARN_COLUMNS
+  paired_fixed_effect_warn_columns = PAIRED_FIXED_EFFECT_WARN_COLUMNS,
+  sex_check = list(
+    enabled = isTRUE(qc$sex_check$enabled),
+    status = sex_check_status,
+    biological_sex_column = qc$sex_check$biological_sex_column,
+    min_marker_log2_cpm = qc$sex_check$min_marker_log2_cpm,
+    min_call_margin = qc$sex_check$min_call_margin,
+    limitations = as.list(sex_check_limitations)
+  ),
+  sample_identity = list(
+    enabled = isTRUE(qc$sample_identity$enabled),
+    status = sample_identity_status,
+    high_similarity_threshold = qc$sample_identity$high_similarity_threshold,
+    duplicate_threshold = qc$sample_identity$duplicate_threshold,
+    limitations = as.list(sample_identity_limitations)
+  )
 )
 write_manifest(
   file.path(out_dir, "qc.manifest.json"),
@@ -2072,6 +2690,8 @@ write_manifest(
     design_models = as.integer(length(models)),
     design_status = design_status,
     paired = paired_manifest_info,
+    sex_check = sex_check_manifest,
+    sample_identity = sample_identity_manifest,
     warning_count = as.integer(nrow(warnings_df)),
     warnings_by_code = warnings_by_code,
     thresholds = thresholds_list,

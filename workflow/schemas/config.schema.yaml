@@ -408,6 +408,84 @@ properties:
       pairing_columns:
         type: array
         items: {type: string, minLength: 1}
+      sex_check:
+        type: [object, "null"]
+        additionalProperties: false
+        description: >-
+          Opt-in organism-aware biological-sex marker check (issue #46).
+          Disabled by default (`enabled: false`), which leaves existing QC
+          outputs and warnings unchanged.  Uses validated X/Y marker panels
+          from workflow/organisms.yaml only for profiles that declare
+          `sex_markers.status: validated` (currently human and mouse); other
+          organisms/profiles report explicit `not_applicable` (never guessed
+          markers).  Marker gene IDs must match count-matrix gene IDs exactly
+          (no fuzzy mapping).  When enabled, results are written to
+          sex_check.tsv, qc_thresholds.tsv, qc.manifest.json and qc_report.html.
+          Discordant/ambiguous samples are flagged but never removed or
+          relabeled.
+        properties:
+          enabled:
+            type: boolean
+            default: false
+            description: Master opt-in switch (default false).
+          biological_sex_column:
+            type: [string, "null"]
+            description: >-
+              Optional samples-table column with recorded biological sex.
+              Accepted values (case-insensitive) are male/m and female/f; empty
+              values are reported as missing/unavailable and any other token is
+              reported as ambiguous (never silently coerced).  The column is
+              never inferred from sample names.
+          min_marker_log2_cpm:
+            type: number
+            minimum: 0
+            default: 1.0
+            description: >-
+              Minimum marker score (log2(CPM+1)) required as evidence for a sex
+              call on the X or Y marker set.
+          min_call_margin:
+            type: number
+            minimum: 0
+            default: 1.0
+            description: >-
+              Minimum difference (log2(CPM+1) units) between the dominant and
+              opposite marker score required for a male/female call; smaller
+              differences produce an explicit ambiguous call.
+      sample_identity:
+        type: [object, "null"]
+        additionalProperties: false
+        description: >-
+          Opt-in sample-identity / duplicate-expression diagnostic (issue #46).
+          Disabled by default (`enabled: false`), leaving existing QC outputs
+          and warnings unchanged.  Evaluates unordered sample pairs from the
+          sample-sample Pearson correlation on selected top-variable genes
+          (self-pairs excluded) and flags high-similarity unexpected pairs and
+          duplicate-expression pairs in warning_summary.tsv,
+          sample_identity_pairs.tsv, qc_thresholds.tsv, qc.manifest.json and
+          qc_report.html.  Expected pairs (identical metadata profile or shared
+          paired.subject_column) are reported separately.  Samples are never
+          removed, merged or relabeled.
+        properties:
+          enabled:
+            type: boolean
+            default: false
+            description: Master opt-in switch (default false).
+          high_similarity_threshold:
+            type: number
+            minimum: 0
+            maximum: 1
+            default: 0.98
+            description: >-
+              Correlation threshold for high-similarity pair warnings
+              (unexpected pairs are warnings; expected pairs are informational).
+          duplicate_threshold:
+            type: number
+            minimum: 0
+            maximum: 1
+            default: 0.999
+            description: >-
+              Correlation threshold for duplicate-expression warnings.  Must be
+              >= high_similarity_threshold.
   de_comparison:
     type: object
     additionalProperties: false

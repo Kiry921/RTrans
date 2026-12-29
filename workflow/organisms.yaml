@@ -90,6 +90,19 @@ profiles:
     dose: true
     gene_sets: [go_bp, kegg]
     special_sets: [reactome, dgn, ncg, do, hallmark]
+    # Opt-in QC sex-marker panel (issue #46; consumed by step_qc.R only when
+    # qc.sex_check.enabled is true).  Marker IDs are gene symbols and must
+    # match count-matrix gene IDs exactly.  Advisory diagnostic only.
+    sex_markers:
+      status: validated
+      source: "standard human XIST/Y-linked gene-symbol panel"
+      x_markers: [XIST]
+      y_markers: [RPS4Y1, DDX3Y, KDM5D, UTY, ZFY, EIF1AY, USP9Y, NLGN4Y]
+      note: >-
+        Validated marker panel for human gene-symbol count matrices.  XIST/Y
+        expression is affected by tissue/cell composition, developmental stage,
+        hormonal status and sex-chromosome anomalies; ambiguous calls are
+        reported explicitly and samples are never removed or relabeled.
 
   mouse:
     code: mmu
@@ -108,6 +121,19 @@ profiles:
     dose: true
     gene_sets: [go_bp, kegg]
     special_sets: [reactome, dgn, ncg, do, hallmark]
+    # Opt-in QC sex-marker panel (issue #46; consumed by step_qc.R only when
+    # qc.sex_check.enabled is true).  Marker IDs are gene symbols and must
+    # match count-matrix gene IDs exactly.  Advisory diagnostic only.
+    sex_markers:
+      status: validated
+      source: "standard mouse Xist/Y-linked gene-symbol panel"
+      x_markers: [Xist]
+      y_markers: [Ddx3y, Eif2s3y, Kdm5d, Uty, Zfy1, Zfy2]
+      note: >-
+        Validated marker panel for mouse gene-symbol count matrices.  Xist/Y
+        expression is affected by tissue/cell composition, developmental stage,
+        hormonal status and sex-chromosome anomalies; ambiguous calls are
+        reported explicitly and samples are never removed or relabeled.
 
   rat:
     code: rno

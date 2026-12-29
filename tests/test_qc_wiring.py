@@ -16,7 +16,8 @@ class QcWiringTests(unittest.TestCase):
         self.assertIn("step_qc.R", qc_smk)
         # shared count contract parameters are passed to the QC script
         for arg in ("--merge-separator", "--fractional-policy", "--counts-table",
-                    "--samples", "--models-b64", "--qc-b64"):
+                    "--samples", "--models-b64", "--qc-b64",
+                    "--organism-profile-b64"):
             self.assertIn(arg, qc_smk)
 
     def test_qc_targets_helper_default_and_disabled(self):
@@ -51,8 +52,36 @@ class QcWiringTests(unittest.TestCase):
         self.assertIn("confounding", script.lower())
         self.assertIn("design_rank", script)
         self.assertIn("complete.cases(meta_preds)", script)
+        # issue #46: opt-in sex check and sample-identity diagnostics
+        self.assertIn("sex_check", script)
+        self.assertIn("sample_identity", script)
+        self.assertIn("sex_mismatch", script)
+        self.assertIn("sample_high_similarity_pair", script)
+        self.assertIn("sample_duplicate_expression", script)
+        self.assertIn("sex_check_limitations", script)
+        self.assertIn("sample_identity_limitations", script)
         # QC must not impute missing values or zero-fill counts
         self.assertNotIn("is.na(out)] <- 0", script)
+
+    def test_organism_profiles_declare_validated_sex_markers_only_for_human_mouse(self):
+        import yaml
+        profiles = yaml.safe_load(
+            (ROOT / "workflow" / "organisms.yaml").read_text(encoding="utf-8")
+        )["profiles"]
+        for key in ("human", "mouse"):
+            markers = profiles[key].get("sex_markers")
+            self.assertIsInstance(markers, dict, key)
+            self.assertEqual(markers.get("status"), "validated")
+            self.assertTrue(markers.get("x_markers"), key)
+            self.assertTrue(markers.get("y_markers"), key)
+        for key, profile in profiles.items():
+            if key in ("human", "mouse"):
+                continue
+            markers = profile.get("sex_markers")
+            self.assertFalse(
+                isinstance(markers, dict) and markers.get("status") == "validated",
+                f"profile {key} must not claim validated sex markers without review",
+            )
 
 
 if __name__ == "__main__":

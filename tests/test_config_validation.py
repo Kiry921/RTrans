@@ -146,6 +146,17 @@ class ConfigValidationTests(unittest.TestCase):
             "outlier_z": 3.0,
             "min_samples": 4,
             "pairing_columns": ["Patient"],
+            "sex_check": {
+                "enabled": True,
+                "biological_sex_column": "Sex",
+                "min_marker_log2_cpm": 1.5,
+                "min_call_margin": 0.8,
+            },
+            "sample_identity": {
+                "enabled": True,
+                "high_similarity_threshold": 0.95,
+                "duplicate_threshold": 0.999,
+            },
         }
         validate_workflow_config(cfg, ROOT)
         cfg["steps"]["qc"] = False
@@ -169,6 +180,29 @@ class ConfigValidationTests(unittest.TestCase):
             ("pairing_columns_type", {"pairing_columns": "Patient"}, "qc.pairing_columns"),
             ("pairing_columns_empty", {"pairing_columns": [""]}, "qc.pairing_columns"),
             ("qc_not_mapping", "fast", "qc"),
+            ("sex_check_not_mapping", {"sex_check": True}, "qc.sex_check"),
+            ("sex_check_unknown_key", {"sex_check": {"enabled": True, "bogus": 1}},
+             "qc.sex_check"),
+            ("sex_check_enabled_type", {"sex_check": {"enabled": "yes"}},
+             "qc.sex_check.enabled"),
+            ("sex_check_column_empty", {"sex_check": {"biological_sex_column": ""}},
+             "qc.sex_check.biological_sex_column"),
+            ("sex_check_min_marker", {"sex_check": {"min_marker_log2_cpm": -1}},
+             "qc.sex_check.min_marker_log2_cpm"),
+            ("sex_check_margin", {"sex_check": {"min_call_margin": "one"}},
+             "qc.sex_check.min_call_margin"),
+            ("identity_not_mapping", {"sample_identity": "on"}, "qc.sample_identity"),
+            ("identity_unknown_key", {"sample_identity": {"enabled": True, "bogus": 1}},
+             "qc.sample_identity"),
+            ("identity_enabled_type", {"sample_identity": {"enabled": 1}},
+             "qc.sample_identity.enabled"),
+            ("identity_high_range", {"sample_identity": {"high_similarity_threshold": 1.5}},
+             "qc.sample_identity.high_similarity_threshold"),
+            ("identity_dup_range", {"sample_identity": {"duplicate_threshold": -0.1}},
+             "qc.sample_identity.duplicate_threshold"),
+            ("identity_dup_below_high", {"sample_identity": {
+                "high_similarity_threshold": 0.99, "duplicate_threshold": 0.95}},
+             "duplicate_threshold"),
         ]
         for label, value, needle in invalid_cases:
             with self.subTest(case=label):
