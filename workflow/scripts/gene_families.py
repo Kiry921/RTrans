@@ -1559,17 +1559,28 @@ def _provider_import_orthogroups(ctx):
             text = fh.read()
         first_line = ""
         for line in text.splitlines():
-            if line.strip() and not line.startswith("##"):
-                first_line = line
-                break
+            if not line.strip() or line.startswith("##"):
+                continue
+            if line.startswith("#"):
+                # eggNOG-mapper uses a single '#' for its "#query" header.
+                # Other '#' lines are comments, not the column header.
+                stripped = line.lstrip("#").strip()
+                if not stripped.casefold().startswith("query"):
+                    continue
+            first_line = line
+            break
         header = _parse_header_tsv(first_line) if first_line else []
         low = [h.casefold() for h in header]
+        if low:
+            # Ignore eggNOG-mapper's marker on the first column for detection
+            # only; parsing still sees the original header.
+            low[0] = low[0].lstrip("#").strip()
         if "query" in low and "eggnog_ogs" in low:
             fmt = "eggnog"
             rows, unmapped, ambiguous, _ = _parse_eggnog_stream(
                 io.StringIO(text), ctx["annotation"], source, version, "eggnog_og"
             )
-        elif len(header) >= 3 and low[0] in ("orthogroup", "orthogroup_id", "orthogroups"):
+        elif len(header) >= 2 and low[0] in ("orthogroup", "orthogroup_id", "orthogroups"):
             fmt = "orthofinder_wide"
             for line in text.splitlines()[1:]:
                 if not line.strip():
@@ -2048,6 +2059,7 @@ def _provider_shared_db(ctx):
                     "organism proteome SHA-256 differs from shared_db registry "
                     f"({actual_sha[:12]} vs {reg_sha[:12]}); use {SHARED_DB_DIAMOND_SOURCE}",
                     version=release,
+                    extra={"fallback_reason": "proteome_sha256_mismatch"},
                 )
     try:
         members, _ = gfdb._read_tsv(db["path"] / "members.tsv")
@@ -2082,6 +2094,19 @@ def _provider_shared_db(ctx):
             ambiguous += 1
         else:
             unmapped += 1
+    extra = {
+        "db_path": str(db["path"]),
+        "db_release": release,
+        "registry_id": pk,
+        "registry_profile_key": pk,
+        "registry_code": _clean(reg.get("code")),
+        "registry_assembly": _clean(reg.get("assembly")),
+        "registry_annotation_release": _clean(reg.get("annotation_release")),
+        "direct_lookup": True,
+        "n_db_members_for_organism": len(rows) + unmapped + ambiguous,
+    }
+    if not rows:
+        extra["fallback_reason"] = "zero_mapped_memberships"
     return _source_result(
         source,
         "ok" if rows else "empty",
@@ -2095,17 +2120,7 @@ def _provider_shared_db(ctx):
         unmapped=unmapped,
         ambiguous=ambiguous,
         warnings=warnings,
-        extra={
-            "db_path": str(db["path"]),
-            "db_release": release,
-            "registry_id": pk,
-            "registry_profile_key": pk,
-            "registry_code": _clean(reg.get("code")),
-            "registry_assembly": _clean(reg.get("assembly")),
-            "registry_annotation_release": _clean(reg.get("annotation_release")),
-            "direct_lookup": True,
-            "n_db_members_for_organism": len(rows) + unmapped + ambiguous,
-        },
+        extra=extra,
     )
 
 
@@ -2711,7 +2726,11 @@ def generate_gene_families(
     source_results = []
     all_rows = []
     if resolved_sources and annotation.status == "ok":
-        for sid in resolved_sources:
+        source_queue = list(resolved_sources)
+        qi = 0
+        while qi < len(source_queue):
+            sid = source_queue[qi]
+            qi += 1
             provider = _PROVIDERS[sid]
             ctx["mapped_genes"] = {r["gene_id"] for r in all_rows if r.get("gene_id")}
             try:
@@ -2722,6 +2741,30 @@ def generate_gene_families(
             for item in results:
                 source_results.append(item)
                 all_rows.extend(item.get("rows") or [])
+            # In auto mode, a registered organism with a different proteome
+            # (or one whose direct IDs map to zero annotation genes) must not
+            # silently end with an empty family table. Fall back explicitly
+            # to the documented DIAMOND projection and, if enabled, de novo
+            # clustering of the remaining query proteins.
+            if sid == SHARED_DB_SOURCE and options.get("sources_mode") == "auto":
+                fallback_reasons = [
+                    str((item.get("extra") or {}).get("fallback_reason") or "")
+                    for item in results
+                ]
+                fallback_reasons = [r for r in fallback_reasons if r]
+                if fallback_reasons:
+                    shared = _resolve_shared_db_options(options) or {}
+                    candidates = [SHARED_DB_DIAMOND_SOURCE]
+                    if bool((shared.get("fallback_de_novo") or {}).get("enabled", True)):
+                        candidates.append(DIAMOND_SELF_SOURCE)
+                    for fallback_source in candidates:
+                        if fallback_source not in resolved_sources:
+                            resolved_sources.append(fallback_source)
+                            source_queue.append(fallback_source)
+                            warnings.append(
+                                f"{SHARED_DB_SOURCE}: {fallback_reasons[0]}; "
+                                f"falling back to {fallback_source}"
+                            )
     elif resolved_sources and annotation.status != "ok":
         for sid in resolved_sources:
             source_results.append(
