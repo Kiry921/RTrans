@@ -471,7 +471,25 @@ analysis_name_for_model <- function(model) {
 
 write_json_file <- function(x, path) {
   dir.create(dirname(path), showWarnings = FALSE, recursive = TRUE)
-  jsonlite::write_json(x, path, auto_unbox = TRUE, pretty = TRUE, null = "null", na = "null")
+  # Write to a sibling temp file first and replace the target atomically so a
+  # failed write never truncates a previously valid manifest (issue #63).
+  tmp <- tempfile(pattern = paste0(".", basename(path), ".tmp_"), tmpdir = dirname(path))
+  on.exit(if (file.exists(tmp)) unlink(tmp, force = TRUE), add = TRUE)
+  jsonlite::write_json(x, tmp, auto_unbox = TRUE, pretty = TRUE, null = "null", na = "null")
+  if (!file.exists(tmp)) stop("Failed to write temporary JSON file: ", tmp, call. = FALSE)
+  backup <- NULL
+  if (file.exists(path)) {
+    backup <- tempfile(pattern = paste0(".", basename(path), ".bak_"), tmpdir = dirname(path))
+    if (!file.rename(path, backup)) {
+      stop("Failed to back up existing JSON file before replacing: ", path, call. = FALSE)
+    }
+  }
+  if (!file.rename(tmp, path)) {
+    if (!is.null(backup) && file.exists(backup)) file.rename(backup, path)
+    stop("Failed to replace JSON file: ", path, call. = FALSE)
+  }
+  if (!is.null(backup) && file.exists(backup)) unlink(backup, force = TRUE)
+  invisible(path)
 }
 
 # Record a step manifest next to its outputs.  File sizes are stored so that
@@ -513,6 +531,232 @@ clean_output_dir <- function(dir, keep = NULL) {
     removed <- c(removed, bn)
   }
   invisible(removed)
+}
+
+# ---------------------------------------------------------------------------
+# Transactional output directories (issue #63).
+#
+# Output-producing R steps write into a staging directory (and, where used, a
+# staging state directory) on the same filesystem.  Canonical outputs are
+# untouched until stage_tx_commit() succeeds, so a failed rerun (validation
+# error, missing input, model failure) preserves the previous valid outputs,
+# manifests and RDS state.  Stale-file cleanup happens only during commit.
+#
+# Modes for out_dir:
+#   * "replace": the whole canonical directory is swapped for the staging
+#     directory on commit (used by complete output sets such as modern_de
+#     design, qc and de_comparison).
+#   * "merge":   only files written by the stage are promoted into the shared
+#     canonical directory; files matching owned_patterns / owned_dirs from an
+#     older run are removed on commit (used by modern_de DE/gene-sets/plots
+#     stages that share results/models/<slug>/modern/).
+#
+# State directory modes: "none", "merge" (replace the stage's RDS file(s)) or
+# "replace" (swap the whole state directory; used when design commits and
+# stale downstream stage state must disappear).
+# ---------------------------------------------------------------------------
+
+stage_tx_rel_files <- function(root) {
+  if (!dir.exists(root)) return(character())
+  fs <- list.files(root, recursive = TRUE, full.names = FALSE,
+                   all.files = TRUE, no.. = TRUE)
+  if (!length(fs)) return(character())
+  fs <- fs[!dir.exists(file.path(root, fs))]
+  gsub("\\\\", "/", fs)
+}
+
+stage_tx_begin <- function(out_dir, state_dir = NULL, mode = c("replace", "merge"),
+                           state_mode = c("none", "merge", "replace"),
+                           owned_patterns = character(), owned_dirs = character()) {
+  mode <- match.arg(mode)
+  state_mode <- match.arg(state_mode)
+  if (is.null(state_dir) && !identical(state_mode, "none")) {
+    stop("stage_tx_begin: state_mode requires state_dir")
+  }
+  if (!is.null(state_dir) && identical(state_mode, "none")) {
+    stop("stage_tx_begin: state_dir requires state_mode 'merge' or 'replace'")
+  }
+  out_dir <- gsub("\\\\", "/", as.character(out_dir)[1])
+  dir.create(dirname(out_dir), recursive = TRUE, showWarnings = FALSE)
+  staging_out <- tempfile(pattern = paste0(".", basename(out_dir), ".tx_out_"),
+                          tmpdir = dirname(out_dir))
+  if (!dir.create(staging_out, recursive = TRUE, showWarnings = FALSE)) {
+    stop("stage_tx_begin: cannot create staging directory: ", staging_out)
+  }
+  staging_state <- NULL
+  if (!is.null(state_dir)) {
+    state_dir <- gsub("\\\\", "/", as.character(state_dir)[1])
+    dir.create(dirname(state_dir), recursive = TRUE, showWarnings = FALSE)
+    staging_state <- tempfile(pattern = paste0(".", basename(state_dir), ".tx_state_"),
+                              tmpdir = dirname(state_dir))
+    if (!dir.create(staging_state, recursive = TRUE, showWarnings = FALSE)) {
+      unlink(staging_out, recursive = TRUE, force = TRUE)
+      stop("stage_tx_begin: cannot create staging state directory: ", staging_state)
+    }
+  }
+  list(
+    out_dir = out_dir,
+    staging_out_dir = staging_out,
+    state_dir = state_dir,
+    staging_state_dir = staging_state,
+    mode = mode,
+    state_mode = state_mode,
+    owned_patterns = as.character(owned_patterns),
+    owned_dirs = as.character(owned_dirs),
+    committed = FALSE
+  )
+}
+
+stage_tx_abort <- function(tx) {
+  if (is.null(tx) || !is.list(tx) || isTRUE(tx$committed)) return(invisible(FALSE))
+  for (p in c(tx$staging_out_dir, tx$staging_state_dir)) {
+    if (!is.null(p) && dir.exists(p)) unlink(p, recursive = TRUE, force = TRUE)
+  }
+  invisible(TRUE)
+}
+
+stage_tx_commit <- function(tx) {
+  if (is.null(tx) || !is.list(tx)) stop("stage_tx_commit: invalid transaction")
+  if (isTRUE(tx$committed)) return(invisible(tx))
+  out_dir <- tx$out_dir
+  staging_out <- tx$staging_out_dir
+  state_dir <- tx$state_dir
+  staging_state <- tx$staging_state_dir
+  if (!dir.exists(staging_out)) {
+    stop("stage_tx_commit: staging output directory is missing: ", staging_out, call. = FALSE)
+  }
+  dir.create(dirname(out_dir), recursive = TRUE, showWarnings = FALSE)
+  backup_root <- tempfile(pattern = paste0(".", basename(out_dir), ".tx_backup_"),
+                          tmpdir = dirname(out_dir))
+  if (!dir.create(backup_root, recursive = TRUE, showWarnings = FALSE)) {
+    stop("stage_tx_commit: cannot create backup directory: ", backup_root, call. = FALSE)
+  }
+  actions <- list()
+  backup_counter <- 0L
+  next_backup <- function(tag) {
+    backup_counter <<- backup_counter + 1L
+    file.path(backup_root, sprintf("%s_%03d", tag, backup_counter))
+  }
+  record <- function(action) {
+    actions[[length(actions) + 1L]] <<- action
+  }
+  place_file <- function(src, dst, tag = "file") {
+    dir.create(dirname(dst), recursive = TRUE, showWarnings = FALSE)
+    bak <- NULL
+    if (file.exists(dst) || dir.exists(dst)) {
+      if (dir.exists(dst)) {
+        stop("stage_tx_commit: cannot replace directory with file: ", dst, call. = FALSE)
+      }
+      bak <- next_backup(paste0(tag, "_bak"))
+      if (!file.rename(dst, bak)) {
+        stop("stage_tx_commit: failed to back up ", dst, call. = FALSE)
+      }
+    }
+    record(list(type = "file", target = dst, source = src, backup = bak))
+    if (!file.rename(src, dst)) {
+      stop("stage_tx_commit: failed to move staged file into place: ", dst, call. = FALSE)
+    }
+  }
+  replace_dir <- function(src, dst, tag = "dir") {
+    dir.create(dirname(dst), recursive = TRUE, showWarnings = FALSE)
+    bak <- NULL
+    if (file.exists(dst) || dir.exists(dst)) {
+      bak <- next_backup(paste0(tag, "_bak"))
+      if (!file.rename(dst, bak)) {
+        stop("stage_tx_commit: failed to back up ", dst, call. = FALSE)
+      }
+    }
+    record(list(type = "dir", target = dst, source = src, backup = bak))
+    if (!is.null(src)) {
+      if (!file.rename(src, dst)) {
+        stop("stage_tx_commit: failed to move staged directory into place: ", dst, call. = FALSE)
+      }
+    }
+  }
+  remove_stale <- function(path) {
+    if (!file.exists(path) || dir.exists(path)) return(invisible(NULL))
+    bak <- next_backup("stale_bak")
+    if (!file.rename(path, bak)) {
+      stop("stage_tx_commit: failed to back up stale file: ", path, call. = FALSE)
+    }
+    record(list(type = "removed", target = path, source = NULL, backup = bak))
+  }
+  rollback <- function() {
+    if (!length(actions)) return(invisible(NULL))
+    for (i in rev(seq_along(actions))) {
+      a <- actions[[i]]
+      if (identical(a$type, "file") || identical(a$type, "dir")) {
+        if (!is.null(a$source) && (file.exists(a$target) || dir.exists(a$target))) {
+          unlink(a$target, recursive = TRUE, force = TRUE)
+        }
+        if (!is.null(a$backup) && (file.exists(a$backup) || dir.exists(a$backup))) {
+          file.rename(a$backup, a$target)
+        }
+      } else if (identical(a$type, "removed")) {
+        if (file.exists(a$target)) unlink(a$target, force = TRUE)
+        if (!is.null(a$backup) && (file.exists(a$backup) || dir.exists(a$backup))) {
+          file.rename(a$backup, a$target)
+        }
+      }
+    }
+    invisible(NULL)
+  }
+  tryCatch({
+    if (identical(tx$mode, "replace")) {
+      replace_dir(staging_out, out_dir, tag = "out")
+    } else if (identical(tx$mode, "merge")) {
+      new_rel <- stage_tx_rel_files(staging_out)
+      owned_dirs <- sub("/+$", "", gsub("\\\\", "/", tx$owned_dirs))
+      owned_dirs <- owned_dirs[nzchar(owned_dirs)]
+      for (od in owned_dirs) {
+        staged_od <- file.path(staging_out, od)
+        replace_dir(if (dir.exists(staged_od)) staged_od else NULL,
+                    file.path(out_dir, od), tag = "owned_dir")
+        prefix <- paste0(od, "/")
+        new_rel <- new_rel[!startsWith(new_rel, prefix) & new_rel != od]
+      }
+      for (rel in new_rel) {
+        src <- file.path(staging_out, rel)
+        if (!file.exists(src) || dir.exists(src)) next
+        place_file(src, file.path(out_dir, rel), tag = "out")
+      }
+      pats <- tx$owned_patterns
+      pats <- pats[!is.na(pats) & nzchar(pats)]
+      if (length(pats) && dir.exists(out_dir)) {
+        existing <- list.files(out_dir, full.names = FALSE, recursive = FALSE,
+                               all.files = FALSE, no.. = TRUE)
+        existing <- existing[!dir.exists(file.path(out_dir, existing))]
+        stale <- unique(unlist(lapply(pats, function(p) existing[grepl(p, existing)])))
+        stale <- setdiff(stale, new_rel)
+        for (rel in stale) remove_stale(file.path(out_dir, rel))
+      }
+    } else {
+      stop("stage_tx_commit: unsupported out_dir mode: ", tx$mode, call. = FALSE)
+    }
+    if (identical(tx$state_mode, "replace")) {
+      if (!dir.exists(staging_state)) {
+        stop("stage_tx_commit: staging state directory is missing", call. = FALSE)
+      }
+      replace_dir(staging_state, state_dir, tag = "state")
+    } else if (identical(tx$state_mode, "merge")) {
+      state_rel <- stage_tx_rel_files(staging_state)
+      for (rel in state_rel) {
+        src <- file.path(staging_state, rel)
+        if (!file.exists(src) || dir.exists(src)) next
+        place_file(src, file.path(state_dir, rel), tag = "state")
+      }
+    }
+  }, error = function(e) {
+    try(rollback(), silent = TRUE)
+    unlink(backup_root, recursive = TRUE, force = TRUE)
+    stop(e)
+  })
+  unlink(backup_root, recursive = TRUE, force = TRUE)
+  for (p in c(staging_out, staging_state)) {
+    if (!is.null(p) && dir.exists(p)) unlink(p, recursive = TRUE, force = TRUE)
+  }
+  tx$committed <- TRUE
+  invisible(tx)
 }
 
 # List files in a directory relative to it (helper for manifests).

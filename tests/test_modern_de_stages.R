@@ -39,10 +39,29 @@ write_tsv <- function(df, path) {
   write.table(df, path, sep = "\t", quote = FALSE, row.names = FALSE, col.names = TRUE)
 }
 
+spec_b64 <- function(spec) {
+  json <- jsonlite::toJSON(spec, auto_unbox = TRUE, null = "null")
+  base64enc::base64encode(charToRaw(as.character(json)))
+}
+
+snapshot_files <- function(files) {
+  files <- sort(unique(files))
+  files <- files[file.exists(files) & !dir.exists(files)]
+  if (!length(files)) return(character())
+  stats::setNames(as.character(tools::md5sum(files)),
+                  normalizePath(files, winslash = "/"))
+}
+
+snapshot_tree <- function(dir) {
+  if (!dir.exists(dir)) return(character())
+  fs <- list.files(dir, recursive = TRUE, full.names = TRUE, all.files = TRUE, no.. = TRUE)
+  snapshot_files(fs)
+}
+
 build_args <- function(script, results_dir, samples_file, counts_dir,
                        features = "", gene_sets = "none",
                        model = "Condition", slug = "test",
-                       counts_table = NULL) {
+                       counts_table = NULL, model_spec = NULL) {
   a <- c(
     script, "--root", root, "--results-dir", results_dir,
     "--species", "arabidopsis", "--model", model, "--slug", slug,
@@ -54,6 +73,9 @@ build_args <- function(script, results_dir, samples_file, counts_dir,
     a <- c(a, "--counts-table", counts_table)
   } else {
     a <- c(a, "--counts-dir", counts_dir, "--counts-suffix", ".txt")
+  }
+  if (!is.null(model_spec)) {
+    a <- c(a, "--model-spec-b64", spec_b64(model_spec))
   }
   a
 }
@@ -329,5 +351,144 @@ r_de <- run_script(scripts$de, args_de, file.path(work, "log_missing_state.txt")
 assert_true(!identical(as.integer(r_de$status), 0L), "DE stage without design state must fail")
 assert_true(grepl("design stage state not found", r_de$log, fixed = TRUE),
             "missing design state error explicit")
+
+# ---- 6. transactional stage reruns (issue #63) -------------------------------
+tx_results <- staged_two$results_dir
+mod_dir <- file.path(tx_results, "models", "test", "modern")
+state_dir_tx <- file.path(tx_results, ".modern_de_stages", "test")
+has_tx_leftovers <- function(dir) {
+  any(grepl("^(\\..*tx_|.*\\.tx_(out|state|backup)_)",
+            list.files(dir, all.files = TRUE, no.. = TRUE)))
+}
+
+# 6a. invalid design contrast fails without touching previous outputs/state
+before_tree <- snapshot_tree(mod_dir)
+before_state <- snapshot_tree(state_dir_tx)
+bad_spec <- list(
+  name = "Condition", slug = "test", formula = "~ Condition",
+  contrast = list(factor = "Condition", numerator = "not_a_level",
+                  denominator = "treatment")
+)
+r_bad_design <- run_script(
+  scripts$design,
+  build_args(scripts$design, tx_results, s_two, counts_dir,
+             model_spec = bad_spec),
+  file.path(work, "log_tx_design_fail.txt")
+)
+assert_true(!identical(as.integer(r_bad_design$status), 0L),
+            "design validation failure (unknown contrast level) must fail")
+assert_true(grepl("Contrast numerator level 'not_a_level' not found",
+                  r_bad_design$log, fixed = TRUE),
+            "design validation error is explicit")
+assert_true(identical(snapshot_tree(mod_dir), before_tree),
+            "failed design rerun preserved previous outputs and manifests")
+assert_true(identical(snapshot_tree(state_dir_tx), before_state),
+            "failed design rerun preserved previous RDS state")
+assert_true(!has_tx_leftovers(dirname(mod_dir)),
+            "failed design rerun cleaned staging output directories")
+assert_true(!has_tx_leftovers(dirname(state_dir_tx)),
+            "failed design rerun cleaned staging state directories")
+
+# 6b. DE-stage failure preserves previous DE tables, manifest and RDS state
+design_rds <- file.path(state_dir_tx, "design.rds")
+design_backup <- file.path(work, "design.rds.tx_backup")
+assert_true(file.copy(design_rds, design_backup, overwrite = TRUE),
+            "design state backup for DE failure test")
+ds_corrupt <- readRDS(design_rds)
+ds_corrupt$counts_nz <- NULL
+saveRDS(ds_corrupt, design_rds)
+before_de_tree <- snapshot_tree(mod_dir)
+before_de_state <- snapshot_tree(state_dir_tx)
+r_bad_de <- run_script(
+  scripts$de,
+  build_args(scripts$de, tx_results, s_two, counts_dir),
+  file.path(work, "log_tx_de_fail.txt")
+)
+assert_true(!identical(as.integer(r_bad_de$status), 0L),
+            "DE stage failure must return non-zero status")
+assert_true(grepl("counts_nz", r_bad_de$log, fixed = TRUE),
+            "DE stage failure log identifies the corrupted input")
+assert_true(file.exists(file.path(mod_dir, "de_log2fc_only.tsv")),
+            "failed DE rerun preserved previous DE table")
+assert_true(identical(snapshot_tree(mod_dir), before_de_tree),
+            "failed DE rerun preserved previous outputs and manifests")
+assert_true(identical(snapshot_tree(state_dir_tx), before_de_state),
+            "failed DE rerun preserved previous RDS state")
+assert_true(!has_tx_leftovers(dirname(mod_dir)),
+            "failed DE rerun cleaned staging output directories")
+assert_true(!has_tx_leftovers(dirname(state_dir_tx)),
+            "failed DE rerun cleaned staging state directories")
+assert_true(file.copy(design_backup, design_rds, overwrite = TRUE),
+            "restore design state after DE failure test")
+
+# 6c. successful reruns replace stale owned files and keep unowned files
+stale_de <- file.path(mod_dir, "de_deseq2_mle.tsv")
+writeLines("stale", stale_de)
+stale_plot <- file.path(mod_dir, "plots", "stale_old.png")
+writeLines("stale", stale_plot)
+keep_file <- file.path(mod_dir, "keep_unowned.txt")
+writeLines("keep", keep_file)
+before_upstream <- snapshot_files(c(
+  file.path(mod_dir, "cpm_matrix.tsv"),
+  file.path(state_dir_tx, "design.rds")
+))
+r_plot_ok <- run_script(
+  scripts$plots,
+  build_args(scripts$plots, tx_results, s_two, counts_dir),
+  file.path(work, "log_tx_plots_ok.txt")
+)
+expect_ok(r_plot_ok, "plots rerun after failed runs")
+assert_true(!file.exists(stale_plot),
+            "successful plots rerun removes stale plots")
+assert_true(file.exists(file.path(mod_dir, "plots", "log2fc_only.png")),
+            "successful plots rerun regenerated plots")
+r_de_ok <- run_script(
+  scripts$de,
+  build_args(scripts$de, tx_results, s_two, counts_dir),
+  file.path(work, "log_tx_de_ok.txt")
+)
+expect_ok(r_de_ok, "DE rerun after failed runs")
+assert_true(!file.exists(stale_de),
+            "successful DE rerun removes stale owned DE tables")
+assert_true(file.exists(keep_file),
+            "DE-stage stale cleanup keeps files it does not own")
+assert_true(file.exists(file.path(mod_dir, "de_log2fc_only.tsv")),
+            "successful DE rerun regenerated DE table")
+assert_true(identical(snapshot_files(c(
+  file.path(mod_dir, "cpm_matrix.tsv"),
+  file.path(state_dir_tx, "design.rds")
+)), before_upstream),
+            "DE/plots reruns left design outputs and state untouched")
+assert_true(!has_tx_leftovers(dirname(mod_dir)) &&
+              !has_tx_leftovers(dirname(state_dir_tx)),
+            "successful stage reruns cleaned staging directories")
+
+# 6d. successful design rerun replaces whole output/state and removes stale data
+stale_root <- file.path(mod_dir, "stale_root.tsv")
+writeLines("stale", stale_root)
+writeLines("stale", file.path(mod_dir, "plots", "stale_old.png"))
+r_design_ok <- run_script(
+  scripts$design,
+  build_args(scripts$design, tx_results, s_two, counts_dir),
+  file.path(work, "log_tx_design_ok.txt")
+)
+expect_ok(r_design_ok, "design rerun after failed runs")
+assert_true(!file.exists(stale_root),
+            "successful design rerun removes stale root files")
+assert_true(!file.exists(file.path(mod_dir, "plots", "stale_old.png")),
+            "successful design rerun removes stale plots")
+assert_true(!file.exists(keep_file),
+            "successful design rerun replaces the whole output directory")
+assert_true(!file.exists(file.path(mod_dir, "de_log2fc_only.tsv")),
+            "successful design rerun drops stale downstream DE tables")
+assert_true(file.exists(file.path(mod_dir, "cpm_matrix.tsv")),
+            "successful design rerun wrote a new cpm_matrix.tsv")
+assert_true(!file.exists(file.path(state_dir_tx, "de.rds")),
+            "successful design rerun drops stale downstream RDS state")
+assert_true(file.exists(file.path(state_dir_tx, "design.rds")),
+            "successful design rerun wrote design RDS state")
+assert_true(!has_tx_leftovers(dirname(mod_dir)) &&
+              !has_tx_leftovers(dirname(state_dir_tx)),
+            "successful design rerun cleaned staging directories")
 
 cat("OK: R modern_de stage tests passed (", work, ")\n", sep = "")

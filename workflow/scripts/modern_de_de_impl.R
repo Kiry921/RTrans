@@ -16,7 +16,8 @@ modern_de_de_stage <- function(ctx, design_state) {
   slug <- design_state$slug
   features <- ctx$features
   has_feature <- function(f) f %in% features
-  out_dir <- design_state$out_dir
+  out_dir <- if (!is.null(ctx$out_dir)) ctx$out_dir else design_state$out_dir
+  read_dir <- if (!is.null(ctx$read_out_dir)) ctx$read_out_dir else design_state$out_dir
 
   pkgs <- "data.table"
   if (!two_sample_mode) {

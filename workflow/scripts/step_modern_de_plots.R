@@ -16,4 +16,22 @@ design_state <- modern_de_read_state(ctx$state_dir, "design")
 modern_de_assert_state(design_state, "design", ctx$model, ctx$slug)
 de_state <- modern_de_read_state(ctx$state_dir, "de")
 modern_de_assert_state(de_state, "de", ctx$model, ctx$slug)
-modern_de_plots_stage(ctx, design_state, de_state)
+
+# Stage outputs into a sibling directory; reads come from the canonical
+# modern_de directory and the canonical plots directory/state/manifest are
+# only replaced after a successful run (issue #63).
+tx <- stage_tx_begin(ctx$out_dir, state_dir = ctx$state_dir,
+                     mode = "merge", state_mode = "merge",
+                     owned_dirs = "plots")
+ctx_run <- ctx
+ctx_run$out_dir <- tx$staging_out_dir
+ctx_run$canonical_out_dir <- tx$out_dir
+ctx_run$read_out_dir <- tx$out_dir
+ctx_run$state_dir <- tx$staging_state_dir
+tryCatch({
+  modern_de_plots_stage(ctx_run, design_state, de_state)
+  stage_tx_commit(tx)
+}, error = function(e) {
+  stage_tx_abort(tx)
+  stop(e)
+})

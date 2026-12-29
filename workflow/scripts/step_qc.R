@@ -157,8 +157,15 @@ if (isTRUE(paired_cfg$active) && !nzchar(paired_cfg$condition_column)) {
 }
 
 # ---- output directory --------------------------------------------------------
-out_dir <- file.path(results_abs, "qc")
-removed_stale <- clean_output_dir(out_dir)
+final_out_dir <- file.path(results_abs, "qc")
+# Transactional outputs (issue #63): QC tables, plots, HTML and manifest are
+# written into a staging directory and the canonical results/qc directory is
+# replaced only after the whole run succeeds.  A failed rerun (bad counts,
+# config/parameter error, missing input) preserves the previous valid QC
+# outputs and manifest; stale files are removed only on successful commit.
+tx <- stage_tx_begin(final_out_dir, mode = "replace")
+out_dir <- tx$staging_out_dir
+tryCatch({
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 dir.create(file.path(out_dir, "plots"), recursive = TRUE, showWarnings = FALSE)
 produced <- character()
@@ -174,10 +181,7 @@ write_tsv <- function(df, name) {
 }
 
 log_msg("qc", sprintf("Experiment QC: organism=%s, species=%s, results=%s",
-                       org$code, if (nzchar(species)) species else "<resolved>", out_dir))
-if (length(removed_stale)) {
-  log_msg("qc", sprintf("Removed %d stale output entries from %s", length(removed_stale), out_dir))
-}
+                       org$code, if (nzchar(species)) species else "<resolved>", final_out_dir))
 
 # ---- unified warnings --------------------------------------------------------
 empty_warnings_df <- function() {
@@ -2074,5 +2078,10 @@ write_manifest(
     created_files = as.list(produced)
   )
 )
+stage_tx_commit(tx)
+}, error = function(e) {
+  stage_tx_abort(tx)
+  stop(e)
+})
 log_msg("qc", sprintf("Done: %d files in %s (%d warning(s), %d informational note(s); %d sample(s) preserved)",
-                       length(produced), out_dir, n_warn, n_info, n_samples))
+                       length(produced), final_out_dir, n_warn, n_info, n_samples))

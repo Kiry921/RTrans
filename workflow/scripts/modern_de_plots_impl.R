@@ -9,7 +9,8 @@ modern_de_plots_stage <- function(ctx, design_state, de_state) {
   slug <- design_state$slug
   features <- ctx$features
   has_feature <- function(f) f %in% features
-  out_dir <- design_state$out_dir
+  out_dir <- if (!is.null(ctx$out_dir)) ctx$out_dir else design_state$out_dir
+  read_dir <- if (!is.null(ctx$read_out_dir)) ctx$read_out_dir else design_state$out_dir
 
   modern_de_require_stage_packages(c("data.table", "ggplot2", "ggrepel"), "plots")
   suppressPackageStartupMessages({
@@ -26,7 +27,7 @@ modern_de_plots_stage <- function(ctx, design_state, de_state) {
     p
   }
   read_de <- function(fn) {
-    fp <- file.path(out_dir, fn)
+    fp <- file.path(read_dir, fn)
     if (!file.exists(fp)) stop(sprintf("modern_de plots: DE table not found: %s", fp), call. = FALSE)
     as.data.frame(data.table::fread(fp, sep = "\t", header = TRUE,
                                     data.table = FALSE, check.names = FALSE,

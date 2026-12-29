@@ -24,6 +24,7 @@ modern_de_design_stage <- function(ctx) {
   org <- ctx$org
   if (is.null(org)) stop("modern_de design stage requires an organism profile")
   out_dir <- ctx$out_dir
+  state_out_dir <- if (!is.null(ctx$canonical_out_dir)) ctx$canonical_out_dir else out_dir
   features <- ctx$features
 
   modern_de_require_stage_packages("data.table", "design")
@@ -642,7 +643,7 @@ modern_de_design_stage <- function(ctx) {
     org = org,
     root = root,
     results_abs = results_abs,
-    out_dir = out_dir,
+    out_dir = state_out_dir,
     samples_abs = samples_abs,
     meta = meta,
     meta2 = meta2,

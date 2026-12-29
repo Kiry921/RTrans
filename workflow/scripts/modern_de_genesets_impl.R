@@ -63,7 +63,8 @@ modern_de_genesets_stage <- function(ctx, design_state, de_state) {
   features <- ctx$features
   gene_set_collections <- ctx$gene_set_collections
   has_feature <- function(f) f %in% features
-  out_dir <- design_state$out_dir
+  out_dir <- if (!is.null(ctx$out_dir)) ctx$out_dir else design_state$out_dir
+  read_dir <- if (!is.null(ctx$read_out_dir)) ctx$read_out_dir else design_state$out_dir
 
   pkgs <- "data.table"
   if (any(c("fgsea", "gsva", "ssgsea") %in% features) && isTRUE(org$msigdb)) {
@@ -102,7 +103,7 @@ modern_de_genesets_stage <- function(ctx, design_state, de_state) {
   # read back from the canonical files written by the DE stage.
   rank_stats_ensg <- function() {
     read_de <- function(fn) {
-      fp <- file.path(out_dir, fn)
+      fp <- file.path(read_dir, fn)
       if (!file.exists(fp)) return(NULL)
       as.data.frame(data.table::fread(fp, sep = "\t", header = TRUE,
                                       data.table = FALSE, check.names = FALSE,

@@ -46,22 +46,26 @@ source(file.path(root, "workflow", "scripts", "modern_de_manifest_impl.R"))
 args <- parse_cli(.argv)
 ctx <- modern_de_parse_context(root, args, require_organism = TRUE)
 
-out_dir <- ctx$out_dir
-state_dir <- ctx$state_dir
-# Remove stale outputs from previous runs/configs before writing new results;
-# reports only use files listed in the manifest.
-removed_stale <- clean_output_dir(out_dir)
-dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
-dir.create(file.path(out_dir, "plots"), recursive = TRUE, showWarnings = FALSE)
-if (dir.exists(state_dir)) unlink(state_dir, recursive = TRUE, force = TRUE)
-if (length(removed_stale)) {
-  log_msg("modern_de", sprintf("Removed %d stale output entries from %s", length(removed_stale), out_dir))
-}
-
-modern_de_require_packages(ctx$features, ctx$org)
-
-design_state <- modern_de_design_stage(ctx)
-de_state <- modern_de_de_stage(ctx, design_state)
-genesets_state <- modern_de_genesets_stage(ctx, design_state, de_state)
-plots_state <- modern_de_plots_stage(ctx, design_state, de_state)
-modern_de_manifest_stage(ctx, design_state, de_state, genesets_state, plots_state)
+# Run all stages in a staging output/state directory and swap the canonical
+# directories only after the complete pipeline succeeds (issue #63).  A failed
+# monolithic rerun (validation/model error) preserves previous outputs,
+# manifests and RDS state; successful runs still drop stale files/configs.
+tx <- stage_tx_begin(ctx$out_dir, state_dir = ctx$state_dir,
+                     mode = "replace", state_mode = "replace")
+ctx_run <- ctx
+ctx_run$out_dir <- tx$staging_out_dir
+ctx_run$canonical_out_dir <- tx$out_dir
+ctx_run$read_out_dir <- tx$staging_out_dir
+ctx_run$state_dir <- tx$staging_state_dir
+tryCatch({
+  modern_de_require_packages(ctx_run$features, ctx_run$org)
+  design_state <- modern_de_design_stage(ctx_run)
+  de_state <- modern_de_de_stage(ctx_run, design_state)
+  genesets_state <- modern_de_genesets_stage(ctx_run, design_state, de_state)
+  plots_state <- modern_de_plots_stage(ctx_run, design_state, de_state)
+  modern_de_manifest_stage(ctx_run, design_state, de_state, genesets_state, plots_state)
+  stage_tx_commit(tx)
+}, error = function(e) {
+  stage_tx_abort(tx)
+  stop(e)
+})

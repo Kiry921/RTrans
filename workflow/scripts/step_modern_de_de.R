@@ -15,4 +15,21 @@ ctx <- modern_de_parse_context(root, args, require_organism = FALSE)
 
 design_state <- modern_de_read_state(ctx$state_dir, "design")
 modern_de_assert_state(design_state, "design", ctx$model, ctx$slug)
-modern_de_de_stage(ctx, design_state)
+
+# Stage outputs into a sibling directory; canonical DE tables, state, stage
+# manifest and the upstream manifest are untouched until commit (issue #63).
+tx <- stage_tx_begin(ctx$out_dir, state_dir = ctx$state_dir,
+                     mode = "merge", state_mode = "merge",
+                     owned_patterns = "^de_(deseq2_(apeglm|mle)|limma_voom|limma_trend|log2fc_only)\\.tsv$")
+ctx_run <- ctx
+ctx_run$out_dir <- tx$staging_out_dir
+ctx_run$canonical_out_dir <- tx$out_dir
+ctx_run$read_out_dir <- tx$out_dir
+ctx_run$state_dir <- tx$staging_state_dir
+tryCatch({
+  modern_de_de_stage(ctx_run, design_state)
+  stage_tx_commit(tx)
+}, error = function(e) {
+  stage_tx_abort(tx)
+  stop(e)
+})

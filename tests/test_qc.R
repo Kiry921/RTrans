@@ -278,6 +278,31 @@ rerun_manifest <- read_manifest(run_rerun)
 assert_true(identical(as.character(rerun_manifest$counts_cache$status), "hit"),
             "QC rerun reuses cached validated counts")
 
+# failed rerun preserves previous valid outputs and manifest (issue #63)
+stale_marker <- file.path(run$qc, "stale_marker.tsv")
+writeLines("marker", stale_marker)
+before_files <- sort(list.files(run$qc, recursive = TRUE, full.names = TRUE,
+                                all.files = TRUE, no.. = TRUE))
+before_md5 <- as.character(tools::md5sum(before_files))
+run_fail <- run_qc(work, "main", samples_file, counts_dir, models = models,
+                   counts_table = file.path(work, "missing_counts_for_tx.tsv"))
+assert_true(!identical(as.integer(run_fail$status), 0L),
+            "QC rerun with missing counts table must fail")
+after_files <- sort(list.files(run$qc, recursive = TRUE, full.names = TRUE,
+                               all.files = TRUE, no.. = TRUE))
+assert_true(identical(before_files, after_files),
+            "failed QC rerun preserved the previous output file set")
+assert_true(identical(before_md5, as.character(tools::md5sum(after_files))),
+            "failed QC rerun preserved previous QC outputs and manifest bytes")
+assert_true(!any(grepl("tx_", list.files(file.path(run$results), all.files = TRUE,
+                                         no.. = TRUE))),
+            "failed QC rerun cleaned staging directories")
+run_recover <- run_qc(work, "main", samples_file, counts_dir, models = models)
+assert_true(run_recover$status == 0,
+            paste("QC rerun after failure failed:", run_recover$log))
+assert_true(!file.exists(stale_marker),
+            "successful QC rerun after failure removes stale files")
+
 # ---- fixture 2: low sample count and few genes ------------------------------
 samples_low <- data.frame("Sample names" = c("L1", "L2"), Condition = c("a", "b"),
                           check.names = FALSE, stringsAsFactors = FALSE)

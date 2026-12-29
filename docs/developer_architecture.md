@@ -65,10 +65,20 @@ docs/                             user/configuration/methods/developer docs + jo
   consistency tests consume it.
 - **Canonical outputs and manifests.** Every step writes explicit outputs under
   `results/` and a manifest containing `files`/`file_sizes`, statuses and
-  provenance. Steps clean their canonical directory before writing; reports
-  and downstream steps read only active manifest-declared files (no directory
-  scanning/stale pickup). `bin/check_results.py` verifies expected outputs,
-  manifest presence, sizes and stale/foreign files.
+  provenance. Reports and downstream steps read only active manifest-declared
+  files (no directory scanning/stale pickup). `bin/check_results.py` verifies
+  expected outputs, manifest presence, sizes and stale/foreign files.
+- **Transactional R stage reruns (issue #63).** Output-producing R steps
+  (`qc`, `de_comparison`, `modern_de` design/DE/gene-sets/plots and monolithic
+  `step_modern_de.R`) write into a sibling staging directory (and staging state
+  directory for `modern_de`) and commit to canonical paths only after the whole
+  stage succeeds. Stale cleanup happens only at commit: full-directory swap for
+  complete output sets (`qc`, `de_comparison`, `modern_de_design`, monolithic)
+  and owned-file/owned-directory merge for `modern_de` DE/gene-sets/plots so
+  sibling stage outputs stay intact. A failed rerun (validation, missing input
+  or model error) therefore preserves the previous valid outputs, stage/final
+  manifests and RDS state, and staging directories are removed on failure;
+  manifests are replaced atomically via sibling temp files.
 - **No silent substitution.** Missing/failed values are explicit `NA`/`skipped`/
   `failed`/`unavailable`; NA-to-zero, silent rounding, silent gene dropping,
   implicit effect selection, silent organism fallback and hidden cache fallback

@@ -82,8 +82,14 @@ if (is.null(thresholds_raw)) {
 thresholds <- dc_normalize_thresholds(thresholds_raw)
 
 # ---- output directory -------------------------------------------------------
-out_dir <- file.path(results_abs, "models", slug, "de_comparison")
-removed_stale <- clean_output_dir(out_dir)
+final_out_dir <- file.path(results_abs, "models", slug, "de_comparison")
+# Transactional outputs (issue #63): all comparison artifacts are written to a
+# staging directory and the canonical de_comparison directory is replaced only
+# after comparison, plot, HTML and manifest generation all succeed.  Failed
+# reruns preserve previous valid outputs/manifest.
+tx <- stage_tx_begin(final_out_dir, mode = "replace")
+out_dir <- tx$staging_out_dir
+tryCatch({
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 dir.create(file.path(out_dir, "plots"), recursive = TRUE, showWarnings = FALSE)
 produced <- character()
@@ -109,11 +115,7 @@ rows_as_list <- function(df) {
 }
 
 log_msg("de_comparison", sprintf("Model '%s' (slug=%s), organism=%s, results=%s",
-                                 model, slug, org$code, out_dir))
-if (length(removed_stale)) {
-  log_msg("de_comparison", sprintf("Removed %d stale output entries from %s",
-                                   length(removed_stale), out_dir))
-}
+                                 model, slug, org$code, final_out_dir))
 
 # ---- active modern_de manifest (strict, identity-checked) ------------------
 modern_dir <- file.path(results_abs, "models", slug, "modern")
@@ -279,7 +281,12 @@ write_manifest(
     created_files = as.list(produced)
   )
 )
+stage_tx_commit(tx)
+}, error = function(e) {
+  stage_tx_abort(tx)
+  stop(e)
+})
 log_msg("de_comparison", sprintf(
   "Done: %d files in %s (status=%s, usable methods=%d, missing/skipped methods=%d)",
-  length(produced), out_dir, status_code, length(result$usable_keys),
+  length(produced), final_out_dir, status_code, length(result$usable_keys),
   length(missing_methods)))

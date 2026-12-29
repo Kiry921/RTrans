@@ -488,4 +488,49 @@ assert_true(grepl("not independent validation", html_text, fixed = TRUE),
             "step HTML contains independence caveat")
 assert_true(grepl("MLE vs shrunken", html_text, fixed = TRUE),
             "step HTML distinguishes MLE/shrunken")
+
+# ---- 10. failed de_comparison rerun preserves previous outputs (issue #63) --
+stale_dc <- file.path(dc_out, "stale_old.tsv")
+writeLines("stale", stale_dc)
+dc_files_before <- sort(list.files(dc_out, recursive = TRUE, full.names = TRUE,
+                                   all.files = TRUE, no.. = TRUE))
+dc_md5_before <- as.character(tools::md5sum(dc_files_before))
+manifest_fixture <- file.path(mkdir, "modern_de.manifest.json")
+manifest_orig_lines <- readLines(manifest_fixture, warn = FALSE)
+manifest_broken <- jsonlite::fromJSON(manifest_fixture, simplifyVector = FALSE)
+manifest_broken$model <- "DifferentModel"
+jsonlite::write_json(manifest_broken, manifest_fixture, auto_unbox = TRUE,
+                     pretty = TRUE, null = "null", na = "null")
+fail_log <- file.path(work, "step_fail.log")
+fail_status <- system2(rscript, vapply(args, shQuote, character(1)),
+                       stdout = fail_log, stderr = fail_log)
+fail_log_text <- if (file.exists(fail_log)) {
+  paste(readLines(fail_log, warn = FALSE), collapse = "\n")
+} else ""
+assert_true(!identical(as.integer(fail_status), 0L),
+            "de_comparison rerun with mismatched modern manifest must fail")
+assert_true(grepl("belongs to model 'DifferentModel'", fail_log_text, fixed = TRUE),
+            "de_comparison failure reason is explicit")
+dc_files_after <- sort(list.files(dc_out, recursive = TRUE, full.names = TRUE,
+                                  all.files = TRUE, no.. = TRUE))
+assert_true(identical(dc_files_before, dc_files_after),
+            "failed de_comparison rerun preserved previous output file set")
+assert_true(identical(dc_md5_before, as.character(tools::md5sum(dc_files_after))),
+            "failed de_comparison rerun preserved previous outputs/manifest bytes")
+assert_true(!any(grepl("tx_", list.files(dirname(dc_out), all.files = TRUE,
+                                         no.. = TRUE))),
+            "failed de_comparison rerun cleaned staging directories")
+writeLines(manifest_orig_lines, manifest_fixture, useBytes = TRUE)
+recover_log <- file.path(work, "step_recover.log")
+recover_status <- system2(rscript, vapply(args, shQuote, character(1)),
+                          stdout = recover_log, stderr = recover_log)
+recover_log_text <- if (file.exists(recover_log)) {
+  paste(readLines(recover_log, warn = FALSE), collapse = "\n")
+} else ""
+assert_true(identical(as.integer(recover_status), 0L),
+            paste("de_comparison rerun after failure failed:", recover_log_text))
+assert_true(!file.exists(stale_dc),
+            "successful de_comparison rerun after failure removes stale files")
+assert_true(file.exists(file.path(dc_out, "de_comparison.manifest.json")),
+            "successful de_comparison rerun wrote manifest")
 log_msg("test_de_comparison", "All DE comparison tests passed")

@@ -451,4 +451,34 @@ assert_true(run$status != 0, "duplicate CPM sample IDs must fail")
 assert_true(grepl("Duplicate/ambiguous sample IDs", run$log, fixed = TRUE),
             "duplicate CPM sample error expected")
 
+# ---- 12. failed monolithic rerun preserves previous outputs/state (issue #63)
+snap_tree <- function(dir) {
+  if (!dir.exists(dir)) return(character())
+  fs <- sort(list.files(dir, recursive = TRUE, full.names = TRUE,
+                        all.files = TRUE, no.. = TRUE))
+  fs <- fs[!dir.exists(fs)]
+  if (!length(fs)) return(character())
+  stats::setNames(as.character(tools::md5sum(fs)),
+                  normalizePath(fs, winslash = "/"))
+}
+mono_before <- snap_tree(res_human)
+bad_spec <- list(
+  name = "Condition", slug = "test", formula = "~ Condition",
+  contrast = list(factor = "Condition", numerator = "no_such_level",
+                  denominator = "treatment")
+)
+r_fail <- run_modern(work, "human_ok", "Condition", s_human,
+                     counts_dir = counts_dir, species = "human",
+                     model_spec = bad_spec)
+assert_true(r_fail$status != 0, "monolithic rerun with invalid contrast must fail")
+assert_true(grepl("Contrast numerator level 'no_such_level' not found",
+                  r_fail$log, fixed = TRUE),
+            "monolithic validation failure reason explicit")
+assert_true(identical(snap_tree(res_human), mono_before),
+            "failed monolithic rerun preserved previous outputs, manifests and RDS state")
+assert_true(!any(grepl("tx_", list.files(dirname(file.path(res_human, "models",
+                                                          "test", "modern")),
+                                         all.files = TRUE, no.. = TRUE))),
+            "failed monolithic rerun cleaned staging directories")
+
 cat("OK: R modern_de tests passed (", work, ")\n", sep = "")

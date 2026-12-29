@@ -29,7 +29,7 @@ modern_de_manifest_stage <- function(ctx, design_state, de_state, genesets_state
   list2env(design_state, envir = environment())
   model <- design_state$model
   slug <- design_state$slug
-  out_dir <- design_state$out_dir
+  out_dir <- if (!is.null(ctx$out_dir)) ctx$out_dir else design_state$out_dir
 
   stage_states <- list(design = design_state, de = de_state,
                        genesets = genesets_state, plots = plots_state)
