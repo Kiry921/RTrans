@@ -13,6 +13,9 @@ This directory stores reproducible validation/benchmark reports produced on the
   `Rscript benchmarks/paired_design_scaling.R --root . --out-dir <dir>`.
 - `paired_random_effects_assessment.md` — decision note on fixed vs
   random/correlated-block subject effects and inference scope (issue #41).
+- `inferential_e2e_fixture.md` — offline deterministic inferential Snakemake
+  end-to-end CI fixture (`ci_inferential`, issue #55): profile contract,
+  local reproduction commands, verifier expectations and failure artifacts.
 - `representative_workload_summary.md` and `representative_workload/` —
   representative 24-sample/3-model/2000-gene workload benchmark and resource
   calibration evidence (issue #34); snapshot in

@@ -266,6 +266,30 @@ jobs:
             --config lock-e2e-work/config/config.yaml
           python bin/check_run.py --results lock-e2e-work/results
           python bin/check_e2e_fixture.py --project lock-e2e-work --profile ci_smoke
+      - name: Run offline inferential e2e fixture from the pinned lockfile (issue #55)
+        shell: bash -el {0}
+        timeout-minutes: 25
+        run: |
+          set -euo pipefail
+          rm -rf lock-e2e-inferential && mkdir -p lock-e2e-inferential
+          python benchmarks/run_fixture.py generate \
+            --profile ci_inferential \
+            --out-dir lock-e2e-inferential \
+            --link-mode copy
+          cd lock-e2e-inferential
+          start_ts=$(date +%s)
+          snakemake all --cores 2 2>&1 | tee snakemake.log
+          echo "inferential e2e elapsed seconds: $(( $(date +%s) - start_ts ))" \
+            | tee -a snakemake.log
+      - name: Verify locked-environment inferential fixture results
+        shell: bash -el {0}
+        run: |
+          python bin/check_results.py \
+            --results lock-e2e-inferential/results \
+            --config lock-e2e-inferential/config/config.yaml
+          python bin/check_run.py --results lock-e2e-inferential/results
+          python bin/check_e2e_fixture.py \
+            --project lock-e2e-inferential --profile ci_inferential
       - name: Archive locked-environment smoke artifacts (always)
         if: always()
         uses: actions/upload-artifact@v4
@@ -276,6 +300,13 @@ jobs:
             lock-e2e-work/config/
             lock-e2e-work/logs/
             lock-e2e-work/results/
+            lock-e2e-work/.snakemake/log/
+            lock-e2e-inferential/snakemake.log
+            lock-e2e-inferential/benchmark_fixture.json
+            lock-e2e-inferential/config/
+            lock-e2e-inferential/logs/
+            lock-e2e-inferential/results/
+            lock-e2e-inferential/.snakemake/log/
           if-no-files-found: warn
           retention-days: 14
 

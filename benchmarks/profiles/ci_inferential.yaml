@@ -1,0 +1,51 @@
+# Small deterministic offline inferential fixture for CI (issue #55).
+# 8 samples (4 control / 4 treatment, balanced Batch A/B), 2 inferential
+# contrasts (Condition, Batch), 100 synthetic genes, 3 synthetic gene sets
+# aligned to the simulated signals and the full inferential feature stack
+# (DESeq2 + apeglm, limma-voom, limma-trend, fgsea, GSVA, plots).
+#
+# 100 genes is the smallest universe where the fgsea stage runs (it requires
+# at least 100 ranked statistics) and enrichplot's running-ES GSEA plots are
+# explicitly skipped with `skipped (fewer than 100 finite ranked statistics)`
+# (it requires >100 finite statistics).  Both labels are verified by
+# bin/check_e2e_fixture.py --profile ci_inferential.
+schema_version: 1
+name: ci_inferential
+description: >-
+  Offline CI inferential fixture: 8 samples (4v4), 2 contrasts
+  (Condition, balanced Batch), 100 synthetic genes, 3 synthetic gene sets,
+  DESeq2/apeglm + limma-voom/trend + fgsea/GSVA + plots.
+seed: 20261230
+n_genes: 100
+n_sets: 3
+set_size: 10
+samples:
+  - {sample: ci_ctrl_1, Condition: control, Batch: A}
+  - {sample: ci_ctrl_2, Condition: control, Batch: B}
+  - {sample: ci_ctrl_3, Condition: control, Batch: A}
+  - {sample: ci_ctrl_4, Condition: control, Batch: B}
+  - {sample: ci_treat_1, Condition: treatment, Batch: A}
+  - {sample: ci_treat_2, Condition: treatment, Batch: B}
+  - {sample: ci_treat_3, Condition: treatment, Batch: A}
+  - {sample: ci_treat_4, Condition: treatment, Batch: B}
+models:
+  - {name: Condition, slug: condition}
+  - {name: Batch, slug: batch}
+features: [deseq2, limma_voom, limma_trend, fgsea, gsva, plots]
+# Explicit gene sets aligned to the deterministic simulate_counts() signal
+# blocks (0-based gene indices): 0-9 up under Condition treatment, 10-19 down
+# under Condition treatment, 30-39 up for Batch level B.  Without this block
+# the generator falls back to sliding windows over all genes.
+gene_sets:
+  - term_id: BENCH_SET_COND_UP
+    term_name: Synthetic condition-up gene set
+    start: 0
+    size: 10
+  - term_id: BENCH_SET_COND_DOWN
+    term_name: Synthetic condition-down gene set
+    start: 10
+    size: 10
+  - term_id: BENCH_SET_BATCH_UP
+    term_name: Synthetic batch-up gene set
+    start: 30
+    size: 10

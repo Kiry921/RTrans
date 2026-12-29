@@ -13,7 +13,10 @@ Profiles (see ``benchmarks/profiles/*.yaml``):
   * ``replicated``  - inferential 4v4, 8 samples, 2 models (DESeq2/limma/gene sets);
   * ``many_model``  - 8 samples, 9 balanced models to show scaling with models;
   * ``ci_smoke``    - tiny offline CI smoke fixture (2 samples, features [plots];
-                      legacy-disabled custom organism with cached annotation).
+                      legacy-disabled custom organism with cached annotation);
+  * ``ci_inferential`` - small offline CI inferential fixture (8 samples,
+                      2 contrasts, 100 genes, DESeq2/apeglm + limma + fgsea/GSVA).
+  * ``representative`` - 24-sample/3-model/2000-gene calibration workload.
 
 Typical server use::
 
@@ -36,6 +39,7 @@ from __future__ import annotations
 
 import argparse
 import gzip
+import io
 import json
 import math
 import os
@@ -142,6 +146,42 @@ def validate_profile(profile, source="<profile>"):
         errors.append(f"{source}: `n_sets` must be an integer >= 1")
     if not isinstance(set_size, int) or isinstance(set_size, bool) or set_size < 1:
         errors.append(f"{source}: `set_size` must be an integer >= 1")
+    explicit_sets = profile.get("gene_sets")
+    if explicit_sets is not None:
+        if not isinstance(explicit_sets, list) or not explicit_sets:
+            errors.append(f"{source}: `gene_sets` must be a non-empty list when present")
+        else:
+            seen_ids = set()
+            for i, gs in enumerate(explicit_sets):
+                if not isinstance(gs, dict):
+                    errors.append(f"{source}: gene_sets[{i}] must be a mapping")
+                    continue
+                term_id = gs.get("term_id")
+                if not isinstance(term_id, str) or not term_id.strip():
+                    errors.append(f"{source}: gene_sets[{i}].term_id must be a non-empty string")
+                elif term_id in seen_ids:
+                    errors.append(f"{source}: duplicate gene set term_id {term_id!r}")
+                else:
+                    seen_ids.add(term_id)
+                term_name = gs.get("term_name", term_id)
+                if not isinstance(term_name, str) or not term_name.strip():
+                    errors.append(f"{source}: gene_sets[{i}].term_name must be a non-empty string")
+                start = gs.get("start")
+                size = gs.get("size")
+                if not isinstance(start, int) or isinstance(start, bool) or start < 0:
+                    errors.append(f"{source}: gene_sets[{i}].start must be an integer >= 0")
+                if not isinstance(size, int) or isinstance(size, bool) or size < 1:
+                    errors.append(f"{source}: gene_sets[{i}].size must be an integer >= 1")
+                if (
+                    isinstance(start, int) and not isinstance(start, bool)
+                    and isinstance(size, int) and not isinstance(size, bool)
+                    and isinstance(n_genes, int) and not isinstance(n_genes, bool)
+                    and start + size > n_genes
+                ):
+                    errors.append(
+                        f"{source}: gene_sets[{i}] range {start}..{start + size} exceeds "
+                        f"n_genes={n_genes}"
+                    )
     features = profile.get("features")
     allowed_features = {"deseq2", "limma_voom", "limma_trend", "fgsea", "gsva", "ssgsea", "plots"}
     if not isinstance(features, list) or not features:
@@ -244,9 +284,24 @@ def simulate_counts(profile):
 
 
 def build_gene_sets(profile, genes):
+    explicit_sets = profile.get("gene_sets")
+    rows = []
+    if isinstance(explicit_sets, list) and explicit_sets:
+        for gs in explicit_sets:
+            term_id = str(gs["term_id"])
+            term_name = str(gs.get("term_name", term_id))
+            start = int(gs["start"])
+            size = int(gs["size"])
+            if start < 0 or size < 1 or start + size > len(genes):
+                raise SystemExit(
+                    f"error: gene set {term_id!r} range {start}..{start + size} exceeds "
+                    f"n_genes={len(genes)}"
+                )
+            for gene in genes[start:start + size]:
+                rows.append((term_id, term_name, gene))
+        return rows
     n_sets = int(profile.get("n_sets", 1))
     set_size = min(int(profile.get("set_size", 5)), len(genes))
-    rows = []
     for i in range(n_sets):
         term_id = f"BENCH_SET_{i + 1:02d}"
         term_name = f"Synthetic benchmark set {i + 1}"
@@ -409,10 +464,14 @@ def generate_project(profile_arg, out_dir, link_mode="auto", force=False):
         [[row[h] for h in ann_header] for row in ann_rows],
     )
     gene_set_rows = build_gene_sets(profile, genes)
-    with gzip.open(sets_dir / f"{GENE_SET_COLLECTION}.tsv.gz", "wt", encoding="utf-8", newline="\n") as fh:
-        fh.write("term_id\tterm_name\tgene_id\n")
-        for term_id, term_name, gene in gene_set_rows:
-            fh.write(f"{term_id}\t{term_name}\t{gene}\n")
+    # Deterministic gzip header (mtime=0) so regenerated fixtures are
+    # byte-identical for the same profile (issue #55).
+    with open(sets_dir / f"{GENE_SET_COLLECTION}.tsv.gz", "wb") as raw_fh:
+        with gzip.GzipFile(fileobj=raw_fh, mode="wb", mtime=0) as gz_fh:
+            with io.TextIOWrapper(gz_fh, encoding="utf-8", newline="\n") as fh:
+                fh.write("term_id\tterm_name\tgene_id\n")
+                for term_id, term_name, gene in gene_set_rows:
+                    fh.write(f"{term_id}\t{term_name}\t{gene}\n")
 
     profile_meta = {
         "profile_key": "custom",
