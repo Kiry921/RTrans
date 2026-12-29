@@ -533,4 +533,260 @@ assert_true(!file.exists(stale_dc),
             "successful de_comparison rerun after failure removes stale files")
 assert_true(file.exists(file.path(dc_out, "de_comparison.manifest.json")),
             "successful de_comparison rerun wrote manifest")
+assert_true(is.list(man$lfc_column_policy) &&
+              grepl("threshold_lfc_column", man$lfc_column_policy$threshold_lfc_column_rule, fixed = TRUE),
+            "step manifest records lfc_column_policy")
+assert_true(length(man$lfc_columns) == 3L,
+            "step manifest records lfc_columns for all candidate methods")
+# The legacy fixture has no log2FoldChange_MLE column -> explicit fallback.
+ap_man <- Filter(function(x) identical(x$method_key, "deseq2_apeglm"), man$lfc_columns)[[1L]]
+assert_true(identical(ap_man$threshold_lfc_column, "log2FoldChange"),
+            "fallback manifest records shrunken column as threshold column")
+assert_true(isTRUE(ap_man$threshold_lfc_fallback),
+            "fallback manifest flags threshold_lfc_fallback")
+assert_true(grepl("log2FoldChange_MLE", ap_man$threshold_lfc_note, fixed = TRUE),
+            "fallback manifest records explicit note")
+
+# ---- 10. issue #64: MLE used for significance/overlaps, shrunken kept for
+#             correlations/effect sizes; explicit missing-MLE fallback --------
+mle_dir <- file.path(work, "results", "models", "m1mle", "modern")
+dir.create(mle_dir, recursive = TRUE, showWarnings = FALSE)
+mle_deseq <- data.frame(
+  gene_id = c("G1", "G2", "G3", "G4", "G5", "G6", "G7"),
+  log2FoldChange = c(0.5, -1.5, 2.0, -2.0, 0.2, 1.5, 0.8),
+  log2FoldChange_MLE = c(1.5, -0.4, 2.2, -2.2, -0.1, 0.5, 1.2),
+  padj = c(0.001, 0.002, 0.001, 0.001, 0.5, 0.01, 0.5)
+)
+mle_limma <- data.frame(
+  gene_id = c("G1", "G2", "G3", "G4", "G5", "G6", "G7"),
+  logFC = c(1.2, -1.2, 1.8, -1.8, 0.1, 0.2, -0.5),
+  padj = c(0.001, 0.001, 0.001, 0.001, 0.5, 0.5, 0.5)
+)
+write_tsv(mle_deseq, file.path(mle_dir, "de_deseq2_apeglm.tsv"))
+write_tsv(mle_limma, file.path(mle_dir, "de_limma_voom.tsv"))
+manifest_mle <- list(
+  step = "modern_de", model = "M1MLE", slug = "m1mle", organism = "hsa",
+  method = "deseq2/limma",
+  effect_description = "Condition: treatment vs control",
+  contrast = list(factor = "Condition", numerator = "treatment", denominator = "control"),
+  deseq2_contrast = c("Condition", "treatment", "control"),
+  limma_effect = "Condition:treatment_vs_control",
+  deseq2_coefficient = "Condition_treatment_vs_control",
+  deseq2_output_file = "de_deseq2_apeglm.tsv",
+  deseq2_shrinkage = list(applied = TRUE, actual = "apeglm", coefficient_sign = 1),
+  files = list("de_deseq2_apeglm.tsv", "de_limma_voom.tsv")
+)
+built_mle <- dc_build_comparison(manifest_mle, mle_dir, th)
+assert_true(identical(built_mle$status, "ok") && isTRUE(built_mle$comparison_performed),
+            "MLE fixture comparison performed")
+ov_ap <- built_mle$overview[built_mle$overview$method_key == "deseq2_apeglm", , drop = FALSE]
+assert_true(identical(ov_ap$effect_lfc_column, "log2FoldChange"),
+            "apeglm effect_lfc_column remains shrunken log2FoldChange")
+assert_true(identical(ov_ap$threshold_lfc_column, "log2FoldChange_MLE"),
+            "apeglm threshold_lfc_column is log2FoldChange_MLE")
+assert_true(!isTRUE(ov_ap$threshold_lfc_fallback),
+            "apeglm with MLE column does not fall back")
+# Significance counts follow MLE (G1,G3,G4), not shrunken (G2,G3,G4,G6).
+assert_true(identical(ov_ap$n_significant, 3L), "overview n_significant uses MLE")
+assert_true(identical(ov_ap$n_significant_up, 2L), "overview up count uses MLE (G1,G3)")
+assert_true(identical(ov_ap$n_significant_down, 1L), "overview down count uses MLE (G4)")
+pair_mle <- built_mle$pairs[built_mle$pairs$method_key_a == "deseq2_apeglm", , drop = FALSE]
+assert_true(nrow(pair_mle) == 1L, "one DESeq2/limma pair in MLE fixture")
+assert_true(identical(pair_mle$effect_lfc_column_a, "log2FoldChange") &&
+              identical(pair_mle$threshold_lfc_column_a, "log2FoldChange_MLE"),
+            "pair table records effect and threshold LFC columns")
+assert_true(identical(pair_mle$threshold_lfc_column_b, "logFC") &&
+              identical(pair_mle$effect_lfc_column_b, "logFC"),
+            "limma pair records logFC for both roles")
+assert_true(identical(pair_mle$n_significant_a, 3L), "pair n_significant_a uses MLE")
+assert_true(identical(pair_mle$n_significant_b, 4L), "pair n_significant_b from limma")
+assert_true(identical(pair_mle$n_both_significant, 3L), "pair overlap uses MLE")
+assert_true(identical(pair_mle$n_significant_a_only, 0L), "pair A-only uses MLE (G2 not A-sig)")
+assert_true(identical(pair_mle$n_significant_b_only, 1L), "pair B-only is G2")
+assert_close(pair_mle$jaccard_significant, 3 / 4, "pair jaccard uses MLE")
+assert_close(pair_mle$pearson_log2fc,
+             stats::cor(mle_deseq$log2FoldChange, mle_limma$logFC),
+             "pair correlation uses shrunken effect LFC")
+assert_true(abs(pair_mle$pearson_log2fc -
+                  stats::cor(mle_deseq$log2FoldChange_MLE, mle_limma$logFC)) > 1e-6,
+            "pair correlation is not silently switched to MLE")
+# G7 has opposite signs in DESeq2/limma; MLE |1.2| crosses the LFC cutoff
+# while shrunken |0.8| does not, so thresholded disagreement must use MLE.
+# G5 is another opposite-sign gene (MLE -0.1 vs limma 0.1) below the cutoff.
+assert_true(identical(pair_mle$n_sign_disagreements, 2L),
+            "pair sign disagreement count includes G5 and G7")
+assert_true(identical(pair_mle$n_shared_at_least_one_abs_lfc_threshold, 5L),
+            "thresholded disagreement uses MLE magnitude (G7 crosses cutoff)")
+assert_true(identical(pair_mle$n_sign_disagreements_threshold, 1L),
+            "thresholded sign disagreement count uses MLE")
+dis_mle <- built_mle$disagreements
+assert_true(nrow(dis_mle) == 2L && setequal(dis_mle$gene_id, c("G5", "G7")),
+            "de_sign_disagreements.tsv uses threshold-scale signs (G5,G7)")
+dis_g7 <- dis_mle[dis_mle$gene_id == "G7", , drop = FALSE]
+assert_close(dis_g7$lfc_a, 1.2, "disagreement lfc_a is MLE LFC", tol = 1e-12)
+assert_close(dis_g7$lfc_b, -0.5, "disagreement lfc_b is limma LFC", tol = 1e-12)
+assert_close(dis_g7$lfc_effect_a, 0.8, "disagreement keeps shrunken effect LFC", tol = 1e-12)
+assert_true(identical(dis_g7$lfc_a_column, "log2FoldChange_MLE") &&
+              identical(dis_g7$lfc_b_column, "logFC"),
+            "disagreement records LFC columns used")
+assert_true(isTRUE(dis_g7$exceeds_lfc_cutoff),
+            "thresholded disagreement flag follows MLE magnitude (|1.2| >= 1)")
+assert_true(!isTRUE(dis_g7$both_significant),
+            "G7 itself is not significant (padj 0.5)")
+dis_g5 <- dis_mle[dis_mle$gene_id == "G5", , drop = FALSE]
+assert_true(!isTRUE(dis_g5$exceeds_lfc_cutoff),
+            "G5 below LFC cutoff flagged false")
+inter_mle <- built_mle$intersections
+assert_true(nrow(inter_mle) == 2L, "two MLE-based intersections")
+assert_true(identical(inter_mle$set_keys[1L], "deseq2_apeglm & limma_voom") &&
+              identical(inter_mle$n_genes[1L], 3L),
+            "shared intersection genes follow MLE significance (G1,G3,G4)")
+assert_true(identical(inter_mle$set_keys[2L], "limma_voom") &&
+              identical(inter_mle$n_genes[2L], 1L),
+            "limma-only intersection is G2 under MLE")
+assert_true(!"deseq2_apeglm" %in% inter_mle$set_keys[1L] ||
+              inter_mle$in_deseq2_apeglm[1L] == 1L, "membership flag present")
+assert_true(any(grepl("G2", inter_mle$set_keys) | inter_mle$n_genes[2L] == 1L),
+            "G2 not in DESeq2 significant set under MLE")
+lfc_cols_mle <- built_mle$lfc_columns
+assert_true(identical(lfc_cols_mle$threshold_lfc_column[lfc_cols_mle$method_key == "deseq2_apeglm"],
+                      "log2FoldChange_MLE"),
+            "lfc_columns table records MLE threshold column")
+assert_true(any(built_mle$thresholds_df$parameter == "threshold_lfc_column_policy"),
+            "thresholds table documents threshold LFC policy")
+assert_true(any(built_mle$thresholds_df$parameter == "effect_lfc_column_policy"),
+            "thresholds table documents effect LFC policy")
+assert_true(any(built_mle$thresholds_df$parameter == "lfc_column:deseq2_apeglm" &
+                  grepl("threshold_lfc_column=log2FoldChange_MLE",
+                        built_mle$thresholds_df$value, fixed = TRUE)),
+            "thresholds table records actual MLE threshold column per method")
+html_mle <- paste(dc_html_report(built_mle, meta), collapse = "\n")
+assert_true(grepl("LFC column policy", html_mle, fixed = TRUE),
+            "HTML documents LFC column policy")
+assert_true(grepl("log2FoldChange_MLE", html_mle, fixed = TRUE),
+            "HTML records MLE column usage")
+
+# Explicit missing-MLE fallback warning + manifest/report note.
+fb_dir <- file.path(work, "results", "models", "m1fb", "modern")
+dir.create(fb_dir, recursive = TRUE, showWarnings = FALSE)
+write_tsv(a_df, file.path(fb_dir, "de_deseq2_apeglm.tsv"))
+write_tsv(b_df, file.path(fb_dir, "de_limma_voom.tsv"))
+warns <- character()
+built_fb <- withCallingHandlers(
+  dc_build_comparison(manifest_ok, fb_dir, th),
+  warning = function(w) {
+    warns <<- c(warns, conditionMessage(w))
+    invokeRestart("muffleWarning")
+  }
+)
+assert_true(any(grepl("log2FoldChange_MLE", warns, fixed = TRUE)),
+            "missing MLE column emits explicit warning")
+ov_fb <- built_fb$overview[built_fb$overview$method_key == "deseq2_apeglm", , drop = FALSE]
+assert_true(identical(ov_fb$threshold_lfc_column, "log2FoldChange") &&
+              isTRUE(ov_fb$threshold_lfc_fallback),
+            "fallback recorded in overview")
+assert_true(grepl("missing", ov_fb$threshold_lfc_note, fixed = TRUE),
+            "fallback reason recorded")
+pair_fb <- built_fb$pairs[built_fb$pairs$method_key_a == "deseq2_apeglm", , drop = FALSE]
+assert_true(identical(pair_fb$threshold_lfc_column_a, "log2FoldChange") &&
+              isTRUE(pair_fb$threshold_lfc_fallback_a),
+            "fallback recorded in pair metrics")
+assert_true(grepl("log2FoldChange_MLE", pair_fb$threshold_lfc_note_a, fixed = TRUE),
+            "fallback note names missing MLE column in pair metrics")
+
+# de_deseq2_mle.tsv uses its own log2FoldChange for both roles, no fallback.
+mlefile_dir <- file.path(work, "results", "models", "m1mlefile", "modern")
+dir.create(mlefile_dir, recursive = TRUE, showWarnings = FALSE)
+write_tsv(a_df, file.path(mlefile_dir, "de_deseq2_mle.tsv"))
+write_tsv(b_df, file.path(mlefile_dir, "de_limma_voom.tsv"))
+manifest_mlefile <- manifest_mle
+manifest_mlefile$files <- list("de_deseq2_mle.tsv", "de_limma_voom.tsv")
+manifest_mlefile$deseq2_output_file <- "de_deseq2_mle.tsv"
+manifest_mlefile$deseq2_shrinkage <- list(applied = FALSE, actual = "MLE",
+                                          method_label = "DESeq2 (MLE log2FC)")
+built_mlefile <- dc_build_comparison(manifest_mlefile, mlefile_dir, th)
+ov_mf <- built_mlefile$overview[built_mlefile$overview$method_key == "deseq2_mle", , drop = FALSE]
+assert_true(identical(ov_mf$threshold_lfc_column, "log2FoldChange") &&
+              identical(ov_mf$effect_lfc_column, "log2FoldChange") &&
+              !isTRUE(ov_mf$threshold_lfc_fallback),
+            "de_deseq2_mle.tsv uses log2FoldChange without fallback")
+
+# Step integration for MLE table: manifest records MLE threshold column.
+res_root_mle <- file.path(work, "results_step_mle")
+mkdir_mle <- file.path(res_root_mle, "models", "m1mle", "modern")
+dir.create(mkdir_mle, recursive = TRUE, showWarnings = FALSE)
+write_tsv(mle_deseq, file.path(mkdir_mle, "de_deseq2_apeglm.tsv"))
+write_tsv(mle_limma, file.path(mkdir_mle, "de_limma_voom.tsv"))
+jsonlite::write_json(
+  list(
+    step = "modern_de", model = "M1MLE", slug = "m1mle", organism = "hsa",
+    method = "deseq2/limma",
+    effect_description = "Condition: treatment vs control",
+    contrast = list(factor = "Condition", numerator = "treatment",
+                    denominator = "control"),
+    deseq2_contrast = c("Condition", "treatment", "control"),
+    limma_effect = "Condition:treatment_vs_control",
+    deseq2_coefficient = "Condition_treatment_vs_control",
+    deseq2_output_file = "de_deseq2_apeglm.tsv",
+    deseq2_shrinkage = list(applied = TRUE, actual = "apeglm",
+                            coefficient_sign = 1),
+    files = list("de_deseq2_apeglm.tsv", "de_limma_voom.tsv")
+  ),
+  file.path(mkdir_mle, "modern_de.manifest.json"),
+  auto_unbox = TRUE, pretty = TRUE, null = "null", na = "null"
+)
+args_mle <- c(
+  script, "--root", root, "--results-dir", res_root_mle, "--species", "human",
+  "--model", "M1MLE", "--slug", "m1mle", "--thresholds-b64", th_b64
+)
+log_mle <- file.path(work, "step_mle.log")
+status_mle <- system2(rscript, vapply(args_mle, shQuote, character(1)),
+                      stdout = log_mle, stderr = log_mle)
+log_mle_text <- if (file.exists(log_mle)) {
+  paste(readLines(log_mle, warn = FALSE), collapse = "\n")
+} else ""
+assert_true(status_mle == 0L, paste("step_de_comparison.R (MLE) failed:", log_mle_text))
+man_mle <- jsonlite::fromJSON(
+  file.path(res_root_mle, "models", "m1mle", "de_comparison",
+            "de_comparison.manifest.json"),
+  simplifyVector = FALSE
+)
+ap_mle_man <- Filter(function(x) identical(x$method_key, "deseq2_apeglm"),
+                     man_mle$lfc_columns)[[1L]]
+assert_true(identical(ap_mle_man$threshold_lfc_column, "log2FoldChange_MLE") &&
+              !isTRUE(ap_mle_man$threshold_lfc_fallback),
+            "step manifest records MLE threshold column without fallback")
+assert_true(identical(ap_mle_man$effect_lfc_column, "log2FoldChange"),
+            "step manifest records shrunken effect column")
+assert_true(grepl("threshold_lfc_column", man_mle$thresholds_definition$significant,
+                  fixed = TRUE),
+            "step manifest threshold definition references threshold_lfc_column")
+assert_true(identical(man_mle$threshold_lfc_column_by_method$deseq2_apeglm,
+                      "log2FoldChange_MLE"),
+            "step manifest top-level threshold_lfc_column_by_method records MLE")
+assert_true(identical(man_mle$effect_lfc_column_by_method$deseq2_apeglm,
+                      "log2FoldChange"),
+            "step manifest top-level effect_lfc_column_by_method records shrunken LFC")
+pair_tsv <- data.table::fread(
+  file.path(res_root_mle, "models", "m1mle", "de_comparison", "de_method_pairs.tsv"),
+  data.table = FALSE, showProgress = FALSE
+)
+assert_true(identical(pair_tsv$threshold_lfc_column_a, "log2FoldChange_MLE") &&
+              identical(pair_tsv$effect_lfc_column_a, "log2FoldChange"),
+            "de_method_pairs.tsv records MLE threshold and shrunken effect columns")
+overview_tsv <- data.table::fread(
+  file.path(res_root_mle, "models", "m1mle", "de_comparison", "de_method_overview.tsv"),
+  data.table = FALSE, showProgress = FALSE
+)
+assert_true(identical(overview_tsv$threshold_lfc_column[overview_tsv$method_key == "deseq2_apeglm"],
+                      "log2FoldChange_MLE"),
+            "de_method_overview.tsv records MLE threshold column")
+assert_true(identical(overview_tsv$n_significant[overview_tsv$method_key == "deseq2_apeglm"], 3L),
+            "de_method_overview.tsv counts significant using MLE")
+inter_tsv <- data.table::fread(
+  file.path(res_root_mle, "models", "m1mle", "de_comparison", "de_upset_intersections.tsv"),
+  data.table = FALSE, showProgress = FALSE
+)
+assert_true(identical(inter_tsv$n_genes[inter_tsv$set_keys == "deseq2_apeglm & limma_voom"], 3L),
+            "de_upset_intersections.tsv uses MLE significance")
 log_msg("test_de_comparison", "All DE comparison tests passed")

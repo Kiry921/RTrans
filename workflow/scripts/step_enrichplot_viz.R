@@ -303,16 +303,11 @@ for (db in names(dose_dbs)) {
 
 # MSigDB Hallmark (animal model organisms only)
 if ("hallmark" %in% special && isTRUE(org$msigdb)) {
-  msig_species_ora <- c(human = "human", hsa = "human", mouse = "mouse", mmu = "mouse",
-                        rat = "rat", rno = "rat", fly = "fly", dme = "fly")[tolower(species)]
-  if (is.null(msig_species_ora) || is.na(msig_species_ora)) {
-    msig_species_ora <- if (!is.null(org$msigdb_species)) as.character(org$msigdb_species) else "human"
-  } else {
-    msig_species_ora <- unname(msig_species_ora)
-  }
   ORA$hallmark <- run_ora("hallmark", {
     if (!requireNamespace("msigdbr", quietly = TRUE)) stop("msigdbr package is not installed")
-    hm <- as.data.frame(msigdbr::msigdbr(species = msig_species_ora, collection = "H"))
+    msig_res <- resolve_msigdb_species(org, species)
+    hm <- as.data.frame(msigdbr::msigdbr(
+      species = msigdb_species_msigdbr_arg(msig_res$species), collection = "H"))
     clusterProfiler::enricher(
       gene = sym_sig, universe = sym_univ,
       TERM2GENE = data.frame(term = hm$gs_name, gene = hm$gene_symbol),
@@ -461,10 +456,9 @@ if (length(fgsea_plot_files)) {
         if (!is.null(coll_obj)) {
           sets <- lapply(coll_obj$terms, function(x) unique(as.character(x)))
         } else if (isTRUE(org$msigdb) && requireNamespace("msigdbr", quietly = TRUE)) {
-          msig_sp <- c(human = "human", hsa = "human", mouse = "mouse", mmu = "mouse",
-                       rat = "rat", rno = "rat", fly = "fly", dme = "fly")[tolower(species)]
-          if (is.null(msig_sp) || is.na(msig_sp)) msig_sp <- if (!is.null(org$msigdb_species)) as.character(org$msigdb_species) else "human"
-          hm <- as.data.frame(msigdbr::msigdbr(species = unname(msig_sp), collection = coll))
+          msig_res <- resolve_msigdb_species(org, species)
+          hm <- as.data.frame(msigdbr::msigdbr(
+            species = msigdb_species_msigdbr_arg(msig_res$species), collection = coll))
           sets <- split(hm$ensembl_gene, hm$gs_name)
         } else {
           sets <- list()

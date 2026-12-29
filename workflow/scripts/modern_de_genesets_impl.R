@@ -3,35 +3,78 @@
 # state/manifest (issue #9).
 
 modern_de_msig_species_name <- function(sp) {
-  key <- tolower(as.character(sp)[1])
-  if (is.na(key)) return("human")
-  if (key %in% c("human", "hsa")) return("human")
-  if (key %in% c("mouse", "mmu")) return("mouse")
-  if (key %in% c("rat", "rno")) return("rat")
-  if (key %in% c("fly", "dme")) return("fly")
-  "human"
+  canon <- msigdb_normalize_species(sp)
+  if (is.null(canon)) {
+    stop(sprintf(paste0(
+      "Unsupported MSigDB species '%s'; refusing to silently default to human. ",
+      "Supported species: %s"), paste(as.character(sp), collapse = ","),
+      paste(msigdb_supported_species(), collapse = ", ")), call. = FALSE)
+  }
+  canon
 }
 
-modern_de_get_msigdb_sets <- function(root, org, species, collection) {
-  if (!isTRUE(org$msigdb)) stop("MSigDB is not applicable to this organism profile")
-  cache_dir <- file.path(root, "resources", "cache", "msigdb")
-  dir.create(cache_dir, recursive = TRUE, showWarnings = FALSE)
-  cache_rds <- file.path(cache_dir, sprintf("msigdb_%s_%s.rds",
-                                            modern_de_msig_species_name(species), collection))
-  if (file.exists(cache_rds)) return(readRDS(cache_rds))
+modern_de_resolve_msigdb_species <- function(org, species = NULL) {
+  resolve_msigdb_species(org, species)
+}
+
+modern_de_msigdb_cache_path <- function(root, species_canon, collection,
+                                        database_mode = "msigdbr") {
+  safe_token <- function(x, lower = TRUE) {
+    val <- trimws(as.character(x)[1])
+    if (isTRUE(lower)) val <- tolower(val)
+    gsub("[^A-Za-z0-9]+", "_", val)
+  }
+  file.path(root, "resources", "cache", "msigdb",
+            sprintf("msigdb_%s_%s_%s.rds",
+                    safe_token(database_mode), safe_token(species_canon),
+                    safe_token(collection, lower = FALSE)))
+}
+
+modern_de_get_msigdb_sets <- function(root, org, species, collection, fetch = NULL) {
+  if (!isTRUE(org$msigdb)) {
+    stop("MSigDB is not applicable to this organism profile", call. = FALSE)
+  }
+  # Resolve BEFORE touching cache paths/files so unsupported species never
+  # produce a human (or any other) misleading cache key.
+  sp_info <- modern_de_resolve_msigdb_species(org, species)
+  db_mode <- sp_info$database_mode
+  cache_rds <- modern_de_msigdb_cache_path(root, sp_info$species, collection, db_mode)
+  if (file.exists(cache_rds)) {
+    cached <- tryCatch(readRDS(cache_rds), error = function(e) e)
+    if (!inherits(cached, "error")) return(cached)
+    warning(sprintf("Unreadable MSigDB cache %s (%s); recomputing",
+                    cache_rds, conditionMessage(cached)), call. = FALSE)
+  }
+  fetch_fun <- if (!is.null(fetch)) {
+    fetch
+  } else {
+    function(sp, coll) msigdbr::msigdbr(species = sp, collection = coll)
+  }
   tab <- tryCatch(
     suppressMessages(suppressWarnings(
-      msigdbr::msigdbr(species = modern_de_msig_species_name(species), collection = collection)
+      fetch_fun(sp_info$msigdbr_species_arg, collection)
     )),
     error = function(e) {
-      stop(sprintf("msigdbr() failed for collection %s: %s", collection, conditionMessage(e)))
+      stop(sprintf("msigdbr() failed for species '%s' (query species '%s'), collection %s: %s",
+                   sp_info$species, sp_info$msigdbr_species_arg, collection,
+                   conditionMessage(e)), call. = FALSE)
     }
   )
   tab <- as.data.frame(tab)
-  if (!nrow(tab)) return(list())
-  res <- list(genes = split(tab$ensembl_gene, tab$gs_name),
-              symbols = split(tab$gene_symbol, tab$gs_name),
-              source = tab)
+  meta <- list(species = sp_info$species,
+               species_requested = sp_info$requested,
+               species_source = sp_info$source,
+               msigdbr_species = sp_info$msigdbr_species_arg,
+               database_mode = db_mode,
+               collection = collection,
+               cache_key = basename(cache_rds))
+  if (!nrow(tab)) {
+    return(c(list(genes = list(), symbols = list(), source = tab), meta))
+  }
+  res <- c(list(genes = split(tab$ensembl_gene, tab$gs_name),
+                symbols = split(tab$gene_symbol, tab$gs_name),
+                source = tab), meta)
+  dir.create(dirname(cache_rds), recursive = TRUE, showWarnings = FALSE)
   try(saveRDS(res, cache_rds), silent = TRUE)
   res
 }
@@ -66,8 +109,47 @@ modern_de_genesets_stage <- function(ctx, design_state, de_state) {
   out_dir <- if (!is.null(ctx$out_dir)) ctx$out_dir else design_state$out_dir
   read_dir <- if (!is.null(ctx$read_out_dir)) ctx$read_out_dir else design_state$out_dir
 
+  gene_set_features <- any(c("fgsea", "gsva", "ssgsea") %in% features)
+  msigdb_needed <- isTRUE(org$msigdb) && gene_set_features && !isTRUE(two_sample_mode)
+  msigdb_info <- if (msigdb_needed) {
+    # Fail explicitly (and before cleaning/writing outputs or creating cache
+    # keys) when the profile requests MSigDB but its species is unsupported.
+    modern_de_resolve_msigdb_species(org, species)
+  } else NULL
+  msigdb_state <- if (!is.null(msigdb_info)) {
+    list(
+      enabled = TRUE,
+      status = "resolved",
+      database_mode = msigdb_info$database_mode,
+      species = msigdb_info$species,
+      requested_species = msigdb_info$requested,
+      species_source = msigdb_info$source,
+      msigdbr_species_arg = msigdb_info$msigdbr_species_arg,
+      cache_key_pattern = sprintf("msigdb_%s_<species>_<collection>.rds",
+                                  msigdb_info$database_mode)
+    )
+  } else {
+    list(
+      enabled = isTRUE(org$msigdb),
+      status = if (!isTRUE(org$msigdb)) {
+        "not_applicable"
+      } else if (isTRUE(two_sample_mode)) {
+        "skipped (two-sample log2FC-only mode)"
+      } else if (!gene_set_features) {
+        "skipped (no gene-set features requested)"
+      } else {
+        "not_resolved"
+      },
+      database_mode = if (isTRUE(org$msigdb)) "msigdbr" else NA_character_,
+      species = NA_character_,
+      requested_species = NA_character_,
+      species_source = NA_character_,
+      msigdbr_species_arg = NA_character_
+    )
+  }
+
   pkgs <- "data.table"
-  if (any(c("fgsea", "gsva", "ssgsea") %in% features) && isTRUE(org$msigdb)) {
+  if (gene_set_features && isTRUE(org$msigdb)) {
     pkgs <- c(pkgs, "msigdbr")
   }
   if (has_feature("fgsea")) pkgs <- c(pkgs, "fgsea")
@@ -247,6 +329,9 @@ modern_de_genesets_stage <- function(ctx, design_state, de_state) {
     gene_set_collections = gene_set_collections,
     produced = unique(produced),
     collection_status_rows = collection_status_df,
+    msigdb = msigdb_state,
+    msigdb_species = msigdb_state$species,
+    msigdbr_database_mode = msigdb_state$database_mode,
     status = status
   )
   modern_de_save_state(ctx$state_dir, "genesets", gs_state)
@@ -262,7 +347,10 @@ modern_de_genesets_stage <- function(ctx, design_state, de_state) {
     extra = list(
       features = as.list(features),
       gene_sets = as.list(gene_set_collections),
-      collections = collections_extra
+      collections = collections_extra,
+      msigdb = msigdb_state,
+      msigdb_species = msigdb_state$species,
+      msigdbr_database_mode = msigdb_state$database_mode
     )
   )
   gs_state

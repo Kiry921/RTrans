@@ -59,6 +59,17 @@ modern_de_manifest_stage <- function(ctx, design_state, de_state, genesets_state
 
   two_sample_groups <- de_state$two_sample_groups
   deseq2_shrinkage <- de_state$deseq2_shrinkage
+  msigdb_state <- genesets_state$msigdb
+  msigdb_species <- if (!is.null(genesets_state$msigdb_species)) {
+    genesets_state$msigdb_species
+  } else if (is.list(msigdb_state) && !is.null(msigdb_state$species)) {
+    msigdb_state$species
+  } else NA_character_
+  msigdbr_database_mode <- if (!is.null(genesets_state$msigdbr_database_mode)) {
+    genesets_state$msigdbr_database_mode
+  } else if (is.list(msigdb_state) && !is.null(msigdb_state$database_mode)) {
+    msigdb_state$database_mode
+  } else NA_character_
 
   # Tested-gene universe is the set of genes in the filtered count matrix that
   # all DE methods test (rows of counts_nz == rows of every DE table).  Record
@@ -116,6 +127,9 @@ modern_de_manifest_stage <- function(ctx, design_state, de_state, genesets_state
       gene_universe_size = universe_info$gene_universe_size,
       gene_universe_definition = universe_info$gene_universe_definition,
       collections = collections,
+      msigdb = if (!is.null(msigdb_state)) msigdb_state else NA_character_,
+      msigdb_species = msigdb_species,
+      msigdbr_database_mode = msigdbr_database_mode,
       created_files = as.list(produced),
       stages = stage_meta
     )

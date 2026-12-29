@@ -39,6 +39,15 @@ DC_SHRINKAGE_NOTE <- paste0(
   "the underlying evidence."
 )
 
+DC_LFC_COLUMN_POLICY_NOTE <- paste0(
+  "LFC scales are separated explicitly: significance/overlap/UpSet/sign-disagreement ",
+  "metrics use each method's threshold_lfc_column (unshrunken log2FoldChange_MLE for ",
+  "DESeq2+apeglm when present in the table; an explicit warning and recorded fallback ",
+  "to shrunken log2FoldChange when it is absent; log2FoldChange for de_deseq2_mle.tsv; ",
+  "logFC for limma). log2FC correlations and effect-size summaries use the method's ",
+  "effect_lfc_column (shrunken log2FoldChange for DESeq2+apeglm)."
+)
+
 dc_scalar <- function(x) {
   if (is.null(x) || !length(x)) return(NULL)
   if (is.list(x) && is.null(names(x))) {
@@ -86,38 +95,65 @@ dc_normalize_thresholds <- function(thresholds = NULL) {
        max_upset_intersections = as.integer(mx))
 }
 
-dc_thresholds_df <- function(thresholds) {
+dc_thresholds_df <- function(thresholds, lfc_columns = NULL) {
   th <- dc_normalize_thresholds(thresholds)
-  data.frame(
+  out <- data.frame(
     parameter = c(
       "padj_cutoff", "lfc_cutoff", "min_shared_genes_for_correlation",
       "max_upset_intersections", "significant_definition",
-      "sign_disagreement_definition", "thresholded_sign_disagreement_definition"
+      "sign_disagreement_definition", "thresholded_sign_disagreement_definition",
+      "threshold_lfc_column_policy", "effect_lfc_column_policy"
     ),
     value = c(
       format(th$padj_cutoff, scientific = FALSE, trim = TRUE),
       format(th$lfc_cutoff, scientific = FALSE, trim = TRUE),
       as.character(DC_MIN_CORRELATION_GENES),
       as.character(th$max_upset_intersections),
-      "padj < padj_cutoff AND abs(log2FC) >= lfc_cutoff (both finite)",
-      "opposite signs (lfc_a * lfc_b < 0) among shared genes with finite log2FC in both methods",
-      "opposite signs among shared finite-log2FC genes where max(abs(lfc_a), abs(lfc_b)) >= lfc_cutoff"
+      "padj < padj_cutoff AND abs(threshold_lfc_column) >= lfc_cutoff (both finite)",
+      "opposite signs of threshold_lfc_column among shared genes with finite threshold_lfc_column in both methods",
+      "opposite signs of threshold_lfc_column among shared finite-threshold_lfc_column genes where max(abs(lfc_a), abs(lfc_b)) >= lfc_cutoff",
+      "DESeq2+apeglm: log2FoldChange_MLE when present (else explicit fallback to log2FoldChange with warning); DESeq2 MLE table: log2FoldChange; limma: logFC",
+      "DESeq2+apeglm: log2FoldChange (shrunken); DESeq2 MLE: log2FoldChange; limma: logFC (used for correlations/effect-size summaries only)"
     ),
     scope = c(
       "significance", "significance", "correlation", "display",
-      "definition", "definition", "definition"
+      "definition", "definition", "definition", "definition", "definition"
     ),
     description = c(
       "FDR threshold for significant genes (strictly less than)",
-      "Absolute log2 fold-change threshold (at least)",
-      "Minimum number of shared finite-log2FC genes required for Pearson/Spearman/Kendall correlations",
+      "Absolute log2 fold-change threshold (at least), applied to threshold_lfc_column",
+      "Minimum number of shared finite-effect-log2FC genes required for Pearson/Spearman/Kendall correlations",
       "Maximum number of intersections shown in the UpSet plot (full de_upset_intersections.tsv is not truncated)",
-      "Genes called significant per method for overlaps and UpSet intersections",
-      "Sign disagreement metric over all shared genes with finite log2FC",
-      "Sign disagreement metric restricted to non-trivial effect magnitudes"
+      "Genes called significant per method for overlaps and UpSet intersections (threshold_lfc_column)",
+      "Sign disagreement metric over all shared genes with finite threshold_lfc_column",
+      "Sign disagreement metric restricted to non-trivial effect magnitudes (threshold_lfc_column)",
+      "LFC column used for thresholds, overlaps, UpSet intersections and sign disagreements",
+      "LFC column used for log2FC correlations / effect-size summaries"
     ),
     stringsAsFactors = FALSE
   )
+  if (is.data.frame(lfc_columns) && nrow(lfc_columns)) {
+    extra <- lapply(seq_len(nrow(lfc_columns)), function(i) {
+      fb <- lfc_columns$threshold_lfc_fallback[i]
+      fb_txt <- if (isTRUE(fb)) "TRUE" else if (is.na(fb)) "NA" else "FALSE"
+      note <- lfc_columns$threshold_lfc_note[i]
+      val <- sprintf("threshold_lfc_column=%s; effect_lfc_column=%s; threshold_lfc_fallback=%s",
+                     lfc_columns$threshold_lfc_column[i],
+                     lfc_columns$effect_lfc_column[i], fb_txt)
+      if (!is.na(note) && nzchar(note)) val <- paste0(val, "; note=", note)
+      data.frame(
+        parameter = sprintf("lfc_column:%s", lfc_columns$method_key[i]),
+        value = val,
+        scope = "lfc_columns",
+        description = sprintf("LFC columns actually used for method %s (%s; status=%s)",
+                              lfc_columns$method_key[i], lfc_columns$source_file[i],
+                              lfc_columns$status[i]),
+        stringsAsFactors = FALSE
+      )
+    })
+    out <- rbind(out, do.call(rbind, extra))
+  }
+  out
 }
 
 # ---------------------------------------------------------------------------
@@ -135,11 +171,16 @@ dc_resolve_methods <- function(manifest, modern_dir) {
     file.exists(fp) && !dir.exists(fp)
   }
   mk <- function(key, label, family, estimate_type, is_shrunken, file,
-                 lfc_col, padj_col, stat_col, status, reason) {
+                 lfc_col, padj_col, stat_col, status, reason,
+                 threshold_lfc_column = NULL) {
+    if (is.null(threshold_lfc_column)) threshold_lfc_column <- lfc_col
     list(key = key, label = label, family = family,
          estimate_type = estimate_type, is_shrunken = is_shrunken,
-         file = file, lfc_col = lfc_col, padj_col = padj_col,
-         stat_col = stat_col, status = status, status_reason = reason)
+         file = file, lfc_col = lfc_col,
+         effect_lfc_column = lfc_col,
+         threshold_lfc_column = threshold_lfc_column,
+         padj_col = padj_col, stat_col = stat_col,
+         status = status, status_reason = reason)
   }
 
   if (!is.null(m_method) && identical(m_method, "two_sample_log2fc_only")) {
@@ -242,9 +283,14 @@ dc_resolve_methods <- function(manifest, modern_dir) {
     "DESeq2 + apeglm"
   }
   d_est <- if (is_mle) "MLE log2FC (unshrunken)" else "apeglm-shrunken log2FC"
+  # Effect (display/correlation) LFC is log2FoldChange; significance/overlap
+  # thresholds use unshrunken log2FoldChange_MLE when DESeq2+apeglm.  Missing
+  # MLE columns are handled explicitly (warning/fallback) in dc_prepare_table.
+  d_threshold_col <- if (is_mle) "log2FoldChange" else "log2FoldChange_MLE"
   out[[length(out) + 1L]] <- mk(
     d_key, d_label, "deseq2", d_est, !is_mle, d_file,
-    "log2FoldChange", "padj", "stat", d_status, d_reason
+    "log2FoldChange", "padj", "stat", d_status, d_reason,
+    threshold_lfc_column = d_threshold_col
   )
 
   # ---- limma-voom / limma-trend -------------------------------------------
@@ -271,7 +317,8 @@ dc_resolve_methods <- function(manifest, modern_dir) {
     out[[length(out) + 1L]] <- mk(
       spec$key, spec$label, "limma",
       "limma moderated log2FC (unshrunken; empirical-Bayes variance)",
-      FALSE, fn, "logFC", "padj", "t", st, rsn
+      FALSE, fn, "logFC", "padj", "t", st, rsn,
+      threshold_lfc_column = "logFC"
     )
   }
   out
@@ -429,24 +476,52 @@ dc_prepare_table <- function(df, method) {
   if (!("gene_id" %in% names(df))) {
     return(list(ok = FALSE, reason = "missing required column gene_id"))
   }
-  lfc_col <- method$lfc_col
+  effect_col <- if (!is.null(method$effect_lfc_column)) {
+    method$effect_lfc_column
+  } else if (!is.null(method$lfc_col)) {
+    method$lfc_col
+  } else NULL
   padj_col <- method$padj_col
-  if (is.null(lfc_col) || !(lfc_col %in% names(df))) {
+  if (is.null(effect_col) || !(effect_col %in% names(df))) {
     return(list(ok = FALSE, reason = sprintf("missing required column %s",
-                                             if (is.null(lfc_col)) "<log2FC>" else lfc_col)))
+                                             if (is.null(effect_col)) "<log2FC>" else effect_col)))
   }
   if (is.null(padj_col) || is.na(padj_col) || !(padj_col %in% names(df))) {
     return(list(ok = FALSE, reason = sprintf("missing required column %s",
                                              if (is.null(padj_col)) "<padj>" else padj_col)))
   }
+  threshold_req <- if (!is.null(method$threshold_lfc_column) &&
+                       nzchar(as.character(method$threshold_lfc_column)[1])) {
+    as.character(method$threshold_lfc_column)[1]
+  } else {
+    effect_col
+  }
+  threshold_col <- threshold_req
+  threshold_fallback <- FALSE
+  threshold_note <- NA_character_
+  if (!(threshold_req %in% names(df))) {
+    if (!identical(threshold_req, effect_col)) {
+      threshold_col <- effect_col
+      threshold_fallback <- TRUE
+      src <- if (!is.null(method$file)) as.character(method$file)[1] else "DE table"
+      threshold_note <- sprintf(paste0(
+        "%s column is missing from %s; falling back to %s for LFC ",
+        "thresholds/significance/overlaps (shrunken and MLE LFC scales may be mixed)"), threshold_req, src, effect_col)
+      warning(threshold_note, call. = FALSE)
+    } else {
+      return(list(ok = FALSE, reason = sprintf("missing required column %s", threshold_req)))
+    }
+  }
   gene <- trimws(as.character(df$gene_id))
-  lfc <- suppressWarnings(as.numeric(df[[lfc_col]]))
+  lfc <- suppressWarnings(as.numeric(df[[effect_col]]))
+  lfc_threshold <- suppressWarnings(as.numeric(df[[threshold_col]]))
   padj <- suppressWarnings(as.numeric(df[[padj_col]]))
   n_rows <- as.integer(nrow(df))
   empty <- is.na(gene) | !nzchar(gene)
   if (any(empty)) {
     gene <- gene[!empty]
     lfc <- lfc[!empty]
+    lfc_threshold <- lfc_threshold[!empty]
     padj <- padj[!empty]
   }
   if (!length(gene)) {
@@ -461,27 +536,50 @@ dc_prepare_table <- function(df, method) {
   }
   list(
     ok = TRUE, reason = NULL,
-    df = data.frame(gene_id = gene, lfc = lfc, padj = padj, stringsAsFactors = FALSE),
+    df = data.frame(gene_id = gene, lfc = lfc, lfc_threshold = lfc_threshold,
+                    padj = padj, stringsAsFactors = FALSE),
     n_rows = n_rows, n_missing_gene_id = as.integer(sum(empty)),
-    n_duplicates = 0L
+    n_duplicates = 0L,
+    effect_lfc_col_used = effect_col,
+    threshold_lfc_col_used = threshold_col,
+    threshold_lfc_fallback = threshold_fallback,
+    threshold_lfc_note = threshold_note
   )
 }
 
 dc_overview_row <- function(method, prep, direction, thresholds, status, reason,
                             counts = FALSE) {
-  if (isTRUE(counts) && !is.null(prep) && isTRUE(prep$ok)) {
+  prep_ok <- !is.null(prep) && isTRUE(prep$ok)
+  effect_col <- if (prep_ok && !is.null(prep$effect_lfc_col_used)) {
+    prep$effect_lfc_col_used
+  } else if (!is.null(method$effect_lfc_column)) {
+    method$effect_lfc_column
+  } else if (!is.null(method$lfc_col)) {
+    method$lfc_col
+  } else NA_character_
+  threshold_col <- if (prep_ok && !is.null(prep$threshold_lfc_col_used)) {
+    prep$threshold_lfc_col_used
+  } else if (!is.null(method$threshold_lfc_column)) {
+    method$threshold_lfc_column
+  } else effect_col
+  threshold_fallback <- if (prep_ok) isTRUE(prep$threshold_lfc_fallback) else NA
+  threshold_note <- if (prep_ok && !is.null(prep$threshold_lfc_note)) {
+    prep$threshold_lfc_note
+  } else NA_character_
+  if (isTRUE(counts) && prep_ok) {
     d <- prep$df
-    lfc_fin <- is.finite(d$lfc)
+    lfc_threshold <- if ("lfc_threshold" %in% names(d)) d$lfc_threshold else d$lfc
+    lfc_fin <- is.finite(lfc_threshold)
     padj_fin <- is.finite(d$padj)
     sig <- padj_fin & lfc_fin & d$padj < thresholds$padj_cutoff &
-      abs(d$lfc) >= thresholds$lfc_cutoff
+      abs(lfc_threshold) >= thresholds$lfc_cutoff
     n_tab <- as.integer(if (!is.null(prep$n_rows)) prep$n_rows else nrow(d))
     n_used <- as.integer(nrow(d))
     n_fin_lfc <- as.integer(sum(lfc_fin))
     n_fin_padj <- as.integer(sum(padj_fin))
     n_sig <- as.integer(sum(sig))
-    n_up <- as.integer(sum(sig & d$lfc > 0))
-    n_down <- as.integer(sum(sig & d$lfc < 0))
+    n_up <- as.integer(sum(sig & lfc_threshold > 0))
+    n_down <- as.integer(sum(sig & lfc_threshold < 0))
   } else {
     n_tab <- NA_integer_; n_used <- NA_integer_
     n_fin_lfc <- NA_integer_; n_fin_padj <- NA_integer_
@@ -493,6 +591,10 @@ dc_overview_row <- function(method, prep, direction, thresholds, status, reason,
     method_family = as.character(method$family),
     estimate_type = as.character(method$estimate_type),
     is_shrunken = isTRUE(method$is_shrunken),
+    effect_lfc_column = as.character(effect_col),
+    threshold_lfc_column = as.character(threshold_col),
+    threshold_lfc_fallback = threshold_fallback,
+    threshold_lfc_note = threshold_note,
     source_file = as.character(method$file),
     status = as.character(status),
     status_reason = if (is.null(reason)) NA_character_ else as.character(reason),
@@ -549,6 +651,8 @@ dc_empty_disagreements <- function() {
     padj_a = numeric(), padj_b = numeric(),
     significant_a = logical(), significant_b = logical(),
     both_significant = logical(), padj_cutoff = numeric(), lfc_cutoff = numeric(),
+    lfc_a_column = character(), lfc_b_column = character(),
+    lfc_effect_a = numeric(), lfc_effect_b = numeric(),
     stringsAsFactors = FALSE
   )
 }
@@ -558,11 +662,16 @@ dc_empty_pairs <- function() {
     pair_id = character(),
     method_key_a = character(), method_label_a = character(),
     estimate_type_a = character(), is_shrunken_a = logical(),
+    effect_lfc_column_a = character(), threshold_lfc_column_a = character(),
+    threshold_lfc_fallback_a = logical(), threshold_lfc_note_a = character(),
     method_key_b = character(), method_label_b = character(),
     estimate_type_b = character(), is_shrunken_b = logical(),
+    effect_lfc_column_b = character(), threshold_lfc_column_b = character(),
+    threshold_lfc_fallback_b = logical(), threshold_lfc_note_b = character(),
     n_genes_a = integer(), n_genes_b = integer(), n_shared_genes = integer(),
     n_genes_a_only = integer(), n_genes_b_only = integer(),
     n_shared_finite_log2fc = integer(),
+    n_shared_finite_threshold_log2fc = integer(),
     pearson_log2fc = numeric(), spearman_log2fc = numeric(), kendall_log2fc = numeric(),
     n_sign_disagreements = integer(), fraction_sign_disagreements = numeric(),
     n_shared_at_least_one_abs_lfc_threshold = integer(),
@@ -584,25 +693,57 @@ dc_empty_pairs <- function() {
   )
 }
 
+dc_pair_lfc_columns <- function(method, prep) {
+  prep_ok <- !is.null(prep) && isTRUE(prep$ok)
+  effect_col <- if (prep_ok && !is.null(prep$effect_lfc_col_used)) {
+    prep$effect_lfc_col_used
+  } else if (!is.null(method$effect_lfc_column)) {
+    method$effect_lfc_column
+  } else if (!is.null(method$lfc_col)) {
+    method$lfc_col
+  } else NA_character_
+  threshold_col <- if (prep_ok && !is.null(prep$threshold_lfc_col_used)) {
+    prep$threshold_lfc_col_used
+  } else if (!is.null(method$threshold_lfc_column)) {
+    method$threshold_lfc_column
+  } else effect_col
+  list(
+    effect = as.character(effect_col),
+    threshold = as.character(threshold_col),
+    fallback = if (prep_ok) isTRUE(prep$threshold_lfc_fallback) else NA,
+    note = if (prep_ok && !is.null(prep$threshold_lfc_note)) {
+      prep$threshold_lfc_note
+    } else NA_character_
+  )
+}
+
 dc_compare_pair <- function(method_a, method_b, prep_a, prep_b, thresholds) {
   th <- dc_normalize_thresholds(thresholds)
   padj_cut <- th$padj_cutoff
   lfc_cut <- th$lfc_cutoff
   a <- prep_a$df
   b <- prep_b$df
-  da <- data.frame(gene_id = a$gene_id, lfc_a = a$lfc, padj_a = a$padj,
-                   stringsAsFactors = FALSE)
-  db <- data.frame(gene_id = b$gene_id, lfc_b = b$lfc, padj_b = b$padj,
-                   stringsAsFactors = FALSE)
+  meta_a <- dc_pair_lfc_columns(method_a, prep_a)
+  meta_b <- dc_pair_lfc_columns(method_b, prep_b)
+  a_thr <- if ("lfc_threshold" %in% names(a)) a$lfc_threshold else a$lfc
+  b_thr <- if ("lfc_threshold" %in% names(b)) b$lfc_threshold else b$lfc
+  da <- data.frame(gene_id = a$gene_id, lfc_a = a$lfc, lfc_thr_a = a_thr,
+                   padj_a = a$padj, stringsAsFactors = FALSE)
+  db <- data.frame(gene_id = b$gene_id, lfc_b = b$lfc, lfc_thr_b = b_thr,
+                   padj_b = b$padj, stringsAsFactors = FALSE)
   m <- merge(da, db, by = "gene_id", all = FALSE, sort = FALSE)
   n_shared <- as.integer(nrow(m))
-  fin <- if (n_shared) is.finite(m$lfc_a) & is.finite(m$lfc_b) else logical(0)
+  # Effect LFC (shrunken for DESeq2+apeglm) is used for correlations/effect sizes.
+  fin_eff <- if (n_shared) is.finite(m$lfc_a) & is.finite(m$lfc_b) else logical(0)
+  n_fin_eff <- as.integer(sum(fin_eff))
+  # Threshold LFC (unshrunken MLE when available) is used for thresholds/overlaps.
+  fin <- if (n_shared) is.finite(m$lfc_thr_a) & is.finite(m$lfc_thr_b) else logical(0)
   n_fin <- as.integer(sum(fin))
 
   corr <- function(method) {
-    if (n_fin < DC_MIN_CORRELATION_GENES) return(NA_real_)
-    x <- m$lfc_a[fin]
-    y <- m$lfc_b[fin]
+    if (n_fin_eff < DC_MIN_CORRELATION_GENES) return(NA_real_)
+    x <- m$lfc_a[fin_eff]
+    y <- m$lfc_b[fin_eff]
     sx <- stats::sd(x); sy <- stats::sd(y)
     if (!is.finite(sx) || sx <= 0 || !is.finite(sy) || sy <= 0) return(NA_real_)
     val <- tryCatch(suppressWarnings(stats::cor(x, y, method = method)),
@@ -614,31 +755,31 @@ dc_compare_pair <- function(method_a, method_b, prep_a, prep_b, thresholds) {
   kendall <- corr("kendall")
 
   opp <- if (n_shared) {
-    fin & ((m$lfc_a > 0 & m$lfc_b < 0) | (m$lfc_a < 0 & m$lfc_b > 0))
+    fin & ((m$lfc_thr_a > 0 & m$lfc_thr_b < 0) | (m$lfc_thr_a < 0 & m$lfc_thr_b > 0))
   } else logical(0)
   n_opp <- as.integer(sum(opp))
   frac_opp <- if (n_fin > 0L) n_opp / n_fin else NA_real_
 
-  abs_max <- if (n_shared) pmax(abs(m$lfc_a), abs(m$lfc_b)) else numeric(0)
+  abs_max <- if (n_shared) pmax(abs(m$lfc_thr_a), abs(m$lfc_thr_b)) else numeric(0)
   any_thr <- if (n_shared) fin & (abs_max >= lfc_cut) else logical(0)
   n_any_thr <- as.integer(sum(any_thr))
   n_opp_thr <- as.integer(sum(opp & any_thr))
   frac_opp_thr <- if (n_any_thr > 0L) n_opp_thr / n_any_thr else NA_real_
 
   both_thr <- if (n_shared) {
-    fin & abs(m$lfc_a) >= lfc_cut & abs(m$lfc_b) >= lfc_cut
+    fin & abs(m$lfc_thr_a) >= lfc_cut & abs(m$lfc_thr_b) >= lfc_cut
   } else logical(0)
   n_both_thr <- as.integer(sum(both_thr))
   n_opp_both_thr <- as.integer(sum(opp & both_thr))
   frac_opp_both <- if (n_both_thr > 0L) n_opp_both_thr / n_both_thr else NA_real_
 
   sig_a <- if (n_shared) {
-    is.finite(m$padj_a) & is.finite(m$lfc_a) &
-      m$padj_a < padj_cut & abs(m$lfc_a) >= lfc_cut
+    is.finite(m$padj_a) & is.finite(m$lfc_thr_a) &
+      m$padj_a < padj_cut & abs(m$lfc_thr_a) >= lfc_cut
   } else logical(0)
   sig_b <- if (n_shared) {
-    is.finite(m$padj_b) & is.finite(m$lfc_b) &
-      m$padj_b < padj_cut & abs(m$lfc_b) >= lfc_cut
+    is.finite(m$padj_b) & is.finite(m$lfc_thr_b) &
+      m$padj_b < padj_cut & abs(m$lfc_thr_b) >= lfc_cut
   } else logical(0)
   n_sa <- as.integer(sum(sig_a))
   n_sb <- as.integer(sum(sig_b))
@@ -646,7 +787,7 @@ dc_compare_pair <- function(method_a, method_b, prep_a, prep_b, thresholds) {
   n_both_sig <- as.integer(sum(both_sig))
   n_union <- as.integer(sum(sig_a | sig_b))
   same_dir <- if (n_shared) {
-    both_sig & ((m$lfc_a > 0 & m$lfc_b > 0) | (m$lfc_a < 0 & m$lfc_b < 0))
+    both_sig & ((m$lfc_thr_a > 0 & m$lfc_thr_b > 0) | (m$lfc_thr_a < 0 & m$lfc_thr_b < 0))
   } else logical(0)
   opp_dir <- both_sig & opp
   n_same_dir <- as.integer(sum(same_dir))
@@ -657,13 +798,22 @@ dc_compare_pair <- function(method_a, method_b, prep_a, prep_b, thresholds) {
     pair_id = paste(method_a$key, method_b$key, sep = "__"),
     method_key_a = method_a$key, method_label_a = method_a$label,
     estimate_type_a = method_a$estimate_type, is_shrunken_a = isTRUE(method_a$is_shrunken),
+    effect_lfc_column_a = meta_a$effect,
+    threshold_lfc_column_a = meta_a$threshold,
+    threshold_lfc_fallback_a = meta_a$fallback,
+    threshold_lfc_note_a = meta_a$note,
     method_key_b = method_b$key, method_label_b = method_b$label,
     estimate_type_b = method_b$estimate_type, is_shrunken_b = isTRUE(method_b$is_shrunken),
+    effect_lfc_column_b = meta_b$effect,
+    threshold_lfc_column_b = meta_b$threshold,
+    threshold_lfc_fallback_b = meta_b$fallback,
+    threshold_lfc_note_b = meta_b$note,
     n_genes_a = as.integer(nrow(a)), n_genes_b = as.integer(nrow(b)),
     n_shared_genes = n_shared,
     n_genes_a_only = as.integer(nrow(a) - n_shared),
     n_genes_b_only = as.integer(nrow(b) - n_shared),
-    n_shared_finite_log2fc = n_fin,
+    n_shared_finite_log2fc = n_fin_eff,
+    n_shared_finite_threshold_log2fc = n_fin,
     pearson_log2fc = pearson, spearman_log2fc = spearman, kendall_log2fc = kendall,
     n_sign_disagreements = n_opp,
     fraction_sign_disagreements = frac_opp,
@@ -693,13 +843,15 @@ dc_compare_pair <- function(method_a, method_b, prep_a, prep_b, thresholds) {
       pair_id = paste(method_a$key, method_b$key, sep = "__"),
       method_key_a = method_a$key, method_key_b = method_b$key,
       gene_id = m$gene_id[idx],
-      lfc_a = m$lfc_a[idx], lfc_b = m$lfc_b[idx],
+      lfc_a = m$lfc_thr_a[idx], lfc_b = m$lfc_thr_b[idx],
       abs_lfc_max = abs_max[idx],
       exceeds_lfc_cutoff = abs_max[idx] >= lfc_cut,
       padj_a = m$padj_a[idx], padj_b = m$padj_b[idx],
       significant_a = sig_a[idx], significant_b = sig_b[idx],
       both_significant = both_sig[idx],
       padj_cutoff = padj_cut, lfc_cutoff = lfc_cut,
+      lfc_a_column = meta_a$threshold, lfc_b_column = meta_b$threshold,
+      lfc_effect_a = m$lfc_a[idx], lfc_effect_b = m$lfc_b[idx],
       stringsAsFactors = FALSE
     )
   } else {
@@ -730,8 +882,9 @@ dc_intersections <- function(tables, methods, thresholds) {
   sig_sets <- lapply(keys, function(k) {
     d <- tables[[k]]
     if (is.null(d) || !nrow(d)) return(character())
-    keep <- is.finite(d$lfc) & is.finite(d$padj) &
-      d$padj < th$padj_cutoff & abs(d$lfc) >= th$lfc_cutoff
+    lfc_thr <- if ("lfc_threshold" %in% names(d)) d$lfc_threshold else d$lfc
+    keep <- is.finite(lfc_thr) & is.finite(d$padj) &
+      d$padj < th$padj_cutoff & abs(lfc_thr) >= th$lfc_cutoff
     as.character(d$gene_id[keep])
   })
   names(sig_sets) <- keys
@@ -745,7 +898,8 @@ dc_intersections <- function(tables, methods, thresholds) {
   colnames(membership) <- keys
   lfc_lookup <- lapply(keys, function(k) {
     d <- tables[[k]]
-    stats::setNames(as.numeric(d$lfc), as.character(d$gene_id))
+    lfc_thr <- if ("lfc_threshold" %in% names(d)) d$lfc_threshold else d$lfc
+    stats::setNames(as.numeric(lfc_thr), as.character(d$gene_id))
   })
   names(lfc_lookup) <- keys
   rn <- apply(membership, 1L, function(r) paste(as.integer(r), collapse = ""))
@@ -825,6 +979,35 @@ dc_build_comparison <- function(manifest, modern_dir, thresholds = NULL,
     prepared[[m$key]] <- dc_prepare_table(df, m)
   }
   overview <- dc_overview_df(methods, prepared, direction, th)
+  lfc_columns <- if (length(methods)) {
+    rows <- lapply(methods, function(m) {
+      prep <- prepared[[m$key]]
+      meta <- dc_pair_lfc_columns(m, prep)
+      data.frame(
+        method_key = as.character(m$key),
+        source_file = as.character(m$file),
+        status = as.character(m$status),
+        estimate_type = as.character(m$estimate_type),
+        is_shrunken = isTRUE(m$is_shrunken),
+        effect_lfc_column = meta$effect,
+        threshold_lfc_column = meta$threshold,
+        threshold_lfc_fallback = meta$fallback,
+        threshold_lfc_note = meta$note,
+        stringsAsFactors = FALSE
+      )
+    })
+    out <- do.call(rbind, rows)
+    rownames(out) <- NULL
+    out
+  } else {
+    data.frame(
+      method_key = character(), source_file = character(), status = character(),
+      estimate_type = character(), is_shrunken = logical(),
+      effect_lfc_column = character(), threshold_lfc_column = character(),
+      threshold_lfc_fallback = logical(), threshold_lfc_note = character(),
+      stringsAsFactors = FALSE
+    )
+  }
   usable_methods <- methods[vapply(methods, function(m) {
     identical(m$status, "ok") && !is.null(prepared[[m$key]]) &&
       isTRUE(prepared[[m$key]]$ok)
@@ -887,7 +1070,9 @@ dc_build_comparison <- function(manifest, modern_dir, thresholds = NULL,
     usable_methods = usable_methods, usable_keys = keys,
     overview = overview, pairs = pairs, disagreements = disagreements,
     intersections = intersections, thresholds = th,
-    thresholds_df = dc_thresholds_df(th)
+    thresholds_df = dc_thresholds_df(th, lfc_columns),
+    lfc_columns = lfc_columns,
+    lfc_column_policy = DC_LFC_COLUMN_POLICY_NOTE
   )
 }
 
@@ -1120,16 +1305,21 @@ dc_html_report <- function(result, meta, out_dir = NULL, plot_rel = NULL) {
             esc(DC_CAVEAT)),
     sprintf("<div class=\"note\"><strong>MLE vs shrunken estimates.</strong> %s</div>",
             esc(DC_SHRINKAGE_NOTE)),
+    sprintf("<div class=\"note\"><strong>LFC column policy.</strong> %s</div>",
+            esc(DC_LFC_COLUMN_POLICY_NOTE)),
     "<h2>Explicit thresholds and metric definitions</h2>",
-    sprintf("<p>Significant gene: <code>padj &lt; %s</code> and <code>|log2FC| &gt;= %s</code>. Sign disagreement: opposite signs of log2FC on shared genes; thresholded sign disagreement additionally requires <code>max(|log2FC_a|,|log2FC_b|) &gt;= %s</code>. UpSet plot displays at most %d intersections.</p>",
+    sprintf("<p>Significant gene: <code>padj &lt; %s</code> and <code>|threshold_lfc_column| &gt;= %s</code>. Sign disagreement: opposite signs of <code>threshold_lfc_column</code> on shared genes; thresholded sign disagreement additionally requires <code>max(|threshold_lfc_a|,|threshold_lfc_b|) &gt;= %s</code>. UpSet plot displays at most %d intersections.</p>",
             esc(thr$padj_cutoff), esc(thr$lfc_cutoff), esc(thr$lfc_cutoff),
             as.integer(thr$max_upset_intersections)),
     dc_table_html(result$thresholds_df, caption = "de_comparison_thresholds.tsv"),
+    "<h2>LFC column usage per method</h2>",
+    "<p><code>threshold_lfc_column</code> drives significance, overlaps, UpSet intersections and sign disagreements. <code>effect_lfc_column</code> drives log2FC correlations/effect-size summaries. DESeq2+apeglm uses unshrunken <code>log2FoldChange_MLE</code> for thresholds when present; a missing MLE column is recorded as <code>threshold_lfc_fallback=TRUE</code> with the reason in <code>threshold_lfc_note</code> (never silent).</p>",
+    dc_table_html(result$lfc_columns, caption = "LFC columns used per method (manifest lfc_columns)"),
     "<h2>Methods overview (including missing methods)</h2>",
-    "<p>Missing/skipped methods keep NA counts (never zero). <code>is_shrunken=TRUE</code> marks DESeq2 apeglm-shrunken log2FC; <code>deseq2_mle</code> is the explicit unshrunken fallback. Gene IDs are aligned exactly on <code>gene_id</code>; duplicate/empty IDs are explicit errors.</p>",
+    "<p>Missing/skipped methods keep NA counts (never zero). <code>is_shrunken=TRUE</code> marks DESeq2 apeglm-shrunken log2FC; <code>deseq2_mle</code> is the explicit unshrunken fallback. Overview counts (<code>n_significant</code>, up/down, finite LFC) use <code>threshold_lfc_column</code>. Gene IDs are aligned exactly on <code>gene_id</code>; duplicate/empty IDs are explicit errors.</p>",
     dc_table_html(result$overview, caption = "de_method_overview.tsv"),
     "<h2>Pairwise log2FC agreement, sign disagreements and overlaps</h2>",
-    "<p>Pearson/Spearman/Kendall correlations are computed on shared genes with finite log2FC in both methods (at least 3 genes and non-zero variance; otherwise NA). Overlap metrics use each method's significant set at the explicit thresholds above; <code>n_both_significant_opposite_direction</code> counts genes significant in both methods with opposite log2FC signs.</p>",
+    "<p>Pearson/Spearman/Kendall correlations are computed on shared genes with finite <code>effect_lfc_column</code> values in both methods (at least 3 genes and non-zero variance; otherwise NA). Threshold, sign-disagreement and overlap metrics use each method's <code>threshold_lfc_column</code> at the explicit thresholds above; <code>n_both_significant_opposite_direction</code> counts genes significant in both methods with opposite threshold-log2FC signs. See the per-pair <code>effect_lfc_column_*</code>/<code>threshold_lfc_column_*</code> fields.</p>",
     dc_table_html(result$pairs, caption = "de_method_pairs.tsv"),
     "<h2>UpSet-style intersections of significant genes</h2>",
     sprintf("<p>Plot status: <code>%s</code>. Full membership table: <code>de_upset_intersections.tsv</code> (not truncated).</p>",

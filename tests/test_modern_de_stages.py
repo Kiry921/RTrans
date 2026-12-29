@@ -299,6 +299,28 @@ class ModernDeStageWiringTests(unittest.TestCase):
                     'args[["fractional-policy"]]'):
             self.assertIn(cli, design, cli)
 
+    def test_msigdb_species_resolution_and_manifest_wiring(self):
+        common = (SCRIPTS / "common.R").read_text(encoding="utf-8")
+        self.assertIn("msigdb_normalize_species", common)
+        self.assertIn("resolve_msigdb_species", common)
+        self.assertIn("msigdb_species_msigdbr_arg", common)
+        self.assertIn("refusing to silently default to human", common)
+        genesets = (SCRIPTS / "modern_de_genesets_impl.R").read_text(encoding="utf-8")
+        self.assertIn("modern_de_resolve_msigdb_species", genesets)
+        self.assertIn("modern_de_msigdb_cache_path", genesets)
+        self.assertIn("msigdb_species", genesets)
+        self.assertIn("msigdbr_database_mode", genesets)
+        self.assertIn("msigdbr_species", genesets)
+        self.assertIn("database_mode", common)
+        self.assertNotIn('"human"\n}', genesets)
+        enrichplot = (SCRIPTS / "step_enrichplot_viz.R").read_text(encoding="utf-8")
+        self.assertIn("resolve_msigdb_species", enrichplot)
+        self.assertIn("msigdb_species_msigdbr_arg", enrichplot)
+        self.assertNotIn("msig_species_ora", enrichplot)
+        manifest_impl = (SCRIPTS / "modern_de_manifest_impl.R").read_text(encoding="utf-8")
+        self.assertIn("msigdb_species", manifest_impl)
+        self.assertIn("msigdbr_database_mode", manifest_impl)
+
     def test_legacy_code_declared_in_legacy_rules(self):
         self.assertEqual(
             (ROOT / "workflow" / "rules" / "prepare.smk").read_text(encoding="utf-8")

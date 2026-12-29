@@ -232,6 +232,138 @@ organism_from_cli <- function(args, root, species = NULL) {
   resolve_organism(root, species, organism_override = args[["organism"]])
 }
 
+# ---------------------------------------------------------------------------
+# MSigDB species resolution (issue #65)
+# ---------------------------------------------------------------------------
+# Canonical species key -> accepted aliases (profile codes, common and
+# scientific names).  The canonical key is recorded in manifests/cache keys;
+# msigdb_species_msigdbr_arg() maps it to a value accepted by msigdbr()
+# (scientific names for species where babelgene/msigdbr reject short common
+# aliases such as "worm" or "fly").
+msigdb_species_alias_map <- function() {
+  list(
+    human = c("human", "hsa", "hs", "hsapiens", "homo sapiens", "homo_sapiens"),
+    mouse = c("mouse", "mmu", "mmusculus", "mus musculus", "mus_musculus",
+              "house mouse"),
+    rat = c("rat", "rno", "rnorvegicus", "rattus norvegicus", "rattus_norvegicus",
+            "brown rat", "norway rat"),
+    fly = c("fly", "fruitfly", "fruit fly", "dme", "dmel",
+            "drosophila melanogaster", "drosophila_melanogaster"),
+    zebrafish = c("zebrafish", "zebra fish", "zebra danio", "leopard danio",
+                  "dre", "danio rerio", "danio_rerio"),
+    worm = c("worm", "cel", "celegans", "caenorhabditis elegans",
+             "caenorhabditis_elegans", "nematode"),
+    chimp = c("chimp", "chimpanzee", "ptr", "pan troglodytes", "pan_troglodytes"),
+    pig = c("pig", "swine", "ssc", "sus scrofa", "sus_scrofa"),
+    cow = c("cow", "cattle", "bovine", "bta", "bos taurus", "bos_taurus"),
+    dog = c("dog", "cfa", "canis lupus familiaris", "canis_lupus_familiaris"),
+    chicken = c("chicken", "gga", "gallus gallus", "gallus_gallus"),
+    macaque = c("macaque", "rhesus", "mcc", "macaca mulatta", "macaca_mulatta"),
+    xenopus = c("xenopus", "frog", "xtr", "xenopus tropicalis", "xenopus_tropicalis"),
+    anole = c("anole", "anolis", "anolis carolinensis", "anolis_carolinensis"),
+    horse = c("horse", "equine", "eca", "equus caballus", "equus_caballus"),
+    cat = c("cat", "fca", "felis catus", "felis_catus"),
+    opossum = c("opossum", "monodelphis domestica", "monodelphis_domestica"),
+    platypus = c("platypus", "ornithorhynchus anatinus", "ornithorhynchus_anatinus"),
+    yeast = c("yeast", "sce", "saccharomyces cerevisiae", "saccharomyces_cerevisiae",
+              "s. cerevisiae"),
+    pombe = c("pombe", "schizosaccharomyces pombe", "schizosaccharomyces_pombe",
+              "schizosaccharomyces pombe 972h-")
+  )
+}
+
+msigdb_normalize_species_key <- function(sp) {
+  if (is.null(sp) || !length(sp)) return("")
+  x <- tolower(trimws(as.character(sp)[1]))
+  if (is.na(x) || !nzchar(x)) return("")
+  x <- gsub("[_-]+", " ", x)
+  x <- gsub("\\s+", " ", x)
+  x
+}
+
+msigdb_normalize_species <- function(sp) {
+  key <- msigdb_normalize_species_key(sp)
+  if (!nzchar(key)) return(NULL)
+  aliases <- msigdb_species_alias_map()
+  for (canon in names(aliases)) {
+    vals <- vapply(aliases[[canon]], msigdb_normalize_species_key, character(1))
+    if (key %in% vals) return(canon)
+  }
+  NULL
+}
+
+msigdb_species_msigdbr_arg <- function(canonical) {
+  canon <- msigdb_normalize_species(canonical)
+  if (is.null(canon)) {
+    stop(sprintf("Unsupported MSigDB species '%s'", paste(as.character(canonical), collapse = ",")),
+         call. = FALSE)
+  }
+  # Values accepted by msigdbr::msigdbr()/babelgene::species().
+  switch(canon,
+    human = "human",
+    mouse = "mouse",
+    rat = "rat",
+    fly = "Drosophila melanogaster",
+    zebrafish = "zebrafish",
+    worm = "Caenorhabditis elegans",
+    chimp = "Pan troglodytes",
+    pig = "Sus scrofa",
+    cow = "Bos taurus",
+    dog = "Canis lupus familiaris",
+    chicken = "Gallus gallus",
+    macaque = "Macaca mulatta",
+    xenopus = "Xenopus tropicalis",
+    anole = "Anolis carolinensis",
+    horse = "Equus caballus",
+    cat = "Felis catus",
+    opossum = "Monodelphis domestica",
+    platypus = "Ornithorhynchus anatinus",
+    yeast = "Saccharomyces cerevisiae",
+    pombe = "Schizosaccharomyces pombe 972h-",
+    stop(sprintf("Unsupported MSigDB species '%s'", canon), call. = FALSE)
+  )
+}
+
+msigdb_supported_species <- function() sort(names(msigdb_species_alias_map()))
+
+resolve_msigdb_species <- function(org, species = NULL) {
+  if (is.null(org) || !is.list(org)) org <- list()
+  ms_raw <- org$msigdb_species
+  if (!is.null(ms_raw) && length(ms_raw) &&
+      !is.na(ms_raw[[1L]]) && nzchar(trimws(as.character(ms_raw[[1L]])))) {
+    raw <- as.character(ms_raw[[1L]])
+    source <- "org$msigdb_species"
+  } else if (!is.null(org$code) && length(org$code) &&
+             !is.na(org$code[[1L]]) && nzchar(trimws(as.character(org$code[[1L]])))) {
+    raw <- as.character(org$code[[1L]])
+    source <- "org$code"
+  } else if (!is.null(species) && length(species) &&
+             !is.na(species[[1L]]) && nzchar(trimws(as.character(species[[1L]])))) {
+    raw <- as.character(species[[1L]])
+    source <- "species"
+  } else {
+    stop(paste0(
+      "MSigDB species cannot be resolved: organism profile has no `msigdb_species` ",
+      "and no recognizable profile code/species; refusing to silently default to human. ",
+      "Supported species: ", paste(msigdb_supported_species(), collapse = ", ")),
+      call. = FALSE)
+  }
+  canon <- msigdb_normalize_species(raw)
+  if (is.null(canon)) {
+    stop(sprintf(paste0(
+      "Unsupported MSigDB species '%s' (from %s); refusing to silently default to human. ",
+      "Supported species: %s"), raw, source,
+      paste(msigdb_supported_species(), collapse = ", ")), call. = FALSE)
+  }
+  list(
+    species = canon,
+    requested = raw,
+    source = source,
+    msigdbr_species_arg = msigdb_species_msigdbr_arg(canon),
+    database_mode = "msigdbr"
+  )
+}
+
 # Attach the packages used by legacy RTrans code. Missing optional packages are
 # skipped with a warning instead of aborting.
 attach_legacy_packages <- function(org_db = NULL, quiet = FALSE) {

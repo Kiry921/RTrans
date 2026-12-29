@@ -240,6 +240,15 @@ status_txt <- if (is.null(result$reason) || !nzchar(result$reason)) {
 if (identical(status_code, "ok")) {
   status_txt <- sprintf("ok (comparison performed across %d methods)", length(result$usable_keys))
 }
+lfc_cols_df <- result$lfc_columns
+lfc_by_method <- function(col) {
+  if (!is.data.frame(lfc_cols_df) || !nrow(lfc_cols_df) || !(col %in% names(lfc_cols_df))) {
+    return(list())
+  }
+  vals <- as.character(lfc_cols_df[[col]])
+  names(vals) <- as.character(lfc_cols_df$method_key)
+  as.list(vals)
+}
 write_manifest(
   file.path(out_dir, "de_comparison.manifest.json"),
   step = "de_comparison",
@@ -260,13 +269,39 @@ write_manifest(
     direction_check = result$direction,
     thresholds = result$thresholds,
     thresholds_definition = list(
-      significant = "padj < padj_cutoff AND abs(log2FC) >= lfc_cutoff (both finite)",
-      sign_disagreement = "opposite signs (lfc_a * lfc_b < 0) on shared genes with finite log2FC",
+      significant = paste0(
+        "padj < padj_cutoff AND abs(threshold_lfc_column) >= lfc_cutoff (both finite; ",
+        "DESeq2+apeglm threshold_lfc_column is unshrunken log2FoldChange_MLE when present)"),
+      sign_disagreement = paste0(
+        "opposite signs (threshold_lfc_a * threshold_lfc_b < 0) on shared genes ",
+        "with finite threshold_lfc_column"),
       thresholded_sign_disagreement = paste0(
-        "opposite signs among shared finite-log2FC genes where ",
-        "max(abs(lfc_a), abs(lfc_b)) >= lfc_cutoff"),
+        "opposite signs among shared finite-threshold_lfc_column genes where ",
+        "max(abs(threshold_lfc_a), abs(threshold_lfc_b)) >= lfc_cutoff"),
       correlation_min_shared_genes = DC_MIN_CORRELATION_GENES
     ),
+    lfc_column_policy = list(
+      threshold_lfc_column_rule = paste0(
+        "Significance/overlap/UpSet/sign-disagreement metrics use threshold_lfc_column: ",
+        "DESeq2+apeglm log2FoldChange_MLE when present (else explicit fallback to ",
+        "shrunken log2FoldChange with warning), de_deseq2_mle.tsv log2FoldChange, ",
+        "limma logFC."),
+      effect_lfc_column_rule = paste0(
+        "log2FC correlations/effect-size summaries use effect_lfc_column ",
+        "(shrunken log2FoldChange for DESeq2+apeglm; log2FoldChange for de_deseq2_mle.tsv; ",
+        "logFC for limma)."),
+      note = DC_LFC_COLUMN_POLICY_NOTE,
+      threshold_lfc_fallbacks = as.list(
+        if (is.data.frame(result$lfc_columns) && nrow(result$lfc_columns)) {
+          result$lfc_columns$method_key[
+            which(result$lfc_columns$threshold_lfc_fallback %in% TRUE)
+          ]
+        } else character()
+      )
+    ),
+    lfc_columns = rows_as_list(result$lfc_columns),
+    threshold_lfc_column_by_method = lfc_by_method("threshold_lfc_column"),
+    effect_lfc_column_by_method = lfc_by_method("effect_lfc_column"),
     n_methods_candidates = length(result$methods),
     n_methods_usable = length(result$usable_keys),
     usable_methods = as.list(result$usable_keys),

@@ -490,5 +490,220 @@ assert_true(file.exists(file.path(state_dir_tx, "design.rds")),
 assert_true(!has_tx_leftovers(dirname(mod_dir)) &&
               !has_tx_leftovers(dirname(state_dir_tx)),
             "successful design rerun cleaned staging directories")
+# ---- 6. issue #65: MSigDB species resolution, cache keys and mock fetch ------
+source(file.path(root, "workflow", "scripts", "common.R"))
+source(file.path(root, "workflow", "scripts", "annotation.R"))
+source(file.path(root, "workflow", "scripts", "modern_de_shared.R"))
+source(file.path(root, "workflow", "scripts", "modern_de_genesets_impl.R"))
+
+expect_error_r <- function(expr, pattern, msg) {
+  err <- tryCatch({ force(expr); NULL }, error = function(e) e)
+  assert_true(!is.null(err), paste("expected error:", msg))
+  assert_true(grepl(pattern, conditionMessage(err)),
+              sprintf("error message mismatch (%s): got '%s'", msg, conditionMessage(err)))
+  invisible(conditionMessage(err))
+}
+
+assert_true(identical(msigdb_normalize_species("Homo sapiens"), "human"),
+            "scientific human alias resolves")
+assert_true(identical(modern_de_msig_species_name("hsa"), "human"), "hsa alias resolves")
+assert_true(identical(modern_de_msig_species_name("mmu"), "mouse"), "mmu alias resolves")
+assert_true(identical(modern_de_msig_species_name("rno"), "rat"), "rno alias resolves")
+assert_true(identical(modern_de_msig_species_name("dme"), "fly"), "dme alias resolves")
+assert_true(identical(modern_de_msig_species_name("zebrafish"), "zebrafish"),
+            "zebrafish profile species resolves")
+assert_true(identical(modern_de_msig_species_name("Danio rerio"), "zebrafish"),
+            "Danio rerio resolves to zebrafish")
+assert_true(identical(modern_de_msig_species_name("worm"), "worm"), "worm resolves")
+assert_true(identical(modern_de_msig_species_name("Caenorhabditis elegans"), "worm"),
+            "Caenorhabditis elegans resolves to worm")
+assert_true(is.null(msigdb_normalize_species("unicorn_species")),
+            "unsupported species has no fallback")
+expect_error_r(modern_de_msig_species_name("unicorn_species"),
+               "Unsupported MSigDB species", "unsupported species errors explicitly")
+expect_error_r(modern_de_msig_species_name(NA_character_),
+               "Unsupported MSigDB species", "NA species errors explicitly")
+
+# msigdbr-accepted argument mapping (validated against msigdbr 26.x/babelgene).
+assert_true(identical(msigdb_species_msigdbr_arg("human"), "human"), "msigdbr human arg")
+assert_true(identical(msigdb_species_msigdbr_arg("mouse"), "mouse"), "msigdbr mouse arg")
+assert_true(identical(msigdb_species_msigdbr_arg("rat"), "rat"), "msigdbr rat arg")
+assert_true(identical(msigdb_species_msigdbr_arg("fly"), "Drosophila melanogaster"),
+            "msigdbr fly arg is accepted scientific name")
+assert_true(identical(msigdb_species_msigdbr_arg("zebrafish"), "zebrafish"),
+            "msigdbr zebrafish arg")
+assert_true(identical(msigdb_species_msigdbr_arg("worm"), "Caenorhabditis elegans"),
+            "msigdbr worm arg is accepted scientific name")
+
+# Resolver reads org$msigdb_species first, then recognizable org$code only.
+rz <- resolve_msigdb_species(list(msigdb = TRUE, msigdb_species = "zebrafish", code = "dre"))
+assert_true(identical(rz$species, "zebrafish") &&
+              identical(rz$source, "org$msigdb_species") &&
+              identical(rz$database_mode, "msigdbr"),
+            "zebrafish resolved from org$msigdb_species with mode msigdbr")
+rw <- resolve_msigdb_species(list(msigdb = TRUE, msigdb_species = "worm", code = "cel"))
+assert_true(identical(rw$species, "worm") &&
+              identical(rw$msigdbr_species_arg, "Caenorhabditis elegans"),
+            "worm resolved with accepted msigdbr species arg")
+rd <- resolve_msigdb_species(list(msigdb = TRUE, code = "dre"))
+assert_true(identical(rd$species, "zebrafish") && identical(rd$source, "org$code"),
+            "missing msigdb_species falls back to recognizable profile code")
+rc <- resolve_msigdb_species(list(msigdb = TRUE, code = "cel"))
+assert_true(identical(rc$species, "worm"), "cel profile code resolves worm")
+expect_error_r(resolve_msigdb_species(list(msigdb = TRUE, msigdb_species = "unicorn", code = "hsa")),
+               "Unsupported MSigDB species",
+               "unsupported msigdb_species must not fall back to profile code/human")
+expect_error_r(resolve_msigdb_species(list(msigdb = TRUE, code = "not_a_species")),
+               "Unsupported MSigDB species",
+               "unrecognized profile code errors instead of human")
+expect_error_r(resolve_msigdb_species(list(msigdb = TRUE)),
+               "MSigDB species cannot be resolved",
+               "missing species/code errors instead of human")
+
+# Existing model organism profiles keep resolving (human/mouse/rat/fly).
+profiles <- load_organism_profiles(root)
+for (pk in c("human", "mouse", "rat", "fly", "zebrafish", "worm")) {
+  pr <- profiles[[pk]]
+  rr <- resolve_msigdb_species(pr)
+  assert_true(is.list(rr) && nzchar(rr$species) && rr$species != "human" || pk == "human",
+              paste("profile resolves:", pk))
+}
+assert_true(identical(resolve_msigdb_species(profiles$human)$species, "human"), "human profile ok")
+assert_true(identical(resolve_msigdb_species(profiles$mouse)$species, "mouse"), "mouse profile ok")
+assert_true(identical(resolve_msigdb_species(profiles$rat)$species, "rat"), "rat profile ok")
+assert_true(identical(resolve_msigdb_species(profiles$fly)$species, "fly"), "fly profile ok")
+assert_true(identical(resolve_msigdb_species(profiles$zebrafish)$species, "zebrafish"),
+            "zebrafish profile ok")
+assert_true(identical(resolve_msigdb_species(profiles$worm)$species, "worm"), "worm profile ok")
+
+# Cache key includes database mode and species; old human cache is not reused.
+msig_root <- file.path(work, "msig_cache_root")
+old_human_cache <- file.path(msig_root, "resources", "cache", "msigdb",
+                             "msigdb_human_H.rds")
+dir.create(dirname(old_human_cache), recursive = TRUE, showWarnings = FALSE)
+saveRDS(list(genes = list(FAKE_HUMAN = "HUMAN_ONLY")), old_human_cache)
+calls <- list()
+mock_fetch <- function(sp, coll) {
+  calls[[length(calls) + 1L]] <<- list(species = sp, collection = coll)
+  data.frame(gs_name = c("HALLMARK_X", "HALLMARK_Y"),
+             gene_symbol = c("g1", "g2"),
+             ensembl_gene = c("ENSDARG1", "ENSDARG2"),
+             stringsAsFactors = FALSE)
+}
+org_zf <- list(msigdb = TRUE, msigdb_species = "zebrafish", code = "dre")
+res_zf <- modern_de_get_msigdb_sets(msig_root, org_zf, "zebrafish", "H", fetch = mock_fetch)
+assert_true(length(calls) == 1L, "zebrafish fetch called once (old human cache ignored)")
+assert_true(identical(calls[[1L]]$species, "zebrafish") &&
+              identical(calls[[1L]]$collection, "H"),
+            "zebrafish fetch uses resolved species, not human")
+assert_true(identical(res_zf$species, "zebrafish") &&
+              identical(res_zf$database_mode, "msigdbr") &&
+              identical(res_zf$msigdbr_species, "zebrafish") &&
+              identical(res_zf$collection, "H") &&
+              identical(res_zf$cache_key, "msigdb_msigdbr_zebrafish_H.rds"),
+            "zebrafish result records species and msigdbr database mode")
+assert_true(identical(sort(names(res_zf$genes)), c("HALLMARK_X", "HALLMARK_Y")),
+            "zebrafish mock gene sets parsed")
+zf_cache <- file.path(msig_root, "resources", "cache", "msigdb",
+                      "msigdb_msigdbr_zebrafish_H.rds")
+assert_true(file.exists(zf_cache), "species/database-mode-qualified zebrafish cache written")
+# cache hit must not call fetch again
+res_zf2 <- modern_de_get_msigdb_sets(msig_root, org_zf, "dre", "H",
+                                     fetch = function(sp, coll) stop("cache should be used"))
+assert_true(length(calls) == 1L, "zebrafish cache hit does not refetch")
+assert_true(identical(names(res_zf2$genes), names(res_zf$genes)),
+            "cached zebrafish sets returned")
+
+# worm uses Caenorhabditis elegans query arg and separate cache key
+worm_seen <- NULL
+mock_worm <- function(sp, coll) {
+  worm_seen <<- sp
+  data.frame(gs_name = "HALLMARK_Z", gene_symbol = "w1",
+             ensembl_gene = "WBGene00000001", stringsAsFactors = FALSE)
+}
+org_worm <- list(msigdb = TRUE, msigdb_species = "worm", code = "cel")
+res_worm <- modern_de_get_msigdb_sets(msig_root, org_worm, "cel", "H", fetch = mock_worm)
+assert_true(identical(worm_seen, "Caenorhabditis elegans"),
+            "worm maps to msigdbr-accepted scientific species")
+assert_true(identical(res_worm$species, "worm") &&
+              identical(res_worm$cache_key, "msigdb_msigdbr_worm_H.rds"),
+            "worm cache key records worm species and msigdbr mode")
+assert_true(file.exists(file.path(msig_root, "resources", "cache", "msigdb",
+                                  "msigdb_msigdbr_worm_H.rds")),
+            "worm cache file written")
+
+# human/mouse/rat/fly mocks keep working with accepted args and distinct cache keys
+expected_args <- c(human = "human", mouse = "mouse", rat = "rat",
+                   fly = "Drosophila melanogaster")
+for (nm in names(expected_args)) {
+  seen <- NULL
+  org_t <- list(msigdb = TRUE, msigdb_species = nm, code = nm)
+  root_t <- file.path(work, paste0("msig_cache_", nm))
+  res_t <- modern_de_get_msigdb_sets(root_t, org_t, nm, "H", fetch = function(sp, coll) {
+    seen <<- sp
+    data.frame(gs_name = "HALLMARK_T", gene_symbol = "g1",
+               ensembl_gene = "ENSG1", stringsAsFactors = FALSE)
+  })
+  assert_true(identical(seen, unname(expected_args[[nm]])),
+              paste("msigdbr arg for", nm))
+  assert_true(identical(res_t$species, nm) &&
+                identical(res_t$database_mode, "msigdbr"),
+              paste("manifest species/mode for", nm))
+  assert_true(file.exists(file.path(root_t, "resources", "cache", "msigdb",
+                                    paste0("msigdb_msigdbr_", nm, "_H.rds"))),
+              paste("cache key for", nm))
+}
+
+# unsupported species: error before mock fetch and before creating cache keys
+bad_root <- file.path(work, "msig_bad_root")
+org_bad <- list(msigdb = TRUE, msigdb_species = "unicorn_species", code = "hsa")
+bad_calls <- 0L
+expect_error_r(
+  modern_de_get_msigdb_sets(bad_root, org_bad, "unicorn_species", "H",
+                            fetch = function(sp, coll) { bad_calls <<- bad_calls + 1L; data.frame() }),
+  "Unsupported MSigDB species",
+  "unsupported species fails before cache/fetch"
+)
+assert_true(bad_calls == 0L, "unsupported species never calls msigdbr")
+assert_true(!dir.exists(file.path(bad_root, "resources", "cache", "msigdb")),
+            "unsupported species leaves no cache directory/keys")
+assert_true(!any(grepl("human", list.files(file.path(bad_root, "resources", "cache"),
+                                           recursive = TRUE))),
+            "unsupported species leaves no human cache keys")
+
+# failing msigdbr fetch must not write a cache file
+fail_root <- file.path(work, "msig_fail_root")
+expect_error_r(
+  modern_de_get_msigdb_sets(fail_root, org_zf, "zebrafish", "C2",
+                            fetch = function(sp, coll) stop("mock network failure")),
+  "msigdbr\\(\\) failed",
+  "msigdbr fetch error propagates"
+)
+assert_true(!file.exists(file.path(fail_root, "resources", "cache", "msigdb",
+                                   "msigdb_msigdbr_zebrafish_C2.rds")),
+            "failed fetch leaves no cache file")
+
+# stage itself rejects unsupported species before cleaning/writing/cache and
+# before requiring gene-set packages.
+bad_stage_root <- file.path(work, "msig_bad_stage")
+bad_design <- list(
+  stage = "design", model = "M1", slug = "m1",
+  org = list(msigdb = TRUE, msigdb_species = "unicorn_species", code = "hsa"),
+  two_sample_mode = FALSE, species = "human",
+  out_dir = file.path(bad_stage_root, "models", "m1", "modern")
+)
+bad_ctx <- list(
+  features = "fgsea", gene_set_collections = "H",
+  state_dir = file.path(bad_stage_root, ".modern_de_stages", "m1")
+)
+expect_error_r(
+  modern_de_genesets_stage(bad_ctx, bad_design, list(stage = "de", de_methods_run = character())),
+  "Unsupported MSigDB species",
+  "genesets stage rejects unsupported MSigDB species explicitly"
+)
+assert_true(!dir.exists(bad_design$out_dir),
+            "failed genesets stage writes no stage outputs/manifest")
+assert_true(!dir.exists(file.path(bad_stage_root, "resources", "cache", "msigdb")),
+            "failed genesets stage leaves no misleading cache keys")
 
 cat("OK: R modern_de stage tests passed (", work, ")\n", sep = "")

@@ -81,6 +81,8 @@ class DeComparisonWiringTests(unittest.TestCase):
         self.assertIn("modern_de.manifest.json", script)
         self.assertIn("de_comparison.manifest.json", script)
         self.assertIn("dc_build_comparison", script)
+        self.assertIn("lfc_column_policy", script)
+        self.assertIn("lfc_columns", script)
         helper = (ROOT / "workflow" / "scripts" / "de_comparison.R").read_text(
             encoding="utf-8")
         self.assertIn("not independent validation", helper)
@@ -88,6 +90,10 @@ class DeComparisonWiringTests(unittest.TestCase):
         self.assertIn("is_shrunken", helper)
         self.assertIn("dc_resolve_methods", helper)
         self.assertIn("dc_direction_info", helper)
+        self.assertIn("threshold_lfc_column", helper)
+        self.assertIn("effect_lfc_column", helper)
+        self.assertIn("log2FoldChange_MLE", helper)
+        self.assertIn("DC_LFC_COLUMN_POLICY_NOTE", helper)
 
 
 if __name__ == "__main__":
