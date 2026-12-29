@@ -230,8 +230,15 @@ metadata profiles/pairing candidates are informational.
   components (other Ensembl main/plants/fungi/metazoa datasets), AmaranthusGDB
   eggNOG-mapper
   `eggNOG_OGs`/`PFAMs` and MapMan bins from the annotation cache, plus
-  `custom_table` (TSV/GMT) and `import_orthogroups` (OrthoFinder wide, long or
-  eggNOG-mapper TSV) for any organism.
+  `custom_table` (TSV/GMT) and `import_orthogroups` (OrthoFinder wide
+  including single-species 2-column files, long, or eggNOG-mapper TSV with a
+  real `#query` header) for any organism. Shared-database builds normalize
+  Orthogroups gene IDs with the same rules as the collapsed proteome, warn on
+  unmapped references and reject zero-membership imports/empty databases; in
+  `auto` mode a proteome SHA-256 mismatch or zero-mapped direct lookup falls
+  back explicitly to DIAMOND (recorded in `fallbacks`/warnings), while explicit
+  `sources` lists remain authoritative and unrelated provider errors are not
+  masked as fallbacks.
 - Raw downloads are cached under `resources/annotation_cache/<code>/families/`
   with URL/archive, release, fetch date, SHA-256, tool version and
   mapped/unmapped/ambiguous counts. Ensembl release pins can be checked

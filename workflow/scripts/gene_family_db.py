@@ -370,15 +370,33 @@ def _parse_orthogroups(tsv_path, species):
                     # normalization as the collapsed proteome. Otherwise a
                     # common .1/.t1 suffix mismatch silently produces an empty
                     # membership table.
+                    sp_genes = gene_sets[sp["profile_key"]]
                     gene = extract_gene_id(
                         raw_gene,
                         sp.get("gene_id_regex"),
                         bool(sp.get("strip_version")),
                     )
+                    if not gene or gene not in sp_genes:
+                        # Explicit FASTA-header regexes (e.g. Ensembl
+                        # `gene:...` tags) may not match bare protein IDs in
+                        # Orthogroups cells; try the canonical stripped ID,
+                        # the collapsed protein-ID map and the raw cell before
+                        # reporting the gene as unmapped.
+                        fallback_candidates = [
+                            extract_gene_id(raw_gene, None, bool(sp.get("strip_version"))),
+                            extract_gene_id(raw_gene, None, True),
+                            (sp.get("_protein_to_gene") or {}).get(raw_gene, ""),
+                            _clean(raw_gene),
+                        ]
+                        gene = gene or _clean(raw_gene)
+                        for alt in fallback_candidates:
+                            if alt and alt in sp_genes:
+                                gene = alt
+                                break
                     if not gene:
                         continue
                     key = (sp["profile_key"], gene)
-                    if gene not in gene_sets[sp["profile_key"]]:
+                    if gene not in sp_genes:
                         unmapped += 1
                         continue
                     if (family_id, sp["profile_key"], gene) in seen_gene_family:
@@ -521,6 +539,7 @@ def build_shared_family_db(
             raise ValueError(f"no usable protein sequences in {fasta_path}")
         sp["_genes"] = set(collapsed)
         sp["_protein_ids"] = {g: rec["protein_id"] for g, rec in collapsed.items()}
+        sp["_protein_to_gene"] = {rec["protein_id"]: g for g, rec in collapsed.items()}
         primary_fasta = primary_dir / f"{sp['profile_key']}.faa"
         write_fasta(primary_fasta, [(g, collapsed[g]["sequence"]) for g in sorted(collapsed)])
         map_rows = []

@@ -1148,6 +1148,9 @@ def _parse_eggnog_stream(text_fh, annotation, source, version, which):
             raw = line.rstrip("\r\n")
             if raw.startswith("#query"):
                 raw = "query" + raw[len("#query") :]
+            elif raw.startswith("#"):
+                # Generic single-'#' comment line before the header.
+                continue
             header = _parse_header_tsv(raw)
             cols = {h.casefold(): i for i, h in enumerate(header)}
             if "query" not in cols:
@@ -1557,8 +1560,10 @@ def _provider_import_orthogroups(ctx):
     try:
         with open(raw, "r", encoding="utf-8-sig", errors="replace", newline="") as fh:
             text = fh.read()
+        lines = text.splitlines()
         first_line = ""
-        for line in text.splitlines():
+        header_idx = None
+        for idx_line, line in enumerate(lines):
             if not line.strip() or line.startswith("##"):
                 continue
             if line.startswith("#"):
@@ -1568,6 +1573,7 @@ def _provider_import_orthogroups(ctx):
                 if not stripped.casefold().startswith("query"):
                     continue
             first_line = line
+            header_idx = idx_line
             break
         header = _parse_header_tsv(first_line) if first_line else []
         low = [h.casefold() for h in header]
@@ -1582,8 +1588,9 @@ def _provider_import_orthogroups(ctx):
             )
         elif len(header) >= 2 and low[0] in ("orthogroup", "orthogroup_id", "orthogroups"):
             fmt = "orthofinder_wide"
-            for line in text.splitlines()[1:]:
-                if not line.strip():
+            data_lines = lines[(header_idx + 1) :] if header_idx is not None else []
+            for line in data_lines:
+                if not line.strip() or line.startswith("#"):
                     continue
                 parts = next(csv.reader([line], delimiter="\t"), [])
                 if not parts:
@@ -2725,6 +2732,8 @@ def generate_gene_families(
 
     source_results = []
     all_rows = []
+    fallback_events = []
+    pending_fallback_meta = {}
     if resolved_sources and annotation.status == "ok":
         source_queue = list(resolved_sources)
         qi = 0
@@ -2739,6 +2748,9 @@ def generate_gene_families(
                 res = _source_result(sid, "error", f"{type(exc).__name__}: {exc}")
             results = res if isinstance(res, list) else [res]
             for item in results:
+                fb_meta = pending_fallback_meta.get(sid)
+                if fb_meta:
+                    item.setdefault("extra", {}).update(fb_meta)
                 source_results.append(item)
                 all_rows.extend(item.get("rows") or [])
             # In auto mode, a registered organism with a different proteome
@@ -2748,8 +2760,7 @@ def generate_gene_families(
             # clustering of the remaining query proteins.
             if sid == SHARED_DB_SOURCE and options.get("sources_mode") == "auto":
                 fallback_reasons = [
-                    str((item.get("extra") or {}).get("fallback_reason") or "")
-                    for item in results
+                    str((item.get("extra") or {}).get("fallback_reason") or "") for item in results
                 ]
                 fallback_reasons = [r for r in fallback_reasons if r]
                 if fallback_reasons:
@@ -2759,10 +2770,22 @@ def generate_gene_families(
                         candidates.append(DIAMOND_SELF_SOURCE)
                     for fallback_source in candidates:
                         if fallback_source not in resolved_sources:
+                            fb_reason = fallback_reasons[0]
                             resolved_sources.append(fallback_source)
                             source_queue.append(fallback_source)
+                            pending_fallback_meta[fallback_source] = {
+                                "fallback_from": SHARED_DB_SOURCE,
+                                "fallback_reason": fb_reason,
+                            }
+                            fallback_events.append(
+                                {
+                                    "from": SHARED_DB_SOURCE,
+                                    "to": fallback_source,
+                                    "reason": fb_reason,
+                                }
+                            )
                             warnings.append(
-                                f"{SHARED_DB_SOURCE}: {fallback_reasons[0]}; "
+                                f"{SHARED_DB_SOURCE}: {fb_reason}; "
                                 f"falling back to {fallback_source}"
                             )
     elif resolved_sources and annotation.status != "ok":
@@ -2949,6 +2972,7 @@ def generate_gene_families(
             "min_family_size": min_size,
         },
         "resolved_sources": resolved_sources,
+        "fallbacks": fallback_events,
         "default_source": default_source,
         "sources": sources_manifest,
         "n_families": len(index_rows),

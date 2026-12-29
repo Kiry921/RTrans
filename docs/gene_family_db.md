@@ -72,11 +72,18 @@ The builder:
 3. runs OrthoFinder (`-S diamond -og`) or imports an existing
    `Orthogroups.tsv` via `--orthogroups-tsv` / `--orthofinder-dir`;
 4. normalizes orthogroups into `families.tsv`, `members.tsv`,
-   `protein_family.tsv` and `reference_proteins.faa`;
+   `protein_family.tsv` and `reference_proteins.faa`. Orthogroups gene cells
+   are normalized with the same rules as the collapsed proteome (configured
+   `gene_id_regex`/`strip_version`, canonical isoform-suffix stripping and the
+   collapsed protein-ID map), so real `.1`/`.t1` protein IDs match their gene
+   IDs instead of silently producing zero memberships;
 5. writes and validates `manifest.json`.
 
 Unassigned genes are reported explicitly and are not turned into artificial
-families. A database built by another pipeline can be imported if it is first
+families. Any unmapped Orthogroups gene reference is recorded as a warning
+with its count; an import producing zero usable memberships fails with an
+explicit error, and `validate` rejects a database whose `members.tsv` has no
+rows. A database built by another pipeline can be imported if it is first
 normalized to this layout, or its OrthoFinder output can be passed to the
 builder.
 
@@ -121,8 +128,17 @@ gene_families:
 - if the organism profile/code (or explicit `shared_db.registry_id`) matches
   `species_registry.tsv` and the optional proteome SHA-256 matches, RTrans uses
   **`shared_orthofinder_db`** direct lookup without BLAST;
-- otherwise RTrans uses **`shared_orthofinder_db_diamond`**: DIAMOND `makedb`
-  on `reference_proteins.faa`, DIAMOND `blastp` of the query proteome, and
+- if a registered organism's configured proteome SHA-256 differs from the
+  registry entry, or direct lookup maps zero annotation genes, auto mode retries
+  explicitly with **`shared_orthofinder_db_diamond`** (and de novo clustering
+  when enabled). The fallback reason (`proteome_sha256_mismatch` or
+  `zero_mapped_memberships`), fallback source and warning are recorded in
+  `gene_families.manifest.json` (`fallbacks`, source `fallback_reason`/
+  `fallback_from`, `resolved_sources` and `warnings`). Unrelated provider errors
+  (for example an unreadable `members.tsv`) are not masked as fallbacks;
+- for an unregistered organism RTrans uses
+  **`shared_orthofinder_db_diamond`** directly: DIAMOND `makedb` on
+  `reference_proteins.faa`, DIAMOND `blastp` of the query proteome, and
   best-hit family assignment. Conflicting best hits to multiple families
   within `bitscore_ratio` are left unassigned and counted as ambiguous;
 - when `fallback_de_novo.enabled` is true, **`diamond_self_clusters`** runs
@@ -132,9 +148,11 @@ gene_families:
   `self_cluster_*` families.
 
 Explicit `sources` lists can select any provider, including the legacy
-per-organism sources. `diamond_self_clusters` families are within-organism
-paralog clusters, not cross-species orthogroups; they are never merged into
-shared-database family IDs.
+per-organism sources and direct `shared_orthofinder_db` only; explicit lists
+are authoritative and never trigger unexpected automatic fallback.
+`diamond_self_clusters` families are within-organism paralog clusters, not
+cross-species orthogroups; they are never merged into shared-database family
+IDs.
 
 ## Caching and provenance
 
@@ -143,9 +161,9 @@ DIAMOND database and BLAST outputs are cached under
 containing query/reference SHA-256, DIAMOND version/parameters, command,
 timestamps and hit counts. A second run reuses the cache when the fingerprint
 matches. The `gene_families.manifest.json` records the resolved sources,
-statuses, mapped/unmapped/ambiguous counts, parameters, cache-hit flags and
-warnings; `overview` and `gene_lookup` consume only the manifest-declared
-tables.
+fallbacks/reasons, statuses, mapped/unmapped/ambiguous counts, parameters,
+cache-hit flags and warnings; `overview` and `gene_lookup` consume only the
+manifest-declared tables.
 
 ## Limitations
 
@@ -153,8 +171,12 @@ tables.
   ambiguous hits and unmapped genes must be reviewed for distant or
   lineage-specific genes.
 - Direct lookup is only safe when the organism assembly/annotation/ID space
-  matches the registry entry; a configured proteome SHA-256 mismatch falls back
-  explicitly to DIAMOND.
+  matches the registry entry; a configured proteome SHA-256 mismatch or
+  zero-mapped direct lookup falls back explicitly to DIAMOND in `auto` mode,
+  while explicit `sources` lists do not fall back automatically.
+- Orthogroups import validation cannot recover arbitrary ID-space mismatches:
+  review `parse_stats.n_unmapped` and manifest warnings; zero-membership
+  imports/empty DBs are rejected explicitly.
 - OrthoFinder and MCL require the external tools listed in
   `workflow/envs/rtrans-familydb.yaml`; the builder records their versions.
 - The shared database is a separate versioned resource and is not rebuilt by

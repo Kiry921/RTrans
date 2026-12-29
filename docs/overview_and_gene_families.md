@@ -51,8 +51,10 @@ Other supported source ids:
 - `custom_table` — local path or URL to a TSV (`family_id`, `family_name`,
   `gene_id`) or GMT file for any organism;
 - `import_orthogroups` — local path or URL to an OrthoFinder wide
-  `Orthogroups.tsv`, a long `family_id`/`gene_id` TSV, or an eggNOG-mapper
-  annotation TSV;
+  `Orthogroups.tsv` (including single-species 2-column files), a long
+  `family_id`/`gene_id` TSV, or an eggNOG-mapper annotation TSV (real
+  `#query` header accepted); all paths use the same annotation-ID resolution,
+  ambiguous/unmapped counters and manifest statuses;
 - `mapman_bin` — MapMan bins from the annotation cache when the collection is
   available;
 - `shared_orthofinder_db` — direct lookup in a versioned shared OrthoFinder
@@ -67,10 +69,13 @@ Other supported source ids:
 
 When `gene_families.shared_db` is configured, `sources: auto` resolves the
 shared database first: direct lookup for registered organisms, otherwise
-DIAMOND projection plus optional de novo fallback. Build and validate the
-database with `bin/rtrans-gene-family-db`; see
-[docs/gene_family_db.md](gene_family_db.md) for the database layout,
-configuration, caching and limitations.
+DIAMOND projection plus optional de novo fallback; a proteome SHA-256 mismatch
+or zero mapped direct rows triggers an explicit DIAMOND fallback recorded in
+manifest warnings/fields, while explicit `sources` lists do not fall back
+automatically. Build and validate the database with
+`bin/rtrans-gene-family-db` (empty databases/membership-free imports are
+rejected); see [docs/gene_family_db.md](gene_family_db.md) for the database
+layout, configuration, caching and limitations.
 
 Example configuration:
 
