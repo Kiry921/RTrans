@@ -1,0 +1,7 @@
+Sample names	File names	Condition	Batch	Subject	Tissue
+CTRL_1	per_sample_1.txt	control	B1	S01	liver
+CTRL_2	per_sample_2.txt	control	B2	S02	liver
+CTRL_3	per_sample_3.txt	control	B1	S03	liver
+TREAT_1	per_sample_4.txt	treated	B2	S04	liver
+TREAT_2	per_sample_5.txt	treated	B1	S05	liver
+TREAT_3	per_sample_6.txt	treated	B2	S06	liver

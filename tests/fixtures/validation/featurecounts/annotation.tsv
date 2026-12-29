@@ -1,0 +1,13 @@
+gene_id	gene_name	biotype	description
+ENSG_SYN00001.19	SYN_A	protein_coding	synthetic versioned validation gene
+ENSG_SYN00002.22	SYN_B	protein_coding	synthetic versioned validation gene
+ENSG_SYN00003.7	SYN_C	protein_coding	synthetic versioned validation gene
+ENSG_SYN00004.14	SYN_D	protein_coding	synthetic versioned validation gene
+ENSG_SYN00005.11	SYN_E	lncRNA	synthetic versioned validation gene
+ENSG_SYN00006.3	SYN_F	protein_coding	synthetic versioned validation gene
+ENSG_SYN00007.18	SYN_G	protein_coding	synthetic versioned validation gene
+ENSG_SYN00008.2	SYN_H	pseudogene	synthetic versioned validation gene
+ENSG_SYN00009.9	SYN_I	protein_coding	synthetic versioned validation gene
+ENSG_SYN00010.16	SYN_J	protein_coding	synthetic versioned validation gene
+ENSG_SYN00011.12	SYN_UNMAPPED_1	protein_coding	annotation-only synthetic gene
+ENSG_SYN00012.5	SYN_UNMAPPED_2	processed_transcript	annotation-only synthetic gene

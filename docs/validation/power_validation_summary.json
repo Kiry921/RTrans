@@ -1,0 +1,357 @@
+{
+  "generated_at": "2026-12-29T23:42:23Z",
+  "kind": "rtrans_power_reference_validation",
+  "method": {
+    "acceptance": "abs(discrepancy) <= max(0.04, 3 * monte_carlo_se) for applicable scenarios (baseline_mean >= 30, dispersion <= 0.5)",
+    "discrepancy": "rtrans_power - analytic_delta_power",
+    "reference": "independent delta-method normal approximation on log2 scale",
+    "rtrans": "rtrans-power deterministic NB2 gamma-Poisson simulation; pooled OLS/paired t on log2(count+1)"
+  },
+  "results": [
+    {
+      "acceptance_tolerance": 0.04,
+      "alpha": 0.05,
+      "alternative": "two_sided",
+      "analytic_delta_power": 0.9839566286659591,
+      "analytic_delta_se": 0.12185337000699056,
+      "analytic_note": "delta method on log2(count) scale; pseudocount +1 ignored",
+      "analytic_reference_applicable": true,
+      "baseline_mean": 100.0,
+      "contrast": {
+        "reference": -1.0,
+        "treatment": 1.0
+      },
+      "degenerate_simulations": 0,
+      "design": "two_group",
+      "discrepancy_sim_minus_analytic": -0.020206628665959125,
+      "dispersion": 0.02,
+      "group_means": {
+        "reference": 100.0,
+        "treatment": 141.4213562373095
+      },
+      "groups": [
+        "reference",
+        "treatment"
+      ],
+      "log2fc": 0.5,
+      "monte_carlo_se": 0.0029553315169368057,
+      "n_per_group": 8,
+      "power_ci95_high": 0.9691116943806716,
+      "power_ci95_low": 0.9574984219681303,
+      "rejections": 3855,
+      "residual_df": 14,
+      "rng_seed": 16854141948866107653,
+      "rtrans_power": 0.96375,
+      "scenario_description": "two_group; baseline=100; dispersion=0.02; log2fc=0.5; n=8",
+      "scenario_id": "two_group_lowdisp_smallfc_n8",
+      "seed": 5801,
+      "simulations": 4000,
+      "within_acceptance": true
+    },
+    {
+      "acceptance_tolerance": 0.04,
+      "alpha": 0.05,
+      "alternative": "two_sided",
+      "analytic_delta_power": 0.9833312528359994,
+      "analytic_delta_se": 0.2446208458081838,
+      "analytic_note": "delta method on log2(count) scale; pseudocount +1 ignored",
+      "analytic_reference_applicable": true,
+      "baseline_mean": 50.0,
+      "contrast": {
+        "reference": -1.0,
+        "treatment": 1.0
+      },
+      "degenerate_simulations": 0,
+      "design": "two_group",
+      "discrepancy_sim_minus_analytic": -0.026581252835999436,
+      "dispersion": 0.1,
+      "group_means": {
+        "reference": 50.0,
+        "treatment": 100.0
+      },
+      "groups": [
+        "reference",
+        "treatment"
+      ],
+      "log2fc": 1.0,
+      "monte_carlo_se": 0.003216342546278304,
+      "n_per_group": 8,
+      "power_ci95_high": 0.962627885852197,
+      "power_ci95_low": 0.9499956627026607,
+      "rejections": 3827,
+      "residual_df": 14,
+      "rng_seed": 5825082597337155631,
+      "rtrans_power": 0.95675,
+      "scenario_description": "two_group; baseline=50; dispersion=0.1; log2fc=1; n=8",
+      "scenario_id": "two_group_moddisp_largefc_n8",
+      "seed": 5802,
+      "simulations": 4000,
+      "within_acceptance": true
+    },
+    {
+      "acceptance_tolerance": 0.04,
+      "alpha": 0.05,
+      "alternative": "two_sided",
+      "analytic_delta_power": 0.9448971043795917,
+      "analytic_delta_se": 0.2811173749478261,
+      "analytic_note": "delta method on log2(count) scale; pseudocount +1 ignored",
+      "analytic_reference_applicable": true,
+      "baseline_mean": 200.0,
+      "contrast": {
+        "reference": -1.0,
+        "treatment": 1.0
+      },
+      "degenerate_simulations": 0,
+      "design": "two_group",
+      "discrepancy_sim_minus_analytic": -0.0591471043795917,
+      "dispersion": 0.3,
+      "group_means": {
+        "reference": 200.0,
+        "treatment": 400.0
+      },
+      "groups": [
+        "reference",
+        "treatment"
+      ],
+      "log2fc": 1.0,
+      "monte_carlo_se": 0.00502983442818946,
+      "n_per_group": 16,
+      "power_ci95_high": 0.8952404069343508,
+      "power_ci95_low": 0.8755193825676447,
+      "rejections": 3543,
+      "residual_df": 30,
+      "rng_seed": 841046133118434625,
+      "rtrans_power": 0.88575,
+      "scenario_description": "two_group; baseline=200; dispersion=0.3; log2fc=1; n=16",
+      "scenario_id": "two_group_highdisp_modfc_n16",
+      "seed": 5803,
+      "simulations": 4000,
+      "within_acceptance": false
+    },
+    {
+      "acceptance_tolerance": 0.04,
+      "alpha": 0.05,
+      "alternative": "two_sided",
+      "analytic_delta_power": 0.8948993542496597,
+      "analytic_delta_se": 0.24899028604426054,
+      "analytic_note": "delta method on log2(count) scale; pseudocount +1 ignored",
+      "analytic_reference_applicable": false,
+      "baseline_mean": 10.0,
+      "contrast": {
+        "reference": -1.0,
+        "treatment": 1.0
+      },
+      "degenerate_simulations": 0,
+      "design": "two_group",
+      "discrepancy_sim_minus_analytic": -0.05714935424965972,
+      "dispersion": 0.1,
+      "group_means": {
+        "reference": 10.0,
+        "treatment": 17.411011265922482
+      },
+      "groups": [
+        "reference",
+        "treatment"
+      ],
+      "log2fc": 0.8,
+      "monte_carlo_se": 0.005829342533682508,
+      "n_per_group": 12,
+      "power_ci95_high": 0.8488503639381497,
+      "power_ci95_low": 0.826001532119657,
+      "rejections": 3351,
+      "residual_df": 22,
+      "rng_seed": 12179448087661557525,
+      "rtrans_power": 0.83775,
+      "scenario_description": "two_group; baseline=10; dispersion=0.1; log2fc=0.8; n=12",
+      "scenario_id": "two_group_lowcount_pseudocount_n12",
+      "seed": 5804,
+      "simulations": 4000,
+      "within_acceptance": null
+    },
+    {
+      "acceptance_tolerance": 0.04,
+      "alpha": 0.05,
+      "alternative": "two_sided",
+      "analytic_delta_power": 0.971985031695937,
+      "analytic_delta_se": 0.09042136140576196,
+      "analytic_note": "delta method on log2(count) scale; pseudocount +1 ignored",
+      "analytic_reference_applicable": true,
+      "baseline_mean": 100.0,
+      "contrast": {
+        "reference": -1.0,
+        "treatment": 1.0
+      },
+      "degenerate_simulations": 0,
+      "design": "two_group",
+      "discrepancy_sim_minus_analytic": -0.0077350316959369225,
+      "dispersion": 0.05,
+      "group_means": {
+        "reference": 100.0,
+        "treatment": 127.45606273192622
+      },
+      "groups": [
+        "reference",
+        "treatment"
+      ],
+      "log2fc": 0.35,
+      "monte_carlo_se": 0.002935640368812227,
+      "n_per_group": 30,
+      "power_ci95_high": 0.9695727904350028,
+      "power_ci95_low": 0.9580363664705095,
+      "rejections": 3857,
+      "residual_df": 58,
+      "rng_seed": 8484955118820752211,
+      "rtrans_power": 0.96425,
+      "scenario_description": "two_group; baseline=100; dispersion=0.05; log2fc=0.35; n=30",
+      "scenario_id": "two_group_large_n_subtlefc_n30",
+      "seed": 5805,
+      "simulations": 4000,
+      "within_acceptance": true
+    },
+    {
+      "acceptance_tolerance": 0.04,
+      "alpha": 0.05,
+      "alternative": "two_sided",
+      "analytic_delta_power": 0.9999999986376351,
+      "analytic_delta_se": 0.07587885518863512,
+      "analytic_note": "paired delta approximation uses cov(log2 X) ~ phi/(ln2)^2",
+      "analytic_reference_applicable": true,
+      "baseline_mean": 100.0,
+      "contrast": {
+        "reference": -1.0,
+        "treatment": 1.0
+      },
+      "degenerate_simulations": 0,
+      "design": "paired",
+      "discrepancy_sim_minus_analytic": -0.0007499986376351409,
+      "dispersion": 0.1,
+      "group_means": {
+        "reference": 100.0,
+        "treatment": 151.5716566510398
+      },
+      "groups": [
+        "reference",
+        "treatment"
+      ],
+      "log2fc": 0.6,
+      "monte_carlo_se": 0.00043285029167138965,
+      "n_per_group": 6,
+      "power_ci95_high": 0.9997449002716282,
+      "power_ci95_low": 0.997797095603605,
+      "rejections": 3997,
+      "residual_df": 5,
+      "rng_seed": 15734798068024720633,
+      "rtrans_power": 0.99925,
+      "scenario_description": "paired; baseline=100; dispersion=0.1; log2fc=0.6; n=6",
+      "scenario_id": "paired_moddisp_lfc0.6_n6",
+      "seed": 5806,
+      "simulations": 4000,
+      "within_acceptance": true
+    },
+    {
+      "acceptance_tolerance": 0.04,
+      "alpha": 0.05,
+      "alternative": "two_sided",
+      "analytic_delta_power": 0.9999999999969835,
+      "analytic_delta_se": 0.09050968930613326,
+      "analytic_note": "paired delta approximation uses cov(log2 X) ~ phi/(ln2)^2",
+      "analytic_reference_applicable": true,
+      "baseline_mean": 40.0,
+      "contrast": {
+        "reference": -1.0,
+        "treatment": 1.0
+      },
+      "degenerate_simulations": 0,
+      "design": "paired",
+      "discrepancy_sim_minus_analytic": -0.0002499999969834965,
+      "dispersion": 0.2,
+      "group_means": {
+        "reference": 40.0,
+        "treatment": 69.64404506368993
+      },
+      "groups": [
+        "reference",
+        "treatment"
+      ],
+      "log2fc": 0.8,
+      "monte_carlo_se": 0.00024996874804661704,
+      "n_per_group": 10,
+      "power_ci95_high": 0.9999558674980424,
+      "power_ci95_low": 0.9985851689339011,
+      "rejections": 3999,
+      "residual_df": 9,
+      "rng_seed": 7059288705092517630,
+      "rtrans_power": 0.99975,
+      "scenario_description": "paired; baseline=40; dispersion=0.2; log2fc=0.8; n=10",
+      "scenario_id": "paired_highdisp_lfc0.8_n10",
+      "seed": 5807,
+      "simulations": 4000,
+      "within_acceptance": true
+    },
+    {
+      "acceptance_tolerance": 0.04,
+      "alpha": 0.05,
+      "alternative": "two_sided",
+      "analytic_delta_power": 0.9999101288430922,
+      "analytic_delta_se": 0.2213569397176734,
+      "analytic_note": "delta method on log2(count) scale; pseudocount +1 ignored",
+      "analytic_reference_applicable": true,
+      "baseline_mean": null,
+      "contrast": {
+        "control": -1.0,
+        "mid": 0.0,
+        "treated": 1.0
+      },
+      "degenerate_simulations": 0,
+      "design": "multi_group",
+      "discrepancy_sim_minus_analytic": -0.00041012884309210573,
+      "dispersion": 0.08,
+      "group_means": {
+        "control": 50.0,
+        "mid": 70.0,
+        "treated": 120.0
+      },
+      "groups": [
+        "control",
+        "mid",
+        "treated"
+      ],
+      "log2fc": null,
+      "monte_carlo_se": 0.00035346499119429955,
+      "n_per_group": 8,
+      "power_ci95_high": 0.9998628712550467,
+      "power_ci95_low": 0.9981786448985418,
+      "rejections": 3998,
+      "residual_df": 21,
+      "rng_seed": 17194808113065015741,
+      "rtrans_power": 0.9995,
+      "scenario_description": "multi_group; baseline=group_means; dispersion=0.08; contrast control=-1,mid=0,treated=1; n=8",
+      "scenario_id": "multi_group_contrast_disp0.08_n8",
+      "seed": 5808,
+      "simulations": 4000,
+      "within_acceptance": true
+    }
+  ],
+  "scenarios_file": "tests/fixtures/validation/power/scenarios.json",
+  "schema_version": 1,
+  "simulations_override": null,
+  "software": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "python": "3.12.10",
+    "rtrans_power": "1.0.0"
+  },
+  "status": "experimental_validation",
+  "summary": {
+    "max_abs_discrepancy_applicable": 0.0591471043795917,
+    "n_analytic_applicable": 7,
+    "n_outside_acceptance": 1,
+    "n_scenarios": 8,
+    "n_within_acceptance": 6,
+    "non_applicable_scenarios": [
+      "two_group_lowcount_pseudocount_n12"
+    ],
+    "outside_acceptance_scenarios": [
+      "two_group_highdisp_modfc_n16"
+    ]
+  }
+}

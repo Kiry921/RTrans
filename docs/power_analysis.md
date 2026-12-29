@@ -372,3 +372,13 @@ checks:
   approximation/clipping is applied. R/Python version differences may affect
   exact pseudo-random sequences; the manifest records runtime versions and
   the seed derivation rule.
+
+## Validation status (issue #58)
+
+**Experimental validation, pending review.** Independent reference checks on
+realistic dispersion/effect/sample-size scenarios are documented in
+[power_validation.md](power_validation.md): an offline analytic delta-method
+reference, an independent R Monte-Carlo reference, and an edgeR count-GLM
+reference run on `eimb2` are compared with recorded discrepancies. This
+validates implementation behaviour on those scenarios; it does not change the
+opt-in standalone scope or the limitations above.

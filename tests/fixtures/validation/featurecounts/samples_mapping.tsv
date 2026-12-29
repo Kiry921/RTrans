@@ -1,0 +1,7 @@
+Sample names	count_column	Condition	Batch	Subject	Tissue
+CTRL_1	ctrl_1.bam	control	B1	S01	liver
+CTRL_2	ctrl_2.bam	control	B2	S02	liver
+CTRL_3	ctrl_3.bam	control	B1	S03	liver
+TREAT_1	treat_1.bam	treated	B2	S04	liver
+TREAT_2	treat_2.bam	treated	B1	S05	liver
+TREAT_3	treat_3.bam	treated	B2	S06	liver

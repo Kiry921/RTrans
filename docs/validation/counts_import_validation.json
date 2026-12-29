@@ -1,0 +1,227 @@
+{
+  "cases": [
+    {
+      "case_id": "realistic_matrix",
+      "details": {
+        "annotation": {
+          "columns": [
+            "gene_id",
+            "gene_name",
+            "biotype",
+            "description"
+          ],
+          "gene_id_column": "gene_id",
+          "n_annotation_genes_without_counts": 2,
+          "n_count_genes": 10,
+          "n_count_genes_unknown_in_annotation": 0,
+          "n_genes": 12,
+          "path": "C:/Users/Lecoo/projects/RTrans-worktrees/issue-58-validation-realistic/tests/fixtures/validation/featurecounts/annotation.tsv",
+          "unmapped_annotation_genes": {
+            "bytes": 81,
+            "count": 2,
+            "examples": [
+              "ENSG_SYN00011.12",
+              "ENSG_SYN00012.5"
+            ],
+            "file": "unmapped_annotation_genes.tsv",
+            "meaning": "annotation gene_id entries with no counts in the imported dataset",
+            "sha256": "1ae6d746d3a3dd7bd91b46330981f2e450411cbc07d40ad3c7d68b508879f8ee"
+          }
+        },
+        "featurecounts": {
+          "detected_in_files": 1,
+          "names_observed": [
+            "featureCounts"
+          ],
+          "source": "header_comment",
+          "tool_name": "featureCounts",
+          "tool_version": "2.0.6",
+          "total_count_files": 1,
+          "versions_observed": [
+            "2.0.6"
+          ]
+        },
+        "genes_sha256": "9162430c9e36d51ee7f115c92339616141d163f8ff8a2f08c29ef4d68a25ff5b",
+        "library_sizes": {
+          "CTRL_1": 2782,
+          "CTRL_2": 2694,
+          "CTRL_3": 2868,
+          "TREAT_1": 3615,
+          "TREAT_2": 3556,
+          "TREAT_3": 3620
+        },
+        "samples_sha256": "9c99cec6bfb35500c1b5e06851a8acdf29a7beaa62c70149dc90586a7b649a01",
+        "warnings": [
+          "annotation_genes_without_counts"
+        ]
+      },
+      "expected": "imports 10 genes x 6 samples, records 2 annotation-only genes explicitly, preserves metadata columns",
+      "observed": "10 genes x 6 samples; version=2.0.6; annotation-only=2; warnings=1",
+      "passed": true,
+      "scenario": "combined featureCounts v2.0.6 matrix with comments, versioned IDs and extra metadata"
+    },
+    {
+      "case_id": "realistic_tables",
+      "details": {
+        "checks": [
+          "annotation_id_compatibility",
+          "annotation_table",
+          "count_values_valid",
+          "counts_table_structure",
+          "fractional_counts_policy",
+          "gene_set_consistency",
+          "sample_names_unique",
+          "sample_source_mapping",
+          "samples_mapping_columns"
+        ],
+        "counts": {
+          "genes_sha256": "9162430c9e36d51ee7f115c92339616141d163f8ff8a2f08c29ef4d68a25ff5b",
+          "n_genes": 10,
+          "n_samples": 6,
+          "total_counts": 19135
+        },
+        "featurecounts": {
+          "detected_in_files": 6,
+          "names_observed": [
+            "featureCounts"
+          ],
+          "source": "header_comment",
+          "tool_name": "featureCounts",
+          "tool_version": "2.0.6",
+          "total_count_files": 6,
+          "versions_observed": [
+            "2.0.6"
+          ]
+        },
+        "warnings": [
+          "annotation_genes_without_counts"
+        ]
+      },
+      "expected": "imports identically to combined matrix (same total counts) and gene consistency check passes",
+      "observed": "6 per-sample tables, 10 genes each; version=2.0.6; total_counts=19135",
+      "passed": true,
+      "scenario": "6 per-sample featureCounts tables with matching genes and counts"
+    },
+    {
+      "case_id": "annotation_version_mismatch",
+      "details": {
+        "error_message": "annotation compatibility failed: 10 count gene ID(s) are not present in annotation table C:/Users/Lecoo/projects/RTrans-worktrees/issue-58-validation-realistic/tests/fixtures/validation/featurecounts/annotation_unversioned.tsv (column 'gene_id'): ENSG_SYN00001.19, ENSG_SYN00002.22, ENSG_SYN00003.7, ENSG_SYN00004.14, ENSG_SYN00005.11, ENSG_SYN00006.3, ENSG_SYN00007.18, ENSG_SYN00008.2, ENSG_SYN00009.9, ENSG_SYN00010.16. Count and annotation identifiers must use the exact same ID space/version; IDs are never stripped, aliased or remapped automatically. Version-suffix diagnostic (no automatic version stripping is performed): ENSG_SYN00001.19 -> ENSG_SYN00001, ENSG_SYN00002.22 -> ENSG_SYN00002, ENSG_SYN00003.7 -> ENSG_SYN00003, ENSG_SYN00004.14 -> ENSG_SYN00004, ENSG_SYN00005.11 -> ENSG_SYN00005, ... (10 total) match annotation ID(s) only after removing a trailing .<digits> version suffix. Make count and annotation ID versions identical explicitly or remap them upstream before import."
+      },
+      "expected": "fatal error, no silent version stripping, diagnostic names affected pairs, no output created",
+      "observed": "explicit error with version-suffix diagnostic; no output written",
+      "passed": true,
+      "scenario": "versioned counts IDs vs unversioned annotation IDs"
+    },
+    {
+      "case_id": "fractional_reject_default",
+      "details": {
+        "error_message": "Non-integer (fractional) count values: 2 of 60 values; policy='reject' (default). Refusing to round silently; affected values: ENSG_SYN00001.19/CTRL_1=419.5, ENSG_SYN00006.3/TREAT_1=82.25. Provide integer raw counts or pass --fractional-policy round explicitly to round them to the nearest integer (the number and examples of rounded values are recorded in the manifest, matching the RTrans counts contract)."
+      },
+      "expected": "rejects fractional values explicitly with affected values listed, no output",
+      "observed": "explicit fractional rejection (2 values); no output written",
+      "passed": true,
+      "scenario": "featureCounts --fraction style fractional values (default policy)"
+    },
+    {
+      "case_id": "fractional_round_explicit",
+      "details": {
+        "fractional_counts": {
+          "action": "rounded",
+          "examples": [
+            {
+              "gene_id": "ENSG_SYN00001.19",
+              "rounded": 420,
+              "sample": "CTRL_1",
+              "value": 419.5
+            },
+            {
+              "gene_id": "ENSG_SYN00006.3",
+              "rounded": 82,
+              "sample": "TREAT_1",
+              "value": 82.25
+            }
+          ],
+          "n_affected": 2,
+          "n_values": 60,
+          "policy": "round",
+          "tolerance": 1e-08
+        },
+        "total_counts": 19135,
+        "warnings": [
+          "annotation_genes_without_counts",
+          "fractional_counts_rounded"
+        ]
+      },
+      "expected": "rounds explicitly (419.5->420, 82.25->82), records action/examples and warning",
+      "observed": "action=rounded; n_affected=2; warning present",
+      "passed": true,
+      "scenario": "same fractional matrix with --fractional-policy round"
+    },
+    {
+      "case_id": "mixed_comment_versions",
+      "details": {
+        "featurecounts": {
+          "detected_in_files": 6,
+          "names_observed": [
+            "featureCounts"
+          ],
+          "source": "header_comment",
+          "tool_name": "featureCounts",
+          "tool_version": null,
+          "total_count_files": 6,
+          "versions_observed": [
+            "2.0.6",
+            "2.0.8"
+          ]
+        }
+      },
+      "expected": "records versions_observed=[2.0.6, 2.0.8], leaves single tool_version null, imports successfully",
+      "observed": "versions_observed=['2.0.6', '2.0.8']; tool_version=None",
+      "passed": true,
+      "scenario": "per-sample tables reporting mixed featureCounts v2.0.6 and v2.0.8 comments"
+    },
+    {
+      "case_id": "ambiguous_annotation_duplicate",
+      "details": {
+        "error_message": "annotation table C:/Users/Lecoo/AppData/Local/Temp/rtrans_fc_validation_ykratgmk/annotation_duplicate.tsv: duplicate gene ID 'ENSG_SYN00001.19'"
+      },
+      "expected": "explicit fatal duplicate ID error, no output",
+      "observed": "explicit duplicate annotation gene ID error; no output written",
+      "passed": true,
+      "scenario": "annotation table with duplicate gene_id rows"
+    },
+    {
+      "case_id": "extra_count_files_explicit",
+      "details": {
+        "ignored_count_files": [
+          "unreferenced.txt"
+        ],
+        "warnings": [
+          "annotation_genes_without_counts",
+          "extra_count_files_ignored"
+        ]
+      },
+      "expected": "ignores extra file only with explicit flag, records path and warning",
+      "observed": "ignored=['unreferenced.txt']; warning present=True",
+      "passed": true,
+      "scenario": "counts directory with an unreferenced extra file and --allow-extra-count-files"
+    }
+  ],
+  "fixture_dir": "tests/fixtures/validation/featurecounts",
+  "generated_at": "2026-12-29T23:44:38Z",
+  "kind": "rtrans_counts_import_validation",
+  "schema_version": 1,
+  "software": {
+    "adapter": "rtrans-import-counts",
+    "adapter_version": "1.0.0",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "python": "3.12.10"
+  },
+  "status": "experimental_validation",
+  "summary": {
+    "all_passed": true,
+    "n_cases": 8,
+    "n_failed": 0,
+    "n_passed": 8
+  }
+}

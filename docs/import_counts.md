@@ -225,3 +225,12 @@ compatibility, sample-mapping errors, identifier/annotation mismatches,
 NA/negative/non-numeric/fractional values, explicit fractional rounding,
 provenance SHA-256, CLI `--json`/exit codes/report, deterministic output and
 no-overwrite behaviour.
+
+## Validation status (issue #58)
+
+**Experimental validation, pending review.** Realistic synthetic featureCounts
+fixtures with versioned IDs, extra annotation/metadata columns, comment
+variants and annotation/version/fraction edge cases live in
+`tests/fixtures/validation/featurecounts/`; results and limits are documented
+in [featurecounts_validation.md](featurecounts_validation.md) with artifacts
+under `docs/validation/counts_import_validation_*`.

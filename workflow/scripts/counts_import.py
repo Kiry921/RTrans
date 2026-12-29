@@ -652,6 +652,31 @@ def _genes_digest(gene_ids: list[str]) -> str:
     return sha256_bytes(("\n".join(gene_ids) + "\n").encode("utf-8"))
 
 
+def _version_suffix_diagnostic(
+    unknown_count_genes: list[str], annotation_rows: dict[str, dict[str, str]]
+) -> str:
+    """Describe version-suffix mismatches without ever remapping identifiers.
+
+    Count/annotation identifiers must match exactly.  When an identifier only
+    differs by a trailing ``.<digits>`` version suffix from an annotation ID,
+    the error message names the pairs explicitly so users can remap versions
+    upstream instead of guessing why every ID failed.
+    """
+    pairs: list[str] = []
+    for gene_id in unknown_count_genes:
+        base = re.sub(r"\.\d+$", "", gene_id)
+        if base != gene_id and base in annotation_rows:
+            pairs.append(f"{gene_id} -> {base}")
+    if not pairs:
+        return ""
+    return (
+        " Version-suffix diagnostic (no automatic version stripping is performed): "
+        f"{_examples(pairs, 5)} match annotation ID(s) only after removing a "
+        "trailing .<digits> version suffix. Make count and annotation ID versions "
+        "identical explicitly or remap them upstream before import."
+    )
+
+
 def _write_count_file(path: Path, gene_ids: list[str], counts: list[int]) -> tuple[str, int]:
     path.parent.mkdir(parents=True, exist_ok=True)
     digest = hashlib.sha256()
@@ -1043,6 +1068,7 @@ def import_counts(options: ImportOptions, *, now: datetime | None = None) -> dic
             f"(column {annotation_column!r}): {_examples(unknown_count_genes, 10)}. Count and "
             "annotation identifiers must use the exact same ID space/version; IDs are never "
             "stripped, aliased or remapped automatically."
+            + _version_suffix_diagnostic(unknown_count_genes, annotation_rows)
         )
     annotation_only = sorted(g for g in annotation_rows if g not in count_gene_set)
     if annotation_only and options.require_all_annotation_genes:

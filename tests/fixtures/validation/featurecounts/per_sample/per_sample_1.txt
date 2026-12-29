@@ -1,0 +1,13 @@
+# Synthetic featureCounts per-sample output for ctrl_1.bam (issue #58 validation).
+# Program:featureCounts v2.0.6; Command:"featureCounts" "-a" "synthetic_versioned.gtf" "-o" "per_sample_1.txt" "ctrl_1.bam"
+Geneid	Chr	Start	End	Strand	Length	ctrl_1.bam
+ENSG_SYN00001.19	chr1	1000	4200	+	1801	420
+ENSG_SYN00002.22	chr1	8000	11200	-	1201	1250
+ENSG_SYN00003.7	chr1	20000	21800	+	801	18
+ENSG_SYN00004.14	chr2	4000	6600	-	1001	0
+ENSG_SYN00005.11	chr2	15000	18300	+	1501	310
+ENSG_SYN00006.3	chr3	1200	3400	-	1201	95
+ENSG_SYN00007.18	chr3	9000	11800	+	1401	7
+ENSG_SYN00008.2	chr3	25000	26400	-	401	0
+ENSG_SYN00009.9	chr4	3300	5800	+	1201	640
+ENSG_SYN00010.16	chr4	18000	21200	-	1701	42

@@ -1,0 +1,116 @@
+{
+  "schema_version": 1,
+  "kind": "rtrans_power_validation_scenarios",
+  "note": "Deterministic realistic dispersion/effect/sample-size scenarios for issue #58 power validation. Each scenario is simulated by rtrans-power and compared with an independent analytic delta-method reference and an independent R Monte-Carlo / edgeR-style reference on eimb2.",
+  "scenarios": [
+    {
+      "id": "two_group_lowdisp_smallfc_n8",
+      "design": "two_group",
+      "baseline_mean": 100,
+      "dispersion": 0.02,
+      "log2fc": 0.5,
+      "n_per_group": 8,
+      "alpha": 0.05,
+      "alternative": "two_sided",
+      "simulations": 4000,
+      "seed": 5801
+    },
+    {
+      "id": "two_group_moddisp_largefc_n8",
+      "design": "two_group",
+      "baseline_mean": 50,
+      "dispersion": 0.1,
+      "log2fc": 1.0,
+      "n_per_group": 8,
+      "alpha": 0.05,
+      "alternative": "two_sided",
+      "simulations": 4000,
+      "seed": 5802
+    },
+    {
+      "id": "two_group_highdisp_modfc_n16",
+      "design": "two_group",
+      "baseline_mean": 200,
+      "dispersion": 0.3,
+      "log2fc": 1.0,
+      "n_per_group": 16,
+      "alpha": 0.05,
+      "alternative": "two_sided",
+      "simulations": 4000,
+      "seed": 5803
+    },
+    {
+      "id": "two_group_lowcount_pseudocount_n12",
+      "design": "two_group",
+      "baseline_mean": 10,
+      "dispersion": 0.1,
+      "log2fc": 0.8,
+      "n_per_group": 12,
+      "alpha": 0.05,
+      "alternative": "two_sided",
+      "simulations": 4000,
+      "seed": 5804
+    },
+    {
+      "id": "two_group_large_n_subtlefc_n30",
+      "design": "two_group",
+      "baseline_mean": 100,
+      "dispersion": 0.05,
+      "log2fc": 0.35,
+      "n_per_group": 30,
+      "alpha": 0.05,
+      "alternative": "two_sided",
+      "simulations": 4000,
+      "seed": 5805
+    },
+    {
+      "id": "paired_moddisp_lfc0.6_n6",
+      "design": "paired",
+      "baseline_mean": 100,
+      "dispersion": 0.1,
+      "log2fc": 0.6,
+      "n_per_group": 6,
+      "alpha": 0.05,
+      "alternative": "two_sided",
+      "simulations": 4000,
+      "seed": 5806
+    },
+    {
+      "id": "paired_highdisp_lfc0.8_n10",
+      "design": "paired",
+      "baseline_mean": 40,
+      "dispersion": 0.2,
+      "log2fc": 0.8,
+      "n_per_group": 10,
+      "alpha": 0.05,
+      "alternative": "two_sided",
+      "simulations": 4000,
+      "seed": 5807
+    },
+    {
+      "id": "multi_group_contrast_disp0.08_n8",
+      "design": "multi_group",
+      "groups": [
+        "control",
+        "mid",
+        "treated"
+      ],
+      "group_means": {
+        "control": 50,
+        "mid": 70,
+        "treated": 120
+      },
+      "contrast": {
+        "control": -1,
+        "mid": 0,
+        "treated": 1
+      },
+      "dispersion": 0.08,
+      "n_per_group": 8,
+      "alpha": 0.05,
+      "alternative": "two_sided",
+      "simulations": 4000,
+      "seed": 5808
+    }
+  ]
+}

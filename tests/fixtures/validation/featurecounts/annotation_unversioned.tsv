@@ -1,0 +1,13 @@
+gene_id	gene_name	biotype
+ENSG_SYN00001	SYN_A	protein_coding
+ENSG_SYN00002	SYN_B	protein_coding
+ENSG_SYN00003	SYN_C	protein_coding
+ENSG_SYN00004	SYN_D	protein_coding
+ENSG_SYN00005	SYN_E	lncRNA
+ENSG_SYN00006	SYN_F	protein_coding
+ENSG_SYN00007	SYN_G	protein_coding
+ENSG_SYN00008	SYN_H	pseudogene
+ENSG_SYN00009	SYN_I	protein_coding
+ENSG_SYN00010	SYN_J	protein_coding
+ENSG_SYN00011	SYN_UNMAPPED_1	protein_coding
+ENSG_SYN00012	SYN_UNMAPPED_2	processed_transcript

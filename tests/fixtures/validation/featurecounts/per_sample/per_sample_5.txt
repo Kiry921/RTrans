@@ -1,0 +1,13 @@
+# Synthetic featureCounts per-sample output for treat_2.bam (issue #58 validation).
+# Program:featureCounts v2.0.6; Command:"featureCounts" "-a" "synthetic_versioned.gtf" "-o" "per_sample_5.txt" "treat_2.bam"
+Geneid	Chr	Start	End	Strand	Length	treat_2.bam
+ENSG_SYN00001.19	chr1	1000	4200	+	1801	840
+ENSG_SYN00002.22	chr1	8000	11200	-	1201	1225
+ENSG_SYN00003.7	chr1	20000	21800	+	801	265
+ENSG_SYN00004.14	chr2	4000	6600	-	1001	1
+ENSG_SYN00005.11	chr2	15000	18300	+	1501	301
+ENSG_SYN00006.3	chr3	1200	3400	-	1201	91
+ENSG_SYN00007.18	chr3	9000	11800	+	1401	11
+ENSG_SYN00008.2	chr3	25000	26400	-	401	0
+ENSG_SYN00009.9	chr4	3300	5800	+	1201	680
+ENSG_SYN00010.16	chr4	18000	21200	-	1701	142
