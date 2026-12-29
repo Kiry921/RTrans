@@ -23,6 +23,33 @@ out_dir <- get_arg("--out-dir", file.path(results_dir, "pathway_activity_de"))
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 for (f in list.files(out_dir, full.names = TRUE)) unlink(f, recursive = TRUE)
 
+# Shared advanced-step manifest status schema (issue #69):
+# ok / partial / empty / unavailable / error / skipped.
+write_error_manifest <- function(message) {
+  manifest <- list(
+    schema_version = 1,
+    step = "pathway_activity_de",
+    status = "error",
+    status_detail = as.character(message),
+    created = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z", tz = "UTC"),
+    files = character(0),
+    file_sizes = list(),
+    warnings = list(list(code = "exception", severity = "error",
+                         message = as.character(message))),
+    fallbacks = list(),
+    n_models = 0L,
+    n_rows = 0L,
+    notes = list("Step raised an exception; see status_detail and warnings.")
+  )
+  try(write_json(manifest, file.path(out_dir, "pathway_activity_de.manifest.json"),
+                 auto_unbox = TRUE, pretty = TRUE, null = "null", na = "null"),
+      silent = TRUE)
+}
+options(error = function() {
+  try(write_error_manifest(geterrmessage()), silent = TRUE)
+  quit(save = "no", status = 1L)
+})
+
 manifest_path <- file.path(results_dir, "analysis_plan.json")
 slugs <- character(0)
 if (file.exists(manifest_path)) {
@@ -44,6 +71,7 @@ rows_list <- list()
 summary_rows <- list()
 warnings <- list()
 n_rows <- 0L
+n_models_with_score_files <- 0L
 for (slug in slugs) {
   mpath <- file.path(results_dir, "models", slug, "modern", "modern_de.manifest.json")
   if (!file.exists(mpath)) {
@@ -60,7 +88,12 @@ for (slug in slugs) {
   model_name <- if (!is.null(man$model)) as.character(man$model) else slug
   files <- as.character(man$files)
   score_files <- files[grepl("^(gsva|ssgsea)_.*\\.tsv$", files)]
-  if (length(score_files) == 0) next
+  if (length(score_files) == 0) {
+    warnings[[length(warnings) + 1]] <- list(code = "missing_score_matrix",
+      message = paste0(slug, ": no gsva/ssgsea score matrices declared in modern_de manifest"))
+    next
+  }
+  n_models_with_score_files <- n_models_with_score_files + 1L
   design_path <- file.path(results_dir, ".modern_de_stages", slug, "design.rds")
   if (!file.exists(design_path)) {
     warnings[[length(warnings) + 1]] <- list(code = "missing_design_state",
@@ -151,11 +184,29 @@ write.table(summary_df, summary_path, sep = "\t", quote = FALSE, row.names = FAL
 
 files <- c(basename(detail_path), basename(summary_path))
 file_sizes <- setNames(as.list(as.numeric(file.info(file.path(out_dir, files))$size)), files)
+warning_level_codes <- unique(vapply(
+  Filter(function(w) !identical(tolower(as.character(w$severity %||% "warning")), "info"), warnings),
+  function(w) as.character(w$code %||% "warning"), character(1)))
+status <- "ok"
+status_detail <- "ok"
+if (length(slugs) == 0 || all(!nzchar(slugs))) {
+  status <- "skipped"
+  status_detail <- "no models configured"
+} else if (n_models_with_score_files == 0L) {
+  status <- "unavailable"
+  status_detail <- "no GSVA/ssGSEA score matrices declared in model manifests"
+} else if (nrow(all_df) == 0L) {
+  status <- "empty"
+  status_detail <- "no pathway rows produced"
+} else if (length(warning_level_codes) > 0L) {
+  status <- "partial"
+  status_detail <- paste0("warnings: ", paste(warning_level_codes, collapse = ", "))
+}
 manifest <- list(
   schema_version = 1,
   step = "pathway_activity_de",
-  status = "ok",
-  status_detail = "ok",
+  status = status,
+  status_detail = status_detail,
   created = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z", tz = "UTC"),
   files = files,
   file_sizes = file_sizes,

@@ -1231,11 +1231,16 @@ def collect_warnings_and_fallbacks(root, config: dict, plan: dict,
                     warnings, f"{adv_step}_warning", adv_step, str(w),
                     severity="warning",
                 )
-        if adv_manifest.get("status") == "unavailable":
+        adv_status = str(adv_manifest.get("status") or "").strip().lower()
+        if adv_status and adv_status != "ok":
+            adv_severity = {
+                "error": "error",
+                "skipped": "info",
+            }.get(adv_status, "warning")
             _add_warning(
-                warnings, f"{adv_step}_unavailable", adv_step,
-                adv_manifest.get("status_detail") or f"{adv_step} unavailable",
-                severity="warning",
+                warnings, f"{adv_step}_{adv_status}", adv_step,
+                adv_manifest.get("status_detail") or f"{adv_step} status={adv_status}",
+                severity=adv_severity, status=adv_status,
             )
 
     # Annotation coverage unavailable statuses.

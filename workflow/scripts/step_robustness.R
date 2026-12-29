@@ -26,6 +26,33 @@ out_dir <- get_arg("--out-dir", file.path(results_dir, "robustness"))
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 for (f in list.files(out_dir, full.names = TRUE)) unlink(f, recursive = TRUE)
 
+# Shared advanced-step manifest status schema (issue #69):
+# ok / partial / empty / unavailable / error / skipped.
+write_error_manifest <- function(message) {
+  manifest <- list(
+    schema_version = 1,
+    step = "robustness",
+    status = "error",
+    status_detail = as.character(message),
+    created = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z", tz = "UTC"),
+    files = character(0),
+    file_sizes = list(),
+    warnings = list(list(code = "exception", severity = "error",
+                         message = as.character(message))),
+    fallbacks = list(),
+    n_models = 0L,
+    n_rows = 0L,
+    notes = list("Step raised an exception; see status_detail and warnings.")
+  )
+  try(write_json(manifest, file.path(out_dir, "robustness.manifest.json"),
+                 auto_unbox = TRUE, pretty = TRUE, null = "null", na = "null"),
+      silent = TRUE)
+}
+options(error = function() {
+  try(write_error_manifest(geterrmessage()), silent = TRUE)
+  quit(save = "no", status = 1L)
+})
+
 cfg <- tryCatch(read_yaml(config_path), error = function(e) list())
 rob_opt <- cfg$robustness %||% list()
 padj_cut <- as.numeric(rob_opt$padj_threshold %||% 0.05)
@@ -98,7 +125,11 @@ for (slug in slugs) {
   if (is.null(names(contrast))) names(contrast) <- colnames(X)
   cpm <- tryCatch(read.delim(cpm_path, check.names = FALSE, row.names = 1),
                   error = function(e) NULL)
-  if (is.null(cpm) || ncol(cpm) < 4) next
+  if (is.null(cpm) || ncol(cpm) < 4) {
+    warnings[[length(warnings) + 1]] <- list(code = "too_few_cpm_samples",
+      message = paste0(slug, ": cpm_matrix.tsv unreadable or has fewer than 4 samples"))
+    next
+  }
   common <- intersect(rownames(X), colnames(cpm))
   if (length(common) < max(5, ncol(X) + 2)) {
     warnings[[length(warnings) + 1]] <- list(code = "too_few_samples",
@@ -111,7 +142,11 @@ for (slug in slugs) {
   # drop zero-variance genes
   keep <- apply(Y, 1, sd) > 0
   Y <- Y[keep, , drop = FALSE]
-  if (nrow(Y) < 10) next
+  if (nrow(Y) < 10) {
+    warnings[[length(warnings) + 1]] <- list(code = "too_few_variable_genes",
+      message = paste0(slug, ": fewer than 10 variable genes in cpm_matrix.tsv"))
+    next
+  }
   fit <- lmFit(Y, Xc)
   fit2 <- contrasts.fit(fit, contrast)
   fit2 <- eBayes(fit2)
@@ -233,11 +268,34 @@ summary_path <- file.path(out_dir, "robustness_summary.tsv")
 write.table(summary_df, summary_path, sep = "\t", quote = FALSE, row.names = FALSE, na = "NA")
 files <- c(basename(genes_path), basename(summary_path))
 file_sizes <- setNames(as.list(as.numeric(file.info(file.path(out_dir, files))$size)), files)
+warning_level_codes <- unique(vapply(
+  Filter(function(w) !identical(tolower(as.character(w$severity %||% "warning")), "info"), warnings),
+  function(w) as.character(w$code %||% "warning"), character(1)))
+status <- "ok"
+status_detail <- "ok"
+if (length(slugs) == 0L) {
+  status <- "skipped"
+  status_detail <- "no models selected"
+} else if (n_models_done == 0L) {
+  if (length(warning_level_codes) > 0L) {
+    status <- "unavailable"
+    status_detail <- paste0("no model processed: ", paste(warning_level_codes, collapse = ", "))
+  } else {
+    status <- "empty"
+    status_detail <- "no model inputs processed"
+  }
+} else if (nrow(genes_df) == 0L) {
+  status <- "empty"
+  status_detail <- "no genes passed robustness output filters"
+} else if (length(warning_level_codes) > 0L) {
+  status <- "partial"
+  status_detail <- paste0("warnings: ", paste(warning_level_codes, collapse = ", "))
+}
 manifest <- list(
   schema_version = 1,
   step = "robustness",
-  status = "ok",
-  status_detail = "ok",
+  status = status,
+  status_detail = status_detail,
   created = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z", tz = "UTC"),
   files = files,
   file_sizes = file_sizes,

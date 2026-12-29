@@ -14,13 +14,13 @@
 | `de_uncertainty` | Приближённые 95% CI для log2FC (DESeq2 по `lfcSE`, limma по `logFC/t` и остаточной df), консенсус методов, чувствительность к сетке порогов `padj` × `|LFC|` | `de_uncertainty.tsv.gz`, `de_uncertainty_summary.tsv` |
 | `enrichment_modules` | Кластеризация избыточных FGSEA/ORA-терминов по Jaccard перекрытию leading-edge генов; representative term, состав темы, направление | `enrichment_modules.tsv`, `enrichment_modules_terms.tsv` |
 | `pathway_activity_de` | limma по GSVA/ssGSEA-матрицам с дизайном/контрастом модели | `pathway_activity_de.tsv.gz`, `pathway_activity_de_summary.tsv` |
-| `plant_annotation` | Rule-based TF-семейства, CAZy-семейства, функциональные классы; PlantTFDB TF-семейства через общую OrthoFinder-ортологию; опционально внешние mapping-таблицы | `functional_annotations.tsv`, `functional_annotation_summary.tsv` |
-| `regulator_activity` | ULM/AUCell-подобная активность TF по внешнему TF-target prior, PlantRegMap через общую OrthoFinder-ортологию (`plantregmap_orthology`) или явному co-expression proxy | `regulator_activity.tsv.gz`, `regulator_activity_summary.tsv`, `tf_targets_used.tsv.gz` |
+| `plant_annotation` | Exploratory rule-based (эвристические) TF-семейства, CAZy-семейства, функциональные классы; PlantTFDB TF-семейства через общую OrthoFinder-ортологию; опционально внешние mapping-таблицы. В манифесте и таблице помечается `evidence_level=exploratory`, `method_class=exploratory` | `functional_annotations.tsv`, `functional_annotation_summary.tsv` |
+| `regulator_activity` | Exploratory эвристика активности TF (`method_class=exploratory`, `evidence_level=exploratory`) по внешнему TF-target prior, PlantRegMap через общую OrthoFinder-ортологию (`plantregmap_orthology`) или явному co-expression proxy; это не валидированные ULM/AUCell | `regulator_activity.tsv.gz`, `regulator_activity_summary.tsv`, `tf_targets_used.tsv.gz` |
 | `contrast_meta` | Direction-aware сводка по группам контрастов (`contrast_groups` или авто по префиксу): n моделей, up/down, consistency, meta-score, rank | `contrast_meta_genes.tsv`, `contrast_meta_summary.tsv` |
 | `robustness` | Leave-one-sample-out чувствительность (быстрые OLS-обновления) и PCA surrogate-чувствительность на `log2(CPM+1)` | `robustness_genes.tsv.gz`, `robustness_summary.tsv` |
-| `isoform_dtu` | Exploratory limma transcript-level DE и transcript-usage из декларированной матрицы транскриптов; при отсутствии матрицы — явный `unavailable` | `isoform_dtu.tsv.gz`, `isoform_dtu_summary.tsv` или `isoform_dtu_status.tsv` |
+| `isoform_dtu` | Exploratory limma transcript-level DE и transcript-usage из декларированной матрицы транскриптов; sample-колонки ограничены declared sample IDs; NA-строки исключаются (не заменяются нулём); не DTU-тест (DRIMSeq/DEXSeq/stageR не реализованы); при отсутствии матрицы — явный `unavailable` | `isoform_dtu.tsv.gz`, `isoform_dtu_summary.tsv` или `isoform_dtu_status.tsv` |
 | `external_validation` | Ортологи из общей семейной БД (medicago/arabidopsis/linum/amaranthus) и опциональные внешние replication-таблицы | `external_validation_orthologs.tsv.gz`, `external_validation_replication.tsv`, `external_validation_summary.tsv` |
-| `reporting_checklist` | Автоаудит отчётности: образцы, модели, методы DE, shrinkage, FDR, наличие манифестов, provenance, ручные пункты | `reporting_checklist.tsv` |
+| `reporting_checklist` | Автоаудит отчётности: образцы, модели, методы DE, shrinkage, FDR, статусы манифестов advanced-шагов (`status`/`status_detail`), provenance, ручные пункты | `reporting_checklist.tsv` |
 
 ## Пример конфигурации
 
@@ -69,7 +69,7 @@ robustness:
   surrogate_pcs: 2
 
 isoform_dtu:
-  transcript_counts: null   # путь к TSV/GZ: transcript_id, gene_id, sample columns
+  transcript_counts: null   # путь к TSV/GZ: transcript_id, gene_id + declared sample columns
   models: [org_f_s3_vs_s1]
 
 external_validation:
@@ -108,6 +108,31 @@ PlantRegMap на гены организма через общие ортогр�
 без последовательностей, поэтому для генов без accession классификация CAZy
 остаётся rule-based.
 
+## Статусы манифестов
+
+Все Python- и R-шаги `advanced_steps` пишут в `<step>.manifest.json` поля
+`status` и `status_detail` по единой схеме:
+
+| Статус | Значение |
+|---|---|
+| `ok` | essential inputs присутствуют, результаты непустые; допускаются только `severity=info` предупреждения |
+| `partial` | результаты непустые, но есть warning-уровневые предупреждения или часть моделей/методов не обработана |
+| `empty` | входные данные обработаны, но результат содержит 0 строк/0 результатов |
+| `unavailable` | essential inputs отсутствуют или непригодны (нет матрицы, prior, дизайна, DE-таблиц и т.п.) |
+| `error` | шаг завершился исключением/ошибкой (пишется manifest со статусом `error` и кодом `exception`) |
+| `skipped` | анализ/шаг неприменим или не включён (например, нет моделей) |
+
+Приоритет статусов: `error` > `skipped` > `unavailable` > `empty` >
+`partial` > `ok`. Предупреждения с `severity=info` (например,
+`coexpression_prior_fallback`) не понижают `ok` до `partial`.
+
+`reporting_checklist` читает `status`/`status_detail` каждого манифеста, а не
+только факт его наличия, и отражает статус в колонках `status`/`value`/`note`:
+`ok` → `ok`; `partial`/`empty`/`unavailable` → `warning`; `error` → `error`;
+`skipped` → `skipped`; отсутствие манифеста у выключенного шага →
+`not_configured`. Для exploratory-шагов в `note` также попадают
+`evidence_level`/`method_class`/`method_label` из манифеста.
+
 ## Ограничения
 
 - `de_uncertainty`: для DESeq2 CI приближённый (MLE `lfcSE` при shrunken LFC);
@@ -116,20 +141,47 @@ PlantRegMap на гены организма через общие ортогр�
   семантическая онтологическая близость.
 - `pathway_activity_de`: pathway scores — сводка тех же данных, не независимая
   валидация.
-- `plant_annotation`: rule-based кандидаты; внешние mapping-таблицы
-  подключаются через `tf_mapping`, `cazy_mapping`, `mapman_mapping`.
-- `regulator_activity`: при отсутствии внешнего TF-target prior используется
-  явный co-expression proxy (`prior_source=coexpression_prior`), это не
-  доказанные прямые мишени TF. При `plantregmap_orthology` рёбра переносятся
-  по ортогруппам (возможны many-to-many отношения, шум motif-предсказаний и
-  ограничение `max_targets_per_tf`); это prior для интерпретации, а не
-  доказательство прямой регуляции в организме.
+- `plant_annotation`: rule-based кандидаты (эвристические ключевые правила по
+  описанию), помечены `evidence_level=exploratory` и
+  `method_class=exploratory`; внешние mapping-таблицы подключаются через
+  `tf_mapping`, `cazy_mapping`, `mapman_mapping`, PlantTFDB TF-семейства —
+  через общую OrthoFinder-ортологию. Это кандидаты для проверки, а не
+  валидированная аннотация ферментов/семейств.
+- `regulator_activity`: **exploratory** эвристика, не валидированные ULM/AUCell.
+  `ulm_score`/`ulm_pvalue`/`ulm_padj` и `aucell_score` сохранены для обратной
+  совместимости, но помечены как heuristic proxies и продублированы колонками
+  `heuristic_score`/`heuristic_pvalue`/`heuristic_padj`/`heuristic_aucell_proxy`;
+  в таблице и манифесте выставлены `method_class=exploratory` и
+  `evidence_level=exploratory`. Статистика — mean-z по DESeq2-статистикам,
+  умноженный на `sqrt(n_targets)`, с p-value по нормальному приближению и BH
+  FDR; корреляции между мишенями и пересечение target-наборов не учитываются,
+  p-value антиконсервативны. AUCell-подобный score — mean rank quantile, не
+  алгоритм AUCell. При отсутствии внешнего prior используется явный
+  co-expression proxy (`prior_source=coexpression_prior`) — не доказанные
+  прямые мишени. При `plantregmap_orthology` рёбра PlantRegMap переносятся
+  по общим ортогруппам на все TF/гены организма в той же ортогруппе
+  (coarse many-to-many, шум motif-предсказаний, ограничение
+  `max_targets_per_tf`); provenance (`prior_source`, `prior_info`,
+  `prior_provenance`) записывается в манифест. Это prior для ранжирования и
+  интерпретации, а не доказательство прямой регуляции.
 - `contrast_meta`: образцы переиспользуются между контрастами; `meta_score` —
   сводка согласованности, а не независимый мета-анализ.
 - `robustness`: LOO-эффекты считаются по OLS на `log2(CPM+1)`, p-value
   приближённые; PCA surrogate — чувствительность, не RUVSeq/SVA.
-- `isoform_dtu`: exploratory limma-режим; для полноценного DTU нужны
-  DRIMSeq/DEXSeq/stageR и transcript-level quantification.
+- `isoform_dtu`: exploratory limma transcript-level DE и transcript-usage
+  (доля транскрипта внутри гена), не DTU-тест: DRIMSeq/DEXSeq/stageR
+  не реализованы, нужны transcript-level quantification и формальная модель
+  isoform ratios. При генерации счётчиков из BAM используется
+  `GenomicAlignments::summarizeOverlaps(mode="Union", ignore.strand=TRUE,
+  singleEnd=FALSE, inter.feature=FALSE)` — перекрывающиеся/антисмысловые
+  транскрипты не разрешаются, fragment-length/paired-end модель не
+  применяется. Sample-колонки transcript-таблицы ограничены declared sample
+  IDs из `config.samples` и/или `modern_de` манифестов (`samples_used`);
+  прочие колонки-метаданные игнорируются и перечисляются в
+  `options.excluded_columns`. Строки с NA/non-finite счётчиками исключаются
+  (`na_policy=exclude_rows`, запись `n_na_cells`/`n_rows_dropped_na`), а не
+  заменяются нулём. В манифесте и выходных таблицах выставлены
+  `method_class=exploratory`, `evidence_level=exploratory`.
 - `external_validation`: ортология — контекст гомологии, не доказательство
   функции; replication-таблицы должны быть предоставлены пользователем.
 

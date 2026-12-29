@@ -10,6 +10,7 @@ import yaml
 from helpers import ROOT
 
 import sys
+
 sys.path.insert(0, str(ROOT / "workflow" / "scripts"))
 from analysis_plan import build_analysis_plan  # noqa: E402
 from config_validation import validate_workflow_config  # noqa: E402
@@ -28,9 +29,15 @@ def base_cfg(**extra):
 
 
 ADV = (
-    "de_uncertainty", "enrichment_modules", "pathway_activity_de",
-    "plant_annotation", "regulator_activity", "contrast_meta",
-    "robustness", "isoform_dtu", "external_validation",
+    "de_uncertainty",
+    "enrichment_modules",
+    "pathway_activity_de",
+    "plant_annotation",
+    "regulator_activity",
+    "contrast_meta",
+    "robustness",
+    "isoform_dtu",
+    "external_validation",
     "reporting_checklist",
 )
 
@@ -53,8 +60,7 @@ class AdvancedStepsWiringTests(unittest.TestCase):
             self.assertIn(sid, plan["dependencies"]["run_manifest"], sid)
             self.assertTrue(plan["steps"][sid]["results_outputs"], sid)
             self.assertIn(
-                {"label": f"({sid})", "step": sid,
-                 "path": f"{sid}/{sid}.manifest.json"},
+                {"label": f"({sid})", "step": sid, "path": f"{sid}/{sid}.manifest.json"},
                 plan["expected_outputs"]["top_manifests"],
             )
         self.assertIn("plant_annotation", plan["dependencies"]["regulator_activity"])
@@ -76,11 +82,19 @@ class AdvancedStepsWiringTests(unittest.TestCase):
         cfg_ok["steps"].update({sid: True for sid in ADV})
         cfg_ok["de_uncertainty"] = {"padj_thresholds": [0.01, 0.05], "lfc_thresholds": [0, 1]}
         cfg_ok["enrichment_modules"] = {"jaccard_threshold": 0.3, "max_terms": 100}
-        cfg_ok["plant_annotation"] = {"tf_mapping": None, "cazy_mapping": None, "mapman_mapping": None}
+        cfg_ok["plant_annotation"] = {
+            "tf_mapping": None,
+            "cazy_mapping": None,
+            "mapman_mapping": None,
+        }
         cfg_ok["regulator_activity"] = {
-            "min_targets": 5, "top_targets": 50, "min_correlation": 0.5,
-            "plantregmap_file": None, "plantregmap_profile": "arabidopsis",
-            "plantregmap_evidence": ["FunTFBS", "literature"], "max_targets_per_tf": 500,
+            "min_targets": 5,
+            "top_targets": 50,
+            "min_correlation": 0.5,
+            "plantregmap_file": None,
+            "plantregmap_profile": "arabidopsis",
+            "plantregmap_evidence": ["FunTFBS", "literature"],
+            "max_targets_per_tf": 500,
         }
         cfg_ok["contrast_meta"] = {"contrast_groups": {"org": ["m1c_vs_m1b"]}}
         cfg_ok["robustness"] = {"models": "all", "surrogate_pcs": 2}
@@ -103,18 +117,85 @@ class AdvancedStepsWiringTests(unittest.TestCase):
         for sid in ADV:
             self.assertIn(f"rule {sid}_all:", snake)
         common = (ROOT / "workflow" / "rules" / "common.smk").read_text(encoding="utf-8")
-        for needle in ("def advanced_step_targets(", "def advanced_all_targets(",
-                       "def advanced_step_inputs(", "+ advanced_all_targets()"):
+        for needle in (
+            "def advanced_step_targets(",
+            "def advanced_all_targets(",
+            "def advanced_step_inputs(",
+            "+ advanced_all_targets()",
+        ):
             self.assertIn(needle, common)
         rules = (ROOT / "workflow" / "rules" / "advanced_steps.smk").read_text(encoding="utf-8")
         for sid in ADV:
             self.assertIn(f"rule {sid}:", rules)
             self.assertIn(f"{sid}.manifest.json", rules)
-        for fn in ("advanced_steps.py", "step_pathway_activity_de.R",
-                   "step_robustness.R", "step_isoform_dtu.R"):
+        for fn in (
+            "advanced_steps.py",
+            "step_pathway_activity_de.R",
+            "step_robustness.R",
+            "step_isoform_dtu.R",
+        ):
             self.assertTrue((ROOT / "workflow" / "scripts" / fn).is_file(), fn)
         check = (ROOT / "bin" / "check_results.py").read_text(encoding="utf-8")
         self.assertIn('"de_uncertainty", "enrichment_modules", "pathway_activity_de"', check)
+
+    def test_advanced_status_schema_and_exploratory_labels_wiring(self):
+        sys.path.insert(0, str(ROOT / "workflow" / "scripts"))
+        import advanced_steps as adv
+
+        self.assertEqual(
+            adv.MANIFEST_STATUSES,
+            ("ok", "partial", "empty", "unavailable", "error", "skipped"),
+        )
+        adv_py = (ROOT / "workflow" / "scripts" / "advanced_steps.py").read_text(encoding="utf-8")
+        for needle in (
+            "MANIFEST_STATUSES",
+            "_derive_status",
+            "heuristic_score",
+            "heuristic_aucell_proxy",
+            "method_class",
+            "evidence_level",
+            "prior_provenance",
+            "caveats",
+            "EXPLORATORY_METHOD_CLASS",
+        ):
+            self.assertIn(needle, adv_py)
+        for fn in ("step_pathway_activity_de.R", "step_robustness.R", "step_isoform_dtu.R"):
+            text = (ROOT / "workflow" / "scripts" / fn).read_text(encoding="utf-8")
+            for status in ("partial", "empty", "unavailable", "skipped", "error"):
+                self.assertIn(f'"{status}"', text, f"{fn}: {status}")
+        iso = (ROOT / "workflow" / "scripts" / "step_isoform_dtu.R").read_text(encoding="utf-8")
+        for needle in (
+            "read_declared_samples",
+            "ignored_non_sample_columns",
+            "na_counts_excluded",
+            "na_policy",
+            "exclude_rows",
+            "EXPLORATORY_METHOD_CLASS",
+            "method_class",
+            "evidence_level",
+            "summarizeOverlaps",
+            "ignore.strand = TRUE",
+            "inter.feature = FALSE",
+            "singleEnd = FALSE",
+        ):
+            self.assertIn(needle, iso)
+        docs = (ROOT / "docs" / "advanced_steps.md").read_text(encoding="utf-8")
+        for needle in (
+            "`ok`",
+            "`partial`",
+            "`empty`",
+            "`unavailable`",
+            "`error`",
+            "`skipped`",
+            "evidence_level",
+            "method_class",
+            "na_policy",
+            "DRIMSeq/DEXSeq/stageR",
+            "не валидированные ULM/AUCell",
+            "declared sample",
+        ):
+            self.assertIn(needle, docs)
+        self.assertTrue((ROOT / "tests" / "test_advanced_steps.R").is_file())
 
     def test_check_results_expected_and_run_manifest_warning_ingestion(self):
         spec = importlib.util.spec_from_file_location(
@@ -122,8 +203,7 @@ class AdvancedStepsWiringTests(unittest.TestCase):
         )
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        cfg = base_cfg(steps={"modern_de": True, "de_uncertainty": True,
-                              "isoform_dtu": True})
+        cfg = base_cfg(steps={"modern_de": True, "de_uncertainty": True, "isoform_dtu": True})
         _, tops, _ = mod.expected_from_config(cfg, root=ROOT)
         self.assertIn(("(de_uncertainty)", "de_uncertainty/de_uncertainty.manifest.json"), tops)
         self.assertIn(("(isoform_dtu)", "isoform_dtu/isoform_dtu.manifest.json"), tops)
@@ -132,15 +212,25 @@ class AdvancedStepsWiringTests(unittest.TestCase):
             res = root / "results"
             d = res / "isoform_dtu"
             d.mkdir(parents=True)
-            (d / "isoform_dtu.manifest.json").write_text(json.dumps({
-                "step": "isoform_dtu", "status": "unavailable",
-                "status_detail": "no transcript counts",
-                "warnings": [{"code": "transcript_counts_unavailable",
-                              "message": "no counts"}],
-            }), encoding="utf-8")
+            (d / "isoform_dtu.manifest.json").write_text(
+                json.dumps(
+                    {
+                        "step": "isoform_dtu",
+                        "status": "unavailable",
+                        "status_detail": "no transcript counts",
+                        "warnings": [
+                            {"code": "transcript_counts_unavailable", "message": "no counts"}
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
             out = collect_warnings_and_fallbacks(
-                root, {}, {"expected_outputs": {"model_manifests": {}}, "skip_reasons": {}},
-                None, res,
+                root,
+                {},
+                {"expected_outputs": {"model_manifests": {}}, "skip_reasons": {}},
+                None,
+                res,
             )
             codes = {w["code"] for w in out["warnings"]}
             self.assertIn("isoform_dtu_transcript_counts_unavailable", codes)

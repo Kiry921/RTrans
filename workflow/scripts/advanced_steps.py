@@ -6,10 +6,13 @@ modern_de / enrichplot / gene_families / gene_panels outputs:
 * de_uncertainty      -- LFC confidence intervals, method consensus and
                          threshold sensitivity;
 * enrichment_modules  -- leading-edge overlap modules of enriched terms;
-* plant_annotation    -- rule-based TF family / CAZy / functional classes
-                         with optional external mapping tables;
-* regulator_activity  -- ULM/AUCell-like TF activity from a TF-target prior
-                         (external GMT/TSV or explicit co-expression fallback);
+* plant_annotation    -- exploratory rule-based TF family / CAZy / functional
+                         classes (heuristic candidates) with optional
+                         external mapping tables;
+* regulator_activity  -- exploratory TF activity heuristic from a TF-target
+                         prior (external GMT/TSV, PlantRegMap orthology or
+                         explicit co-expression fallback); not validated
+                         ULM/AUCell;
 * contrast_meta       -- direction-aware consistency across contrast groups;
 * external_validation -- ortholog evidence from the shared family database
                          and optional external DE replication tables;
@@ -17,6 +20,14 @@ modern_de / enrichplot / gene_families / gene_panels outputs:
 
 R-based steps (pathway_activity_de, robustness, isoform_dtu) live in their
 own scripts and use the same manifest/output conventions.
+
+Manifest status schema (shared with the R scripts, documented in
+docs/advanced_steps.md): ``ok`` (non-empty results, only optional info
+warnings), ``partial`` (results present but warning-level warnings or partial
+model/method coverage), ``empty`` (inputs present but 0 result rows),
+``unavailable`` (essential inputs missing/unusable), ``error`` (exception
+while running) and ``skipped`` (step/analysis not applicable). Precedence:
+error > skipped > unavailable > empty > partial > ok.
 """
 from __future__ import annotations
 
@@ -68,6 +79,10 @@ STEP_NAMES = (
     "reporting_checklist",
 )
 
+# Shared manifest status schema for Python and R advanced steps (issue #69).
+MANIFEST_STATUSES = ("ok", "partial", "empty", "unavailable", "error", "skipped")
+EXPLORATORY_METHOD_CLASS = "exploratory"
+
 
 def _now_iso():
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
@@ -106,18 +121,84 @@ def _write_manifest(out_dir, manifest):
     return Path(out_dir) / f"{manifest['step']}.manifest.json"
 
 
-def _finish_manifest(step, out_dir, files, payload, warnings=None):
+def _warning_severity(entry):
+    if isinstance(entry, dict):
+        return str(entry.get("severity") or "warning").lower()
+    return "warning"
+
+
+def _warning_level_codes(warnings):
+    """Return de-duplicated codes for warning-severity (non-info) entries."""
+    codes = []
+    for entry in warnings or []:
+        if isinstance(entry, dict):
+            if _warning_severity(entry) in ("info", "debug"):
+                continue
+            codes.append(str(entry.get("code") or "warning"))
+        elif str(entry or "").strip():
+            codes.append("warning")
+    return list(dict.fromkeys(codes))
+
+
+def _derive_status(warnings=None, *, n_results=None, error_detail=None,
+                   skipped_detail=None, unavailable_detail=None,
+                   empty_detail=None, partial_detail=None):
+    """Derive manifest status/status_detail using the shared RTrans schema.
+
+    Precedence: error > skipped > unavailable > empty > partial > ok.
+
+    * ``error``       -- exception/fatal error while running the step;
+    * ``skipped``     -- analysis not applicable/disabled (e.g. no models);
+    * ``unavailable`` -- essential inputs are missing/unusable;
+    * ``empty``       -- inputs present and step ran, but produced 0 result rows;
+    * ``partial``     -- results produced, but warning-severity warnings or
+                         partial model/method coverage occurred;
+    * ``ok``          -- essential inputs present, non-empty results and only
+                         optional info-severity warnings.
+    """
+    if error_detail:
+        return "error", str(error_detail)
+    if skipped_detail:
+        return "skipped", str(skipped_detail)
+    if unavailable_detail:
+        return "unavailable", str(unavailable_detail)
+    if n_results is not None and int(n_results) <= 0:
+        return "empty", str(empty_detail or "0 result rows")
+    codes = _warning_level_codes(warnings)
+    if partial_detail or codes:
+        parts = []
+        if partial_detail:
+            parts.append(str(partial_detail))
+        if codes:
+            parts.append("warnings: " + ", ".join(codes))
+        return "partial", "; ".join(parts)
+    return "ok", "ok"
+
+
+def _finish_manifest(step, out_dir, files, payload, warnings=None,
+                     status=None, status_detail=None, n_results=None):
     files = sorted(set(files))
     sizes = {}
     for rel in files:
         p = Path(out_dir) / rel
         if p.is_file():
             sizes[rel] = p.stat().st_size
+    if status is None:
+        if n_results is None:
+            n_results = payload.get("n_results")
+        if n_results is None:
+            n_results = payload.get("n_rows")
+        derived_status, derived_detail = _derive_status(warnings, n_results=n_results)
+        status = derived_status
+        if status_detail is None:
+            status_detail = derived_detail
+    if status not in MANIFEST_STATUSES:
+        raise ValueError(f"unknown manifest status: {status!r}")
     manifest = {
         "schema_version": SCHEMA_VERSION,
         "step": step,
-        "status": "ok" if not warnings else "ok",
-        "status_detail": "ok",
+        "status": status,
+        "status_detail": status_detail or status,
         "created": _now_iso(),
         "files": files,
         "file_sizes": sizes,
@@ -134,6 +215,22 @@ def _warn(code, message, severity="warning", details=None):
     if details:
         entry["details"] = details
     return entry
+
+
+def _write_error_manifest(step, out_dir, error):
+    """Write an explicit ``status=error`` manifest for an unexpected exception."""
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    message = str(error) or error.__class__.__name__
+    return _finish_manifest(
+        step,
+        out_dir,
+        [],
+        {"notes": [f"Step raised an exception: {error.__class__.__name__}: {message}"]},
+        warnings=[_warn("exception", message, severity="error")],
+        status="error",
+        status_detail=message,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -279,6 +376,8 @@ def generate_de_uncertainty(root, results_dir, config=None, config_path=None,
     summary_rows = []
     detail_path = out / "de_uncertainty.tsv.gz"
     n_detail = 0
+    models_with_manifest = 0
+    de_tables_found = 0
     loose_padj = max(padj_grid) if padj_grid else padj_main
     loose_lfc = min(lfc_grid) if lfc_grid else lfc_main
     detail_cols = [
@@ -302,6 +401,7 @@ def generate_de_uncertainty(root, results_dir, config=None, config_path=None,
             if not isinstance(manifest, dict):
                 warnings.append(_warn("missing_manifest", f"{slug}: modern_de.manifest.json missing"))
                 continue
+            models_with_manifest += 1
             modern_dir = results / "models" / slug / "modern"
             paths = _de_paths(manifest, modern_dir)
             tables = {}
@@ -311,6 +411,8 @@ def generate_de_uncertainty(root, results_dir, config=None, config_path=None,
                     warnings.append(_warn("missing_method", f"{slug}: method {mk} not declared"))
                     tables[mk] = {}
                     continue
+                if Path(p).is_file():
+                    de_tables_found += 1
                 data, w = _read_de_full(p, mk)
                 for msg in w:
                     warnings.append(_warn("de_read", f"{slug}: {msg}"))
@@ -445,6 +547,17 @@ def generate_de_uncertainty(root, results_dir, config=None, config_path=None,
     ]
     summary_path = out / "de_uncertainty_summary.tsv"
     _write_tsv(summary_path, summary_cols, summary_rows)
+    status, status_detail = _derive_status(
+        warnings,
+        skipped_detail=None if model_list else "no models configured",
+        unavailable_detail=(
+            "no model modern_de.manifest.json found" if model_list and models_with_manifest == 0
+            else ("no declared DE tables found for configured models"
+                  if model_list and de_tables_found == 0 else None)
+        ),
+        n_results=n_detail if model_list and de_tables_found else None,
+        empty_detail="no gene passed the uncertainty threshold grid",
+    )
     manifest = _finish_manifest(
         "de_uncertainty", out,
         [detail_path.name, summary_path.name],
@@ -460,6 +573,9 @@ def generate_de_uncertainty(root, results_dir, config=None, config_path=None,
             ],
         },
         warnings,
+        status=status,
+        status_detail=status_detail,
+        n_results=n_detail,
     )
     return manifest, out
 
@@ -622,9 +738,11 @@ def generate_enrichment_modules(root, results_dir, config=None, config_path=None
     warnings = []
     term_rows = []
     module_rows = []
+    raw_term_count = 0
     for model in model_list:
         slug = model["slug"]
         rows = _load_model_enrichment_terms(model, results)
+        raw_term_count += len(rows)
         if not rows:
             continue
         # Keep relevant significant rows; if none pass threshold, keep top 50.
@@ -702,6 +820,16 @@ def generate_enrichment_modules(root, results_dir, config=None, config_path=None
     modules_path = out / "enrichment_modules.tsv"
     _write_tsv(terms_path, term_cols, term_rows)
     _write_tsv(modules_path, module_cols, module_rows)
+    status, status_detail = _derive_status(
+        warnings,
+        skipped_detail=None if model_list else "no models configured",
+        unavailable_detail=(
+            "no FGSEA/ORA enrichment term tables found for configured models"
+            if model_list and raw_term_count == 0 else None
+        ),
+        n_results=len(module_rows) if raw_term_count else None,
+        empty_detail="no enrichment terms passed filters",
+    )
     manifest = _finish_manifest(
         "enrichment_modules", out, [terms_path.name, modules_path.name],
         {
@@ -716,6 +844,9 @@ def generate_enrichment_modules(root, results_dir, config=None, config_path=None
             ],
         },
         warnings,
+        status=status,
+        status_detail=status_detail,
+        n_results=len(module_rows),
     )
     return manifest, out
 
@@ -1005,6 +1136,7 @@ def generate_plant_annotation(root, results_dir, config=None, config_path=None,
             "mapman_bin": ";".join(mapman) if mapman else None,
             "evidence_source": "+".join(evidence_parts),
             "external_mapping_used": bool(ext_maps or tfdb_fams),
+            "evidence_level": EXPLORATORY_METHOD_CLASS,
         })
         for fam in tf:
             summary[f"tf_family:{fam}"] += 1
@@ -1017,16 +1149,31 @@ def generate_plant_annotation(root, results_dir, config=None, config_path=None,
     cols = [
         "gene_id", "symbol", "description", "tf_family", "cazy_family",
         "functional_class", "mapman_bin", "evidence_source",
-        "external_mapping_used",
+        "external_mapping_used", "evidence_level",
     ]
     ann_out = out / "functional_annotations.tsv"
     _write_tsv(ann_out, cols, rows)
     sum_rows = [{"category": k, "count": v} for k, v in sorted(summary.items())]
     sum_out = out / "functional_annotation_summary.tsv"
     _write_tsv(sum_out, ["category", "count"], sum_rows)
+    status, status_detail = _derive_status(
+        warnings,
+        unavailable_detail=(
+            "annotation table not found or empty" if not annotations else None
+        ),
+        n_results=len(rows) if annotations else None,
+        empty_detail="annotation table produced 0 rows",
+    )
     manifest = _finish_manifest(
         "plant_annotation", out, [ann_out.name, sum_out.name],
         {
+            "evidence_level": EXPLORATORY_METHOD_CLASS,
+            "method_class": EXPLORATORY_METHOD_CLASS,
+            "method_label": "Rule-based heuristic TF/CAZy/functional candidate annotation",
+            "caveats": [
+                "TF family, CAZy family and functional_class calls are heuristic keyword rules over annotation descriptions (optionally supplemented by external mapping tables or PlantTFDB/orthology mapping); verify before publication.",
+                "Rule-based CAZy calls without protein accession evidence are candidate labels only; they are not validated enzyme assignments.",
+            ],
             "n_genes": len(rows),
             "n_tf_genes": sum(1 for r in rows if r["tf_family"]),
             "n_cazy_genes": sum(1 for r in rows if r["cazy_family"]),
@@ -1040,9 +1187,13 @@ def generate_plant_annotation(root, results_dir, config=None, config_path=None,
             "notes": [
                 "TF family and CAZy/functional classes are rule-based candidates derived from annotation descriptions; verify before publication.",
                 "External mapping tables (tf_mapping/cazy_mapping/mapman_mapping) and cached PlantTFDB TF lists (via shared OrthoFinder orthology) are used when available.",
+                "All rows carry evidence_level=exploratory; method_class=exploratory labels this step as heuristic candidate annotation.",
             ],
         },
         warnings,
+        status=status,
+        status_detail=status_detail,
+        n_results=len(rows),
     )
     return manifest, out
 
@@ -1412,6 +1563,7 @@ def generate_regulator_activity(root, results_dir, config=None, config_path=None
         out = root / out
     out = _clean_dir(out)
     warnings = []
+    model_list = resolve_models(results, cfg, models)
     min_targets = int(opts.get("min_targets", 5))
     top_targets = int(opts.get("top_targets", 50))
     min_corr = float(opts.get("min_correlation", 0.5))
@@ -1449,6 +1601,14 @@ def generate_regulator_activity(root, results_dir, config=None, config_path=None
             warnings.append(_warn("tf_targets_unavailable", err))
         elif targets:
             prior_source = "external_tf_targets"
+            tf_path = Path(tf_targets_cfg)
+            if not tf_path.is_absolute():
+                tf_path = root / tf_path
+            prior_info = {
+                "configured": True,
+                "path": display_path(tf_path, root),
+                "n_tfs_with_prior": len(targets),
+            }
     if not targets:
         targets, prior_info, err = _build_plantregmap_orthology_prior(
             root, results, cfg, opts, tf_genes, max_targets_per_tf,
@@ -1462,12 +1622,23 @@ def generate_regulator_activity(root, results_dir, config=None, config_path=None
         if err:
             warnings.append(_warn("prior_unavailable", err))
         else:
+            prior_source = "coexpression_prior"
+            prior_info = {
+                "method": "coexpression_proxy",
+                "top_targets": top_targets,
+                "min_correlation": min_corr,
+                "n_tfs_with_prior": len(targets),
+            }
             msg = (
                 "External plant TF-target prior was not configured or yielded no usable edges; "
                 "regulator activity uses an explicit co-expression TF-target proxy (top correlated genes). "
                 "Interpret as TF-module activity, not validated direct targets."
             )
             warnings.append(_warn("coexpression_prior_fallback", msg, severity="info"))
+    prior_provenance = {
+        "prior_source": prior_source,
+        "prior_info": prior_info,
+    }
     n_tfs_before_min = len(targets)
     targets = {tf: set(tgs) for tf, tgs in targets.items() if len(tgs) >= min_targets}
     prior_path = out / "tf_targets_used.tsv.gz"
@@ -1477,14 +1648,16 @@ def generate_regulator_activity(root, results_dir, config=None, config_path=None
         for tf in sorted(targets):
             for tg in sorted(targets[tf]):
                 writer.writerow([tf, tf_family.get(tf, ""), tg, prior_source])
-    model_list = resolve_models(results, cfg, models)
     rows = []
     summary = []
+    n_models_with_stats = 0
     detail_cols = [
         "model_slug", "model_name", "group", "tf_id", "tf_symbol", "tf_family",
         "prior_source", "n_targets", "n_targets_in_model",
         "ulm_score", "ulm_pvalue", "ulm_padj", "aucell_score",
         "tf_log2FC", "tf_padj", "tf_direction",
+        "heuristic_score", "heuristic_pvalue", "heuristic_padj",
+        "heuristic_aucell_proxy", "method_class", "evidence_level",
     ]
     for model in model_list:
         slug = model["slug"]
@@ -1512,6 +1685,7 @@ def generate_regulator_activity(root, results_dir, config=None, config_path=None
                 stats[gid] = val
         if not stats:
             continue
+        n_models_with_stats += 1
         vals = list(stats.values())
         mean = sum(vals) / len(vals)
         var = sum((v - mean) ** 2 for v in vals) / max(1, len(vals) - 1)
@@ -1543,10 +1717,15 @@ def generate_regulator_activity(root, results_dir, config=None, config_path=None
                 "ulm_score": ulm, "ulm_pvalue": pval, "ulm_padj": None,
                 "aucell_score": auc, "tf_log2FC": tf_lfc, "tf_padj": tf_padj,
                 "tf_direction": tf_dir,
+                "heuristic_score": ulm, "heuristic_pvalue": pval,
+                "heuristic_padj": None, "heuristic_aucell_proxy": auc,
+                "method_class": EXPLORATORY_METHOD_CLASS,
+                "evidence_level": EXPLORATORY_METHOD_CLASS,
             })
         padjs = _bh_padj([r["ulm_pvalue"] for r in tf_rows])
         for r, padj in zip(tf_rows, padjs):
             r["ulm_padj"] = padj
+            r["heuristic_padj"] = padj
         tf_rows.sort(key=lambda r: (
             r["ulm_padj"] if r["ulm_padj"] is not None else 1e9,
             -(abs(r["ulm_score"] or 0.0)),
@@ -1574,12 +1753,52 @@ def generate_regulator_activity(root, results_dir, config=None, config_path=None
     ]
     sum_path = out / "regulator_activity_summary.tsv"
     _write_tsv(sum_path, summary_cols, summary)
+    if not model_list:
+        status, status_detail = _derive_status(
+            warnings, skipped_detail="no models configured",
+        )
+    elif n_tfs_before_min == 0:
+        status, status_detail = _derive_status(
+            warnings,
+            unavailable_detail="no TF-target prior available (external, PlantRegMap orthology or coexpression)",
+        )
+    elif not targets:
+        status, status_detail = _derive_status(
+            warnings,
+            empty_detail=f"no TF had >= min_targets ({min_targets}) prior targets",
+        )
+    elif n_models_with_stats == 0:
+        status, status_detail = _derive_status(
+            warnings,
+            unavailable_detail="no model DE statistics available for regulator activity",
+        )
+    else:
+        status, status_detail = _derive_status(
+            warnings,
+            n_results=len(rows),
+            empty_detail=f"no TF passed min_targets={min_targets} in any model",
+        )
+    caveats = [
+        "Scores are heuristic proxies, not validated ULM (decoupleR) or AUCell: ulm_score = mean standardised DE statistic over targets * sqrt(n_targets) with a normal-approximation p-value and BH FDR; correlations between targets and overlapping target sets are ignored, so p-values are anti-conservative.",
+        "aucell_score is a mean rank-quantile heuristic, not the AUCell algorithm; heuristic_* columns mirror ulm_*/aucell_score for clarity.",
+        "Only DESeq2 statistics (shrunken log2FC/stat, or signed -log10 padj fallback) are used; limma/voom results are not integrated.",
+        "PlantRegMap orthology projection (prior_source=plantregmap_orthology) copies TF-target edges from source-species orthogroups onto every organism TF/target in the same orthogroup; this coarse many-to-many projection is a candidate prior, not direct TF-target validation.",
+    ]
+    if prior_source == "coexpression_prior":
+        caveats.append(
+            "prior_source=coexpression_prior uses top co-expressed genes as a TF-target proxy (TF-module activity), not experimentally validated direct targets."
+        )
     manifest = _finish_manifest(
         "regulator_activity", out,
         [detail_path.name, sum_path.name, prior_path.name],
         {
+            "evidence_level": EXPLORATORY_METHOD_CLASS,
+            "method_class": EXPLORATORY_METHOD_CLASS,
+            "method_label": "Exploratory TF activity heuristic (mean-z/mean-rank proxy; not validated ULM/AUCell)",
+            "caveats": caveats,
             "prior_source": prior_source,
             "prior_info": prior_info,
+            "prior_provenance": prior_provenance,
             "n_tf_genes": len(tf_genes),
             "n_tfs_with_prior_before_min_filter": n_tfs_before_min,
             "n_tfs_with_prior": len(targets),
@@ -1589,14 +1808,18 @@ def generate_regulator_activity(root, results_dir, config=None, config_path=None
                         "min_correlation": min_corr,
                         "max_targets_per_tf": max_targets_per_tf},
             "notes": [
-                "ULM score = mean standardized gene statistic over targets * sqrt(n_targets); p-value from normal approximation; BH FDR across TFs per model.",
-                "AUCell-like score = mean rank quantile of targets in the model statistic ranking.",
-                "If prior_source=plantregmap_orthology, PlantRegMap TF-target edges are projected via shared OrthoFinder orthogroups onto organism genes, capped per TF by orthogroup support and size.",
+                "Backwards-compatible columns ulm_score, ulm_pvalue, ulm_padj, aucell_score are exploratory heuristic proxies and are mirrored in heuristic_score, heuristic_pvalue, heuristic_padj, heuristic_aucell_proxy (method_class=exploratory).",
+                "Heuristic score = mean standardized gene statistic over targets * sqrt(n_targets); p-value from normal approximation; BH FDR across TFs per model. This is not a validated ULM implementation.",
+                "Heuristic AUCell-like score = mean rank quantile of targets in the model statistic ranking; this is not validated AUCell.",
+                "If prior_source=plantregmap_orthology, PlantRegMap TF-target edges are projected via shared OrthoFinder orthogroups onto organism genes, capped per TF by orthogroup support and size (see prior_provenance).",
                 "If prior_source=coexpression_prior, TF-target links are a co-expression proxy, not experimentally validated direct targets.",
                 "Overlapping target sets between TFs are allowed; activity scores are not independent.",
             ],
         },
         warnings,
+        status=status,
+        status_detail=status_detail,
+        n_results=len(rows),
     )
     return manifest, out
 
@@ -1745,6 +1968,22 @@ def generate_contrast_meta(root, results_dir, config=None, config_path=None,
          "n_genes", "n_genes_significant_any"],
         summary_rows,
     )
+    n_models_with_de = sum(len(v) for v in group_models.values())
+    if not groups and not model_list:
+        status, status_detail = _derive_status(
+            warnings, skipped_detail="no contrast groups or models configured",
+        )
+    elif n_models_with_de == 0:
+        status, status_detail = _derive_status(
+            warnings,
+            unavailable_detail="no model DE table available for configured contrast groups",
+        )
+    else:
+        status, status_detail = _derive_status(
+            warnings,
+            n_results=len(rows),
+            empty_detail="no genes with finite DE statistics",
+        )
     manifest = _finish_manifest(
         "contrast_meta", out, [genes_path.name, sum_path.name],
         {
@@ -1758,6 +1997,9 @@ def generate_contrast_meta(root, results_dir, config=None, config_path=None,
             ],
         },
         warnings,
+        status=status,
+        status_detail=status_detail,
+        n_results=len(rows),
     )
     return manifest, out
 
@@ -1806,6 +2048,7 @@ def generate_external_validation(root, results_dir, config=None, config_path=Non
             db_path = shared
     reference_species = opts.get("reference_species") or ["medicago", "arabidopsis", "linum", "amaranthus"]
     members_by_family = defaultdict(list)
+    db_members_loaded = False
     if isinstance(db_path, str) and db_path.strip():
         dp = Path(db_path)
         if not dp.is_absolute():
@@ -1825,6 +2068,7 @@ def generate_external_validation(root, results_dir, config=None, config_path=Non
                                 "reference_gene_id": _clean_str(row.get("gene_id")) or "",
                                 "reference_protein_id": _clean_str(row.get("protein_id")) or "",
                             })
+                db_members_loaded = True
             except Exception as exc:
                 warnings.append(_warn("shared_db_read", str(exc)))
         else:
@@ -1893,6 +2137,29 @@ def generate_external_validation(root, results_dir, config=None, config_path=Non
     ]
     sum_path = out / "external_validation_summary.tsv"
     _write_tsv(sum_path, ["metric", "value"], summary_rows)
+    total_rows = len(ortholog_rows) + len(rep_rows)
+    if total_rows > 0:
+        status, status_detail = _derive_status(warnings, n_results=total_rows)
+    else:
+        unavailable_detail = None
+        if not gene_family and not rep_cfg:
+            unavailable_detail = "gene_families.tsv missing and no replication_tables configured"
+        elif not db_members_loaded and not rep_cfg:
+            unavailable_detail = (
+                "shared_db not configured or members.tsv missing; no replication_tables configured"
+            )
+        elif not db_members_loaded and not rep_rows:
+            unavailable_detail = (
+                "shared_db members unavailable and configured replication tables produced no rows"
+            )
+        elif not gene_family:
+            unavailable_detail = "gene_families.tsv missing and replication produced no rows"
+        status, status_detail = _derive_status(
+            warnings,
+            unavailable_detail=unavailable_detail,
+            n_results=0,
+            empty_detail="no ortholog or replication rows produced",
+        )
     manifest = _finish_manifest(
         "external_validation", out,
         [orth_path.name, rep_path.name, sum_path.name],
@@ -1908,6 +2175,9 @@ def generate_external_validation(root, results_dir, config=None, config_path=Non
             ],
         },
         warnings,
+        status=status,
+        status_detail=status_detail,
+        n_results=total_rows,
     )
     return manifest, out
 
@@ -1969,14 +2239,51 @@ def generate_reporting_checklist(root, results_dir, config=None, config_path=Non
     add("effect_shrinkage", "ok" if method_counts.get("deseq2_apeglm") else "warning",
         "DESeq2 + apeglm" if method_counts.get("deseq2_apeglm") else "not declared",
         "modern_de.manifest.json")
-    # optional advanced steps
+    # optional advanced steps: reflect manifest status/status_detail and
+    # exploratory labels instead of treating manifest presence as "ok".
+    checklist_status_for = {
+        "ok": "ok",
+        "partial": "warning",
+        "empty": "warning",
+        "unavailable": "warning",
+        "error": "error",
+        "skipped": "skipped",
+    }
     for sid in STEP_NAMES:
         if sid == "reporting_checklist":
             continue
         st = results / sid / f"{sid}.manifest.json"
         enabled = bool((cfg.get("steps") or {}).get(sid))
         if st.is_file():
-            add(f"step:{sid}", "ok", "manifest present", display_path(st, root))
+            try:
+                step_manifest = _read_json(st)
+            except Exception as exc:
+                add(f"step:{sid}", "warning", "manifest unreadable",
+                    display_path(st, root), str(exc))
+                continue
+            if not isinstance(step_manifest, dict):
+                add(f"step:{sid}", "warning", "manifest is not a JSON object",
+                    display_path(st, root))
+                continue
+            mstatus = _clean_str(step_manifest.get("status")) or "missing"
+            mdetail = _clean_str(step_manifest.get("status_detail"))
+            checklist_status = checklist_status_for.get(mstatus, "warning")
+            note_parts = []
+            if mdetail:
+                note_parts.append(f"status_detail={mdetail}")
+            evidence_level = _clean_str(step_manifest.get("evidence_level"))
+            method_class = _clean_str(step_manifest.get("method_class"))
+            method_label = _clean_str(step_manifest.get("method_label"))
+            if evidence_level:
+                note_parts.append(f"evidence_level={evidence_level}")
+            if method_class:
+                note_parts.append(f"method_class={method_class}")
+            if method_label:
+                note_parts.append(method_label)
+            if not enabled:
+                note_parts.append("manifest present but step not enabled in config.steps")
+            add(f"step:{sid}", checklist_status, f"manifest status={mstatus}",
+                display_path(st, root), "; ".join(note_parts))
         elif enabled:
             add(f"step:{sid}", "warning", "enabled but manifest missing", display_path(st, root))
         else:
@@ -1997,11 +2304,13 @@ def generate_reporting_checklist(root, results_dir, config=None, config_path=Non
         "RTrans cannot infer external repository accessions from local config")
     add("code_availability", "manual", "RTrans git SHA + analysis_plan.json + manifests", "run_manifest.json",
         "include commit and environment lock in publication")
-    add("limitations", "manual", "same samples reused across DE/enrichment methods; orthogroups/TF activity are candidates, not independent validation",
+    add("limitations", "manual",
+        "same samples reused across DE/enrichment methods; plant_annotation TF/CAZy classes, regulator_activity heuristic TF scores and isoform_dtu limma transcript/usage are exploratory candidates, not validated annotations/ULM/AUCell/DTU",
         "methods_and_limitations.md")
     cols = ["item", "status", "value", "evidence", "note"]
     out_path = out / "reporting_checklist.tsv"
     _write_tsv(out_path, cols, rows)
+    status = "ok" if rows else "empty"
     manifest = _finish_manifest(
         "reporting_checklist", out, [out_path.name],
         {
@@ -2009,8 +2318,17 @@ def generate_reporting_checklist(root, results_dir, config=None, config_path=Non
             "n_ok": sum(1 for r in rows if r["status"] == "ok"),
             "n_warning": sum(1 for r in rows if r["status"] == "warning"),
             "n_manual": sum(1 for r in rows if r["status"] == "manual"),
+            "n_error": sum(1 for r in rows if r["status"] == "error"),
+            "n_skipped": sum(1 for r in rows if r["status"] == "skipped"),
+            "manifest_status_mapping": checklist_status_for,
+            "notes": [
+                "Step checklist status is derived from each advanced-step manifest status (ok->ok; partial/empty/unavailable->warning; error->error; skipped->skipped); disabled steps without manifests are not_configured.",
+            ],
         },
         [],
+        status=status,
+        status_detail="ok" if rows else "0 checklist items",
+        n_results=len(rows),
     )
     return manifest, out
 
@@ -2107,24 +2425,56 @@ def main(argv=None):
         if args.step not in R_STEP_SCRIPTS:
             print(f"error: unknown advanced step: {args.step}", file=sys.stderr)
             return 2
-        manifest, out_dir = run_r_step(
-            args.step,
-            root=args.root,
-            results_dir=args.results_dir,
-            out_dir=args.out_dir or str(Path(args.results_dir) / args.step),
-            config=cfg,
-            config_path=args.config,
-            models=models,
-        )
+        try:
+            manifest, out_dir = run_r_step(
+                args.step,
+                root=args.root,
+                results_dir=args.results_dir,
+                out_dir=args.out_dir or str(Path(args.results_dir) / args.step),
+                config=cfg,
+                config_path=args.config,
+                models=models,
+            )
+        except Exception as exc:
+            root_p = Path(args.root).resolve()
+            results_p = _results_abs(root_p, args.results_dir)
+            out_path = Path(args.out_dir) if args.out_dir else results_p / args.step
+            if not out_path.is_absolute():
+                out_path = root_p / out_path
+            manifest_path = out_path / f"{args.step}.manifest.json"
+            existing = None
+            if manifest_path.is_file():
+                try:
+                    existing = _read_json(manifest_path)
+                except Exception:
+                    existing = None
+            if not (isinstance(existing, dict) and existing.get("status") == "error"):
+                try:
+                    _write_error_manifest(args.step, out_path, exc)
+                except Exception:
+                    pass
+            raise
     else:
-        manifest, out_dir = fn(
-            root=args.root,
-            results_dir=args.results_dir,
-            config=cfg,
-            config_path=args.config,
-            models=models,
-            out_dir=args.out_dir,
-        )
+        try:
+            manifest, out_dir = fn(
+                root=args.root,
+                results_dir=args.results_dir,
+                config=cfg,
+                config_path=args.config,
+                models=models,
+                out_dir=args.out_dir,
+            )
+        except Exception as exc:
+            root_p = Path(args.root).resolve()
+            results_p = _results_abs(root_p, args.results_dir)
+            out_path = Path(args.out_dir) if args.out_dir else results_p / args.step
+            if not out_path.is_absolute():
+                out_path = root_p / out_path
+            try:
+                _write_error_manifest(args.step, out_path, exc)
+            except Exception:
+                pass
+            raise
     print(json.dumps({
         "step": manifest.get("step"),
         "status": manifest.get("status"),
