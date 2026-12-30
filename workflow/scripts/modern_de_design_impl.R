@@ -523,6 +523,7 @@ modern_de_design_stage <- function(ctx) {
   merge_sep <- normalize_merge_separator(args[["merge-separator"]], default = ",")
   fractional_policy <- normalize_fractional_policy(args[["fractional-policy"]])
   counts_cache_mode <- resolve_counts_cache_mode(args, default = "auto")
+  counts_cache_auto_max_bytes <- resolve_counts_cache_auto_max_bytes(args)
 
   read_counts_full <- function(samples_keep) {
     read_counts_validated_cached(
@@ -533,7 +534,8 @@ modern_de_design_stage <- function(ctx) {
       merge_sep = merge_sep,
       fractional_policy = fractional_policy,
       context = "modern_de",
-      cache_mode = counts_cache_mode
+      cache_mode = counts_cache_mode,
+      auto_max_bytes = counts_cache_auto_max_bytes
     )
   }
 

@@ -866,6 +866,7 @@ def main():
             "table": counts_table or None,
             "fractional_policy": "reject",
             "cache": "auto",
+            "cache_auto_max_bytes": 1048576,
         },
         "samples": samples_cfg_path,
         "annotations": annotations_cfg_path,

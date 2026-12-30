@@ -12,6 +12,7 @@ counts:
   table: null
   fractional_policy: reject
   cache: auto
+  cache_auto_max_bytes: 1048576
 samples: config/samples.tsv
 annotations: config/annotations.tsv
 wgcna_groups: null

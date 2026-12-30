@@ -206,15 +206,25 @@ class CacheAdminTests(unittest.TestCase):
                 {"status": "miss", "input_bytes": 500, "cache_bytes": 50, "published": True},
                 {"status": "fallback", "input_bytes": 500, "cache_bytes": 0, "published": True},
                 {"status": "disabled", "enabled": False, "cache_bytes": 0},
+                {
+                    "status": "bypassed",
+                    "mode": "auto",
+                    "enabled": True,
+                    "input_bytes": 400,
+                    "cache_bytes": 0,
+                    "published": False,
+                },
             ]
             summary = summarize_cache_usage(infos, cache_root=root)
-            self.assertEqual(summary["reads"], 5)
+            self.assertEqual(summary["reads"], 6)
             self.assertEqual(summary["hits"], 2)
             self.assertEqual(summary["misses"], 1)
             self.assertEqual(summary["fallbacks"], 1)
             self.assertEqual(summary["disabled"], 1)
+            self.assertEqual(summary["bypassed"], 1)
+            self.assertEqual(summary["other"], 0)
             self.assertEqual(summary["published_entries"], 2)
-            self.assertEqual(summary["input_bytes_total"], 3000)
+            self.assertEqual(summary["input_bytes_total"], 3400)
             self.assertEqual(summary["input_bytes_avoided_by_hits"], 2000)
             self.assertEqual(summary["footprint"]["entry_count"], 1)
             self.assertEqual(summary["footprint"]["valid_count"], 1)

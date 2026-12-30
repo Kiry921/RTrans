@@ -66,6 +66,7 @@ traits <- traits[, -1, drop = FALSE]
 # CPM source: legacy Prepare output (CPMs.tsv) when present, otherwise compute
 # CPM from validated raw counts using the sample table (non-legacy organisms).
 counts_cache_mode <- resolve_counts_cache_mode(args, default = "auto")
+counts_cache_auto_max_bytes <- resolve_counts_cache_auto_max_bytes(args)
 counts_cache <- list(
   status = "not_used",
   mode = "n/a",
@@ -105,7 +106,8 @@ if (file.exists(cpm_file)) {
     merge_sep = merge_sep,
     fractional_policy = fractional_policy,
     context = "wgcna",
-    cache_mode = counts_cache_mode
+    cache_mode = counts_cache_mode,
+    auto_max_bytes = counts_cache_auto_max_bytes
   )
   counts_cache <- attr(counts, "counts_cache")
   if (is.null(counts_cache)) {

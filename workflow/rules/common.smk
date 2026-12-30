@@ -1297,6 +1297,29 @@ def counts_cache_mode():
     return str(val).strip().lower()
 
 
+def counts_cache_auto_max_bytes():
+    """Adaptive auto threshold in bytes (issue #59; default 1048576 = 1 MiB)."""
+    counts = config.get("counts", {})
+    if not isinstance(counts, dict):
+        return 1048576
+    val = counts.get("cache_auto_max_bytes", 1048576)
+    if val is None or str(val).strip() == "":
+        return 1048576
+    if isinstance(val, bool):
+        raise ValueError("counts.cache_auto_max_bytes must be a non-negative integer")
+    try:
+        ivalue = int(val)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            f"counts.cache_auto_max_bytes must be a non-negative integer, got {val!r}"
+        ) from exc
+    if ivalue < 0:
+        raise ValueError(
+            f"counts.cache_auto_max_bytes must be a non-negative integer, got {val!r}"
+        )
+    return ivalue
+
+
 def split_merged_sample(sample, separator):
     """Split a composite sample name; empty/disabled separator keeps it intact."""
     sample = str(sample)

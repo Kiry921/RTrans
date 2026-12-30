@@ -37,6 +37,23 @@
 #   * mode "off": bypass cache entirely (direct validated read only, no reads
 #     or writes in the cache directory), status="disabled".
 #
+# Adaptive `auto` policy (issue #59): before hashing/fingerprinting inputs,
+# `auto` resolves the actual source files and measures their total size.  If
+# the total input size is below the threshold (default 1 MiB = 1048576 bytes,
+# COUNTS_CACHE_AUTO_SMALL_MAX_BYTES, configurable via
+# `counts.cache_auto_max_bytes` / `--counts-cache-auto-max-bytes` /
+# `read_counts_validated_cached(auto_max_bytes=...)`), `auto` performs a direct
+# validated read without cache fingerprinting, publication or writes and
+# records status="bypassed" with an explicit reason and structured
+# `auto_policy` block.  This follows the measured benchmark (issue #10/#35/#59,
+# docs/cache_management.md): below ~1 MiB cache hashing/publication overhead
+# exceeds reuse even for overlapping consumers, and disjoint workloads pay it
+# with no hits; at ~2.5 MiB overlapping consumers are neutral-to-slightly
+# faster with cache hits (pooled median elapsed ratio ~0.965).
+# Inputs at/above the threshold use the normal cache lookup/publish/fallback
+# path.  Explicit `"on"` always uses/requires the cache regardless of size;
+# `"off"` never touches it.
+#
 # Modes come from config `counts.cache: auto|on|off`, CLI `--counts-cache
 # <auto|on|off>` / `--no-counts-cache` (or `RTRANS_COUNTS_CACHE_DIR` for the
 # storage location, mainly for tests/benchmarks).
@@ -44,6 +61,8 @@
 COUNTS_CACHE_SCHEMA_VERSION <- 1L
 COUNTS_CACHE_READER_VERSION <- "1"
 COUNTS_CACHE_MERGE_PRECEDENCE <- "direct_file_over_merged_parts"
+COUNTS_CACHE_AUTO_POLICY_VERSION <- "bypass_small_input_v1"
+COUNTS_CACHE_AUTO_SMALL_MAX_BYTES <- 1048576
 
 counts_cache_as_chr <- function(x) {
   if (is.null(x) || !length(x)) return("")
@@ -160,6 +179,32 @@ resolve_counts_cache_mode <- function(args, default = "auto") {
   normalize_counts_cache_mode(default)
 }
 
+counts_cache_auto_max_bytes_value <- function(auto_max_bytes = NULL) {
+  if (is.null(auto_max_bytes) || !length(auto_max_bytes)) {
+    return(COUNTS_CACHE_AUTO_SMALL_MAX_BYTES)
+  }
+  raw <- auto_max_bytes[[1]]
+  v <- suppressWarnings(as.numeric(raw))
+  if (is.logical(raw) || is.na(v) || !is.finite(v) || v < 0) {
+    stop("Invalid counts cache auto max bytes threshold '", as.character(raw)[1],
+         "'; expected a non-negative finite number of bytes")
+  }
+  v
+}
+
+resolve_counts_cache_auto_max_bytes <- function(args, default = COUNTS_CACHE_AUTO_SMALL_MAX_BYTES) {
+  default_val <- counts_cache_auto_max_bytes_value(default)
+  if (is.null(args[["counts-cache-auto-max-bytes"]])) return(default_val)
+  raw <- trimws(counts_cache_as_chr(args[["counts-cache-auto-max-bytes"]]))
+  if (!nzchar(raw)) return(default_val)
+  v <- suppressWarnings(as.numeric(raw))
+  if (is.na(v) || !is.finite(v) || v < 0) {
+    stop("Invalid --counts-cache-auto-max-bytes '", raw,
+         "'; expected a non-negative finite number of bytes")
+  }
+  v
+}
+
 counts_cache_dir <- function(root, cache_dir = NULL) {
   if (!is.null(cache_dir) && length(cache_dir) && nzchar(counts_cache_as_chr(cache_dir))) {
     return(counts_cache_as_chr(cache_dir))
@@ -215,6 +260,95 @@ counts_cache_file_fingerprint <- function(path, algorithm) {
     content_hash = h$value,
     hash_algorithm = h$algorithm
   )
+}
+
+# Cheap source-size inspection used by the adaptive auto policy before any
+# content hashing/fingerprinting.  Resolves the same direct-file/merged-parts
+# precedence as read_counts_validated() and counts_cache_build_fingerprint(),
+# but only stats files.
+counts_cache_input_stats <- function(samples_keep, root, counts_dir, counts_suffix,
+                                     counts_table = NULL, merge_sep = ",") {
+  samples_keep <- as.character(samples_keep)
+  if (!length(samples_keep)) stop("No samples requested for counts cache policy")
+  merge_sep <- normalize_merge_separator(merge_sep)
+  counts_dir_val <- if (is.null(counts_dir)) NULL else as.character(counts_dir)[1]
+  counts_suffix_val <- if (is.null(counts_suffix)) NULL else as.character(counts_suffix)[1]
+  has_table <- !is.null(counts_table) && length(counts_table) == 1L &&
+    !is.na(counts_table) && nzchar(as.character(counts_table)) &&
+    as.character(counts_table) != "null"
+  if (has_table) {
+    table_path <- resolve_counts_path(root, as.character(counts_table)[1])
+    if (!file.exists(table_path)) stop("Counts table not found: ", table_path)
+    info <- file.info(table_path)
+    if (is.na(info$size)) stop("Cannot stat counts table for cache policy: ", table_path)
+    return(list(mode = "table", input_files = 1L, input_bytes = as.numeric(info$size)))
+  }
+  cdir <- if (is.null(counts_dir_val) || !nzchar(counts_dir_val)) "counts_data" else counts_dir_val
+  sfx <- if (is.null(counts_suffix_val) || !nzchar(counts_suffix_val)) ".txt" else counts_suffix_val
+  counts_abs <- resolve_counts_path(root, cdir)
+  sources <- resolve_per_sample_sources(counts_abs, samples_keep, sfx, merge_sep = merge_sep)
+  unique_paths <- unique(unlist(lapply(sources, function(src) as.character(src$files)),
+                                use.names = FALSE))
+  missing_files <- unique_paths[!file.exists(unique_paths)]
+  if (length(missing_files)) {
+    stop("Counts file not found: ", missing_files[1])
+  }
+  sizes <- vapply(unique_paths, function(p) {
+    sz <- file.info(p)$size
+    if (is.na(sz)) stop("Cannot stat counts file for cache policy: ", p)
+    as.numeric(sz)
+  }, numeric(1))
+  list(mode = "per_sample", input_files = length(unique_paths),
+       input_bytes = sum(sizes))
+}
+
+counts_cache_auto_policy_decision <- function(input_stats, mode = "auto",
+                                              auto_max_bytes = COUNTS_CACHE_AUTO_SMALL_MAX_BYTES,
+                                              policy_version = COUNTS_CACHE_AUTO_POLICY_VERSION) {
+  mode <- normalize_counts_cache_mode(mode)
+  threshold <- counts_cache_auto_max_bytes_value(auto_max_bytes)
+  input_bytes <- input_stats$input_bytes
+  input_files <- input_stats$input_files
+  if (is.null(input_bytes) || length(input_bytes) != 1L ||
+      is.na(input_bytes) || !is.finite(input_bytes) || input_bytes < 0) {
+    stop("Invalid input byte count for counts cache policy decision")
+  }
+  base <- list(
+    policy_version = policy_version,
+    threshold_bytes = threshold,
+    input_bytes = as.numeric(input_bytes),
+    input_files = as.integer(input_files),
+    source_mode = counts_cache_as_chr(input_stats$mode)
+  )
+  if (identical(mode, "off")) {
+    return(c(base, list(
+      use_cache = FALSE,
+      decision = "explicit_off",
+      reason = "counts.cache=off: cache bypassed by explicit configuration; direct validated read used"
+    )))
+  }
+  if (identical(mode, "auto") && as.numeric(input_bytes) < threshold) {
+    return(c(base, list(
+      use_cache = FALSE,
+      decision = "bypass_small_input",
+      reason = sprintf(paste0(
+        "counts.cache=auto bypassed cache for small input (%s bytes < %s-byte threshold): ",
+        "direct validated read used without cache fingerprint/publication; ",
+        "benchmark issue #59 shows cache overhead exceeds reuse for small inputs ",
+        "(use counts.cache: on to force caching, off for explicit direct reads)"),
+        format(input_bytes, scientific = FALSE, trim = TRUE),
+        format(threshold, scientific = FALSE, trim = TRUE))
+    )))
+  }
+  c(base, list(
+    use_cache = TRUE,
+    decision = if (identical(mode, "on")) "explicit_on_use_cache" else "use_cache_above_threshold",
+    reason = if (identical(mode, "auto")) {
+      sprintf("counts.cache=auto uses cache: input %s bytes >= %s-byte threshold",
+              format(input_bytes, scientific = FALSE, trim = TRUE),
+              format(threshold, scientific = FALSE, trim = TRUE))
+    } else NULL
+  ))
 }
 
 counts_cache_build_fingerprint <- function(samples_keep, root, counts_dir, counts_suffix,
@@ -571,9 +705,29 @@ counts_cache_quarantine_invalid <- function(entry) {
 
 counts_cache_status_info <- function(status, mode, root, cache_root, key, fp_info,
                                      published = FALSE, n_genes = NULL, n_samples = NULL,
-                                     reason = NULL) {
+                                     reason = NULL, auto_policy = NULL) {
   entry <- if (!is.null(key)) file.path(cache_root, key) else NULL
   cache_bytes <- if (!is.null(entry)) counts_cache_entry_bytes(entry) else 0
+  reader_identity <- if (!is.null(fp_info$reader_identity)) fp_info$reader_identity else list()
+  bypass_small <- is.list(auto_policy) &&
+    identical(counts_cache_as_chr(auto_policy$decision), "bypass_small_input")
+  hint <- NULL
+  if (identical(mode, "auto") && !is.null(fp_info$input_bytes) &&
+      is.finite(fp_info$input_bytes) &&
+      (bypass_small || fp_info$input_bytes < 65536)) {
+    if (bypass_small) {
+      hint <- sprintf(paste0(
+        "small input (%s bytes < %s-byte threshold): counts.cache=auto bypassed ",
+        "cache and used the direct validated read (issue #59); use counts.cache: on ",
+        "to force caching"),
+        format(auto_policy$input_bytes, scientific = FALSE, trim = TRUE),
+        format(auto_policy$threshold_bytes, scientific = FALSE, trim = TRUE))
+    } else {
+      hint <- paste0("small input (<64 KB): counts.cache=off may be faster for ",
+                     "single-consumer/disjoint workloads (benchmark issue #10/#35); ",
+                     "auto retains cache for cross-run/multi-consumer reuse")
+    }
+  }
   list(
     status = status,
     mode = mode,
@@ -581,10 +735,10 @@ counts_cache_status_info <- function(status, mode, root, cache_root, key, fp_inf
     cache_key = key,
     cache_dir = counts_cache_display_path(root, cache_root),
     cache_entry = if (!is.null(entry)) counts_cache_display_path(root, entry) else NULL,
-    reader_version = fp_info$reader_identity$reader_version,
-    count_io_reader_version = fp_info$reader_identity$count_io_reader_version,
-    count_io_sha256 = fp_info$reader_identity$count_io_sha256,
-    count_cache_sha256 = fp_info$reader_identity$count_cache_sha256,
+    reader_version = reader_identity$reader_version,
+    count_io_reader_version = reader_identity$count_io_reader_version,
+    count_io_sha256 = reader_identity$count_io_sha256,
+    count_cache_sha256 = reader_identity$count_cache_sha256,
     hash_algorithm = fp_info$hash_algorithm,
     published = isTRUE(published),
     input_files = fp_info$input_files,
@@ -592,14 +746,8 @@ counts_cache_status_info <- function(status, mode, root, cache_root, key, fp_inf
     cache_bytes = cache_bytes,
     n_genes = n_genes,
     n_samples = n_samples,
-    auto_policy_hint = if (identical(mode, "auto") &&
-                           !is.null(fp_info$input_bytes) &&
-                           is.finite(fp_info$input_bytes) &&
-                           fp_info$input_bytes < 65536) {
-      paste0("small input (<64 KB): counts.cache=off may be faster for ",
-             "single-consumer/disjoint workloads (benchmark issue #10/#35); ",
-             "auto retains cache for cross-run/multi-consumer reuse")
-    } else NULL,
+    auto_policy_hint = hint,
+    auto_policy = auto_policy,
     reason = reason
   )
 }
@@ -624,7 +772,8 @@ read_counts_validated_cached <- function(samples_keep, root, counts_dir, counts_
                                          context = "modern_de",
                                          cache_mode = "auto",
                                          cache_dir = NULL,
-                                         reader_version = NULL) {
+                                         reader_version = NULL,
+                                         auto_max_bytes = COUNTS_CACHE_AUTO_SMALL_MAX_BYTES) {
   mode <- normalize_counts_cache_mode(cache_mode)
   cache_root <- counts_cache_dir(root, cache_dir = cache_dir)
   if (identical(mode, "off")) {
@@ -650,9 +799,144 @@ read_counts_validated_cached <- function(samples_keep, root, counts_dir, counts_
       cache_bytes = 0,
       n_genes = nrow(out),
       n_samples = ncol(out),
+      auto_policy_hint = NULL,
+      auto_policy = NULL,
       reason = "counts cache disabled (counts.cache=off or --counts-cache off); direct validated read used"
     )
     return(out)
+  }
+
+  auto_decision <- NULL
+  if (identical(mode, "auto")) {
+    # The adaptive policy check is intentionally inlined in the wrapper so a
+    # small-input auto bypass does not compile/load extra cache helpers or
+    # touch the cache store; the same logic is exposed via
+    # counts_cache_input_stats()/counts_cache_auto_policy_decision() for tests
+    # and documentation.
+    auto_threshold <- if (is.null(auto_max_bytes) || !length(auto_max_bytes)) {
+      COUNTS_CACHE_AUTO_SMALL_MAX_BYTES
+    } else {
+      raw_thr <- auto_max_bytes[[1]]
+      v_thr <- suppressWarnings(as.numeric(raw_thr))
+      if (is.logical(raw_thr) || is.na(v_thr) || !is.finite(v_thr) || v_thr < 0) {
+        stop("Invalid counts cache auto max bytes threshold '", as.character(raw_thr)[1],
+             "'; expected a non-negative finite number of bytes")
+      }
+      v_thr
+    }
+    samples_chr <- as.character(samples_keep)
+    if (!length(samples_chr)) stop("No samples requested for counts cache policy")
+    merge_sep_val <- normalize_merge_separator(merge_sep)
+    counts_dir_val <- if (is.null(counts_dir)) NULL else as.character(counts_dir)[1]
+    counts_suffix_val <- if (is.null(counts_suffix)) NULL else as.character(counts_suffix)[1]
+    has_table <- !is.null(counts_table) && length(counts_table) == 1L &&
+      !is.na(counts_table) && nzchar(as.character(counts_table)) &&
+      as.character(counts_table) != "null"
+    if (has_table) {
+      table_path <- resolve_counts_path(root, as.character(counts_table)[1])
+      if (!file.exists(table_path)) stop("Counts table not found: ", table_path)
+      tinfo <- file.info(table_path)
+      if (is.na(tinfo$size)) stop("Cannot stat counts table for cache policy: ", table_path)
+      input_files_val <- 1L
+      input_bytes_val <- as.numeric(tinfo$size)
+      source_mode_val <- "table"
+    } else {
+      cdir <- if (is.null(counts_dir_val) || !nzchar(counts_dir_val)) "counts_data" else counts_dir_val
+      sfx <- if (is.null(counts_suffix_val) || !nzchar(counts_suffix_val)) ".txt" else counts_suffix_val
+      counts_abs <- resolve_counts_path(root, cdir)
+      sources <- resolve_per_sample_sources(counts_abs, samples_chr, sfx,
+                                            merge_sep = merge_sep_val)
+      unique_paths <- unique(unlist(lapply(sources, function(src) as.character(src$files)),
+                                    use.names = FALSE))
+      missing_files <- unique_paths[!file.exists(unique_paths)]
+      if (length(missing_files)) stop("Counts file not found: ", missing_files[1])
+      sizes <- vapply(unique_paths, function(p) {
+        sz <- file.info(p)$size
+        if (is.na(sz)) stop("Cannot stat counts file for cache policy: ", p)
+        as.numeric(sz)
+      }, numeric(1))
+      input_files_val <- length(unique_paths)
+      input_bytes_val <- sum(sizes)
+      source_mode_val <- "per_sample"
+    }
+    auto_decision <- list(
+      policy_version = COUNTS_CACHE_AUTO_POLICY_VERSION,
+      threshold_bytes = auto_threshold,
+      input_bytes = as.numeric(input_bytes_val),
+      input_files = as.integer(input_files_val),
+      source_mode = source_mode_val,
+      use_cache = !(as.numeric(input_bytes_val) < auto_threshold),
+      decision = if (as.numeric(input_bytes_val) < auto_threshold) {
+        "bypass_small_input"
+      } else {
+        "use_cache_above_threshold"
+      },
+      reason = if (as.numeric(input_bytes_val) < auto_threshold) {
+        sprintf(paste0(
+          "counts.cache=auto bypassed cache for small input (%s bytes < %s-byte threshold): ",
+          "direct validated read used without cache fingerprint/publication; ",
+          "benchmark issue #59 shows cache overhead exceeds reuse for small inputs ",
+          "(use counts.cache: on to force caching, off for explicit direct reads)"),
+          format(input_bytes_val, scientific = FALSE, trim = TRUE),
+          format(auto_threshold, scientific = FALSE, trim = TRUE))
+      } else {
+        sprintf("counts.cache=auto uses cache: input %s bytes >= %s-byte threshold",
+                format(input_bytes_val, scientific = FALSE, trim = TRUE),
+                format(auto_threshold, scientific = FALSE, trim = TRUE))
+      }
+    )
+    if (!isTRUE(auto_decision$use_cache)) {
+      out <- read_counts_validated(
+        samples_chr, root,
+        counts_dir = counts_dir,
+        counts_suffix = counts_suffix,
+        counts_table = counts_table,
+        merge_sep = merge_sep,
+        fractional_policy = fractional_policy,
+        context = context
+      )
+      reader_version_val <- if (is.null(reader_version)) {
+        COUNTS_CACHE_READER_VERSION
+      } else {
+        as.character(reader_version)[1]
+      }
+      count_io_version <- if (exists("COUNT_IO_READER_VERSION", inherits = TRUE)) {
+        as.character(get("COUNT_IO_READER_VERSION", inherits = TRUE))[1]
+      } else NULL
+      rp <- normalizePath(root, winslash = "/", mustWork = FALSE)
+      pp <- normalizePath(cache_root, winslash = "/", mustWork = FALSE)
+      prefix <- paste0(sub("/+$", "", rp), "/")
+      cache_dir_disp <- if (startsWith(pp, prefix)) substring(pp, nchar(prefix) + 1L) else pp
+      hint <- sprintf(paste0(
+        "small input (%s bytes < %s-byte threshold): counts.cache=auto bypassed ",
+        "cache and used the direct validated read (issue #59); use counts.cache: on ",
+        "to force caching"),
+        format(auto_decision$input_bytes, scientific = FALSE, trim = TRUE),
+        format(auto_decision$threshold_bytes, scientific = FALSE, trim = TRUE))
+      attr(out, "counts_cache") <- list(
+        status = "bypassed",
+        mode = mode,
+        enabled = TRUE,
+        cache_key = NULL,
+        cache_dir = cache_dir_disp,
+        cache_entry = NULL,
+        reader_version = reader_version_val,
+        count_io_reader_version = count_io_version,
+        count_io_sha256 = NULL,
+        count_cache_sha256 = NULL,
+        hash_algorithm = NULL,
+        published = FALSE,
+        input_files = auto_decision$input_files,
+        input_bytes = auto_decision$input_bytes,
+        cache_bytes = 0,
+        n_genes = nrow(out),
+        n_samples = ncol(out),
+        auto_policy_hint = hint,
+        auto_policy = auto_decision,
+        reason = auto_decision$reason
+      )
+      return(out)
+    }
   }
 
   fp_info <- counts_cache_build_fingerprint(
@@ -672,7 +956,8 @@ read_counts_validated_cached <- function(samples_keep, root, counts_dir, counts_
     attr(out, "counts_validation") <- hit$counts_validation
     attr(out, "counts_cache") <- counts_cache_status_info(
       "hit", mode, root, cache_root, fp_info$key, fp_info,
-      published = FALSE, n_genes = nrow(out), n_samples = ncol(out)
+      published = FALSE, n_genes = nrow(out), n_samples = ncol(out),
+      auto_policy = auto_decision
     )
     return(out)
   }
@@ -726,7 +1011,7 @@ read_counts_validated_cached <- function(samples_keep, root, counts_dir, counts_
   attr(out, "counts_cache") <- counts_cache_status_info(
     status, mode, root, cache_root, fp_info$key, fp_info,
     published = published, n_genes = nrow(out), n_samples = ncol(out),
-    reason = reason
+    reason = reason, auto_policy = auto_decision
   )
   out
 }

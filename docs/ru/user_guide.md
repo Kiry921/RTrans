@@ -133,12 +133,18 @@ reports`).
   частей, и это правило одинаково для Snakemake DAG (`counts_inputs`),
   `modern_de` и WGCNA. `counts.cache` (`auto` по умолчанию, `"on"`, `"off"`)
   управляет общим кэшем валидированных raw counts между `modern_de_design`,
-  QC и WGCNA: `auto` читает/публикует кэш и при повреждённом/недоступном
-  кэше явно предупреждает и переходит на прямое чтение, `"on"` требует
-  корректный кэш (ошибка вместо fallback), `"off"` — только прямое чтение
-  (значения `"on"`/`"off"` в YAML лучше брать в кавычки, т.к. YAML 1.1
-  трактует unquoted `on`/`off` как boolean); подробности — в разделе
-  «Кэш валидированных raw counts (issue #10)»;
+  QC и WGCNA: `auto` адаптивный (issue #59) — входы меньше
+  `counts.cache_auto_max_bytes` (по умолчанию 1 MiB = `1048576`; `0`
+  отключает bypass) читаются напрямую с `status="bypassed"` без
+  fingerprint/публикации, а входы не меньше порога читают/публикуют кэш и при
+  повреждённом/недоступном кэше явно предупреждают и переходят на прямое
+  чтение; `"on"` игнорирует порог и требует корректный кэш (ошибка вместо
+  fallback), `"off"` — только прямое чтение (значения `"on"`/`"off"` в YAML
+  лучше брать в кавычки, т.к. YAML 1.1 трактует unquoted `on`/`off` как
+  boolean). Для разовых/несвязанных (disjoint) нагрузок используйте `"off"`,
+  для принудительного кэширования малых входов — `"on"`, иначе оставляйте
+  `"auto"`; подробности — в разделе «Кэш валидированных raw counts
+  (issue #10/#59)» и `docs/cache_management.md`;
 - `samples` — таблица образцов (из листа «Sample setup»);
 - `models` — список моделей `{name, slug}` для правил `de`/`enrichment`/…;
   у элемента модели можно явно задать дизайн `formula`, `coefficient` или
@@ -869,7 +875,7 @@ snakemake all --until enrichment_all --cores 8
 JSON-параметров; при ручном рендере без Snakemake сохранён fallback на
 старые параметры.
 
-### Кэш валидированных raw counts (issue #10)
+### Кэш валидированных raw counts (issue #10/#59)
 
 Перекрывающиеся модели, QC и WGCNA многократно читают и валидируют одни и те же
 count-файлы. `workflow/scripts/count_cache.R` (`read_counts_validated_cached`,
@@ -915,22 +921,29 @@ count-файлы. `workflow/scripts/count_cache.R` (`read_counts_validated_cache
   `--counts-cache <mode>`, а `count_cache.R` входит в DAG-входы
   (`script_list`) этих шагов. В манифестах `stages/modern_de_design.manifest.json`,
   `modern_de.manifest.json`, `qc.manifest.json`, `wgcna.manifest.json` пишется
-  блок `counts_cache` (`status`: `hit`/`miss`/`fallback`/`disabled`/`not_used`,
-  `mode`, `cache_key`, `cache_entry`, `reader_version`, hashes,
+  блок `counts_cache` (`status`: `hit`/`miss`/`fallback`/`bypassed`/`disabled`/
+  `not_used`, `mode`, `cache_key`, `cache_entry`, `reader_version`, hashes,
   `hash_algorithm`, `published`, `input_files`/`input_bytes`/`cache_bytes`,
-  `n_genes`/`n_samples`, `reason`), а `counts_validation`, CPM/legacy-выравнивание
-  и прочие контракты сохранены. Fallback кэша отражается в
+  `n_genes`/`n_samples`, `auto_policy`/`auto_policy_hint`, `reason`), а
+  `counts_validation`, CPM/legacy-выравнивание и прочие контракты сохранены. Fallback кэша отражается в
   `run_manifest.json` (`fallbacks`, код `counts_cache_fallback`). При
   кэш-хите count-файлы не парсятся/не валидируются повторно (вычисляются
   только fingerprint'ы); кэш не является обязательным артефактом DAG и не
   добавляет stale-файлов в `results/`.
-- **Прямой путь:** `--counts-cache off` / `counts.cache: "off"` (или прямой
-  вызов `read_counts_validated`) предпочтителен для одноразового запуска,
-  единственного потребителя и непересекающихся (disjoint) моделей с уникальными
-  образцами/файлами, где запись и фингерпринтинг кэша не окупаются; кэш
-  выгоден, когда несколько моделей/шагов делят один sample mapping и файлы.
-  `auto` остаётся дефолтом и пишет `auto_policy_hint` для маленьких входов
-  (<64 КБ) с рекомендацией `"off"` для single-consumer/disjoint.
+- **Адаптивный `auto` и прямой путь (issue #59):** `counts.cache: auto` для
+  входов меньше `counts.cache_auto_max_bytes` (по умолчанию 1 MiB =
+  `1048576`; `0` отключает bypass) выполняет прямое валидированное чтение без
+  fingerprint/публикации (`status: bypassed`, структурированный `auto_policy`
+  с порогом/размером/решением; каталог кэша не создаётся), а для входов не
+  меньше порога использует обычный путь кэша с проверкой целостности и
+  fallback. Явный `counts.cache: "on"` игнорирует порог и всегда требует
+  корректный кэш; `"off"` (`--counts-cache off`) — только прямое чтение
+  (`status: disabled`) и рекомендуется для одноразовых, single-consumer и
+  крупных disjoint-нагрузок, где запись/фингерпринтинг не окупаются. Порог
+  настраивается `counts.cache_auto_max_bytes` / `--counts-cache-auto-max-bytes`.
+  `cache_summary` в `run_manifest.json` добавляет счётчик `bypassed` (не hit и
+  не экономия); обоснование и пороги приёмки — в `docs/cache_management.md` и
+  `benchmarks/baselines/counts_cache_auto_policy.yaml`.
   Воспроизводимый бенчмарк overlapping vs disjoint (время, I/O, память):
   `benchmarks/counts_cache_benchmark.py` + `benchmarks/counts_cache_benchmark.R`
   (см. `benchmarks/README.md`; требует R на сервере/CI, локально без R можно

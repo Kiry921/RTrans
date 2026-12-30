@@ -169,6 +169,12 @@ record <- list(
   cache_published = isTRUE(cache_info$published),
   cache_key = cache_info$cache_key,
   cache_reason = cache_info$reason,
+  cache_auto_policy_decision = if (is.list(cache_info$auto_policy)) {
+    counts_cache_as_chr(cache_info$auto_policy$decision)
+  } else NULL,
+  cache_auto_policy_threshold_bytes = if (is.list(cache_info$auto_policy)) {
+    cache_info$auto_policy$threshold_bytes
+  } else NULL,
   hash_algorithm = cache_info$hash_algorithm,
   elapsed_s = as.numeric((proc_after - proc_before)[["elapsed"]]),
   cpu_user_s = as.numeric((proc_after - proc_before)[["user.self"]]),

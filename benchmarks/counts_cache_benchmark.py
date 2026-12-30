@@ -41,23 +41,24 @@ REPO_ROOT = BENCHMARKS_DIR.parent
 R_HELPER = BENCHMARKS_DIR / "counts_cache_benchmark.R"
 SCHEMA_VERSION = 1
 KIND = "rtrans_counts_cache_benchmark"
-MODES = {"cache": "auto", "direct": "off"}
+MODES = {"cache": "auto", "direct": "off", "forced": "on"}
 
 RAW_COLUMNS = [
     "scenario", "mode", "cache_mode", "consumer", "status", "cache_published",
-    "cache_key", "elapsed_s", "cpu_user_s", "cpu_sys_s", "peak_rss_mb",
-    "rchar_bytes", "wchar_bytes", "read_bytes", "write_bytes",
-    "input_files", "input_bytes", "cache_bytes", "n_genes", "n_samples",
-    "matrix_signature", "hash_algorithm", "matrix_equal", "error",
+    "cache_key", "cache_auto_policy_decision",
+    "cache_auto_policy_threshold_bytes", "elapsed_s", "cpu_user_s",
+    "cpu_sys_s", "peak_rss_mb", "rchar_bytes", "wchar_bytes", "read_bytes",
+    "write_bytes", "input_files", "input_bytes", "cache_bytes", "n_genes",
+    "n_samples", "matrix_signature", "hash_algorithm", "matrix_equal", "error",
 ]
 SUMMARY_COLUMNS = [
     "scenario", "mode", "cache_mode", "n_consumers", "n_ok", "n_failed",
     "cache_hits", "cache_misses", "cache_fallbacks", "cache_disabled",
-    "published_entries", "elapsed_total_s", "cpu_user_total_s",
-    "cpu_sys_total_s", "peak_rss_mb", "rchar_total_bytes", "wchar_total_bytes",
-    "read_total_bytes", "write_total_bytes", "input_total_bytes",
-    "cache_total_bytes", "n_missing_elapsed", "n_missing_memory",
-    "n_missing_io", "all_matrices_equal", "note",
+    "cache_bypassed", "published_entries", "elapsed_total_s",
+    "cpu_user_total_s", "cpu_sys_total_s", "peak_rss_mb", "rchar_total_bytes",
+    "wchar_total_bytes", "read_total_bytes", "write_total_bytes",
+    "input_total_bytes", "cache_total_bytes", "n_missing_elapsed",
+    "n_missing_memory", "n_missing_io", "all_matrices_equal", "note",
 ]
 COMPARISON_COLUMNS = [
     "scenario", "cache_elapsed_total_s", "direct_elapsed_total_s",
@@ -285,13 +286,20 @@ def run_benchmark(out_dir, consumers=3, samples=4, genes=500,
     commands = []
     for scenario in ("overlapping", "disjoint"):
         entries = _load_scenario_consumers(fixture_dir, scenario)
+        cache_dirs = {}
         for mode in modes:
-            cache_mode = MODES[mode]
             cache_dir = cache_root / scenario / mode
             if cache_dir.exists():
                 shutil.rmtree(cache_dir)
-            for entry in entries:
-                consumer = str(entry["consumer"])
+            cache_dirs[mode] = cache_dir
+        # Interleave modes per consumer (same consumer index in every mode) so
+        # shared-host load drift affects cache/direct/forced modes equally; the
+        # per-mode consumer order (and therefore miss -> hit sequence) is kept.
+        for entry in entries:
+            consumer = str(entry["consumer"])
+            for mode in modes:
+                cache_mode = MODES[mode]
+                cache_dir = cache_dirs[mode]
                 raw_path = raw_dir / f"{scenario}_{mode}_{consumer}.json"
                 samples_file = fixture_dir / scenario / str(entry["samples_file"])
                 counts_dir = fixture_dir / scenario / str(entry["counts_dir"])
@@ -336,6 +344,12 @@ def run_benchmark(out_dir, consumers=3, samples=4, genes=500,
                     "status": raw.get("status") or "error",
                     "cache_published": raw.get("cache_published"),
                     "cache_key": raw.get("cache_key"),
+                    "cache_auto_policy_decision": raw.get(
+                        "cache_auto_policy_decision"
+                    ),
+                    "cache_auto_policy_threshold_bytes": raw.get(
+                        "cache_auto_policy_threshold_bytes"
+                    ),
                     "elapsed_s": raw.get("elapsed_s"),
                     "cpu_user_s": raw.get("cpu_user_s"),
                     "cpu_sys_s": raw.get("cpu_sys_s"),
@@ -416,7 +430,8 @@ def summarize_records(records, issues=None):
         row["cpu_sys_s"] = _num(rec.get("cpu_sys_s"))
         row["peak_rss_mb"] = _num(rec.get("peak_rss_mb"))
         for key in ("rchar_bytes", "wchar_bytes", "read_bytes", "write_bytes",
-                    "input_files", "input_bytes", "cache_bytes", "n_genes", "n_samples"):
+                    "input_files", "input_bytes", "cache_bytes", "n_genes", "n_samples",
+                    "cache_auto_policy_threshold_bytes"):
             row[key] = _num(rec.get(key))
         row["cache_published"] = _bool(rec.get("cache_published"))
         row["matrix_equal"] = _bool(rec.get("matrix_equal"))
@@ -444,7 +459,7 @@ def summarize_records(records, issues=None):
         io_keys = ("rchar_bytes", "wchar_bytes", "read_bytes", "write_bytes")
         missing_io = sum(1 for r in rows if all(r.get(k) is None for k in io_keys))
         statuses = [str(r["status"]) for r in rows]
-        ok_statuses = {"hit", "miss", "fallback", "disabled"}
+        ok_statuses = {"hit", "miss", "fallback", "disabled", "bypassed"}
         matrix_flags = [r["matrix_equal"] for r in rows if r.get("matrix_equal") is not None]
         all_equal = (
             all(matrix_flags) if matrix_flags and len(matrix_flags) == len(rows) else
@@ -461,6 +476,7 @@ def summarize_records(records, issues=None):
             "cache_misses": statuses.count("miss"),
             "cache_fallbacks": statuses.count("fallback"),
             "cache_disabled": statuses.count("disabled"),
+            "cache_bypassed": statuses.count("bypassed"),
             "published_entries": sum(1 for r in rows if r.get("cache_published") is True),
             "elapsed_total_s": sum(elapsed) if elapsed else None,
             "cpu_user_total_s": total("cpu_user_s"),
@@ -553,9 +569,11 @@ def write_outputs(result, out_dir, meta=None):
     md_lines = [
         "# RTrans counts cache benchmark (issue #10)",
         "",
-        "Synthetic fixture; cache = `counts.cache=auto` (shared entry), "
-        "direct = `counts.cache=off` (direct validated read). Missing metrics "
-        "are shown as `NA` (for example `/proc/self/io` and VmHWM are Linux-only).",
+        "Synthetic fixture; cache = `counts.cache=auto` (adaptive policy, "
+        "issue #59), direct = `counts.cache=off` (direct validated read), "
+        "forced = `counts.cache=on` (explicit cache use regardless of size). "
+        "Missing metrics are shown as `NA` (for example `/proc/self/io` and "
+        "VmHWM are Linux-only).",
         "",
         "## Summary",
         "",
@@ -577,7 +595,7 @@ def write_outputs(result, out_dir, meta=None):
 
     records = result["records"]
     statuses = [str(r.get("status") or "") for r in records]
-    ok_statuses = {"hit", "miss", "fallback", "disabled"}
+    ok_statuses = {"hit", "miss", "fallback", "disabled", "bypassed"}
     has_error = any(s in ("error", "missing") for s in statuses) or bool(result["issues"])
     if not records:
         status = "empty"
@@ -633,7 +651,7 @@ def main(argv=None):
     run.add_argument("--disjoint-samples", type=int, default=2)
     run.add_argument("--seed", type=int, default=20261218)
     run.add_argument("--modes", default="cache,direct",
-                     help="Comma-separated modes: cache,direct")
+                     help="Comma-separated modes: cache,direct,forced")
     run.add_argument("--rscript", default="Rscript")
     run.add_argument("--repo-root", default=None)
 

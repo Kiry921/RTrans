@@ -223,6 +223,13 @@ def _fallback_schema_check(config, schema):
         cache_mode = config["counts"].get("cache")
         if cache_mode is not None and cache_mode not in ("auto", "on", "off"):
             errors.append("counts.cache: must be 'auto', 'on' or 'off'")
+        cache_threshold = config["counts"].get("cache_auto_max_bytes")
+        if cache_threshold is not None and (
+            isinstance(cache_threshold, bool)
+            or not isinstance(cache_threshold, int)
+            or cache_threshold < 0
+        ):
+            errors.append("counts.cache_auto_max_bytes: must be a non-negative integer")
     if "merge_samples_separator" in config:
         sep = config.get("merge_samples_separator")
         if sep is not None and not isinstance(sep, str):
@@ -3435,6 +3442,16 @@ def validate_workflow_config(
         if cache_mode is not None and cache_mode not in ("auto", "on", "off"):
             errors.append(
                 f"`counts.cache` must be 'auto' (default), 'on' or 'off', got {cache_mode!r}"
+            )
+        cache_threshold = counts.get("cache_auto_max_bytes")
+        if cache_threshold is not None and (
+            isinstance(cache_threshold, bool)
+            or not isinstance(cache_threshold, int)
+            or cache_threshold < 0
+        ):
+            errors.append(
+                "`counts.cache_auto_max_bytes` must be a non-negative integer, "
+                f"got {cache_threshold!r}"
             )
     sep = config.get("merge_samples_separator", ",")
     if sep is not None and not isinstance(sep, str):

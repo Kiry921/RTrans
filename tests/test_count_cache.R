@@ -26,6 +26,15 @@ for (pkg in c("data.table", "jsonlite")) {
 source(file.path(root, "workflow", "scripts", "count_io.R"))
 source(file.path(root, "workflow", "scripts", "count_cache.R"))
 
+# Existing cache mechanics tests use tiny fixtures; force the adaptive auto
+# policy threshold to 0 so they exercise the cache path.  The explicit adaptive
+# policy tests below call .cached_default (the real function) with default and
+# custom thresholds.
+.cached_default <- read_counts_validated_cached
+read_counts_validated_cached <- function(...) {
+  .cached_default(..., auto_max_bytes = 0)
+}
+
 assert_true <- function(cond, msg) {
   if (!isTRUE(cond)) stop("ASSERTION FAILED: ", msg, call. = FALSE)
 }
@@ -500,5 +509,193 @@ hidden_hit <- read_counts_validated_cached(c("S1", "S2", "S3"), root, a_dir, ".t
 assert_true(identical(attr(hidden_hit, "counts_cache")$status, "hit") &&
               identical(attr(hidden_hit, "counts_cache")$cache_key, a_key),
             "hidden temporary directory does not affect cache hit")
+
+# ---- 6. adaptive auto policy (issue #59) ------------------------------------
+policy_dir <- make_counts_dir("counts_policy")
+policy_stats <- counts_cache_input_stats(c("S1", "S2", "S3"), root, policy_dir, ".txt")
+assert_true(identical(policy_stats$input_files, 3L) &&
+              is.finite(policy_stats$input_bytes) && policy_stats$input_bytes > 0,
+            "input stats measure files/bytes before fingerprinting")
+fp_policy <- counts_cache_build_fingerprint(c("S1", "S2", "S3"), root, policy_dir, ".txt")
+assert_true(identical(as.numeric(policy_stats$input_bytes), as.numeric(fp_policy$input_bytes)),
+            "input stats bytes match fingerprint input bytes")
+policy_direct <- read_counts_validated(c("S1", "S2", "S3"), root, policy_dir, ".txt",
+                                       context = "test")
+
+# Default auto: small input (<64 KiB) bypasses cache without creating store.
+policy_cache <- file.path(work, "cache_policy_bypass")
+byp <- .cached_default(c("S1", "S2", "S3"), root, policy_dir, ".txt",
+                       context = "test", cache_mode = "auto",
+                       cache_dir = policy_cache)
+info_byp <- attr(byp, "counts_cache")
+assert_true(identical(info_byp$status, "bypassed"), "small auto input status bypassed")
+assert_true(identical(info_byp$mode, "auto") && isTRUE(info_byp$enabled),
+            "bypassed auto still records mode=auto enabled=TRUE")
+assert_true(isFALSE(info_byp$published) && is.null(info_byp$cache_key) &&
+              is.null(info_byp$cache_entry) && identical(info_byp$cache_bytes, 0),
+            "bypassed auto does not publish or reference cache entry")
+assert_true(grepl("bypassed cache for small input", info_byp$reason, fixed = TRUE),
+            "bypass reason explicit")
+assert_true(is.list(info_byp$auto_policy) &&
+              identical(info_byp$auto_policy$decision, "bypass_small_input") &&
+              identical(info_byp$auto_policy$policy_version, COUNTS_CACHE_AUTO_POLICY_VERSION) &&
+              isTRUE(info_byp$auto_policy$use_cache == FALSE) &&
+              identical(as.numeric(info_byp$auto_policy$threshold_bytes),
+                        as.numeric(COUNTS_CACHE_AUTO_SMALL_MAX_BYTES)) &&
+              identical(as.numeric(info_byp$auto_policy$input_bytes),
+                        as.numeric(policy_stats$input_bytes)),
+            "structured auto_policy decision recorded")
+assert_true(is.numeric(info_byp$input_bytes) && info_byp$input_bytes > 0 &&
+              identical(as.integer(info_byp$input_files), 3L),
+            "bypass status records input stats")
+dec_parity <- counts_cache_auto_policy_decision(
+  policy_stats, mode = "auto", auto_max_bytes = COUNTS_CACHE_AUTO_SMALL_MAX_BYTES
+)
+assert_true(identical(info_byp$auto_policy, dec_parity),
+            "inline bypass auto_policy matches helper decision")
+assert_true(is.character(info_byp$auto_policy_hint) &&
+              grepl("small input", info_byp$auto_policy_hint, fixed = TRUE),
+            "small input policy hint recorded")
+same_counts(byp, policy_direct, "bypass vs direct")
+assert_true(!dir.exists(policy_cache),
+            "auto bypass does not create cache directory or entries")
+
+# Same sample keeps bypassing (deterministic, no cache publication).
+byp2 <- .cached_default(c("S1", "S2", "S3"), root, policy_dir, ".txt",
+                        context = "test", cache_mode = "auto",
+                        cache_dir = policy_cache)
+assert_true(identical(attr(byp2, "counts_cache")$status, "bypassed"),
+            "small auto bypass is deterministic on repeat")
+same_counts(byp2, policy_direct, "repeat bypass vs direct")
+assert_true(!dir.exists(policy_cache), "repeat bypass still writes nothing")
+
+# Threshold boundary: strictly below bypasses; equal uses cache.
+policy_cache_eq <- file.path(work, "cache_policy_equal")
+eq <- .cached_default(c("S1", "S2", "S3"), root, policy_dir, ".txt",
+                      context = "test", cache_mode = "auto",
+                      cache_dir = policy_cache_eq,
+                      auto_max_bytes = policy_stats$input_bytes)
+info_eq <- attr(eq, "counts_cache")
+assert_true(identical(info_eq$status, "miss"),
+            "input_bytes == threshold uses cache (miss)")
+assert_true(isTRUE(info_eq$published) && !is.null(info_eq$cache_key),
+            "threshold-equal input publishes cache")
+assert_true(identical(info_eq$auto_policy$decision, "use_cache_above_threshold") &&
+              identical(as.numeric(info_eq$auto_policy$threshold_bytes),
+                        as.numeric(policy_stats$input_bytes)),
+            "threshold-equal auto policy records cache use")
+eq_hit <- .cached_default(c("S1", "S2", "S3"), root, policy_dir, ".txt",
+                          context = "test", cache_mode = "auto",
+                          cache_dir = policy_cache_eq,
+                          auto_max_bytes = policy_stats$input_bytes)
+assert_true(identical(attr(eq_hit, "counts_cache")$status, "hit"),
+            "threshold-equal repeat hits cache")
+same_counts(eq_hit, policy_direct, "threshold-equal hit")
+
+# One byte above input size bypasses.
+above <- .cached_default(c("S1", "S2", "S3"), root, policy_dir, ".txt",
+                         context = "test", cache_mode = "auto",
+                         cache_dir = policy_cache_eq,
+                         auto_max_bytes = policy_stats$input_bytes + 1)
+assert_true(identical(attr(above, "counts_cache")$status, "bypassed"),
+            "threshold above input size bypasses even with existing entry")
+assert_true(identical(as.numeric(attr(above, "counts_cache")$auto_policy$threshold_bytes),
+                      as.numeric(policy_stats$input_bytes + 1)),
+            "custom threshold recorded")
+
+# Explicit on ignores size threshold and always uses/requires cache.
+on_cache <- file.path(work, "cache_policy_on")
+on1 <- .cached_default(c("S1", "S2", "S3"), root, policy_dir, ".txt",
+                       context = "test", cache_mode = "on",
+                       cache_dir = on_cache, auto_max_bytes = 1e9)
+info_on1 <- attr(on1, "counts_cache")
+assert_true(identical(info_on1$status, "miss") && isTRUE(info_on1$published),
+            "explicit on uses cache for small input despite threshold")
+assert_true(is.null(info_on1$auto_policy), "explicit on has no auto policy decision")
+on2 <- .cached_default(c("S1", "S2", "S3"), root, policy_dir, ".txt",
+                       context = "test", cache_mode = "on",
+                       cache_dir = on_cache, auto_max_bytes = 1e9)
+assert_true(identical(attr(on2, "counts_cache")$status, "hit"),
+            "explicit on second read hits")
+same_counts(on2, policy_direct, "explicit on hit")
+
+# Explicit off ignores cache even for small input.
+off_small_cache <- file.path(work, "cache_policy_off")
+off_small <- .cached_default(c("S1", "S2", "S3"), root, policy_dir, ".txt",
+                             context = "test", cache_mode = "off",
+                             cache_dir = off_small_cache)
+assert_true(identical(attr(off_small, "counts_cache")$status, "disabled") &&
+              is.null(attr(off_small, "counts_cache")$auto_policy),
+            "explicit off status disabled with no auto policy")
+assert_true(!dir.exists(off_small_cache), "explicit off creates no cache directory")
+same_counts(off_small, policy_direct, "explicit off vs direct")
+
+# Threshold 0 disables the small-input bypass.
+zero_cache <- file.path(work, "cache_policy_zero")
+z1 <- .cached_default(c("S1", "S2", "S3"), root, policy_dir, ".txt",
+                      context = "test", cache_mode = "auto",
+                      cache_dir = zero_cache, auto_max_bytes = 0)
+assert_true(identical(attr(z1, "counts_cache")$status, "miss") &&
+              isTRUE(attr(z1, "counts_cache")$published),
+            "auto_max_bytes=0 disables bypass")
+assert_true(identical(attr(z1, "counts_cache")$auto_policy$decision,
+                      "use_cache_above_threshold"),
+            "auto threshold 0 records cache decision")
+
+# Table mode stats and bypass.
+policy_table <- file.path(work, "cache_policy_table")
+tab_byp <- .cached_default(c("S3", "S1"), root, policy_dir, ".txt",
+                           counts_table = table_path, context = "test",
+                           cache_mode = "auto", cache_dir = policy_table)
+assert_true(identical(attr(tab_byp, "counts_cache")$status, "bypassed"),
+            "small counts.table input bypasses auto cache")
+assert_true(identical(as.integer(attr(tab_byp, "counts_cache")$auto_policy$input_files), 1L),
+            "table bypass records one input file")
+assert_true(!dir.exists(policy_table), "table bypass creates no cache directory")
+
+# Policy decision and CLI threshold resolution helpers.
+dec_small <- counts_cache_auto_policy_decision(policy_stats, mode = "auto")
+assert_true(isFALSE(dec_small$use_cache) &&
+              identical(dec_small$decision, "bypass_small_input") &&
+              identical(as.numeric(dec_small$threshold_bytes),
+                        as.numeric(COUNTS_CACHE_AUTO_SMALL_MAX_BYTES)),
+            "decision helper bypasses small auto input using default threshold")
+dec_large <- counts_cache_auto_policy_decision(
+  list(input_files = 1L, input_bytes = 65536, mode = "per_sample"),
+  mode = "auto", auto_max_bytes = 65536
+)
+assert_true(isTRUE(dec_large$use_cache) &&
+              identical(dec_large$decision, "use_cache_above_threshold"),
+            "decision helper uses cache at threshold")
+dec_on <- counts_cache_auto_policy_decision(policy_stats, mode = "on",
+                                            auto_max_bytes = 1e9)
+assert_true(isTRUE(dec_on$use_cache) && identical(dec_on$decision, "explicit_on_use_cache"),
+            "decision helper explicit on")
+dec_off <- counts_cache_auto_policy_decision(policy_stats, mode = "off")
+assert_true(isFALSE(dec_off$use_cache) && identical(dec_off$decision, "explicit_off"),
+            "decision helper explicit off")
+assert_true(identical(resolve_counts_cache_auto_max_bytes(list()), 1048576),
+            "default auto max bytes is 1048576 (1 MiB)")
+assert_true(identical(resolve_counts_cache_auto_max_bytes(
+  list("counts-cache-auto-max-bytes" = "1024")), 1024),
+  "CLI auto max bytes parsed")
+assert_true(identical(resolve_counts_cache_auto_max_bytes(
+  list("counts-cache-auto-max-bytes" = "0")), 0),
+  "CLI auto max bytes 0 accepted")
+expect_error(counts_cache_auto_policy_decision(policy_stats, mode = "auto",
+                                               auto_max_bytes = -1),
+             "non-negative", "negative threshold rejected")
+expect_error(resolve_counts_cache_auto_max_bytes(
+  list("counts-cache-auto-max-bytes" = "abc")),
+  "Invalid --counts-cache-auto-max-bytes", "invalid CLI threshold rejected")
+expect_error(.cached_default(c("S1", "S2", "S3"), root, policy_dir, ".txt",
+                             context = "test", cache_mode = "auto",
+                             cache_dir = policy_cache, auto_max_bytes = -5),
+             "non-negative", "invalid read threshold rejected")
+expect_error(.cached_default(c("S1", "S2", "S3"), root, policy_dir, ".txt",
+                             context = "test", cache_mode = "auto",
+                             cache_dir = policy_cache, auto_max_bytes = TRUE),
+             "non-negative", "logical threshold rejected")
+assert_true(!dir.exists(policy_cache), "rejected threshold call writes nothing")
 
 cat("OK: R counts cache tests passed (", work, ")\n", sep = "")

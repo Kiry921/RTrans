@@ -45,6 +45,7 @@ run_qc <- function(work, name, samples, counts_dir, models = list(),
   args <- c(
     script, "--root", root, "--results-dir", res_dir, "--species", species,
     "--samples", samples, "--counts-dir", counts_dir, "--counts-suffix", ".txt",
+    "--counts-cache-auto-max-bytes", "0",
     "--models-b64", b64_json(models),
     "--qc-b64", b64_json(if (is.null(qc_cfg)) list() else qc_cfg)
   )
@@ -155,7 +156,7 @@ assert_true(identical(as.integer(manifest$n_samples_total), 8L), "n_samples_tota
 assert_true(identical(as.integer(manifest$n_samples_preserved), 8L), "all samples preserved")
 assert_true(length(manifest$files) >= length(expected_files), "manifest lists produced files")
 assert_true(is.list(manifest$counts_cache) &&
-              as.character(manifest$counts_cache$status) %in% c("hit", "miss", "fallback"),
+              as.character(manifest$counts_cache$status) %in% c("hit", "miss", "fallback", "bypassed"),
             "QC manifest records counts_cache status")
 assert_true(grepl("preserved", manifest$removal_policy, ignore.case = TRUE), "removal policy preserved")
 assert_true(length(manifest$samples_flagged) >= 1L, "flagged samples listed in manifest")

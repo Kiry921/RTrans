@@ -125,6 +125,30 @@ class CountsCacheBenchmarkSummaryTests(unittest.TestCase):
                 "hash_algorithm": "sha256", "matrix_equal": None,
             },
             {
+                "scenario": "small", "mode": "cache", "cache_mode": "auto",
+                "consumer": "small_01", "status": "bypassed",
+                "cache_published": False, "cache_key": None,
+                "cache_auto_policy_decision": "bypass_small_input",
+                "cache_auto_policy_threshold_bytes": 1048576,
+                "elapsed_s": 0.2, "cpu_user_s": 0.15, "cpu_sys_s": 0.02,
+                "peak_rss_mb": 70.0, "rchar_bytes": 500.0, "wchar_bytes": 0.0,
+                "read_bytes": 400.0, "write_bytes": 0.0,
+                "input_files": 2, "input_bytes": 500, "cache_bytes": 0,
+                "n_genes": 10, "n_samples": 2, "matrix_signature": "sigS",
+                "hash_algorithm": "sha256", "matrix_equal": True,
+            },
+            {
+                "scenario": "small", "mode": "direct", "cache_mode": "off",
+                "consumer": "small_01", "status": "disabled",
+                "cache_published": False, "cache_key": None,
+                "elapsed_s": 0.2, "cpu_user_s": 0.15, "cpu_sys_s": 0.02,
+                "peak_rss_mb": 70.0, "rchar_bytes": 500.0, "wchar_bytes": 0.0,
+                "read_bytes": 400.0, "write_bytes": 0.0,
+                "input_files": 2, "input_bytes": 500, "cache_bytes": 0,
+                "n_genes": 10, "n_samples": 2, "matrix_signature": "sigS",
+                "hash_algorithm": None, "matrix_equal": True,
+            },
+            {
                 "scenario": "disjoint", "mode": "direct", "cache_mode": "off",
                 "consumer": "disjoint_01", "status": "disabled", "cache_published": False,
                 "cache_key": None, "elapsed_s": 0.2, "cpu_user_s": 0.15,
@@ -154,6 +178,14 @@ class CountsCacheBenchmarkSummaryTests(unittest.TestCase):
         self.assertIsNone(dj_cache["peak_rss_mb"])
         self.assertEqual(dj_cache["n_missing_memory"], 1)
         self.assertEqual(dj_cache["n_missing_io"], 1)
+        sm_cache = summary[("small", "cache")]
+        self.assertEqual(sm_cache["cache_bypassed"], 1)
+        self.assertEqual(sm_cache["cache_hits"], 0)
+        self.assertEqual(sm_cache["cache_misses"], 0)
+        self.assertEqual(sm_cache["published_entries"], 0)
+        self.assertEqual(sm_cache["n_ok"], 1)
+        sm_direct = summary[("small", "direct")]
+        self.assertEqual(sm_direct["cache_disabled"], 1)
         comp = {r["scenario"]: r for r in result["comparison"]}
         self.assertAlmostEqual(comp["overlapping"]["elapsed_ratio_cache_vs_direct"], 0.6 / 0.4)
         self.assertEqual(comp["overlapping"]["preferred_by_elapsed"], "direct")
@@ -179,7 +211,8 @@ class CountsCacheBenchmarkSummaryTests(unittest.TestCase):
             self.assertIn("file_sizes", manifest_disk)
             with open(out / "counts_cache_benchmark.tsv", "r", encoding="utf-8") as fh:
                 rows = list(csv.DictReader(fh, delimiter="\t"))
-            self.assertEqual(len(rows), 5)
+            self.assertEqual(len(rows), 7)
+            self.assertTrue(any(r["status"] == "bypassed" for r in rows))
             overlap_rows = [r for r in rows if r["scenario"] == "overlapping"]
             self.assertTrue(all(r["matrix_equal"] == "true" for r in overlap_rows))
             disjoint_row = [r for r in rows if r["scenario"] == "disjoint"][0]
@@ -188,6 +221,9 @@ class CountsCacheBenchmarkSummaryTests(unittest.TestCase):
                 srows = list(csv.DictReader(fh, delimiter="\t"))
             dj = [r for r in srows if r["scenario"] == "disjoint" and r["mode"] == "cache"][0]
             self.assertEqual(dj["peak_rss_mb"], "NA")
+            sm = [r for r in srows if r["scenario"] == "small" and r["mode"] == "cache"][0]
+            self.assertEqual(sm["cache_bypassed"], "1")
+            self.assertEqual(sm["cache_mode"], "auto")
             self.assertEqual(dj["rchar_total_bytes"], "NA")
             self.assertEqual(dj["n_missing_memory"], "1")
             md = (out / b.MD_FILE).read_text(encoding="utf-8")
@@ -229,7 +265,8 @@ class CountsCacheBenchmarkSummaryTests(unittest.TestCase):
         self.assertTrue((ROOT / "benchmarks" / "counts_cache_benchmark.R").is_file())
         helper = (ROOT / "benchmarks" / "counts_cache_benchmark.R").read_text(encoding="utf-8")
         for needle in ("read_counts_validated_cached", "proc.time", "peak_rss_mb",
-                       "matrix_signature", "--cache-mode", "/proc/self/io"):
+                       "matrix_signature", "--cache-mode", "/proc/self/io",
+                       "cache_auto_policy_decision"):
             self.assertIn(needle, helper, needle)
 
 

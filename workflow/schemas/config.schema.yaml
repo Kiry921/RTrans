@@ -354,17 +354,36 @@ properties:
         default: auto
         description: >-
           Shared validated raw-counts cache under resources/cache/counts/
-          (issue #10): "auto" (default; read/publish cache, fall back to the
-          direct validated read with an explicit warning/status if the cache
-          entry is invalid or cannot be published), "on" (require a valid
-          cache read/publish; fail instead of falling back) or "off" (direct
-          validated read only, no cache reads/writes). Lifecycle tooling
-          (issue #35): `python bin/rtrans-cache.py list|info|prune` (dry-run by
-          default, TTL/size/entry LRU policies, atomic deletion and in-use
-          lock protection); run_manifest records `cache_summary` footprint and
-          hit/miss savings. Recommended: keep `auto` for multi-model/QC/WGCNA
-          runs and cross-run reuse; use `"off"` for one-off single-consumer or
-          small disjoint workloads (see docs/cache_management.md).
+          (issues #10/#35/#59): "auto" (default; adaptive policy: inputs below
+          `cache_auto_max_bytes`, 1 MiB by default, bypass the cache with a
+          direct validated read and status="bypassed" to avoid fingerprint/
+          publication overhead without reuse; larger inputs read/publish the
+          cache and fall back to the direct validated read with an explicit
+          warning/status if the cache entry is invalid or cannot be
+          published), "on" (explicitly always use/require a valid cache
+          read/publish regardless of size; fail instead of falling back) or
+          "off" (direct validated read only, no cache reads/writes).
+          Lifecycle tooling (issue #35): `python bin/rtrans-cache.py
+          list|info|prune` (dry-run by default, TTL/size/entry LRU policies,
+          atomic deletion and in-use lock protection); run_manifest records
+          `cache_summary` footprint and hit/miss/bypassed savings.
+          Recommended: keep `auto` for multi-model/QC/WGCNA runs and cross-run
+          reuse; use `"on"` to force caching on small inputs, or `"off"` for
+          explicit one-off direct reads (see docs/cache_management.md).
+      cache_auto_max_bytes:
+        type: integer
+        minimum: 0
+        default: 1048576
+        description: >-
+          Adaptive `counts.cache: auto` threshold in bytes for total input
+          count-file size (issue #59). Inputs strictly below this threshold use
+          a direct validated read without cache fingerprinting or publication
+          (status="bypassed"); inputs at/above it use the normal cache
+          lookup/publish/fallback path. `0` disables the bypass (restores
+          always-on cache behavior in auto mode); explicit `counts.cache: "on"`
+          always uses the cache regardless of this value. Documented default:
+          1048576 (1 MiB), based on the small/medium/larger benchmarks in
+          docs/cache_management.md.
   models:
     type: array
     minItems: 1

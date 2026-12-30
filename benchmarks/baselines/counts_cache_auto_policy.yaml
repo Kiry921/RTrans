@@ -1,0 +1,199 @@
+schema_version: 1
+status: measured
+measured_on: 2026-12-30
+host: eimb2-internal
+r_version: 4.5.3
+python_version: 3.12.16
+environment: workflow/envs/rtrans.yaml
+issue: 59
+policy:
+  decision: bypass_below_threshold
+  policy_version: bypass_small_input_v1
+  default_cache_auto_max_bytes: 1048576
+  semantics:
+    auto_below_threshold: direct validated read, status=bypassed, no fingerprint/publication/writes
+    auto_at_or_above_threshold: normal cache lookup/publish/fallback path
+    on: explicit cache use regardless of size (miss/hit or fail on invalid/publish error)
+    off: direct validated read only (status=disabled)
+commands:
+  small: >-
+    python benchmarks/counts_cache_benchmark.py run --out-dir /tmp/rtrans_issue59/bench_final_small_rN
+    --consumers 9 --samples 8 --genes 300 --disjoint-samples 2 --modes cache,direct,forced
+    --rscript /local/klimovKA/envs/rtrans/bin/Rscript --repo-root /tmp/rtrans_issue59 --seed 20261218
+  medium: >-
+    python benchmarks/counts_cache_benchmark.py run --out-dir /tmp/rtrans_issue59/bench_final_medium_rN
+    --consumers 9 --samples 8 --genes 3000 --disjoint-samples 2 --modes cache,direct,forced
+    --rscript /local/klimovKA/envs/rtrans/bin/Rscript --repo-root /tmp/rtrans_issue59 --seed 20261218
+  large: >-
+    python benchmarks/counts_cache_benchmark.py run --out-dir /tmp/rtrans_issue59/bench_final_large_rN
+    --consumers 9 --samples 8 --genes 20000 --disjoint-samples 2 --modes cache,direct,forced
+    --rscript /local/klimovKA/envs/rtrans/bin/Rscript --repo-root /tmp/rtrans_issue59 --seed 20261218
+  large_disjoint_8samples: >-
+    python benchmarks/counts_cache_benchmark.py run --out-dir /tmp/rtrans_issue59/bench_final_disjoint_large_rN
+    --consumers 9 --samples 8 --genes 20000 --disjoint-samples 8 --modes cache,direct,forced
+    --rscript /local/klimovKA/envs/rtrans/bin/Rscript --repo-root /tmp/rtrans_issue59 --seed 20261218
+repeats_per_scenario: 3
+mode_mapping:
+  cache: auto
+  direct: off
+  forced: "on"
+measurement_note: >-
+  Three repeated interleaved runs per size on a shared server (load average varied);
+  values below are medians of elapsed_total_s across the three runs unless a range is
+  given. Raw artifacts live under /tmp/rtrans_issue59/ on eimb2-internal (not in the
+  repository). No numbers are prefilled in code; regenerate after reader/fixture changes.
+scenarios:
+  small_overlapping:
+    genes: 300
+    samples_per_consumer: 8
+    input_bytes_per_consumer: 37870
+    cache_bypassed: 9
+    cache_hits: 0
+    cache_misses: 0
+    published_entries: 0
+    all_matrices_equal: true
+    auto_elapsed_s_median: 4.165
+    direct_elapsed_s_median: 4.211
+    forced_elapsed_s_median: 5.094
+    auto_elapsed_ratio_median: 0.998
+    auto_elapsed_ratio_range: [0.906, 1.094]
+    forced_elapsed_ratio_median: 1.21
+  small_disjoint:
+    genes: 300
+    samples_per_consumer: 2
+    input_bytes_per_consumer: 9473
+    cache_bypassed: 9
+    cache_hits: 0
+    cache_misses: 0
+    published_entries: 0
+    all_matrices_equal: true
+    auto_elapsed_s_median: 4.02
+    direct_elapsed_s_median: 3.715
+    forced_elapsed_s_median: 6.989
+    auto_elapsed_ratio_median: 1.016
+    auto_elapsed_ratio_range: [1.007, 1.082]
+    forced_elapsed_ratio_median: 1.88
+  medium_overlapping:
+    genes: 3000
+    samples_per_consumer: 8
+    input_bytes_per_consumer: 378686
+    cache_bypassed: 9
+    cache_hits: 0
+    cache_misses: 0
+    published_entries: 0
+    all_matrices_equal: true
+    auto_elapsed_s_median: 5.153
+    direct_elapsed_s_median: 5.313
+    forced_elapsed_s_median: 6.26
+    auto_elapsed_ratio_median: 0.985
+    auto_elapsed_ratio_range: [0.97, 1.012]
+    forced_elapsed_ratio_median: 1.18
+  medium_disjoint:
+    genes: 3000
+    samples_per_consumer: 2
+    input_bytes_per_consumer: 94656
+    cache_bypassed: 9
+    cache_hits: 0
+    cache_misses: 0
+    published_entries: 0
+    all_matrices_equal: true
+    auto_elapsed_s_median: 2.833
+    direct_elapsed_s_median: 2.828
+    forced_elapsed_s_median: 4.798
+    auto_elapsed_ratio_median: 1.002
+    auto_elapsed_ratio_range: [0.851, 1.191]
+    forced_elapsed_ratio_median: 1.70
+  large_overlapping:
+    genes: 20000
+    samples_per_consumer: 8
+    input_bytes_per_consumer: 2525108
+    cache_bypassed: 0
+    cache_hits: 8
+    cache_misses: 1
+    published_entries: 1
+    all_matrices_equal: true
+    auto_elapsed_s_median: 2.936
+    direct_elapsed_s_median: 2.867
+    forced_elapsed_s_median: 2.778
+    auto_elapsed_ratio_median: 0.996
+    auto_elapsed_ratio_range: [0.919, 1.024]
+    auto_elapsed_ratio_median_pooled_6runs: 0.965
+    cache_rchar_total_bytes_median: 55239393
+    direct_rchar_total_bytes_median: 6902001
+    cache_total_bytes_entry: 1651044
+  large_disjoint_below_threshold:
+    genes: 20000
+    samples_per_consumer: 2
+    input_bytes_per_consumer: 631206
+    cache_bypassed: 9
+    cache_hits: 0
+    cache_misses: 0
+    published_entries: 0
+    all_matrices_equal: true
+    auto_elapsed_s_median: 2.096
+    direct_elapsed_s_median: 2.03
+    forced_elapsed_s_median: 3.76
+    auto_elapsed_ratio_median: 1.033
+    auto_elapsed_ratio_range: [0.996, 1.06]
+    forced_elapsed_ratio_median: 1.85
+  large_disjoint_above_threshold:
+    genes: 20000
+    samples_per_consumer: 8
+    input_bytes_per_consumer: 2524941
+    cache_bypassed: 0
+    cache_hits: 0
+    cache_misses: 9
+    published_entries: 9
+    all_matrices_equal: true
+    auto_elapsed_s_median: 4.851
+    direct_elapsed_s_median: 2.818
+    forced_elapsed_s_median: 4.708
+    auto_elapsed_ratio_median: 1.702
+    auto_elapsed_ratio_range: [1.68, 1.891]
+    forced_elapsed_ratio_median: 1.67
+acceptance_thresholds:
+  - id: small_bypass
+    rule: >-
+      For inputs below counts.cache_auto_max_bytes, all auto consumers record
+      status=bypassed, publish 0 entries and return matrices identical to direct
+      reading; median auto/direct elapsed ratio <= 1.25.
+    measured: satisfied (0.985-1.016 median across small/medium overlapping/disjoint)
+  - id: small_forced_overhead
+    rule: >-
+      Explicit counts.cache=on (forced) is measurably slower than adaptive auto
+      for below-threshold disjoint workloads (baseline ~1.7-1.9x direct), confirming
+      the bypass avoids publication overhead.
+    measured: satisfied (forced median ratios 1.70-1.88)
+  - id: large_overlap_use_cache
+    rule: >-
+      For overlapping inputs at/above the threshold, auto uses the cache
+      (first consumer miss, later consumers hit; >=8/9 hits for 9 consumers),
+      all matrices equal, and median auto/direct elapsed ratio <= 1.05.
+    measured: satisfied (8 hits/1 miss; median ratio 0.965-0.996 across 3/6 runs)
+  - id: large_disjoint_guidance
+    rule: >-
+      Disjoint above-threshold consumers have no cache hits and are ~1.7x
+      slower than direct; documentation must recommend counts.cache: "off" for
+      known single-consumer/disjoint large workloads (auto remains safe, results
+      identical).
+    measured: documented (median ratio 1.702; all matrices equal)
+  - id: semantics_and_integrity
+    rule: >-
+      Explicit on/off semantics, fingerprint/checksum validation, corrupt-entry
+      quarantine/fallback, atomic publish, in-use locks and manifest/cache_summary
+      fields (including new bypassed count) are covered by R/Python tests.
+    measured: satisfied (see tests/test_count_cache.R, test_counts_cache_wiring.py,
+      test_cache_admin.py, test_run_manifest.py)
+notes: >-
+  The adaptive auto policy was introduced in issue #59 after issue #10/#35 showed
+  small/disjoint cache overhead without reuse. Below the 1 MiB default threshold
+  auto bypasses cache fingerprinting/publication. At the threshold and above it
+  keeps the normal cache path (integrity checks, fallback, locks unchanged).
+  For large inputs rchar counters are higher with cache hits because reading the
+  fingerprint requires hashing every input file and loading matrix.rds, while
+  direct data.table::fread uses mmap on Linux (not counted in rchar); elapsed time
+  remains neutral-to-better for overlapping consumers. Disjoint above-threshold
+  workloads cannot benefit from cache; use counts.cache: "off" explicitly.
+  Benchmarks were run on a shared host with interleaved mode execution per
+  consumer to reduce load-drift bias; regenerate on a quiet host before quoting
+  fine-grained differences.

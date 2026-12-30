@@ -38,6 +38,7 @@ rule wgcna:
         merge_sep = merge_samples_separator() or "none",
         fractional_policy = config.get("counts", {}).get("fractional_policy", "reject"),
         counts_cache = counts_cache_mode(),
+        counts_cache_auto_max_bytes = counts_cache_auto_max_bytes(),
         max_genes = config.get("wgcna", {}).get("max_genes", 5000),
         min_module_size = config.get("wgcna", {}).get("min_module_size", 30),
         merge_cut = config.get("wgcna", {}).get("merge_cut_height", 0.25),
@@ -53,5 +54,5 @@ rule wgcna:
     shell:
         """
         mkdir -p {params.logs:q}
-        {params.cmd} --results-dir {params.results_dir:q} --species {params.species:q} --organism-profile-b64 {params.organism_b64:q} --groups {params.groups:q} --samples {params.samples:q} --counts-dir {params.counts_dir:q} --counts-suffix {params.counts_suffix:q} --counts-table {params.counts_table:q} --merge-separator {params.merge_sep:q} --fractional-policy {params.fractional_policy:q} --counts-cache {params.counts_cache:q} --max-genes {params.max_genes} --min-module-size {params.min_module_size} --merge-cut {params.merge_cut} --hub-n {params.hub_n} --threads {threads} > {log:q} 2>&1
+        {params.cmd} --results-dir {params.results_dir:q} --species {params.species:q} --organism-profile-b64 {params.organism_b64:q} --groups {params.groups:q} --samples {params.samples:q} --counts-dir {params.counts_dir:q} --counts-suffix {params.counts_suffix:q} --counts-table {params.counts_table:q} --merge-separator {params.merge_sep:q} --fractional-policy {params.fractional_policy:q} --counts-cache {params.counts_cache:q} --counts-cache-auto-max-bytes {params.counts_cache_auto_max_bytes} --max-genes {params.max_genes} --min-module-size {params.min_module_size} --merge-cut {params.merge_cut} --hub-n {params.hub_n} --threads {threads} > {log:q} 2>&1
         """

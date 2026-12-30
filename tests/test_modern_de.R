@@ -43,7 +43,8 @@ run_modern <- function(work, name, model, samples, counts_dir = NULL,
   args <- c(
     script, "--root", root, "--results-dir", res_dir, "--species", species,
     "--model", model, "--slug", "test", "--samples", samples,
-    "--features", features, "--gene-sets", "none"
+    "--features", features, "--gene-sets", "none",
+    "--counts-cache-auto-max-bytes", "0"
   )
   if (!is.null(counts_dir)) {
     args <- c(args, "--counts-dir", counts_dir, "--counts-suffix", ".txt")
@@ -152,7 +153,7 @@ assert_true(grepl("Condition", m$design_formula, fixed = TRUE), "design_formula 
 assert_true("Conditiontreatment" %in% unlist(m$design_columns), "design column recorded")
 assert_true(grepl("Conditiontreatment", m$effect_description, fixed = TRUE), "effect_description recorded")
 assert_true(length(m$file_sizes) >= 1, "file_sizes recorded")
-assert_true(!is.null(m$counts_cache) && m$counts_cache$status %in% c("hit", "miss", "fallback"),
+assert_true(!is.null(m$counts_cache) && m$counts_cache$status %in% c("hit", "miss", "fallback", "bypassed"),
             "counts_cache status recorded in modern_de manifest")
 assert_true(is.character(m$gene_universe_hash) && nzchar(m$gene_universe_hash),
             "tested-gene universe hash recorded in modern_de manifest")

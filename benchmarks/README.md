@@ -310,8 +310,14 @@ the full pipeline stages:
 - **disjoint** scenario: every consumer has its own samples and count files →
   every consumer misses and pays fingerprint/write overhead, so the direct
   read path (`counts.cache: "off"` / `--counts-cache off`) can be preferable;
-- modes compared: `cache` (`counts.cache=auto`) vs `direct`
-  (`counts.cache=off`), each consumer in a fresh `Rscript` process;
+- `counts.cache=auto` is adaptive since issue #59: inputs below
+  `counts.cache_auto_max_bytes` (default 1 MiB) record `status=bypassed` and
+  use the direct validated read without fingerprint/publication; inputs
+  at/above it use the normal cache path;
+- modes compared: `cache` (`counts.cache=auto`, adaptive), `direct`
+  (`counts.cache=off`) and `forced` (`counts.cache=on`, explicit cache use
+  regardless of size), each consumer in a fresh `Rscript` process; modes are
+  interleaved per consumer to reduce shared-host load drift;
 - metrics: wall/CPU time (`proc.time`), I/O byte counters
   (`/proc/self/io` on Linux: `rchar`/`wchar`/`read_bytes`/`write_bytes`;
   `NA` where unavailable), peak RSS (`VmHWM` on Linux; `NA` elsewhere), and a
@@ -323,9 +329,24 @@ Server / CI command (requires R and the workflow R packages):
 ```bash
 export PATH=/local/klimovKA/envs/rtrans/bin:$PATH
 python benchmarks/counts_cache_benchmark.py run \
-  --out-dir /tmp/rtrans_counts_bench \
-  --consumers 9 --samples 8 --genes 300 --disjoint-samples 2
+  --out-dir /tmp/rtrans_counts_bench_small \
+  --consumers 9 --samples 8 --genes 300 --disjoint-samples 2 \
+  --modes cache,direct,forced
+python benchmarks/counts_cache_benchmark.py run \
+  --out-dir /tmp/rtrans_counts_bench_medium \
+  --consumers 9 --samples 8 --genes 3000 --disjoint-samples 2 \
+  --modes cache,direct,forced
+python benchmarks/counts_cache_benchmark.py run \
+  --out-dir /tmp/rtrans_counts_bench_large \
+  --consumers 9 --samples 8 --genes 20000 --disjoint-samples 8 \
+  --modes cache,direct,forced
 ```
+
+Run each size 3 times and take medians; the shared server load varies enough
+that single-run elapsed differences below ~10% are not meaningful. Outputs
+include `status=bypassed` and `cache_auto_policy_decision` /
+`cache_auto_policy_threshold_bytes` columns so policy decisions can be audited
+without rerunning R.
 
 Outputs under `--out-dir`:
 
@@ -338,7 +359,7 @@ Outputs under `--out-dir`:
 - `counts_cache_benchmark.manifest.json` — status (`ok`/`partial`/`failed`/
   `empty`), issues, files/sizes, host/platform/R version/parameters/commands.
 
-Recorded server measurement (2026-12-18, `eimb2-internal`, R 4.5.3, 9
+Historical issue #10 measurement (2026-12-18, `eimb2-internal`, R 4.5.3, 9
 consumers, 8 samples, 300 genes, 2 disjoint samples; snapshot
 `benchmarks/baselines/counts_cache_measured.yaml`):
 
@@ -347,14 +368,33 @@ consumers, 8 samples, 300 genes, 2 disjoint samples; snapshot
 | overlapping | 8/1 | 1.408 | 1.188 | 4,921,141 | 6,902,001 | 93.51 / 93.25 | I/O: cache; elapsed: direct (small files) |
 | disjoint | 0/9 | 2.344 | 1.163 | 9,450,989 | 6,680,817 | 93.52 / 93.27 | direct |
 
-`all_matrices_equal=true` in both scenarios; cache hits avoid re-parsing but
-hash/publication overhead dominates for tiny fixtures and disjoint models.
-The cache remains opt-out via `counts.cache: "off"` (direct-read path), and
-`resources:` defaults are unchanged. Raw artifacts live under
-`/local/klimovKA/rtrans_trials/counts_cache_bench/`. No numbers are prefilled
-in code or defaults; regenerate with the command above after fixture/reader
-changes and review before recording. On Windows/without R only `generate` and
-the Python unit tests (`tests/test_counts_cache_benchmark.py`, fixture
+Adaptive policy measurement (issue #59; 2026-12-30, `eimb2-internal`, R 4.5.3,
+9 consumers, 3 repeated interleaved runs per size, medians; snapshot
+`benchmarks/baselines/counts_cache_auto_policy.yaml`, raw outputs under
+`/tmp/rtrans_issue59/` on the server):
+
+| Scenario (genes × samples) | Input bytes/consumer | Auto decision | Auto/direct elapsed ratio | Forced `on`/direct | Published |
+|---|---|---|---|---|---|
+| small overlapping (300 × 8) | 37,870 | bypassed ×9 | 0.998 | 1.21 | 0 |
+| small disjoint (300 × 2) | 9,473 | bypassed ×9 | 1.016 | 1.88 | 0 |
+| medium overlapping (3000 × 8) | 378,686 | bypassed ×9 | 0.985 | 1.18 | 0 |
+| medium disjoint (3000 × 2) | 94,656 | bypassed ×9 | 1.002 | 1.70 | 0 |
+| large overlapping (20000 × 8) | 2,525,108 | 1 miss + 8 hits | 0.996 (pooled 6 runs 0.965) | 0.97 | 1 |
+| large disjoint < threshold (20000 × 2) | 631,206 | bypassed ×9 | 1.033 | 1.85 | 0 |
+| large disjoint > threshold (20000 × 8) | 2,525,108 | 9 misses | 1.702 | 1.67 | 9 |
+
+`all_matrices_equal=true` in every scenario. Adaptive auto bypasses
+below-threshold inputs without fingerprint/publication, keeps cache overhead
+away from small/disjoint workloads, and preserves the normal cache path for
+larger overlapping consumers. Above-threshold disjoint consumers still pay
+fingerprint/publication overhead with no hits, so `counts.cache: "off"` remains
+the documented choice for known one-off/disjoint large workloads. For large
+overlapping inputs `rchar` is higher with cache hits because fingerprinting
+hashes all input files and reads `matrix.rds` (direct `fread` uses mmap);
+elapsed time is neutral-to-better. No numbers are prefilled in code or
+defaults; regenerate with the commands above after fixture/reader changes,
+run 3 repeats and review before recording. On Windows/without R only `generate`
+and the Python unit tests (`tests/test_counts_cache_benchmark.py`, fixture
 generation, summarisation, `NA` handling, manifest status) run; they do not
 claim R measurements. The cache is stored in an isolated `--out-dir/cache`
 directory during the benchmark (not in repository `resources/`). `runtime`

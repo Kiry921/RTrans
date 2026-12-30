@@ -67,7 +67,8 @@ build_args <- function(script, results_dir, samples_file, counts_dir,
     "--species", "arabidopsis", "--model", model, "--slug", slug,
     "--samples", samples_file,
     "--features", features, "--gene-sets", gene_sets,
-    "--merge-separator", ",", "--fractional-policy", "reject"
+    "--merge-separator", ",", "--fractional-policy", "reject",
+    "--counts-cache-auto-max-bytes", "0"
   )
   if (!is.null(counts_table)) {
     a <- c(a, "--counts-table", counts_table)
@@ -237,10 +238,10 @@ assert_true(identical(sm_design$stage, "design"), "design stage identifier")
 assert_true(identical(sm_design$status, "ok"), "design stage status ok")
 assert_true("cpm_matrix.tsv" %in% as_chr(sm_design$files), "design stage lists cpm_matrix.tsv")
 assert_true(is.list(sm_design$counts_cache) &&
-              as.character(sm_design$counts_cache$status) %in% c("hit", "miss", "fallback"),
+              as.character(sm_design$counts_cache$status) %in% c("hit", "miss", "fallback", "bypassed"),
             "design stage manifest records counts_cache status")
 assert_true(is.list(m_stage$counts_cache) &&
-              as.character(m_stage$counts_cache$status) %in% c("hit", "miss", "fallback"),
+              as.character(m_stage$counts_cache$status) %in% c("hit", "miss", "fallback", "bypassed"),
             "final modern_de manifest records counts_cache status")
 assert_true(is.character(m_stage$gene_universe_hash) &&
               nzchar(m_stage$gene_universe_hash),

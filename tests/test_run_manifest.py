@@ -310,6 +310,15 @@ class RunManifestProvenanceTests(unittest.TestCase):
                     "cache_bytes": 200, "published": True,
                 },
             }), encoding="utf-8")
+            wgcna_dir = res / "wgcna"
+            wgcna_dir.mkdir(parents=True)
+            (wgcna_dir / "wgcna.manifest.json").write_text(json.dumps({
+                "step": "wgcna",
+                "counts_cache": {
+                    "status": "bypassed", "mode": "auto", "input_bytes": 250,
+                    "cache_bytes": 0, "published": False,
+                },
+            }), encoding="utf-8")
             entry = root / "resources" / "cache" / "counts" / "key1"
             entry.mkdir(parents=True)
             (entry / "matrix.rds").write_bytes(b"x" * 10)
@@ -319,11 +328,12 @@ class RunManifestProvenanceTests(unittest.TestCase):
             }), encoding="utf-8")
             m = write_run(root, cfg, make_plan())["manifest"]
             cs = m["cache_summary"]
-            self.assertEqual(cs["reads"], 2)
+            self.assertEqual(cs["reads"], 3)
             self.assertEqual(cs["hits"], 1)
             self.assertEqual(cs["misses"], 1)
+            self.assertEqual(cs["bypassed"], 1)
             self.assertEqual(cs["published_entries"], 1)
-            self.assertEqual(cs["input_bytes_total"], 1500)
+            self.assertEqual(cs["input_bytes_total"], 1750)
             self.assertEqual(cs["input_bytes_avoided_by_hits"], 1000)
             self.assertEqual(cs["footprint"]["entry_count"], 1)
             self.assertEqual(cs["footprint"]["valid_count"], 1)

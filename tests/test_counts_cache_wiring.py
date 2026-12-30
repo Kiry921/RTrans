@@ -68,10 +68,16 @@ class CountsCacheConfigAndPlanTests(unittest.TestCase):
         cache_spec = schema["properties"]["counts"]["properties"]["cache"]
         self.assertEqual(cache_spec["enum"], ["auto", "on", "off"])
         self.assertEqual(cache_spec["default"], "auto")
+        threshold_spec = schema["properties"]["counts"]["properties"]["cache_auto_max_bytes"]
+        self.assertEqual(threshold_spec["type"], "integer")
+        self.assertEqual(threshold_spec["minimum"], 0)
+        self.assertEqual(threshold_spec["default"], 1048576)
         cfg = yaml.safe_load((ROOT / "config" / "config.yaml").read_text(encoding="utf-8"))
         self.assertEqual(cfg["counts"]["cache"], "auto")
+        self.assertEqual(cfg["counts"]["cache_auto_max_bytes"], 1048576)
         converter = (ROOT / "bin" / "rtrans-params-to-yaml.py").read_text(encoding="utf-8")
         self.assertIn('"cache": "auto"', converter)
+        self.assertIn('"cache_auto_max_bytes": 1048576', converter)
 
     def test_config_validation_modes(self):
         validate_workflow_config(self._cfg(), ROOT)
@@ -84,6 +90,12 @@ class CountsCacheConfigAndPlanTests(unittest.TestCase):
         with self.assertRaises(ValueError) as ctx:
             validate_workflow_config(cfg, ROOT)
         self.assertIn("counts.cache", str(ctx.exception))
+        for bad in (-1, "65536", True, 1.5):
+            cfg = self._cfg()
+            cfg["counts"]["cache_auto_max_bytes"] = bad
+            with self.assertRaises(ValueError) as ctx:
+                validate_workflow_config(cfg, ROOT)
+            self.assertIn("cache_auto_max_bytes", str(ctx.exception))
 
     def test_analysis_plan_inputs_include_cache_mode(self):
         plan = build_analysis_plan(self._cfg(), ROOT)
@@ -109,6 +121,8 @@ class CountsCacheWiringTests(unittest.TestCase):
         common = (ROOT / "workflow" / "rules" / "common.smk").read_text(encoding="utf-8")
         self.assertIn("def counts_cache_mode():", common)
         self.assertIn("counts.get(\"cache\", \"auto\")", common)
+        self.assertIn("def counts_cache_auto_max_bytes():", common)
+        self.assertIn("counts.get(\"cache_auto_max_bytes\", 1048576)", common)
         qc_inputs = common[common.index("def qc_inputs("):common.index("def qc_targets(")]
         self.assertIn('"count_cache.R"', qc_inputs)
         design_inputs = common[common.index("def modern_de_inputs("):
@@ -117,7 +131,12 @@ class CountsCacheWiringTests(unittest.TestCase):
         for smk_name in ("qc.smk", "modern_de.smk", "wgcna.smk"):
             smk = (ROOT / "workflow" / "rules" / smk_name).read_text(encoding="utf-8")
             self.assertIn("counts_cache = counts_cache_mode()", smk, smk_name)
+            self.assertIn("counts_cache_auto_max_bytes = counts_cache_auto_max_bytes()", smk, smk_name)
             self.assertIn("--counts-cache {params.counts_cache:q}", smk, smk_name)
+            self.assertIn(
+                "--counts-cache-auto-max-bytes {params.counts_cache_auto_max_bytes}",
+                smk, smk_name,
+            )
         wgcna = (ROOT / "workflow" / "rules" / "wgcna.smk").read_text(encoding="utf-8")
         self.assertIn('"count_cache.R"', wgcna)
 
@@ -130,6 +149,8 @@ class CountsCacheWiringTests(unittest.TestCase):
         design_impl = (scripts / "modern_de_design_impl.R").read_text(encoding="utf-8")
         self.assertIn("read_counts_validated_cached(", design_impl)
         self.assertIn("resolve_counts_cache_mode(args", design_impl)
+        self.assertIn("resolve_counts_cache_auto_max_bytes(args)", design_impl)
+        self.assertIn("auto_max_bytes = counts_cache_auto_max_bytes", design_impl)
         self.assertIn("counts_cache = counts_cache", design_impl)
         manifest_impl = (scripts / "modern_de_manifest_impl.R").read_text(encoding="utf-8")
         self.assertIn("counts_cache = if (!is.null(counts_cache))", manifest_impl)
@@ -140,6 +161,8 @@ class CountsCacheWiringTests(unittest.TestCase):
             self.assertIn(f'context = "{context}"', text, name)
             self.assertIn("counts_cache = counts_cache", text, name)
             self.assertIn("counts_cache_log_line(counts_cache)", text, name)
+            self.assertIn("resolve_counts_cache_auto_max_bytes(args)", text, name)
+            self.assertIn("auto_max_bytes = counts_cache_auto_max_bytes", text, name)
         wgcna = (scripts / "step_wgcna.R").read_text(encoding="utf-8")
         self.assertIn('status = "not_used"', wgcna)
         qc = (scripts / "step_qc.R").read_text(encoding="utf-8")
@@ -162,6 +185,13 @@ class CountsCacheWiringTests(unittest.TestCase):
             "sample_map",
             "merge_policy",
             "fractional_policy",
+            "COUNTS_CACHE_AUTO_POLICY_VERSION",
+            "COUNTS_CACHE_AUTO_SMALL_MAX_BYTES",
+            "counts_cache_input_stats <- function(",
+            "counts_cache_auto_policy_decision <- function(",
+            "resolve_counts_cache_auto_max_bytes <- function(",
+            "bypass_small_input",
+            "auto_policy",
         ):
             self.assertIn(needle, text, needle)
         self.assertIn("incomplete cache entry", text)
@@ -171,6 +201,7 @@ class CountsCacheWiringTests(unittest.TestCase):
         self.assertIn("RTRANS_COUNTS_CACHE_DIR", text)
         self.assertIn('status = "disabled"', text)
         self.assertIn('status <- "fallback"', text)
+        self.assertIn('"bypassed"', text)
         self.assertIn("read_counts_validated(", text)
         self.assertIn("file.rename(tmp, final)", text)
 
@@ -185,6 +216,11 @@ class CountsCacheWiringTests(unittest.TestCase):
         text = (ROOT / "workflow" / "scripts" / "run_manifest.py").read_text(encoding="utf-8")
         self.assertIn("counts_cache_fallback", text)
         self.assertIn('cache_info.get("status") == "fallback"', text)
+        cache_py = (ROOT / "workflow" / "scripts" / "rtrans_core" / "cache.py").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn('"bypassed"', cache_py)
+        self.assertIn('"bypassed": statuses["bypassed"]', cache_py)
 
     def test_ci_runs_r_cache_tests_with_digest(self):
         ci_text = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")

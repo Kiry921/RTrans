@@ -206,16 +206,21 @@ Snakemake. Full options and JSON contracts are documented in
   precedence over merged parts consistently in the DAG, `modern_de`, QC and
   WGCNA.
 - `counts.cache` (`auto` default, `"on"`, `"off"`) controls the shared validated
-  raw-counts cache under `resources/cache/counts/`: `auto` reads/publishes and
-  falls back to direct validation with an explicit warning/status on a bad
-  cache; `"on"` requires a valid cache (error instead of fallback); `"off"`
-  performs direct validation only. YAML 1.1 parses unquoted `on`/`off` as
-  booleans, so quote these values. Lifecycle commands
+  raw-counts cache under `resources/cache/counts/`: `auto` is adaptive since
+  issue #59 — inputs below `counts.cache_auto_max_bytes` (default 1 MiB =
+  `1048576`; set `0` to disable the bypass) perform a direct validated read
+  with `status="bypassed"` without fingerprinting/publication, while larger
+  inputs read/publish the cache and fall back to direct validation with an
+  explicit warning/status on a bad cache; `"on"` ignores the threshold and
+  requires a valid cache (error instead of fallback); `"off"` performs direct
+  validation only. YAML 1.1 parses unquoted `on`/`off` as booleans, so quote
+  these values. Lifecycle commands
   (`python bin/rtrans-cache.py list|info|prune`, dry-run by default, TTL/size/
   entry LRU policies, atomic deletion, in-use lock protection) and
-  `run_manifest.json` `cache_summary` footprint/hit-miss savings are documented
-  in `docs/cache_management.md`; use `"off"` for one-off small/disjoint
-  workloads.
+  `run_manifest.json` `cache_summary` footprint/hit-miss/`bypassed` counters
+  are documented in `docs/cache_management.md`; use `"off"` for one-off
+  single-consumer/disjoint workloads, `"on"` to force caching on small inputs,
+  and keep `"auto"` for multi-model/QC/WGCNA runs and cross-run reuse.
 
 ### Organisms, annotations and gene sets
 
@@ -654,9 +659,13 @@ Common problems and explicit contracts:
   silent zero-fill.
 - **Descriptive two-sample models:** have log2FC only, no p-values; they are
   excluded from inferential ranking/volcano and marked `descriptive`.
-- **Cache warnings/lifecycle:** `counts.cache: auto` falls back with explicit
-  `counts_cache` status/warning; use `"off"` for one-off/disjoint runs or
-  `"on"` to fail hard on cache problems.
+- **Cache warnings/lifecycle:** `counts.cache: auto` bypasses the cache for
+  inputs below `counts.cache_auto_max_bytes` (default 1 MiB, reported as
+  `status="bypassed"` + `auto_policy`) and otherwise falls back with explicit
+  `counts_cache` status/warning; use `"off"` for one-off/disjoint runs (or
+  larger disjoint workloads), `"on"` to force caching and fail hard on cache
+  problems, or `cache_auto_max_bytes: 0` to restore always-use-cache in
+  `auto`.
 - **Metadata errors (opt-in):** missing required columns/codes, conflicting
   event-time/censoring codes, unknown time units, duplicate subject ×
   timepoint/condition cells or missing reference levels are explicit errors or

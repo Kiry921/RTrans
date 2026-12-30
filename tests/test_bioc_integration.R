@@ -166,6 +166,7 @@ run_modern <- function(name, results_dir, model, slug, features, model_spec,
     "--species", species, "--model", model, "--slug", slug,
     "--samples", samples_file, "--counts-table", counts,
     "--features", features, "--gene-sets", "none",
+    "--counts-cache-auto-max-bytes", "0",
     "--model-spec-b64", spec_b64(model_spec)
   )
   if (!is.null(organism_profile)) {
@@ -182,6 +183,7 @@ run_wgcna <- function(name, results_dir, species = "arabidopsis",
     "--species", species, "--groups", groups, "--samples", samples_file,
     "--counts-table", counts_table, "--counts-suffix", ".txt",
     "--merge-separator", ",", "--fractional-policy", "reject",
+    "--counts-cache-auto-max-bytes", "0",
     "--max-genes", as.character(max_genes),
     "--min-module-size", as.character(min_module_size),
     "--merge-cut", as.character(merge_cut),
@@ -617,7 +619,7 @@ run_suite <- function() {
   mw <- read_manifest(wgcna_manifest_path)
   assert_true(identical(mw$step, "wgcna"), "WGCNA manifest step recorded")
   assert_true(is.list(mw$counts_cache) &&
-                as.character(mw$counts_cache$status) %in% c("hit", "miss", "fallback"),
+                as.character(mw$counts_cache$status) %in% c("hit", "miss", "fallback", "bypassed"),
               "WGCNA manifest records counts_cache status")
   assert_true(all(c("Condition", "Batch") %in% as_chr(mw$traits)),
               "WGCNA traits include Condition and Batch")
@@ -684,7 +686,7 @@ run_suite <- function() {
   assert_true(is_null_or_na(m_plain$legacy_cpm_alignment),
               "no legacy CPM alignment recorded when CPMs.tsv is absent")
   assert_true(is.list(m_plain$counts_cache) &&
-                as.character(m_plain$counts_cache$status) %in% c("hit", "miss", "fallback"),
+                as.character(m_plain$counts_cache$status) %in% c("hit", "miss", "fallback", "bypassed"),
               "modern_de manifest records counts_cache status")
 
   res_legacy_cpm <- file.path(work, "results_legacy_cpm")

@@ -411,6 +411,7 @@ counts_table <- args[["counts-table"]]
 merge_sep <- normalize_merge_separator(args[["merge-separator"]], default = ",")
 fractional_policy <- normalize_fractional_policy(args[["fractional-policy"]])
 counts_cache_mode <- resolve_counts_cache_mode(args, default = "auto")
+counts_cache_auto_max_bytes <- resolve_counts_cache_auto_max_bytes(args)
 
 counts <- read_counts_validated_cached(
   sample_ids, root,
@@ -420,7 +421,8 @@ counts <- read_counts_validated_cached(
   merge_sep = merge_sep,
   fractional_policy = fractional_policy,
   context = "qc",
-  cache_mode = counts_cache_mode
+  cache_mode = counts_cache_mode,
+  auto_max_bytes = counts_cache_auto_max_bytes
 )
 counts_cache <- attr(counts, "counts_cache")
 if (is.null(counts_cache)) {

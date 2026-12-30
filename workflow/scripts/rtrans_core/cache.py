@@ -31,7 +31,9 @@ HIDDEN_PREFIXES = (".tmp-", ".invalid-", ".prune-")
 LOCK_PREFIX = ".in-use-"
 DEFAULT_LOCK_STALE_SECONDS = 600
 DEFAULT_MIN_AGE_SECONDS = 300
-DEFAULT_AUTO_SMALL_INPUT_BYTES = 65536
+# Keep in sync with count_cache.R COUNTS_CACHE_AUTO_SMALL_MAX_BYTES and the
+# default counts.cache_auto_max_bytes schema default (issue #59).
+DEFAULT_AUTO_SMALL_INPUT_BYTES = 1048576
 DEFAULT_AUTO_SMALL_INPUT_FILES = 16
 
 
@@ -581,7 +583,7 @@ def summarize_cache_usage(
 ) -> dict:
     """Aggregate cache statuses from step manifests and cache-store footprint."""
     infos = [i for i in (cache_infos or []) if isinstance(i, dict)]
-    statuses = {"hit": 0, "miss": 0, "fallback": 0, "disabled": 0, "other": 0}
+    statuses = {"hit": 0, "miss": 0, "fallback": 0, "disabled": 0, "bypassed": 0, "other": 0}
     published_entries = 0
     input_bytes_total = 0
     input_bytes_avoided = 0
@@ -632,6 +634,7 @@ def summarize_cache_usage(
         "misses": statuses["miss"],
         "fallbacks": statuses["fallback"],
         "disabled": statuses["disabled"],
+        "bypassed": statuses["bypassed"],
         "other": statuses["other"],
         "published_entries": published_entries,
         "input_bytes_total": input_bytes_total,
