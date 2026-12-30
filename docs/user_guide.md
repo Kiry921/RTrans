@@ -569,15 +569,27 @@ Key steps at a glance:
   `cross_model.html` and manifest. Comparability fingerprints (issue #39) for
   design, covariates, sample set and gene universe use a warn-and-retain policy:
   incomparable pairs are flagged and kept unless you filter `comparable == TRUE`.
-- **`gene_lookup` (issue #19):** offline search/gene card across all active
-  models. `results/gene_lookup/gene_lookup.html` plus `gene_lookup_data.json`,
-  `gene_index.tsv`, `gene_aliases.tsv`, gene DE/expression/WGCNA/external-link
-  tables and `gene_lookup.manifest.json`. Ambiguous symbols return candidate
-  lists; unknown IDs give explicit `not found`; non-inferencial two-sample
-  results stay marked descriptive (no fake p-values). When `gene_families`
-  ran, gene cards also show a **Gene families** section with membership per
-  source and links to the family anchors in `../index.html`, and
-  `gene_families.tsv` is exported.
+- **`gene_lookup` (issue #19, expanded by #78/#79):** offline search/gene card
+  across all active models. `results/gene_lookup/gene_lookup.html` plus
+  `gene_lookup_data.json`, `gene_index.tsv`, `gene_aliases.tsv`, gene
+  DE/expression/WGCNA/external-link tables and `gene_lookup.manifest.json`.
+  Ambiguous symbols return candidate lists; unknown IDs give explicit
+  `not found`; non-inferencial two-sample results stay marked descriptive (no
+  fake p-values). Issue #79 adds documented structured/faceted queries
+  (`model:`, `method:`, `padj<0.05`, `|log2FC|>=1`, `direction:`,
+  `family:`, `family_source:`, `orthogroup:`, `panel:`, `consensus:` with
+  quoted values, escapes, AND default and uppercase `OR`), bulk pasted/uploaded
+  gene lists with mapped/unmapped/ambiguous/duplicate table and
+  `gene_lookup_bulk_results.tsv`, explicit result/bulk/selection caps shown in
+  the UI and `gene_lookup.manifest.json`, deep links
+  (`?gene=`, `?q=`, `?query=`, `?panel=`, `?family=`, `?orthogroup=`,
+  `?model=`, ...), row checkboxes with selected-gene TSV/ID exports and a
+  reproducible `bin/rtrans-gene-panel --genes-file` command. When
+  `gene_families` ran, gene cards also show a **Gene families** section with
+  membership per source and links to the family anchors in `../index.html`,
+  and `gene_families.tsv` is exported. See
+  [gene search](gene_search.md) for the exact grammar, semantics, caps and URL
+  contract.
 - **`gene_families` (issue #60, `steps.gene_families` default true):** resolves
   external gene-family resources with caching and provenance (HGNC Gene Groups
   for human, Ensembl BioMart paralogues for Ensembl organisms, eggNOG/PFAM/
@@ -590,9 +602,11 @@ Key steps at a glance:
   aggregates biological findings (shared/robust hits, top effects, method
   disagreements, family candidates; inferential models only) and QC/data
   findings, provides a gene-family browser (source switcher, family cards,
-  links to gene cards) and links to every existing detailed report. Thresholds
-  and caps live under `overview:`; all truncation is recorded in the manifest.
-  See [overview and gene families](overview_and_gene_families.md).
+  links to gene cards and a filtered `gene_lookup.html?query=family_source:...
+  family:...` view; model-specific findings link with `gene` + `model`) and
+  links to every existing detailed report. Thresholds and caps live under
+  `overview:`; all truncation is recorded in the manifest. See [overview and
+  gene families](overview_and_gene_families.md).
 - **`dashboard` (issue #18):** self-contained offline HTML/JS with searchable
   tables, linked model/method selection, volcano/heatmap controls, static
   `<noscript>` fallback and explicit caps/truncation recorded in

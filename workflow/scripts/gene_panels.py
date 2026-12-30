@@ -48,12 +48,14 @@ import csv
 import gzip
 import json
 import math
+import os
 import re
 import shutil
 import sys
 from collections import Counter, OrderedDict, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import quote
 
 try:  # Keep module importable for config validation without xlsxwriter.
     import xlsxwriter
@@ -887,6 +889,93 @@ def _parse_gene_set_file(path, *, entry_id, gene_col, term_col, name_col,
                 term_namespaces.setdefault(tid, ns)
             n_rows += 1
     return by_gene, term_names, term_namespaces, n_rows
+
+
+def load_genes_file(path):
+    """Read selected gene IDs from a gene_lookup selection TSV/first column/list.
+
+    Accepted formats:
+      * TSV with a ``gene_id`` (or ``gene``/``id``) header column; that column is
+        used (the UI selection export has ``gene_id`` first);
+      * any tab-separated file without a recognized header: first column;
+      * plain text with one gene ID per line.
+
+    Blank lines and ``#`` comments are ignored; duplicates are counted and
+    dropped preserving first-seen order. Missing/empty files raise ValueError.
+    """
+    p = Path(path)
+    if not p.is_file():
+        raise ValueError(f"--genes-file not found: {p}")
+    try:
+        text = p.read_text(encoding="utf-8-sig")
+    except Exception as exc:
+        raise ValueError(f"cannot read --genes-file {p}: {exc}") from exc
+    lines = text.splitlines()
+    genes = []
+    seen = set()
+    header = None
+    column_index = 0
+    n_empty = 0
+    n_duplicates = 0
+    n_rows = 0
+    started = False
+    header_keys = {"gene_id", "geneid", "gene", "id"}
+    for raw in lines:
+        if not raw.strip() or raw.lstrip().startswith("#"):
+            continue
+        cells = raw.split("\t")
+        if not started:
+            started = True
+            norm_cells = [c.strip().lower() for c in cells]
+            match_idx = next(
+                (i for i, c in enumerate(norm_cells) if c in header_keys), None
+            )
+            if len(cells) > 1 and match_idx is not None:
+                header = [c.strip() for c in cells]
+                column_index = match_idx
+                continue
+            if len(cells) == 1 and norm_cells[0] in header_keys:
+                header = [cells[0].strip()]
+                column_index = 0
+                continue
+        n_rows += 1
+        value = cells[column_index].strip() if column_index < len(cells) else ""
+        if not value:
+            n_empty += 1
+            continue
+        if value in seen:
+            n_duplicates += 1
+            continue
+        seen.add(value)
+        genes.append(value)
+    if not genes:
+        raise ValueError(
+            f"--genes-file {p} contains no gene IDs"
+            + (f" (header={header}, column_index={column_index})" if header else "")
+        )
+    return {
+        "path": str(p),
+        "genes": genes,
+        "n_genes": len(genes),
+        "n_rows": n_rows,
+        "n_empty": n_empty,
+        "n_duplicates": n_duplicates,
+        "header": header,
+        "column_index": column_index,
+        "sha256": sha256_file(p),
+        "size_bytes": p.stat().st_size,
+    }
+
+
+def _gene_lookup_panel_url(out_dir, results_dir, panel_id):
+    """Relative URL from gene_panels output dir to filtered gene_lookup page."""
+    gl_html = Path(results_dir) / "gene_lookup" / "gene_lookup.html"
+    try:
+        rel = os.path.relpath(str(gl_html), str(out_dir))
+    except Exception:
+        rel = "../gene_lookup/gene_lookup.html"
+    rel = rel.replace("\\", "/")
+    return f"{rel}?query={quote('panel:' + str(panel_id), safe='')}"
 
 
 def load_gene_sets(root, results_dir, config=None, explicit_go=None,
@@ -1751,6 +1840,16 @@ def _write_readme_sheet(wb, panel, meta, warnings, locale="en"):
         ("h", tr("gp.h.limits")),
         ("p", tr("gp.p.limits")),
     ]
+    if meta.get("gene_lookup_url"):
+        lines.append(("p", tr("gp.gene_lookup_url", url=meta["gene_lookup_url"])))
+    if meta.get("selection_source"):
+        sel = meta["selection_source"]
+        lines.append((
+            "p",
+            tr("gp.p.selection") + " Selection source: "
+            + str(sel.get("display_path") or sel.get("path") or "")
+            + f" (n_genes={sel.get('n_genes')}, sha256={sel.get('sha256')})",
+        ))
     for kind, text in lines:
         if kind == "title":
             ws.write_row(0, 0, [text], title)
@@ -2534,7 +2633,12 @@ def _build_panel_outputs(*, root, out_dir, panel, selected, active_panel_ids,
             "thresholds_source", "gene_panels.padj_threshold/lfc_threshold"
         ),
         "method_labels": [label for _key, label, _file in METHODS],
+        "gene_lookup_url": _gene_lookup_panel_url(
+            out_dir, options.get("_results_dir") or "results", pid
+        ),
     }
+    if options.get("_selection_source"):
+        meta["selection_source"] = dict(options["_selection_source"])
     panel_info_consensus = {
         "enabled": meta["consensus_enabled"],
         "min_methods": meta["consensus_min_methods"],
@@ -2622,8 +2726,21 @@ def _build_panel_outputs(*, root, out_dir, panel, selected, active_panel_ids,
         "counts": counts,
         "enrichment_rows_by_type": enrich_counts,
         "consensus": panel_info_consensus,
+        "gene_lookup_url": meta.get("gene_lookup_url"),
         "warnings": warnings,
     }
+    if meta.get("selection_source"):
+        sel = meta["selection_source"]
+        panel_info["selection_source"] = {
+            "path": sel.get("path"),
+            "sha256": sel.get("sha256"),
+            "size_bytes": sel.get("size_bytes"),
+            "n_genes": sel.get("n_genes"),
+            "n_duplicates": sel.get("n_duplicates"),
+            "n_empty": sel.get("n_empty"),
+            "header": sel.get("header"),
+            "column_index": sel.get("column_index"),
+        }
     return panel_info, warnings
 
 
@@ -2634,7 +2751,7 @@ def generate_gene_panels(root, results_dir, *, out_dir=None, config=None,
                          config_path=None, options=None, models=None,
                          panel_ids=None, extra_panels=None,
                          annotation_path=None, go_tsv=None, interpro_tsv=None,
-                         clean=True, locale=None):
+                         clean=True, locale=None, selection_file=None):
     """Generate gene-panel workbooks/TSVs/manifest and return (manifest, out_dir)."""
     root = Path(root).resolve()
     results_dir = Path(results_dir)
@@ -2680,6 +2797,13 @@ def generate_gene_panels(root, results_dir, *, out_dir=None, config=None,
             entry["details"] = details
         warnings.append(entry)
 
+    selection_info = None
+    if selection_file:
+        selection_info = load_genes_file(selection_file)
+        selection_info["source_path"] = selection_info["path"]
+        selection_info["display_path"] = display_path(selection_info["path"], root)
+        selection_info["path"] = selection_info["display_path"]
+
     models_resolved = resolve_models(results_dir, cfg, models)
     for m in models_resolved:
         m["design_formula"] = ""
@@ -2704,6 +2828,20 @@ def generate_gene_panels(root, results_dir, *, out_dir=None, config=None,
             "organism annotation table was not found; panel selection relies on "
             "GO/InterPro terms and explicit genes",
         )
+    if selection_info:
+        missing_sel = [
+            g for g in selection_info["genes"] if g not in annotations
+        ]
+        if missing_sel:
+            warn(
+                "selection_genes_missing_from_annotation",
+                (
+                    f"{len(missing_sel)} selected gene ID(s) from selection file are "
+                    "absent from the annotation table; kept as explicit genes with "
+                    "explicit NA annotation fields: " + ", ".join(missing_sel[:10])
+                ),
+                details={"n_missing": len(missing_sel), "genes": missing_sel[:50]},
+            )
     (gene_to_terms, _term_to_genes, term_names, _term_ns,
      gs_sources, gs_warn) = load_gene_sets(
         root, results_dir, cfg, explicit_go=go_tsv, explicit_interpro=interpro_tsv
@@ -2734,6 +2872,16 @@ def generate_gene_panels(root, results_dir, *, out_dir=None, config=None,
     plan_path = results_dir / "analysis_plan.json"
     if plan_path.is_file():
         input_records.append(_source_record(root, "analysis_plan", plan_path))
+    if selection_info:
+        input_records.append(_source_record(
+            root, "gene_selection_file", selection_info.get("source_path"),
+            note=(
+                f"n_genes={selection_info['n_genes']}; "
+                f"n_duplicates={selection_info['n_duplicates']}; "
+                f"header={selection_info.get('header')}; "
+                f"column_index={selection_info.get('column_index')}"
+            ),
+        ))
     if ann_path and Path(ann_path).is_file():
         input_records.append(_source_record(root, "annotation", ann_path))
     for src in gs_sources:
@@ -2796,6 +2944,8 @@ def generate_gene_panels(root, results_dir, *, out_dir=None, config=None,
         "_results_dir": str(results_dir),
         "_consensus_policy": consensus_policy,
     }
+    if selection_info:
+        panel_options["_selection_source"] = selection_info
     panels_manifest = OrderedDict()
     all_files = []
     for pid in output_ids:
@@ -2875,8 +3025,18 @@ def generate_gene_panels(root, results_dir, *, out_dir=None, config=None,
         readme_lines.append(
             f"- {pid}: {info['label']}; genes={info['n_genes']}; "
             f"models={info['n_models']}; DE_significant={info['n_de_significant']}; "
-            f"DE_full={info['n_de_full']}; DE_full_sheet={info['de_full_sheet_included']}"
+            f"DE_full={info['n_de_full']}; DE_full_sheet={info['de_full_sheet_included']}; "
+            f"gene_lookup={info.get('gene_lookup_url')}"
         )
+    if selection_info:
+        readme_lines.extend([
+            "",
+            "Selected genes source:",
+            f"- file: {selection_info['display_path']}",
+            f"- n_genes={selection_info['n_genes']}; n_duplicates={selection_info['n_duplicates']}; "
+            f"n_empty={selection_info['n_empty']}; header={selection_info.get('header')}; "
+            f"column_index={selection_info.get('column_index')}; sha256={selection_info['sha256']}",
+        ])
     readme_path = out_dir / "README.txt"
     readme_text = "\n".join(readme_lines).replace("{p}", str(norm["padj_threshold"])).replace("{l}", str(norm["lfc_threshold"])) + "\n"
     with open(readme_path, "w", encoding="utf-8", newline="\n") as fh:
@@ -2944,6 +3104,24 @@ def generate_gene_panels(root, results_dir, *, out_dir=None, config=None,
         "inputs": {
             "annotation": display_path(ann_path, root) if ann_path else None,
             "annotation_exists": bool(ann_path and Path(ann_path).is_file()),
+            "selection_file": (
+                selection_info["display_path"] if selection_info else None
+            ),
+            "selection": (
+                {
+                    "file": selection_info["display_path"],
+                    "sha256": selection_info["sha256"],
+                    "size_bytes": selection_info["size_bytes"],
+                    "n_genes": selection_info["n_genes"],
+                    "n_rows": selection_info["n_rows"],
+                    "n_duplicates": selection_info["n_duplicates"],
+                    "n_empty": selection_info["n_empty"],
+                    "header": selection_info.get("header"),
+                    "column_index": selection_info.get("column_index"),
+                    "genes": list(selection_info["genes"]),
+                }
+                if selection_info else None
+            ),
             "gene_set_sources": [
                 {"path": display_path(s["path"], root), "collection": s.get("collection"),
                  "n_rows": s.get("n_rows"), "n_terms": s.get("n_terms")}
@@ -2958,6 +3136,29 @@ def generate_gene_panels(root, results_dir, *, out_dir=None, config=None,
             },
             "provenance_sources": input_records,
         },
+        "links": {
+            "gene_lookup_html": (
+                _gene_lookup_panel_url(out_dir, results_dir, output_ids[0]).split("?")[0]
+                if output_ids else None
+            ),
+            "panel_gene_lookup_urls": {
+                pid: info.get("gene_lookup_url")
+                for pid, info in panels_manifest.items()
+            },
+        },
+        "selection": (
+            {
+                "file": selection_info["display_path"],
+                "sha256": selection_info["sha256"],
+                "n_genes": selection_info["n_genes"],
+                "n_duplicates": selection_info["n_duplicates"],
+                "n_empty": selection_info["n_empty"],
+                "header": selection_info.get("header"),
+                "column_index": selection_info.get("column_index"),
+                "genes": list(selection_info["genes"]),
+            }
+            if selection_info else None
+        ),
         "warnings": warnings,
         "fallbacks": [],
     }
@@ -2993,6 +3194,13 @@ def _cli_parser():
     ap.add_argument("--go-terms", default=None, help="comma-separated GO term ids for ad-hoc panel")
     ap.add_argument("--interpro-terms", default=None, help="comma-separated InterPro term ids for ad-hoc panel")
     ap.add_argument("--genes", default=None, help="comma-separated explicit gene ids for ad-hoc panel")
+    ap.add_argument(
+        "--genes-file", default=None,
+        help=(
+            "path to gene IDs file for an ad-hoc panel: gene_lookup selection TSV "
+            "(gene_id column/first column), first tab column, or one ID per line"
+        ),
+    )
     ap.add_argument("--padj-threshold", type=float, default=None)
     ap.add_argument("--lfc-threshold", type=float, default=None)
     ap.add_argument("--include-self-clusters", action="store_true",
@@ -3025,14 +3233,27 @@ def _main(argv=None):
     cfg = load_config_yaml(args.config) if args.config else {}
     extra_panels = {}
     adhoc_panel_id = None
-    if any([args.annotation_regex, args.go_terms, args.interpro_terms, args.genes]):
+    selection_info = None
+    if args.genes_file:
+        try:
+            selection_info = load_genes_file(args.genes_file)
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+    if any([args.annotation_regex, args.go_terms, args.interpro_terms, args.genes,
+            args.genes_file]):
         adhoc_panel_id = args.panel[0] if args.panel else "custom"
+        explicit_genes = _as_list(args.genes)
+        if selection_info:
+            for gid in selection_info["genes"]:
+                if gid not in explicit_genes:
+                    explicit_genes.append(gid)
         extra_panels[adhoc_panel_id] = {
             "label": f"Custom panel {adhoc_panel_id}",
             "annotation_regex": args.annotation_regex or [],
             "go_terms": _as_list(args.go_terms),
             "interpro_terms": _as_list(args.interpro_terms),
-            "explicit_genes": _as_list(args.genes),
+            "explicit_genes": explicit_genes,
         }
     options = {}
     if args.padj_threshold is not None:
@@ -3085,6 +3306,7 @@ def _main(argv=None):
             interpro_tsv=args.interpro_tsv,
             clean=True,
             locale=args.locale,
+            selection_file=args.genes_file,
         )
     except Exception as exc:
         print(f"error: {exc}", file=sys.stderr)

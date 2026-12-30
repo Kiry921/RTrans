@@ -305,10 +305,26 @@ details summary { cursor: pointer; }
     }
     return null;
   }
-  function geneLink(geneId) {
+  function geneLink(geneId, modelSlug) {
     var base = sourceHrefById("gene_lookup");
     if (!base) { return null; }
-    return base + "?gene=" + encodeURIComponent(geneId);
+    var url = base + "?gene=" + encodeURIComponent(geneId);
+    if (modelSlug) { url += "&model=" + encodeURIComponent(modelSlug); }
+    return url;
+  }
+  function quoteQueryValue(v) {
+    var s = String(v == null ? "" : v);
+    return '"' + s.replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"';
+  }
+  function familyLookupLink(item) {
+    var base = sourceHrefById("gene_lookup");
+    if (!base) { return null; }
+    var parts = [];
+    if (item.family_source) {
+      parts.push("family_source:" + quoteQueryValue(item.family_source));
+    }
+    parts.push("family:" + quoteQueryValue(item.family_id));
+    return base + "?query=" + encodeURIComponent(parts.join(" "));
   }
   function relLinkOrText(href, text) {
     if (!href) { return text; }
@@ -862,6 +878,12 @@ details summary { cursor: pointer; }
     }
     card.appendChild(el("p", "help",
       "__TJ_seg.s365__"));
+    var famLookupHref = familyLookupLink(item);
+    if (famLookupHref) {
+      var famLookupP = el("p", "small");
+      famLookupP.appendChild(linkNode(famLookupHref, "__TJ_seg.s615__"));
+      card.appendChild(famLookupP);
+    }
     if (item.members_truncated) {
       card.appendChild(el("p", "small",
         "__TJ_seg.s366__" + fmtInt(item.members_embedded) + "__TJ_seg.s096__" + fmtInt(item.members_total) +

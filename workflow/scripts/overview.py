@@ -1391,11 +1391,14 @@ class OverviewBuilder:
             st = next((e for e in self.report_status if e["id"] == f"model_report:{slug}"), None)
             m["report_status"] = st["status"] if st else "missing"
 
-    def _gene_link(self, gene_id):
+    def _gene_link(self, gene_id, model=None):
         base = self.href_by_id.get("gene_lookup")
         if not base:
             return None
-        return f"{base}?gene={quote(str(gene_id), safe='')}"
+        url = f"{base}?gene={quote(str(gene_id), safe='')}"
+        if model:
+            url += f"&model={quote(str(model), safe='')}"
+        return url
 
     # ------------------------------------------------------------------
     # QC
@@ -3215,7 +3218,7 @@ class OverviewBuilder:
                         src_kind,
                         src_file,
                         src_manifest,
-                        self._gene_link(gid),
+                        self._gene_link(gid, model=sig_slugs[0] if len(sig_slugs) == 1 else None),
                         discriminator={},
                     )
                 )
@@ -3290,7 +3293,7 @@ class OverviewBuilder:
                         src_kind,
                         src_file,
                         src_manifest,
-                        self._gene_link(gid),
+                        self._gene_link(gid, model=slug),
                         discriminator={"model_slug": slug, "dataset": "top_effect"},
                     )
                 )
@@ -3393,7 +3396,7 @@ class OverviewBuilder:
                     agr_src_kind,
                     agr_src_file,
                     agr_src_manifest,
-                    self._gene_link(gid),
+                    self._gene_link(gid, model=slug),
                     discriminator={
                         "model_slug": slug,
                         "method_key_a": ka,
@@ -3459,7 +3462,7 @@ class OverviewBuilder:
                     c_kind,
                     c_file,
                     c_manifest,
-                    self._gene_link(gid),
+                    self._gene_link(gid, model=slug),
                     discriminator={
                         "model_slug": slug,
                         "consensus_status": status,

@@ -173,6 +173,41 @@ JSON/карточку гена и пишет аддитивную таблицу
 `gene_id` не создают новых записей. При включённом шаге манифест панелей
 является входом/зависимостью `gene_lookup`.
 
+## Выбранные гены из gene_lookup и глубокие ссылки (issue #79)
+
+В `gene_lookup.html` отметьте гены в результатах поиска/пакетного списка и
+экспортируйте `gene_lookup_selection.tsv` (первая колонка `gene_id`) или
+`gene_lookup_selection_ids.txt` (по одному ID в строке). Готовую команду можно
+скопировать из блока выбора; CLI `bin/rtrans-gene-panel` принимает
+`--genes-file PATH` и создаёт пользовательскую панель/workbook:
+
+```bash
+python bin/rtrans-gene-panel --results results --config config/config.yaml \
+  --out results/gene_panels_custom --panel custom \
+  --genes-file gene_lookup_selection.tsv
+```
+
+`load_genes_file(path)` читает selection TSV (колонка `gene_id`/`gene`/`id`
+или первая колонка TSV) либо текст с одним ID на строку; пустые строки и
+комментарии `#` пропускаются, дубликаты отбрасываются с подсчётом, пустой или
+отсутствующий файл даёт ошибку с кодом выхода 2. Исходный файл, его SHA-256,
+размер, число строк/дубликатов и разобранные ID записываются в
+`inputs.selection_file`/`inputs.selection`, верхнеуровневый `selection`,
+лист `Sources` (`gene_selection_file`) и `README.txt`; отсутствующие в
+аннотации ID отмечаются предупреждением `selection_genes_missing_from_annotation`
+и остаются явными генами с `NA`-аннотацией. `--genes` и `--genes-file` можно
+объединять. Точная семантика поиска и selection TSV описана в
+[gene_search.md](gene_search.md).
+
+Для каждой панели манифест (`panels.<id>.gene_lookup_url`, а также
+`links.panel_gene_lookup_urls`) и `README.txt` содержат относительную
+глубокую ссылку
+`../gene_lookup/gene_lookup.html?query=panel:<panel_id>` (относительно
+выходного каталога `results/gene_panels/`); ссылка открывает
+`gene_lookup.html` с предустановленным фильтром `panel:<id>` (локально, без
+сети). Шаги `overview`/`gene_lookup` также ссылаются на семейства и гены с
+`gene`+`model`.
+
 ## Ограничения
 
 Панель — тематический фильтр кандидатов, а не доказательство функции.

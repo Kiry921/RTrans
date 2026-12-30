@@ -23,9 +23,10 @@ from test_gene_lookup import make_fixture, read_tsv, _write_text  # noqa: E402
 ANNOTATION_CODE = "hsa"
 
 
-def _enrich_fixture(root, *, edger=True, metadata=True, panels=True):
+def _enrich_fixture(root, *, edger=True, metadata=True, panels=True,
+                    with_consensus=False):
     """Add edgeR QL, manifest provenance/design metadata and gene_panels."""
-    fx = make_fixture(Path(root))
+    fx = make_fixture(Path(root), with_consensus=with_consensus)
     results = fx["results"]
     a_dir = results / "models" / "inferential_a" / "modern"
     manifest_path = a_dir / "modern_de.manifest.json"

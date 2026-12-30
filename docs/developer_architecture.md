@@ -127,6 +127,26 @@ docs/                             user/configuration/methods/developer docs, val
   definitions. Tests: `tests/test_gene_lookup_evidence.py` plus existing
   lookup/family/redaction/i18n suites; contract docs:
   [overview_and_gene_families.md](overview_and_gene_families.md).
+- **Gene search structured/bulk/deep-link/selection (issue #79).**
+  `gene_lookup.py` adds `parse_search_query`/`evaluate_search_query`/
+  `search_genes_structured` (model/method/direction/padj/pvalue/log2FC/stat/
+  family/orthogroup/family_source/panel/consensus facets and comparisons,
+  quoted/escaped values, AND default, uppercase OR, explicit
+  `ambiguous`/`invalid_query` candidates), precomputed search indexes, bulk
+  list lookup (`bulk_search_genes`, `format_bulk_results_tsv`), selection TSV/
+  ID/command helpers and explicit caps/truncation recorded in
+  `gene_lookup.manifest.json` (`search`/`limits`). The offline HTML embeds a
+  compact per-gene `_sf` search facet index, mirrors the same grammar/
+  semantics in JS, adds bulk textarea/FileReader upload + TSV export,
+  row-selection checkboxes/select-all/selection limit and custom-panel command
+  snippet, and applies deep links (`?query=`, `?q=`, `?gene=`, `?panel=`,
+  `?family=`/`?orthogroup=`, `?model=`, ...). `overview.py`/template link
+  findings with `gene`+`model` and add family-filtered gene-lookup links;
+  `gene_panels.py` adds per-panel `gene_lookup_url` in manifest/README and
+  `--genes-file` (`load_genes_file`) with selection-file provenance. All new
+  labels are localized en/ru and escaped; share-mode redaction applies before
+  embedding/exports. Docs: [gene_search.md](gene_search.md); tests:
+  `tests/test_gene_search.py`.
 - **Canonical outputs and manifests.** Every step writes explicit outputs under
   `results/` and a manifest containing `files`/`file_sizes`, statuses and
   provenance. Reports and downstream steps read only active manifest-declared
@@ -289,6 +309,7 @@ of issues and outcomes:
 | #66, #67, #68 | Shared-database `auto` mode explicit DIAMOND fallback on SHA mismatch/zero mapped rows with manifest fallback metadata/warnings (explicit `sources` and unrelated errors do not fallback); `import_orthogroups` accepts real eggNOG `#query` headers and single-species OrthoFinder wide TSV; shared DB import normalizes Orthogroups gene IDs like the collapsed proteome and rejects empty membership exports/DBs | `docs/gene_family_db.md`, `docs/overview_and_gene_families.md`, `tests/test_audit_p1_regressions.py` |
 | #76 | Four-method consensus/robust DE evidence across DESeq2/edgeR QL/limma-voom/limma-trend with configurable k/thresholds, explicit statuses/missing-method treatment, deterministic ranking, `de_consensus.tsv`/`de_consensus_summary.tsv` outputs, gene_lookup/gene_panels/overview/contrast_meta integration and consensus caveat (estimator sensitivity, not independent validation) | `docs/consensus_de.md`, `tests/test_de_comparison.R`, `tests/test_de_method_registry.*`, Python consumer tests |
 | #78 | Enriched gene card: all active DE methods/statistics/p-values/FDR/CI policy (DESeq2 approx Wald; limma moderated t with manifest df; edgeR QL explicit CI unavailable), compact heatmap + inline SVG forest plot, manifest-declared gene_panels membership, provenance/CI definitions, descriptive no-p-values and missing/skipped method reasons | `docs/overview_and_gene_families.md`, `docs/methods_and_limitations.md`, `tests/test_gene_lookup_evidence.py`, `tests/test_de_method_registry.py` |
+| #79 | Structured/faceted gene search (model/method/threshold/direction/family/orthogroup/panel/consensus), bulk pasted/uploaded gene lists with TSV export, explicit result/bulk/selection caps, deep links from overview/families/panels, selected-gene custom panel export and `bin/rtrans-gene-panel --genes-file` provenance | `docs/gene_search.md`, `tests/test_gene_search.py` |
 | #37 | Annotation release/URL/checksum pins (`rtrans_pin_error` on mismatch), per-collection provenance in `annotation.manifest.json`, checksummed offline bundle CLI/module and drift-policy docs | `docs/annotation_reproducibility.md`, `tests/test_annotation_pins.*`, `tests/test_annotation_bundle.py` |
 | #45 | Opt-in `batch_sensitivity` step: known-batch/surrogate side-by-side sensitivity summaries, confounding diagnostics, explicit guards, counts never modified | `docs/batch_effects.md`, `tests/test_batch_sensitivity.*` |
 | #80 | EdgeR/limma robustness & sensitivity extension: `edger_ql` in `de_uncertainty` (explicit NA CI, dynamic consensus), opt-in edgeR QL LOO/voom sample weights/correlated-block paired sensitivity, opt-in batch `count_model: edgeR_ql` separate outputs | `docs/advanced_steps.md`, `docs/batch_effects.md`, `docs/validation/paired_random_effects_assessment.md`, `tests/test_advanced_steps.*`, `tests/test_batch_sensitivity.*` |

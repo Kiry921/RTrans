@@ -2816,6 +2816,1427 @@ def search_genes(query, genes):
 
 
 # ---------------------------------------------------------------------------
+# Structured/faceted search, bulk lookup and selected-gene export (issue #79)
+# ---------------------------------------------------------------------------
+DEFAULT_MAX_SEARCH_RESULTS = 500
+DEFAULT_MAX_BULK_ITEMS = 2000
+DEFAULT_MAX_BULK_CANDIDATES = 20
+DEFAULT_MAX_SELECTED_GENES = 5000
+MAX_FACET_VALUE_CANDIDATES = 50
+SEARCH_QUERY_SYNTAX_VERSION = 1
+SEARCH_FACETS = (
+    "model", "method", "direction", "family", "family_source", "orthogroup",
+    "panel", "consensus",
+)
+SEARCH_THRESHOLD_FACETS = (
+    "padj", "pvalue", "log2fc", "abs_log2fc", "stat", "statistic",
+)
+CONSENSUS_SEARCH_STATUSES = (
+    "robust_consensus", "direction_conflict", "method_disagreement",
+    "not_significant", "insufficient_methods", "disabled",
+    "not_applicable", "not_available",
+)
+DIRECTION_SEARCH_VALUES = ("up", "down", "zero", "none")
+GENE_SELECTION_COLUMNS = [
+    "gene_id", "symbol", "biotype", "description", "entrez", "aliases",
+]
+_BULK_TSV_COLUMNS = [
+    "input", "status", "gene_id", "symbol", "biotype", "description",
+    "match_field", "matched_value", "match_type", "duplicate_of",
+    "candidates_total", "candidates_truncated", "candidate_gene_ids",
+    "candidates_json", "message",
+]
+
+
+def _genes_as_mapping(genes):
+    if isinstance(genes, dict):
+        return genes
+    out = {}
+    for gene in genes or []:
+        if isinstance(gene, dict) and gene.get("gene_id"):
+            out[str(gene["gene_id"])] = gene
+    return out
+
+
+def build_gene_search_index(genes):
+    """Build a deterministic lookup index for gene search.
+
+    The index reproduces the precedence and normalization of
+    :func:`search_genes` (exact/normalized stable ID, exact normalized
+    symbol/alias/Entrez, then compact alphanumeric fallback) so repeated
+    lookups (bulk lists, structured queries) do not rescan every gene.
+    """
+    genes_map = _genes_as_mapping(genes)
+    ids = sorted(genes_map)
+    index = {
+        "gene_ids": ids,
+        "id_text": {},
+        "id_base": {},
+        "text": {},
+        "key": {},
+        "key_nov": {},
+    }
+    for gid in ids:
+        gene = genes_map[gid] or {}
+        gid_text = normalize_query_text(gid)
+        gid_base = normalize_query_text(strip_version_suffix_safe(gid_text))
+        index["id_text"].setdefault(gid_text, []).append(gid)
+        index["id_base"].setdefault(gid_base, []).append(gid)
+        fields = []
+        if gene.get("symbol") is not None:
+            fields.append(("symbol", gene.get("symbol")))
+        for alias in gene.get("aliases") or []:
+            fields.append(("alias", alias))
+        if gene.get("entrez") is not None:
+            fields.append(("entrez", gene.get("entrez")))
+        for field, value in fields:
+            v = _clean(value)
+            if v is None:
+                continue
+            vt = normalize_query_text(v)
+            if vt:
+                index["text"].setdefault(vt, []).append((gid, field, v))
+            k = normalize_key(v)
+            if k:
+                index["key"].setdefault(k, []).append((gid, field, v))
+            knov = normalize_key(strip_version_suffix_safe(normalize_query_text(v)))
+            if knov:
+                index["key_nov"].setdefault(knov, []).append((gid, field, v))
+    return index
+
+
+def _search_genes_indexed(query, genes, index):
+    """Indexed equivalent of :func:`search_genes` (same results/messages)."""
+    genes_map = _genes_as_mapping(genes)
+    raw = "" if query is None else str(query)
+    q_text = normalize_query_text(raw)
+    q_key = normalize_key(raw)
+    q_base_text = normalize_query_text(strip_version_suffix_safe(q_text))
+    q_key_nov = normalize_key(strip_version_suffix_safe(q_text))
+    base = {
+        "query": raw,
+        "normalized_query": q_text,
+        "status": "not_found",
+        "message": "",
+        "match_type": None,
+        "selected_gene_id": None,
+        "candidates": [],
+    }
+    if not q_text:
+        base["status"] = "empty_query"
+        base["message"] = "Enter a stable gene ID, symbol, alias, or Entrez ID."
+        return base
+
+    def candidate(gid, field, matched_value, match_type, fields=None):
+        gene = genes_map[gid]
+        return {
+            "gene_id": gid,
+            "symbol": gene.get("symbol"),
+            "biotype": gene.get("biotype"),
+            "description": gene.get("description"),
+            "match_field": field,
+            "matched_value": matched_value,
+            "match_type": match_type,
+            "matched_fields": sorted(set(fields or [field])),
+        }
+
+    id_hits = {}
+    for gid in index["id_text"].get(q_text, []):
+        id_hits[gid] = ("exact", gid)
+    if not id_hits and q_base_text:
+        for gid in index["id_base"].get(q_base_text, []):
+            gid_text = normalize_query_text(gid)
+            gid_base_text = normalize_query_text(strip_version_suffix_safe(gid_text))
+            if q_base_text == gid_base_text and (
+                q_base_text != q_text or gid_base_text != gid_text
+            ):
+                id_hits[gid] = ("normalized", gid)
+    if id_hits:
+        cands = [
+            candidate(gid, "gene_id", val, f"{mode}_gene_id")
+            for gid, (mode, val) in id_hits.items()
+        ]
+        cands.sort(key=lambda c: c["gene_id"])
+        if len(cands) == 1:
+            base.update({
+                "status": "found",
+                "message": f"Matched stable gene_id {cands[0]['gene_id']}.",
+                "match_type": "gene_id",
+                "selected_gene_id": cands[0]["gene_id"],
+                "candidates": cands,
+            })
+            return base
+        base.update({
+            "status": "ambiguous",
+            "message": (
+                f"Multiple genes match stable ID query {raw!r}; choose a candidate."
+            ),
+            "match_type": "gene_id",
+            "candidates": cands,
+        })
+        return base
+
+    def _collect(entries, match_type):
+        by_gid = {}
+        for gid, field, value in entries:
+            if gid not in genes_map:
+                continue
+            cur = by_gid.setdefault(gid, {"fields": set(), "matched_value": None})
+            cur["fields"].add(field)
+            if cur["matched_value"] is None or field == "symbol":
+                cur["matched_value"] = value
+        priority = {"symbol": 0, "alias": 1, "entrez": 2}
+        cands = []
+        for gid, cur in by_gid.items():
+            fields_sorted = sorted(cur["fields"], key=lambda f: priority.get(f, 9))
+            cands.append(candidate(
+                gid, fields_sorted[0], cur["matched_value"], match_type, fields_sorted
+            ))
+        cands.sort(key=lambda c: c["gene_id"])
+        return cands
+
+    text_cands = _collect(index["text"].get(q_text, []), "exact")
+    if text_cands:
+        if len(text_cands) == 1:
+            c = text_cands[0]
+            base.update({
+                "status": "found",
+                "message": (
+                    f"Matched {c['match_field']} {c['matched_value']!r} -> {c['gene_id']}."
+                ),
+                "match_type": c["match_field"],
+                "selected_gene_id": c["gene_id"],
+                "candidates": text_cands,
+            })
+            return base
+        base.update({
+            "status": "ambiguous",
+            "message": (
+                f"Multiple genes match {raw!r} via symbol/alias/Entrez; "
+                "choose a candidate (no silent selection)."
+            ),
+            "match_type": "symbol/alias/entrez",
+            "candidates": text_cands,
+        })
+        return base
+
+    entries = []
+    if q_key:
+        entries.extend(index["key"].get(q_key, []))
+    if q_key_nov:
+        entries.extend(index["key_nov"].get(q_key_nov, []))
+    key_cands = _collect(entries, "normalized_compact") if entries else []
+    if key_cands:
+        if len(key_cands) == 1:
+            c = key_cands[0]
+            base.update({
+                "status": "found",
+                "message": (
+                    f"Matched {c['match_field']} {c['matched_value']!r} -> {c['gene_id']} "
+                    "(normalized compact key)."
+                ),
+                "match_type": c["match_field"],
+                "selected_gene_id": c["gene_id"],
+                "candidates": key_cands,
+            })
+            return base
+        base.update({
+            "status": "ambiguous",
+            "message": (
+                f"Multiple genes match normalized query {raw!r}; choose a candidate."
+            ),
+            "match_type": "normalized_compact",
+            "candidates": key_cands,
+        })
+        return base
+
+    base["message"] = (
+        f"Not found: no gene matches {raw!r} in the experiment gene index "
+        "(annotation, active DE tables, CPM matrices, WGCNA assignments). "
+        "No record was synthesized."
+    )
+    return base
+
+
+# ---- Structured query parser ------------------------------------------------
+_NUMERIC_RE = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?"
+_OPERATOR_FACET_RE = re.compile(
+    rf"^(?P<name>\|log2fc\||abs_log2fc|log2fc|padj|pvalue|stat|statistic)"
+    rf"\s*(?P<op><=|>=|<|>|=)\s*(?P<num>{_NUMERIC_RE})$",
+    re.I,
+)
+_CONSENSUS_THRESHOLD_RE = re.compile(
+    r"^(?P<op>>=|<=|>|<|=)\s*(?P<k>\d+)\s*(?:/\s*(?P<n>\d+))?$"
+)
+_FACET_TOKEN_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*):(.*)$", re.S)
+
+
+def _tokenize_search_query(raw):
+    raw = "" if raw is None else str(raw)
+    tokens = []
+    i = 0
+    n = len(raw)
+    while i < n:
+        while i < n and raw[i].isspace():
+            i += 1
+        if i >= n:
+            break
+        chars = []
+        quoted = False
+        leading_quote = raw[i] in ("'", '"')
+        while i < n and not raw[i].isspace():
+            ch = raw[i]
+            if ch in ("'", '"'):
+                quoted = True
+                qchar = ch
+                i += 1
+                closed = False
+                while i < n and raw[i] != qchar:
+                    if raw[i] == "\\" and i + 1 < n:
+                        chars.append(raw[i + 1])
+                        i += 2
+                    else:
+                        chars.append(raw[i])
+                        i += 1
+                if i < n and raw[i] == qchar:
+                    i += 1
+                    closed = True
+                if not closed:
+                    return tokens, "unterminated quote in query"
+            elif ch == "\\" and i + 1 < n:
+                chars.append(raw[i + 1])
+                i += 2
+            else:
+                chars.append(ch)
+                i += 1
+        tokens.append({
+            "text": "".join(chars),
+            "quoted": quoted,
+            "leading_quote": leading_quote,
+        })
+    return tokens, None
+
+
+def _parse_search_term(token):
+    text = token["text"]
+    if text == "":
+        return {"kind": "empty", "error": "empty search token"}
+    op_match = _OPERATOR_FACET_RE.match(text)
+    if op_match:
+        name = op_match.group("name").lower()
+        if name == "|log2fc|":
+            name = "abs_log2fc"
+        elif name == "statistic":
+            name = "stat"
+        value = float(op_match.group("num"))
+        if not math.isfinite(value):
+            return {"kind": "invalid", "error": f"non-finite numeric value in {text!r}"}
+        if name in ("padj", "pvalue") and (value < 0 or value > 1):
+            return {
+                "kind": "invalid",
+                "error": f"{name} threshold must be between 0 and 1: {text!r}",
+            }
+        if name == "abs_log2fc" and value < 0:
+            return {
+                "kind": "invalid",
+                "error": f"absolute log2FC threshold must be >= 0: {text!r}",
+            }
+        return {
+            "kind": "threshold",
+            "facet": name,
+            "op": op_match.group("op"),
+            "value": value,
+            "raw": text,
+        }
+    facet_match = _FACET_TOKEN_RE.match(text)
+    if facet_match and not token.get("leading_quote"):
+        key = facet_match.group(1).lower()
+        value = facet_match.group(2).strip()
+        if key in SEARCH_THRESHOLD_FACETS:
+            return {
+                "kind": "invalid",
+                "error": (
+                    f"facet {key!r} requires a comparison operator without a colon, "
+                    f"e.g. {key}<0.05 or |log2FC|>=1"
+                ),
+                "raw": text,
+            }
+        if key not in SEARCH_FACETS:
+            return {
+                "kind": "invalid",
+                "error": f"unknown facet {key!r} in {text!r}",
+                "candidates": list(SEARCH_FACETS),
+                "raw": text,
+            }
+        if not value:
+            return {
+                "kind": "invalid",
+                "error": f"facet {key!r} requires a non-empty value",
+                "raw": text,
+            }
+        if key == "direction":
+            norm = normalize_query_text(value)
+            if norm not in DIRECTION_SEARCH_VALUES:
+                return {
+                    "kind": "invalid",
+                    "error": (
+                        f"unknown direction {value!r}; expected one of: "
+                        + ", ".join(DIRECTION_SEARCH_VALUES)
+                    ),
+                    "candidates": list(DIRECTION_SEARCH_VALUES),
+                    "raw": text,
+                }
+            return {"kind": "facet", "facet": key, "raw_value": value,
+                    "normalized_value": norm, "raw": text}
+        if key == "consensus":
+            cons = _CONSENSUS_THRESHOLD_RE.match(value)
+            if cons:
+                k = int(cons.group("k"))
+                n_val = int(cons.group("n")) if cons.group("n") is not None else None
+                if n_val is not None and (n_val < 1 or k > n_val):
+                    return {
+                        "kind": "invalid",
+                        "error": (
+                            f"invalid consensus threshold {value!r}: expected "
+                            "k/N with N >= 1 and 0 <= k <= N"
+                        ),
+                        "raw": text,
+                    }
+                return {
+                    "kind": "consensus_threshold",
+                    "op": cons.group("op"),
+                    "k": k,
+                    "n": n_val,
+                    "raw": text,
+                }
+            norm = normalize_query_text(value)
+            if norm not in CONSENSUS_SEARCH_STATUSES:
+                return {
+                    "kind": "invalid",
+                    "error": (
+                        f"unknown consensus value {value!r}; expected a status "
+                        f"({', '.join(CONSENSUS_SEARCH_STATUSES)}) or >=k/N"
+                    ),
+                    "candidates": list(CONSENSUS_SEARCH_STATUSES),
+                    "raw": text,
+                }
+            return {"kind": "facet", "facet": "consensus", "raw_value": value,
+                    "normalized_value": norm, "raw": text}
+        return {"kind": "facet", "facet": key, "raw_value": value,
+                "normalized_value": normalize_query_text(value), "raw": text}
+    return {
+        "kind": "free_text",
+        "raw": text,
+        "normalized": normalize_query_text(text),
+        "quoted": bool(token.get("quoted")),
+    }
+
+
+def parse_search_query(query):
+    """Parse structured/faceted search syntax (pure syntax validation).
+
+    Grammar (see ``docs/gene_search.md``):
+      * whitespace-separated terms; implicit ``AND`` (also accepts uppercase
+        ``AND``); uppercase ``OR`` separates AND-groups (lower precedence);
+      * ``facet:value`` for model/method/direction/family/family_source/
+        orthogroup/panel/consensus;
+      * comparisons without spaces: ``padj<0.05``, ``pvalue<=0.01``,
+        ``|log2FC|>=1``, ``abs_log2FC>=1``, ``log2FC>=1``, ``log2FC<=-1``,
+        ``stat>=4`` (also ``statistic``);
+      * quoted values (``method:"edgeR QL F-test"``) and backslash escapes.
+    """
+    raw = "" if query is None else str(query)
+    tokens, err = _tokenize_search_query(raw)
+    base = {
+        "query": raw,
+        "normalized_query": normalize_query_text(raw),
+        "status": "ok",
+        "message": "",
+        "groups": [],
+        "terms": [],
+        "free_terms": [],
+        "facet_terms": [],
+        "threshold_terms": [],
+        "consensus_threshold_terms": [],
+        "uses_facets": False,
+        "uses_or": False,
+        "has_free_text": False,
+        "candidates": [],
+        "syntax_version": SEARCH_QUERY_SYNTAX_VERSION,
+    }
+    if err:
+        base.update({"status": "invalid_query", "message": err})
+        return base
+    if not tokens:
+        base.update({
+            "status": "empty_query",
+            "message": "Enter a gene ID/symbol/alias/Entrez or structured query.",
+        })
+        return base
+    groups = [[]]
+    saw_and = False
+    skip_or = False
+    for token in tokens:
+        text = token["text"]
+        if not token.get("quoted") and text in ("OR", "AND"):
+            if text == "OR":
+                if not groups[-1] or skip_or:
+                    base.update({
+                        "status": "invalid_query",
+                        "message": "OR must be placed between non-empty term groups.",
+                    })
+                    return base
+                groups.append([])
+                skip_or = True
+                base["uses_or"] = True
+            else:
+                saw_and = True
+                if not groups[-1]:
+                    base.update({
+                        "status": "invalid_query",
+                        "message": "AND must be placed between terms.",
+                    })
+                    return base
+                skip_or = True
+            continue
+        term = _parse_search_term(token)
+        if term["kind"] in ("invalid", "empty"):
+            base.update({
+                "status": "invalid_query",
+                "message": term.get("error") or "invalid search term",
+                "candidates": list(term.get("candidates") or []),
+            })
+            return base
+        groups[-1].append(term)
+        skip_or = False
+    if not groups[-1]:
+        base.update({
+            "status": "invalid_query",
+            "message": "search query cannot end with OR/AND.",
+        })
+        return base
+    if skip_or:
+        base.update({
+            "status": "invalid_query",
+            "message": "search query cannot end with OR/AND.",
+        })
+        return base
+    if saw_and:
+        pass
+    base["groups"] = groups
+    for group in groups:
+        for term in group:
+            base["terms"].append(term)
+            kind = term["kind"]
+            if kind == "free_text":
+                base["has_free_text"] = True
+                base["free_terms"].append(term)
+            elif kind == "facet":
+                base["uses_facets"] = True
+                base["facet_terms"].append(term)
+            elif kind == "threshold":
+                base["uses_facets"] = True
+                base["threshold_terms"].append(term)
+            elif kind == "consensus_threshold":
+                base["uses_facets"] = True
+                base["consensus_threshold_terms"].append(term)
+    return base
+
+
+def _search_vocabulary(genes, models=None, families=None, panels=None):
+    genes_map = _genes_as_mapping(genes)
+    model_entries = []
+    seen_slugs = set()
+
+    def add_model(slug, name=None):
+        slug = _clean(slug)
+        if not slug:
+            return
+        if slug in seen_slugs:
+            for entry in model_entries:
+                if entry["slug"] == slug and not entry.get("name") and name:
+                    entry["name"] = str(name)
+            return
+        seen_slugs.add(slug)
+        model_entries.append({"slug": str(slug), "name": str(name) if name else None})
+
+    if isinstance(models, dict):
+        for slug, value in models.items():
+            if isinstance(value, dict):
+                add_model(value.get("slug") or slug, value.get("name"))
+            else:
+                add_model(slug, value)
+    elif isinstance(models, (list, tuple)):
+        for item in models:
+            if isinstance(item, dict):
+                add_model(item.get("slug") or item.get("name"), item.get("name"))
+            else:
+                add_model(item)
+    elif isinstance(models, str):
+        for item in models.split(","):
+            add_model(item.strip())
+    for gid in sorted(genes_map):
+        md = _gene_model_data(genes_map[gid])
+        for slug in md:
+            add_model(slug)
+
+    registry = {}
+    try:
+        registry = _registry_method_specs()
+    except Exception:
+        registry = {}
+    method_entries = []
+    seen_methods = set()
+    for key, spec in (registry.items() if isinstance(registry, dict) else []):
+        label = (spec or {}).get("label") if isinstance(spec, dict) else None
+        if key not in seen_methods:
+            seen_methods.add(key)
+            method_entries.append({"key": str(key), "label": str(label or key)})
+    for gid in sorted(genes_map):
+        md = _gene_model_data(genes_map[gid])
+        for entry in md.values():
+            for rec in (entry or {}).get("de") or []:
+                mk = _clean(rec.get("method_key"))
+                if mk and mk not in seen_methods:
+                    seen_methods.add(mk)
+                    method_entries.append({"key": str(mk), "label": str(mk)})
+
+    family_entries = []
+    seen_family = set()
+    for gid in sorted(genes_map):
+        for fam in genes_map[gid].get("families") or []:
+            key = (
+                _clean(fam.get("family_source")) or "",
+                _clean(fam.get("family_id")) or "",
+            )
+            if not key[1] or key in seen_family:
+                continue
+            seen_family.add(key)
+            family_entries.append({
+                "family_source": key[0],
+                "family_id": key[1],
+                "family_name": _clean(fam.get("family_name")) or key[1],
+            })
+    if isinstance(families, (list, tuple)):
+        for fam in families:
+            if not isinstance(fam, dict):
+                continue
+            key = (
+                _clean(fam.get("family_source")) or "",
+                _clean(fam.get("family_id")) or "",
+            )
+            if not key[1] or key in seen_family:
+                continue
+            seen_family.add(key)
+            family_entries.append({
+                "family_source": key[0],
+                "family_id": key[1],
+                "family_name": _clean(fam.get("family_name")) or key[1],
+            })
+
+    panel_entries = []
+    seen_panels = set()
+    for gid in sorted(genes_map):
+        for pan in genes_map[gid].get("panels") or []:
+            pid = _clean(pan.get("panel_id"))
+            if not pid or pid in seen_panels:
+                continue
+            seen_panels.add(pid)
+            panel_entries.append({
+                "panel_id": str(pid),
+                "panel_label": _clean(pan.get("panel_label")) or str(pid),
+            })
+    if isinstance(panels, (list, tuple)):
+        for pan in panels:
+            if isinstance(pan, dict):
+                pid = _clean(pan.get("panel_id") or pan.get("id"))
+                if not pid or pid in seen_panels:
+                    continue
+                seen_panels.add(pid)
+                panel_entries.append({
+                    "panel_id": str(pid),
+                    "panel_label": _clean(pan.get("panel_label") or pan.get("label")) or str(pid),
+                })
+    elif isinstance(panels, dict):
+        for pid, pan in panels.items():
+            if pid in seen_panels:
+                continue
+            seen_panels.add(pid)
+            label = pan.get("label") if isinstance(pan, dict) else None
+            panel_entries.append({"panel_id": str(pid), "panel_label": str(label or pid)})
+    return {
+        "models": model_entries,
+        "methods": method_entries,
+        "families": family_entries,
+        "panels": panel_entries,
+        "family_sources": sorted({
+            fam["family_source"] for fam in family_entries if fam.get("family_source")
+        }, key=lambda s: s.lower()),
+        "consensus_statuses": list(CONSENSUS_SEARCH_STATUSES),
+        "directions": list(DIRECTION_SEARCH_VALUES),
+    }
+
+
+def _facet_candidate(facet, value, label=None):
+    return {
+        "kind": "facet_value",
+        "facet": facet,
+        "value": value,
+        "label": label if label is not None else value,
+    }
+
+
+def _resolve_simple_values(raw_value, entries, facet, value_key, label_key):
+    norm = normalize_query_text(raw_value)
+    exact = [
+        e for e in entries
+        if normalize_query_text(e.get(value_key)) == norm
+        or normalize_query_text(e.get(label_key) or "") == norm
+    ]
+    # Prefer exact key/id matches over display labels when both could match.
+    key_exact = [
+        e for e in entries
+        if normalize_query_text(e.get(value_key)) == norm
+    ]
+    if key_exact:
+        exact = key_exact
+    unique = []
+    seen = set()
+    for entry in exact:
+        val = str(entry.get(value_key))
+        if val not in seen:
+            seen.add(val)
+            unique.append(entry)
+    candidates = [
+        _facet_candidate(facet, str(e.get(value_key)), e.get(label_key))
+        for e in entries[:MAX_FACET_VALUE_CANDIDATES]
+    ]
+    if len(unique) == 1:
+        return {"status": "ok", "value": unique[0]}
+    if len(unique) > 1:
+        return {"status": "ambiguous", "candidates": [
+            _facet_candidate(facet, str(e.get(value_key)), e.get(label_key))
+            for e in unique[:MAX_FACET_VALUE_CANDIDATES]
+        ]}
+    return {"status": "invalid", "candidates": candidates}
+
+
+def _resolve_family_value(raw_value, vocab, facet):
+    norm = normalize_query_text(raw_value)
+    families = vocab["families"]
+    id_matches = [
+        e for e in families if normalize_query_text(e["family_id"]) == norm
+    ]
+    if id_matches:
+        ids = sorted({normalize_query_text(e["family_id"]) for e in id_matches})
+        return {
+            "status": "ok",
+            "mode": "family_id",
+            "norm_ids": ids,
+            "display": id_matches[0]["family_id"],
+        }
+    name_matches = [
+        e for e in families if normalize_query_text(e["family_name"]) == norm
+    ]
+    unique_ids = []
+    seen = set()
+    for e in name_matches:
+        key = (e["family_source"], normalize_query_text(e["family_id"]))
+        if key not in seen:
+            seen.add(key)
+            unique_ids.append(e)
+    if len(unique_ids) == 1:
+        e = unique_ids[0]
+        return {
+            "status": "ok",
+            "mode": "family_key",
+            "keys": [(e["family_source"], normalize_query_text(e["family_id"]))],
+            "family_ids": [normalize_query_text(e["family_id"])],
+            "display": e["family_name"],
+        }
+    # Same family name in multiple sources with different ids is ambiguous.
+    distinct_ids = {normalize_query_text(e["family_id"]) for e in unique_ids}
+    if len(distinct_ids) > 1:
+        return {
+            "status": "ambiguous",
+            "candidates": [
+                _facet_candidate(
+                    facet, e["family_id"],
+                    f"{e['family_name']} ({e['family_source']})",
+                )
+                for e in unique_ids[:MAX_FACET_VALUE_CANDIDATES]
+            ],
+        }
+    if name_matches:
+        e = name_matches[0]
+        return {
+            "status": "ok",
+            "mode": "family_id",
+            "norm_ids": [normalize_query_text(e["family_id"])],
+            "display": e["family_id"],
+        }
+    return {
+        "status": "invalid",
+        "candidates": [
+            _facet_candidate(facet, e["family_id"], e["family_name"])
+            for e in families[:MAX_FACET_VALUE_CANDIDATES]
+        ],
+    }
+
+
+def _resolve_family_source_value(raw_value, vocab):
+    norm = normalize_query_text(raw_value)
+    matches = [
+        s for s in vocab["family_sources"] if normalize_query_text(s) == norm
+    ]
+    candidates = [
+        _facet_candidate("family_source", s, s)
+        for s in vocab["family_sources"][:MAX_FACET_VALUE_CANDIDATES]
+    ]
+    if len(matches) == 1:
+        return {"status": "ok", "value": matches[0], "norm": normalize_query_text(matches[0])}
+    if len(matches) > 1:
+        return {
+            "status": "ambiguous",
+            "candidates": [_facet_candidate("family_source", s, s) for s in matches],
+        }
+    return {"status": "invalid", "candidates": candidates}
+
+
+def _resolve_facet_term(term, vocab):
+    facet = term["facet"]
+    raw_value = term["raw_value"]
+    if facet == "model":
+        res = _resolve_simple_values(raw_value, vocab["models"], "model", "slug", "name")
+        if res["status"] == "ok":
+            return {"status": "ok", "value": res["value"]["slug"], "label": res["value"].get("name")}
+        return res
+    if facet == "method":
+        res = _resolve_simple_values(raw_value, vocab["methods"], "method", "key", "label")
+        if res["status"] == "ok":
+            return {"status": "ok", "value": res["value"]["key"], "label": res["value"].get("label")}
+        return res
+    if facet in ("family", "orthogroup"):
+        return _resolve_family_value(raw_value, vocab, facet)
+    if facet == "family_source":
+        return _resolve_family_source_value(raw_value, vocab)
+    if facet == "panel":
+        res = _resolve_simple_values(raw_value, vocab["panels"], "panel", "panel_id", "panel_label")
+        if res["status"] == "ok":
+            return {
+                "status": "ok",
+                "value": res["value"]["panel_id"],
+                "label": res["value"].get("panel_label"),
+            }
+        return res
+    if facet == "direction":
+        return {"status": "ok", "value": term["normalized_value"]}
+    if facet == "consensus":
+        return {"status": "ok", "value": term["normalized_value"]}
+    return {"status": "invalid", "candidates": list(SEARCH_FACETS)}
+
+
+def _gene_model_data(gene):
+    if not isinstance(gene, dict):
+        return {}
+    md = gene.get("model_data")
+    if isinstance(md, dict):
+        return md
+    de_map = gene.get("de")
+    if isinstance(de_map, dict):
+        out = {}
+        for slug, recs in de_map.items():
+            if isinstance(recs, list):
+                out[slug] = {"de": recs}
+        cons = gene.get("consensus")
+        if isinstance(cons, dict):
+            for slug, rec in cons.items():
+                if isinstance(rec, dict):
+                    out.setdefault(slug, {})["consensus"] = rec
+        return out
+    return {}
+
+
+def _record_direction(rec):
+    lfc = _num(rec.get("log2fc"))
+    if lfc is None:
+        return None
+    if lfc > 0:
+        return "up"
+    if lfc < 0:
+        return "down"
+    return "zero"
+
+
+def _compare_values(value, op, threshold):
+    if value is None or isinstance(value, bool):
+        return False
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return False
+    if not math.isfinite(v):
+        return False
+    if op == "<":
+        return v < threshold
+    if op == "<=":
+        return v <= threshold
+    if op == ">":
+        return v > threshold
+    if op == ">=":
+        return v >= threshold
+    if op == "=":
+        return v == threshold
+    return False
+
+
+def _gene_records(gene, active_models=None, active_methods=None):
+    md = _gene_model_data(gene)
+    for slug, entry in md.items():
+        if active_models is not None and slug not in active_models:
+            continue
+        for rec in (entry or {}).get("de") or []:
+            if active_methods is not None and rec.get("method_key") not in active_methods:
+                continue
+            yield slug, rec
+
+
+def _family_term_matches(gene, resolved):
+    families = gene.get("families") or []
+    if not families:
+        return False
+    if resolved.get("mode") == "family_id":
+        norm_ids = set(resolved.get("norm_ids") or [])
+        for fam in families:
+            if normalize_query_text(fam.get("family_id")) in norm_ids:
+                return True
+        return False
+    keys = set(resolved.get("keys") or [])
+    norm_ids = set(resolved.get("family_ids") or [])
+    for fam in families:
+        key = (
+            _clean(fam.get("family_source")) or "",
+            normalize_query_text(fam.get("family_id")),
+        )
+        if key in keys or (not keys and normalize_query_text(fam.get("family_id")) in norm_ids):
+            return True
+    return False
+
+
+def _panel_term_matches(gene, resolved):
+    target = normalize_query_text(resolved.get("value"))
+    for pan in gene.get("panels") or []:
+        if normalize_query_text(pan.get("panel_id")) == target:
+            return True
+    return False
+
+
+def evaluate_search_query(parsed, genes, *, models=None, max_results=DEFAULT_MAX_SEARCH_RESULTS,
+                          vocabulary=None, index=None):
+    """Evaluate a parsed structured query against genes.
+
+    Semantics (documented in ``docs/gene_search.md``):
+      * terms inside an AND-group must all match; OR-separated groups are
+        alternatives (OR has lower precedence);
+      * free-text terms use :func:`search_genes` disambiguation; ambiguous or
+        unknown facet values return explicit ``ambiguous``/``invalid_query``
+        results with candidates instead of silent matches;
+      * ``model:``/``method:`` facets restrict the active model/method sets;
+        threshold and ``direction:`` terms are satisfied when at least one
+        active model/method record satisfies them; ``direction:none`` matches
+        genes with no active DE record carrying a finite log2FC;
+      * ``consensus:`` terms are evaluated per active model's consensus record;
+        ``consensus:>=k/N`` requires ``n_methods_available == N`` and
+        ``n_methods_significant >= k``; ``consensus:<status>`` matches the
+        exact consensus_status.
+    """
+    genes_map = _genes_as_mapping(genes)
+    raw_query = parsed.get("query") if isinstance(parsed, dict) else ""
+    result = {
+        "query": "" if raw_query is None else str(raw_query),
+        "normalized_query": normalize_query_text(raw_query),
+        "status": "not_found",
+        "message": "",
+        "matches": [],
+        "total_matches": 0,
+        "shown_matches": 0,
+        "truncated": False,
+        "max_results": max_results,
+        "match_type": "structured_query",
+        "candidates": [],
+        "parsed": parsed,
+    }
+    if not isinstance(parsed, dict):
+        result.update({"status": "invalid_query", "message": "parsed query is not a mapping"})
+        return result
+    if parsed.get("status") == "empty_query":
+        result.update({"status": "empty_query", "message": parsed.get("message") or "empty query"})
+        return result
+    if parsed.get("status") == "invalid_query":
+        result.update({
+            "status": "invalid_query",
+            "message": parsed.get("message") or "invalid query",
+            "candidates": list(parsed.get("candidates") or []),
+        })
+        return result
+    vocab = vocabulary if isinstance(vocabulary, dict) else _search_vocabulary(genes_map, models=models)
+    index = index if isinstance(index, dict) else build_gene_search_index(genes_map)
+
+    # Resolve all facet terms globally so ambiguity/unknown values are never
+    # silently interpreted per-gene.
+    resolved_terms = []  # parallel groups -> terms with resolved
+    model_slugs = []
+    method_keys = []
+    for group in parsed.get("groups") or []:
+        out_terms = []
+        for term in group:
+            kind = term.get("kind")
+            if kind == "facet":
+                facet = term.get("facet")
+                res = _resolve_facet_term(term, vocab)
+                if res["status"] == "ambiguous":
+                    result.update({
+                        "status": "ambiguous",
+                        "message": (
+                            f"Ambiguous {facet} value {term.get('raw_value')!r}; "
+                            "choose one of the candidates."
+                        ),
+                        "candidates": res.get("candidates") or [],
+                    })
+                    return result
+                if res["status"] == "invalid":
+                    available = res.get("candidates") or []
+                    hint = ""
+                    if available:
+                        hint = " Available: " + ", ".join(
+                            str(c.get("value")) for c in available[:10]
+                        )
+                    result.update({
+                        "status": "invalid_query",
+                        "message": (
+                            f"Unknown {facet} value {term.get('raw_value')!r}."
+                            + hint
+                        ),
+                        "candidates": available,
+                    })
+                    return result
+                if facet == "model":
+                    model_slugs.append(res["value"])
+                elif facet == "method":
+                    method_keys.append(res["value"])
+                out_terms.append({"kind": "facet", "term": term, "resolved": res})
+            elif kind == "free_text":
+                res = _search_genes_indexed(term.get("raw"), genes_map, index)
+                if res.get("status") == "ambiguous":
+                    result.update({
+                        "status": "ambiguous",
+                        "message": (
+                            f"Ambiguous free-text term {term.get('raw')!r}: "
+                            f"{res.get('message') or 'choose a candidate'}"
+                        ),
+                        "candidates": [
+                            dict(c, kind="gene") for c in (res.get("candidates") or [])
+                        ],
+                    })
+                    return result
+                out_terms.append({"kind": "free_text", "term": term, "result": res})
+            else:
+                out_terms.append({"kind": kind, "term": term})
+        resolved_terms.append(out_terms)
+
+    active_models = set(model_slugs) if model_slugs else None
+    active_methods = set(method_keys) if method_keys else None
+
+    def term_matches(entry, gid, gene):
+        kind = entry.get("kind")
+        term = entry.get("term") or {}
+        if kind == "free_text":
+            res = entry.get("result") or {}
+            if res.get("status") == "found":
+                return res.get("selected_gene_id") == gid
+            return False
+        if kind == "threshold":
+            facet = term.get("facet")
+            op = term.get("op")
+            threshold = term.get("value")
+            for _slug, rec in _gene_records(gene, active_models, active_methods):
+                field = facet
+                if facet == "abs_log2fc":
+                    lfc = _num(rec.get("log2fc"))
+                    if lfc is None:
+                        continue
+                    val = abs(lfc)
+                elif facet == "log2fc":
+                    val = _num(rec.get("log2fc"))
+                elif facet == "stat":
+                    val = _num(rec.get("statistic"))
+                else:
+                    val = _num(rec.get(field))
+                if _compare_values(val, op, threshold):
+                    return True
+            return False
+        if kind == "facet":
+            facet = term.get("facet")
+            resolved = entry.get("resolved") or {}
+            if facet == "model":
+                slug = resolved.get("value")
+                entry_md = _gene_model_data(gene).get(slug)
+                return bool(entry_md and (entry_md.get("de") or []))
+            if facet == "method":
+                mk = resolved.get("value")
+                for _slug, rec in _gene_records(gene, active_models, None):
+                    if rec.get("method_key") == mk:
+                        return True
+                return False
+            if facet == "direction":
+                wanted = resolved.get("value")
+                if wanted == "none":
+                    for _slug, rec in _gene_records(gene, active_models, active_methods):
+                        if _record_direction(rec) is not None:
+                            return False
+                    return True
+                for _slug, rec in _gene_records(gene, active_models, active_methods):
+                    if _record_direction(rec) == wanted:
+                        return True
+                return False
+            if facet == "consensus":
+                wanted = resolved.get("value")
+                md = _gene_model_data(gene)
+                for slug, entry_md in md.items():
+                    if active_models is not None and slug not in active_models:
+                        continue
+                    cons = (entry_md or {}).get("consensus")
+                    if isinstance(cons, dict) and (
+                        normalize_query_text(cons.get("consensus_status")) == wanted
+                    ):
+                        return True
+                return False
+            if facet in ("family", "orthogroup"):
+                return _family_term_matches(gene, resolved)
+            if facet == "family_source":
+                target = resolved.get("norm")
+                for fam in gene.get("families") or []:
+                    if normalize_query_text(fam.get("family_source")) == target:
+                        return True
+                return False
+            if facet == "panel":
+                return _panel_term_matches(gene, resolved)
+            return False
+        if kind == "consensus_threshold":
+            op = term.get("op")
+            k = term.get("k")
+            n_req = term.get("n")
+            md = _gene_model_data(gene)
+            for slug, entry_md in md.items():
+                if active_models is not None and slug not in active_models:
+                    continue
+                cons = (entry_md or {}).get("consensus")
+                if not isinstance(cons, dict):
+                    continue
+                n_avail = _num(cons.get("n_methods_available"))
+                n_sig = _num(cons.get("n_methods_significant"))
+                if n_sig is None:
+                    continue
+                if n_req is not None:
+                    if n_avail is None or int(n_avail) != int(n_req):
+                        continue
+                if _compare_values(n_sig, op, float(k)):
+                    return True
+            return False
+        return False
+
+    matched = []
+    for gid in sorted(genes_map):
+        gene = genes_map[gid]
+        gene_match = False
+        for group in resolved_terms:
+            if all(term_matches(entry, gid, gene) for entry in group):
+                gene_match = True
+                break
+        if gene_match:
+            matched.append(gid)
+
+    total = len(matched)
+    limit = total if max_results is None else max(0, int(max_results))
+    shown = matched[:limit]
+    truncated = total > len(shown)
+    if total:
+        message = f"Matched {total} gene(s)"
+        if truncated:
+            message += f"; showing first {len(shown)} (cap {limit})"
+        message += "."
+        result.update({
+            "status": "found",
+            "message": message,
+            "matches": shown,
+        })
+    else:
+        result.update({
+            "status": "not_found",
+            "message": (
+                "No genes match the structured query in the current experiment index. "
+                "No record was synthesized."
+            ),
+        })
+    result.update({
+        "total_matches": total,
+        "shown_matches": len(shown),
+        "truncated": truncated,
+        "max_results": limit,
+        "active_models": sorted(active_models) if active_models is not None else None,
+        "active_methods": sorted(active_methods) if active_methods is not None else None,
+    })
+    return result
+
+
+def search_genes_structured(query, genes, *, models=None,
+                            max_results=DEFAULT_MAX_SEARCH_RESULTS,
+                            vocabulary=None, index=None):
+    """Parse and evaluate a structured/faceted query (see docs/gene_search.md)."""
+    parsed = parse_search_query(query)
+    return evaluate_search_query(
+        parsed, genes, models=models, max_results=max_results,
+        vocabulary=vocabulary, index=index,
+    )
+
+
+# ---- Bulk search helpers ----------------------------------------------------
+def bulk_input_tokens(raw):
+    """Split pasted/uploaded bulk input on whitespace and commas."""
+    if raw is None:
+        return []
+    if isinstance(raw, (list, tuple)):
+        tokens = []
+        for item in raw:
+            tokens.extend(str(item).strip().split())
+        return [t for t in tokens if t]
+    text = str(raw)
+    return [tok for tok in re.split(r"[\s,]+", text.strip()) if tok]
+
+
+def bulk_search_genes(raw_input, genes, *, models=None,
+                      max_items=DEFAULT_MAX_BULK_ITEMS,
+                      max_candidates=DEFAULT_MAX_BULK_CANDIDATES,
+                      index=None):
+    """Resolve a bulk list of IDs/symbols/aliases/Entrez with explicit statuses."""
+    genes_map = _genes_as_mapping(genes)
+    tokens = bulk_input_tokens(raw_input)
+    max_items = int(max_items) if max_items is not None else len(tokens)
+    max_items = max(0, max_items)
+    max_candidates = int(max_candidates) if max_candidates is not None else 0
+    result = {
+        "status": "empty_query" if not tokens else "ok",
+        "message": "",
+        "inputs_total": len(tokens),
+        "inputs_processed": 0,
+        "omitted": 0,
+        "truncated": False,
+        "max_items": max_items,
+        "max_candidates_per_item": max(0, max_candidates),
+        "rows": [],
+        "summary": {
+            "total_inputs": len(tokens),
+            "processed_inputs": 0,
+            "omitted_inputs": 0,
+            "mapped": 0,
+            "unmapped": 0,
+            "ambiguous": 0,
+            "duplicate": 0,
+            "empty": 0,
+        },
+    }
+    if not tokens:
+        result["message"] = "Enter or upload a gene list (IDs/symbols/aliases/Entrez)."
+        return result
+    index = index if isinstance(index, dict) else build_gene_search_index(genes_map)
+    kept = tokens[:max_items]
+    omitted = max(0, len(tokens) - len(kept))
+    seen = {}
+    rows = []
+    summary = result["summary"]
+    for pos, token in enumerate(kept, start=1):
+        norm = normalize_query_text(token)
+        if not norm:
+            rows.append({
+                "input_index": pos, "input": token, "normalized_input": norm,
+                "status": "empty", "gene_id": None, "symbol": None,
+                "biotype": None, "description": None, "match_field": None,
+                "matched_value": None, "match_type": None, "duplicate_of": None,
+                "candidates": [], "candidates_total": 0,
+                "candidates_truncated": False, "message": "empty input token",
+            })
+            summary["empty"] += 1
+            continue
+        if norm in seen:
+            first = seen[norm]
+            row = dict(first)
+            row.update({
+                "input_index": pos,
+                "input": token,
+                "normalized_input": norm,
+                "status": "duplicate",
+                "duplicate_of": first["input_index"],
+                "candidates": list(first.get("candidates") or []),
+                "message": f"Duplicate of input #{first['input_index']}.",
+            })
+            rows.append(row)
+            summary["duplicate"] += 1
+            continue
+        res = _search_genes_indexed(token, genes_map, index)
+        row = {
+            "input_index": pos,
+            "input": token,
+            "normalized_input": norm,
+            "status": "unmapped",
+            "gene_id": None,
+            "symbol": None,
+            "biotype": None,
+            "description": None,
+            "match_field": None,
+            "matched_value": None,
+            "match_type": None,
+            "duplicate_of": None,
+            "candidates": [],
+            "candidates_total": 0,
+            "candidates_truncated": False,
+            "message": res.get("message") or "",
+        }
+        if res.get("status") == "found":
+            row.update({
+                "status": "mapped",
+                "gene_id": res.get("selected_gene_id"),
+                "match_type": res.get("match_type"),
+            })
+            c = (res.get("candidates") or [{}])[0]
+            row.update({
+                "symbol": c.get("symbol"),
+                "biotype": c.get("biotype"),
+                "description": c.get("description"),
+                "match_field": c.get("match_field"),
+                "matched_value": c.get("matched_value"),
+            })
+            summary["mapped"] += 1
+        elif res.get("status") == "ambiguous":
+            cands = list(res.get("candidates") or [])
+            total_c = len(cands)
+            shown = cands[:max_candidates] if max_candidates else []
+            row.update({
+                "status": "ambiguous",
+                "candidates": shown,
+                "candidates_total": total_c,
+                "candidates_truncated": total_c > len(shown),
+                "message": res.get("message") or "",
+            })
+            summary["ambiguous"] += 1
+        elif res.get("status") == "empty_query":
+            row["status"] = "empty"
+            summary["empty"] += 1
+        else:
+            summary["unmapped"] += 1
+        seen[norm] = row
+        rows.append(row)
+    result.update({
+        "inputs_processed": len(rows),
+        "omitted": omitted,
+        "truncated": omitted > 0,
+        "rows": rows,
+    })
+    summary["processed_inputs"] = len(rows)
+    summary["omitted_inputs"] = omitted
+    msg = (
+        f"Processed {len(rows)} input(s): {summary['mapped']} mapped, "
+        f"{summary['unmapped']} unmapped, {summary['ambiguous']} ambiguous, "
+        f"{summary['duplicate']} duplicate(s)"
+    )
+    if omitted:
+        msg += f"; {omitted} input(s) omitted by cap max_bulk_items={max_items}"
+    result["message"] = msg + "."
+    return result
+
+
+def format_bulk_results_tsv(result):
+    """Format bulk search rows as TSV (same columns as UI export)."""
+    def clean(value):
+        if value is None:
+            return ""
+        if isinstance(value, bool):
+            return "TRUE" if value else "FALSE"
+        return str(value).replace("\t", " ").replace("\r", " ").replace("\n", " ")
+
+    lines = ["\t".join(_BULK_TSV_COLUMNS)]
+    for row in (result or {}).get("rows") or []:
+        candidates = row.get("candidates") or []
+        cand_ids = ";".join(
+            str(c.get("gene_id")) for c in candidates if c.get("gene_id")
+        )
+        cand_json = json.dumps(candidates, ensure_ascii=False, separators=(",", ":"),
+                               allow_nan=False)
+        values = [
+            row.get("input"), row.get("status"), row.get("gene_id"),
+            row.get("symbol"), row.get("biotype"), row.get("description"),
+            row.get("match_field"), row.get("matched_value"), row.get("match_type"),
+            row.get("duplicate_of"), row.get("candidates_total"),
+            row.get("candidates_truncated"), cand_ids, cand_json, row.get("message"),
+        ]
+        lines.append("\t".join(clean(v) for v in values))
+    return "\n".join(lines) + "\n"
+
+
+def format_gene_selection_tsv(genes, gene_ids):
+    """Format selected genes as TSV (gene_id first; used by --genes-file)."""
+    genes_map = _genes_as_mapping(genes)
+    seen = set()
+    ordered = []
+    for gid in gene_ids or []:
+        gid_s = "" if gid is None else str(gid).strip()
+        if not gid_s or gid_s in seen or gid_s not in genes_map:
+            continue
+        seen.add(gid_s)
+        ordered.append(gid_s)
+
+    def clean(value):
+        if value is None:
+            return ""
+        return str(value).replace("\t", " ").replace("\r", " ").replace("\n", " ")
+
+    lines = ["\t".join(GENE_SELECTION_COLUMNS)]
+    for gid in ordered:
+        gene = genes_map[gid]
+        aliases = gene.get("aliases") or []
+        if not isinstance(aliases, (list, tuple)):
+            aliases = [aliases]
+        lines.append("\t".join(clean(v) for v in [
+            gid, gene.get("symbol"), gene.get("biotype"),
+            gene.get("description"), gene.get("entrez"), ";".join(str(a) for a in aliases),
+        ]))
+    return "\n".join(lines) + "\n"
+
+
+def format_gene_selection_ids(gene_ids):
+    """One selected gene ID per line (deduplicated, input order)."""
+    seen = set()
+    lines = []
+    for gid in gene_ids or []:
+        gid_s = "" if gid is None else str(gid).strip()
+        if not gid_s or gid_s in seen:
+            continue
+        seen.add(gid_s)
+        lines.append(gid_s)
+    return ("\n".join(lines) + "\n") if lines else ""
+
+
+def gene_selection_panel_command(*, selection_filename="gene_lookup_selection.tsv",
+                                 results_dir="results", config="config/config.yaml",
+                                 out_dir="results/gene_panels_custom", panel="custom"):
+    """Reproducible bin/rtrans-gene-panel command for selected genes."""
+    return (
+        f"python bin/rtrans-gene-panel --results {results_dir} "
+        f"--config {config} --out {out_dir} --panel {panel} "
+        f"--genes-file {selection_filename}"
+    )
+
+
+# ---------------------------------------------------------------------------
 # HTML rendering
 # ---------------------------------------------------------------------------
 def _html_escape(value):
@@ -2904,6 +4325,59 @@ def _compact_gene_chunks(data, chunk_size=None):
     genes = data.get("genes") or []
     models = data.get("models") or []
     model_slugs = [m.get("slug") for m in models if m.get("slug")]
+    model_idx_by_slug = {slug: i for i, slug in enumerate(model_slugs)}
+    method_key_set = set()
+    for gene in genes:
+        for entry in (gene.get("model_data") or {}).values():
+            for rec in (entry or {}).get("de") or []:
+                mk = rec.get("method_key")
+                if mk:
+                    method_key_set.add(str(mk))
+    method_keys = sorted(method_key_set)
+    method_idx_by_key = {key: i for i, key in enumerate(method_keys)}
+    consensus_statuses = list(CONSENSUS_SEARCH_STATUSES)
+    cons_status_idx = {s: i for i, s in enumerate(consensus_statuses)}
+
+    def _search_facets_for_gene(gene):
+        de_rows = []
+        cons_rows = []
+        for slug, entry in (gene.get("model_data") or {}).items():
+            mi = model_idx_by_slug.get(slug)
+            if mi is None:
+                continue
+            for rec in (entry or {}).get("de") or []:
+                mk = rec.get("method_key")
+                ki = method_idx_by_key.get(str(mk)) if mk is not None else None
+                if ki is None:
+                    continue
+                de_rows.append([
+                    mi, ki,
+                    _round_sig(_num(rec.get("log2fc"))),
+                    _round_sig(_num(rec.get("padj"))),
+                    _round_sig(_num(rec.get("pvalue"))),
+                    _round_sig(_num(rec.get("statistic"))),
+                ])
+            cons = (entry or {}).get("consensus")
+            if isinstance(cons, dict):
+                status = normalize_query_text(cons.get("consensus_status"))
+                si = cons_status_idx.get(status)
+                if si is None:
+                    consensus_statuses.append(status)
+                    si = len(consensus_statuses) - 1
+                    cons_status_idx[status] = si
+                cons_rows.append([
+                    mi, si,
+                    _num(cons.get("n_methods_available")),
+                    _num(cons.get("n_methods_significant")),
+                ])
+        if not de_rows and not cons_rows:
+            return None
+        out = {}
+        if de_rows:
+            out["d"] = de_rows
+        if cons_rows:
+            out["c"] = cons_rows
+        return out
 
     main = {k: v for k, v in data.items() if k != "genes"}
     main["_embedded_model_data_format"] = "chunked-compact-v1"
@@ -2912,6 +4386,14 @@ def _compact_gene_chunks(data, chunk_size=None):
     main["_embedded_numeric_significant_digits"] = _EMBEDDED_SIG_DIGITS
     main["_gene_chunks_are_rounded"] = True
     main["_exact_data_file"] = "gene_lookup_data.json"
+    main["_search_index_meta"] = {
+        "format": "compact-facets-v1",
+        "model_slugs": list(model_slugs),
+        "method_keys": list(method_keys),
+        "consensus_statuses": consensus_statuses,
+        "numeric_values_rounded": True,
+        "significant_digits": int(_EMBEDDED_SIG_DIGITS),
+    }
 
     catalog = []
     chunks = []
@@ -3077,6 +4559,9 @@ def _compact_gene_chunks(data, chunk_size=None):
             )
             item = {k: v for k, v in gene.items() if k != "model_data"}
             item["_de_mask"] = mask
+            sf = _search_facets_for_gene(gene)
+            if sf:
+                item["_sf"] = sf
             catalog.append(item)
 
     main["genes"] = catalog
@@ -3380,6 +4865,21 @@ h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
 .forest-na { fill: var(--muted); font-size: 10px; }
 .provenance-list { margin: .3rem 0 .8rem; padding-left: 1.2rem; }
 .provenance-list li { margin-bottom: .25rem; }
+.bulk-input { width: 100%; min-height: 5.5rem; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: .86rem; padding: .35rem; border: 1px solid var(--border); border-radius: 4px; }
+.bulk-controls { display: flex; flex-wrap: wrap; gap: .5rem .8rem; align-items: end; margin: .5rem 0; }
+.bulk-controls label { display: flex; flex-direction: column; gap: .2rem; font-size: .88rem; }
+.selection-panel { border: 1px solid var(--border); border-radius: 6px; padding: .55rem .7rem; margin: .7rem 0; background: var(--panel); }
+.selection-panel textarea { width: 100%; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: .82rem; padding: .3rem; border: 1px solid var(--border); border-radius: 4px; }
+.search-item-check { margin-right: .35rem; }
+.structured-help { margin: .4rem 0 .6rem; }
+.structured-help code { white-space: nowrap; }
+.bulk-table-wrap { max-height: 420px; overflow: auto; }
+.status-mapped { color: var(--ok); font-weight: 600; }
+.status-unmapped { color: var(--bad); font-weight: 600; }
+.status-ambiguous { color: var(--warn); font-weight: 600; }
+.status-duplicate { color: var(--muted); font-weight: 600; }
 """
 
     js = r"""
@@ -3458,9 +4958,23 @@ h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
     var v = LABELS[key];
     return (v === undefined || v === null || v === "") ? fallback : String(v);
   }
+  function LF(key, fallback, params) {
+    var text = L(key, fallback);
+    if (!params) { return text; }
+    Object.keys(params).forEach(function (k) {
+      text = text.split("{" + k + "}").join(String(params[k]));
+    });
+    return text;
+  }
   var selectedGeneId = null;
   var activeResultIndex = -1;
   var currentCandidates = [];
+  var selectedGeneIds = Object.create(null);
+  var selectedGeneOrder = [];
+  var lastSelectableGeneIds = [];
+  var lastBulkResult = null;
+  var _geneSearchIndex = null;
+  var _searchVocab = null;
   var chunkEls = Object.create(null);
   Array.prototype.forEach.call(
     document.querySelectorAll("script.gene-lookup-chunk"),
@@ -3831,16 +5345,1252 @@ h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
       "(annotation, active DE tables, CPM matrices, WGCNA assignments). No record was synthesized.";
     return out;
   }
-  function renderSearchResults(result) {
+  function buildGeneSearchIndex() {
+    var idx = {
+      ids: genesSortedIds.slice(),
+      idText: Object.create(null),
+      idBase: Object.create(null),
+      text: Object.create(null),
+      key: Object.create(null),
+      keyNov: Object.create(null)
+    };
+    function push(map, key, value) {
+      if (!key) { return; }
+      if (!map[key]) { map[key] = []; }
+      map[key].push(value);
+    }
+    idx.ids.forEach(function (gid) {
+      var g = byId[gid] || {};
+      var gt = normalizeText(gid);
+      var gb = normalizeText(stripVersionSafe(gt));
+      push(idx.idText, gt, gid);
+      push(idx.idBase, gb, gid);
+      var fields = [];
+      if (g.symbol !== null && g.symbol !== undefined && g.symbol !== "") {
+        fields.push(["symbol", g.symbol]);
+      }
+      (g.aliases || []).forEach(function (a) { fields.push(["alias", a]); });
+      if (g.entrez !== null && g.entrez !== undefined && g.entrez !== "") {
+        fields.push(["entrez", g.entrez]);
+      }
+      fields.forEach(function (pair) {
+        var field = pair[0], value = pair[1];
+        if (value === null || value === undefined || value === "") { return; }
+        var v = String(value);
+        push(idx.text, normalizeText(v), [gid, field, v]);
+        var k = normalizeKey(v);
+        push(idx.key, k, [gid, field, v]);
+        var knov = normalizeKey(stripVersionSafe(normalizeText(v)));
+        push(idx.keyNov, knov, [gid, field, v]);
+      });
+    });
+    return idx;
+  }
+  function ensureGeneSearchIndex() {
+    if (!_geneSearchIndex) { _geneSearchIndex = buildGeneSearchIndex(); }
+    return _geneSearchIndex;
+  }
+  function searchGenesIndexed(query) {
+    var idx = ensureGeneSearchIndex();
+    var raw = query == null ? "" : String(query);
+    var qText = normalizeText(raw);
+    var qKey = normalizeKey(raw);
+    var qBaseText = normalizeText(stripVersionSafe(qText));
+    var qKeyNov = normalizeKey(stripVersionSafe(qText));
+    var out = { query: raw, normalized_query: qText, status: "not_found",
+      message: "", match_type: null, selected_gene_id: null, candidates: [] };
+    if (!qText) {
+      out.status = "empty_query";
+      out.message = "Enter a stable gene ID, symbol, alias, or Entrez ID.";
+      return out;
+    }
+    var idHits = {};
+    (idx.idText[qText] || []).forEach(function (gid) { idHits[gid] = ["exact", gid]; });
+    if (!Object.keys(idHits).length && qBaseText) {
+      (idx.idBase[qBaseText] || []).forEach(function (gid) {
+        var gt = normalizeText(gid);
+        var gb = normalizeText(stripVersionSafe(gt));
+        if (qBaseText === gb && (qBaseText !== qText || gb !== gt)) {
+          idHits[gid] = ["normalized", gid];
+        }
+      });
+    }
+    var idKeys = Object.keys(idHits).sort();
+    if (idKeys.length) {
+      out.candidates = idKeys.map(function (gid) {
+        return candidateFor(gid, "gene_id", idHits[gid][1], idHits[gid][0] + "_gene_id");
+      });
+      if (out.candidates.length === 1) {
+        out.status = "found"; out.match_type = "gene_id";
+        out.selected_gene_id = out.candidates[0].gene_id;
+        out.message = "Matched stable gene_id " + out.selected_gene_id + ".";
+      } else {
+        out.status = "ambiguous"; out.match_type = "gene_id";
+        out.message = "Multiple genes match stable ID query '" + raw + "'; choose a candidate.";
+      }
+      return out;
+    }
+    function collect(entries, matchType, label) {
+      var byGid = {};
+      (entries || []).forEach(function (e) {
+        var gid = e[0], field = e[1], value = e[2];
+        if (!byId[gid]) { return; }
+        if (!byGid[gid]) { byGid[gid] = { fields: [], value: null }; }
+        if (byGid[gid].fields.indexOf(field) < 0) { byGid[gid].fields.push(field); }
+        if (byGid[gid].value === null || field === "symbol") {
+          byGid[gid].value = String(value);
+        }
+      });
+      var prio = { symbol: 0, alias: 1, entrez: 2 };
+      var ids = Object.keys(byGid).sort();
+      if (!ids.length) { return null; }
+      out.candidates = ids.map(function (gid) {
+        var cur = byGid[gid];
+        var sorted = cur.fields.slice().sort(function (a, b) {
+          return (prio[a] == null ? 9 : prio[a]) - (prio[b] == null ? 9 : prio[b]);
+        });
+        return candidateFor(gid, sorted[0], cur.value, matchType, sorted);
+      });
+      if (ids.length === 1) {
+        var c = out.candidates[0];
+        out.status = "found"; out.match_type = c.match_field;
+        out.selected_gene_id = c.gene_id;
+        out.message = label === "normalized_compact"
+          ? ("Matched " + c.match_field + " '" + c.matched_value + "' -> " + c.gene_id +
+             " (normalized compact key).")
+          : ("Matched " + c.match_field + " '" + c.matched_value + "' -> " + c.gene_id + ".");
+      } else {
+        out.status = "ambiguous"; out.match_type = label;
+        out.message = label === "normalized_compact"
+          ? ("Multiple genes match normalized query '" + raw + "'; choose a candidate.")
+          : ("Multiple genes match '" + raw + "' via symbol/alias/Entrez; choose a candidate (no silent selection).");
+      }
+      return true;
+    }
+    if (collect(idx.text[qText], "exact", "symbol/alias/entrez")) { return out; }
+    var entries = [];
+    if (qKey && idx.key[qKey]) { entries = entries.concat(idx.key[qKey]); }
+    if (qKeyNov && idx.keyNov[qKeyNov]) { entries = entries.concat(idx.keyNov[qKeyNov]); }
+    if (qKey && collect(entries, "normalized_compact", "normalized_compact")) { return out; }
+    out.message = "Not found: no gene matches '" + raw + "' in the experiment gene index " +
+      "(annotation, active DE tables, CPM matrices, WGCNA assignments). No record was synthesized.";
+    return out;
+  }
+  var SEARCH_FACETS = ["model", "method", "direction", "family", "family_source",
+    "orthogroup", "panel", "consensus"];
+  var SEARCH_THRESHOLD_FACETS = ["padj", "pvalue", "log2fc", "abs_log2fc", "stat", "statistic"];
+  var CONSENSUS_SEARCH_STATUSES = ["robust_consensus", "direction_conflict",
+    "method_disagreement", "not_significant", "insufficient_methods", "disabled",
+    "not_applicable", "not_available"];
+  var DIRECTION_SEARCH_VALUES = ["up", "down", "zero", "none"];
+  var NUMERIC_RE_SRC = "[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?";
+  function tokenizeSearchQuery(raw) {
+    var text = raw == null ? "" : String(raw);
+    var tokens = [];
+    var i = 0, n = text.length;
+    while (i < n) {
+      while (i < n && /\s/.test(text.charAt(i))) { i++; }
+      if (i >= n) { break; }
+      var chars = [];
+      var quoted = false;
+      var leadingQuote = text.charAt(i) === '"' || text.charAt(i) === "'";
+      while (i < n && !/\s/.test(text.charAt(i))) {
+        var ch = text.charAt(i);
+        if (ch === '"' || ch === "'") {
+          quoted = true;
+          var qchar = ch;
+          i++;
+          var closed = false;
+          while (i < n && text.charAt(i) !== qchar) {
+            if (text.charAt(i) === "\\" && i + 1 < n) {
+              chars.push(text.charAt(i + 1)); i += 2;
+            } else {
+              chars.push(text.charAt(i)); i++;
+            }
+          }
+          if (i < n && text.charAt(i) === qchar) { i++; closed = true; }
+          if (!closed) { return { tokens: tokens, error: "unterminated quote in query" }; }
+        } else if (ch === "\\" && i + 1 < n) {
+          chars.push(text.charAt(i + 1)); i += 2;
+        } else {
+          chars.push(ch); i++;
+        }
+      }
+      tokens.push({ text: chars.join(""), quoted: quoted, leading_quote: leadingQuote });
+    }
+    return { tokens: tokens, error: null };
+  }
+  function parseSearchTerm(token) {
+    var text = token.text;
+    if (text === "") { return { kind: "invalid", error: "empty search token" }; }
+    var opRe = new RegExp("^(\\|log2fc\\||abs_log2fc|log2fc|padj|pvalue|stat|statistic)\\s*(<=|>=|<|>|=)\\s*(" + NUMERIC_RE_SRC + ")$", "i");
+    var om = opRe.exec(text);
+    if (om) {
+      var name = om[1].toLowerCase();
+      if (name === "|log2fc|") { name = "abs_log2fc"; }
+      else if (name === "statistic") { name = "stat"; }
+      var value = Number(om[3]);
+      if (!isFinite(value)) { return { kind: "invalid", error: "non-finite numeric value in '" + text + "'" }; }
+      if ((name === "padj" || name === "pvalue") && (value < 0 || value > 1)) {
+        return { kind: "invalid", error: name + " threshold must be between 0 and 1: '" + text + "'" };
+      }
+      if (name === "abs_log2fc" && value < 0) {
+        return { kind: "invalid", error: "absolute log2FC threshold must be >= 0: '" + text + "'" };
+      }
+      return { kind: "threshold", facet: name, op: om[2], value: value, raw: text };
+    }
+    var fm = /^([A-Za-z_][A-Za-z0-9_]*):([\s\S]*)$/.exec(text);
+    if (fm && !token.leading_quote) {
+      var key = fm[1].toLowerCase();
+      var rawValue = fm[2].trim();
+      if (SEARCH_THRESHOLD_FACETS.indexOf(key) >= 0) {
+        return { kind: "invalid", error: "facet '" + key + "' requires a comparison operator without a colon, e.g. " + key + "<0.05 or |log2FC|>=1", raw: text };
+      }
+      if (SEARCH_FACETS.indexOf(key) < 0) {
+        return { kind: "invalid", error: "unknown facet '" + key + "' in '" + text + "'", candidates: SEARCH_FACETS.slice(), raw: text };
+      }
+      if (!rawValue) { return { kind: "invalid", error: "facet '" + key + "' requires a non-empty value", raw: text }; }
+      if (key === "direction") {
+        var dn = normalizeText(rawValue);
+        if (DIRECTION_SEARCH_VALUES.indexOf(dn) < 0) {
+          return { kind: "invalid", error: "unknown direction '" + rawValue + "'; expected one of: " + DIRECTION_SEARCH_VALUES.join(", "), candidates: DIRECTION_SEARCH_VALUES.slice(), raw: text };
+        }
+        return { kind: "facet", facet: key, raw_value: rawValue, normalized_value: dn, raw: text };
+      }
+      if (key === "consensus") {
+        var cm = /^(>=|<=|>|<|=)\s*(\d+)\s*(?:\/\s*(\d+))?$/.exec(rawValue);
+        if (cm) {
+          var k = parseInt(cm[2], 10);
+          var nVal = cm[3] !== undefined ? parseInt(cm[3], 10) : null;
+          if (nVal !== null && (nVal < 1 || k > nVal)) {
+            return { kind: "invalid", error: "invalid consensus threshold '" + rawValue + "': expected k/N with N >= 1 and 0 <= k <= N", raw: text };
+          }
+          return { kind: "consensus_threshold", op: cm[1], k: k, n: nVal, raw: text };
+        }
+        var cn = normalizeText(rawValue);
+        if (CONSENSUS_SEARCH_STATUSES.indexOf(cn) < 0) {
+          return { kind: "invalid", error: "unknown consensus value '" + rawValue + "'; expected a status (" + CONSENSUS_SEARCH_STATUSES.join(", ") + ") or >=k/N", candidates: CONSENSUS_SEARCH_STATUSES.slice(), raw: text };
+        }
+        return { kind: "facet", facet: key, raw_value: rawValue, normalized_value: cn, raw: text };
+      }
+      return { kind: "facet", facet: key, raw_value: rawValue, normalized_value: normalizeText(rawValue), raw: text };
+    }
+    return { kind: "free_text", raw: text, normalized: normalizeText(text), quoted: !!token.quoted };
+  }
+  function parseStructuredQuery(query) {
+    var raw = query == null ? "" : String(query);
+    var tk = tokenizeSearchQuery(raw);
+    var out = { query: raw, normalized_query: normalizeText(raw), status: "ok", message: "",
+      groups: [], terms: [], free_terms: [], facet_terms: [], threshold_terms: [],
+      consensus_threshold_terms: [], uses_facets: false, uses_or: false,
+      has_free_text: false, candidates: [], syntax_version: 1 };
+    if (tk.error) { out.status = "invalid_query"; out.message = tk.error; return out; }
+    if (!tk.tokens.length) {
+      out.status = "empty_query";
+      out.message = L("search_empty_msg", "Enter a stable gene ID, symbol, alias, or Entrez ID.");
+      return out;
+    }
+    var groups = [[]];
+    var skipOr = false;
+    for (var ti = 0; ti < tk.tokens.length; ti++) {
+      var token = tk.tokens[ti];
+      if (!token.quoted && (token.text === "OR" || token.text === "AND")) {
+        if (token.text === "OR") {
+          if (!groups[groups.length - 1].length || skipOr) {
+            out.status = "invalid_query";
+            out.message = "OR must be placed between non-empty term groups.";
+            return out;
+          }
+          groups.push([]);
+          skipOr = true;
+          out.uses_or = true;
+        } else {
+          if (!groups[groups.length - 1].length) {
+            out.status = "invalid_query";
+            out.message = "AND must be placed between terms.";
+            return out;
+          }
+          skipOr = true;
+        }
+        continue;
+      }
+      var term = parseSearchTerm(token);
+      if (term.kind === "invalid") {
+        out.status = "invalid_query";
+        out.message = term.error || "invalid search term";
+        out.candidates = (term.candidates || []).slice();
+        return out;
+      }
+      groups[groups.length - 1].push(term);
+      skipOr = false;
+    }
+    if (!groups[groups.length - 1].length) {
+      out.status = "invalid_query"; out.message = "search query cannot end with OR/AND."; return out;
+    }
+    if (skipOr) {
+      out.status = "invalid_query"; out.message = "search query cannot end with OR/AND."; return out;
+    }
+    out.groups = groups;
+    groups.forEach(function (group) {
+      group.forEach(function (term) {
+        out.terms.push(term);
+        if (term.kind === "free_text") { out.has_free_text = true; out.free_terms.push(term); }
+        else if (term.kind === "facet") { out.uses_facets = true; out.facet_terms.push(term); }
+        else if (term.kind === "threshold") { out.uses_facets = true; out.threshold_terms.push(term); }
+        else if (term.kind === "consensus_threshold") { out.uses_facets = true; out.consensus_threshold_terms.push(term); }
+      });
+    });
+    return out;
+  }
+  function buildSearchVocabulary() {
+    if (_searchVocab) { return _searchVocab; }
+    var modelEntries = [];
+    var seenModels = {};
+    function addModel(slug, name) {
+      if (!slug) { return; }
+      slug = String(slug);
+      if (seenModels[slug]) {
+        if (name && !seenModels[slug].name) { seenModels[slug].name = String(name); }
+        return;
+      }
+      var entry = { slug: slug, name: name ? String(name) : null };
+      seenModels[slug] = entry;
+      modelEntries.push(entry);
+    }
+    (DATA.models || []).forEach(function (m) { addModel(m.slug, m.name); });
+    var meta = DATA._search_index_meta || {};
+    (meta.model_slugs || []).forEach(function (s) { addModel(s, null); });
+    var methodEntries = [];
+    var seenMethods = {};
+    function addMethod(key, label) {
+      if (!key) { return; }
+      key = String(key);
+      if (seenMethods[key]) {
+        if (label && (!seenMethods[key].label || seenMethods[key].label === key)) {
+          seenMethods[key].label = String(label);
+        }
+        return;
+      }
+      var entry = { key: key, label: label ? String(label) : key };
+      seenMethods[key] = entry;
+      methodEntries.push(entry);
+    }
+    (meta.method_keys || []).forEach(function (k) { addMethod(k, null); });
+    (DATA.models || []).forEach(function (m) {
+      (m.de_methods || []).forEach(function (ms) {
+        addMethod(ms.method_key, ms.method_label);
+      });
+    });
+    var familyEntries = [];
+    var seenFamily = {};
+    genesSortedIds.forEach(function (gid) {
+      (byId[gid].families || []).forEach(function (fam) {
+        var source = fam.family_source || "";
+        var fid = fam.family_id || "";
+        if (!fid) { return; }
+        var key = source + "\u001f" + fid;
+        if (seenFamily[key]) { return; }
+        seenFamily[key] = true;
+        familyEntries.push({ family_source: source, family_id: fid,
+          family_name: fam.family_name || fid });
+      });
+    });
+    var panelEntries = [];
+    var seenPanels = {};
+    genesSortedIds.forEach(function (gid) {
+      (byId[gid].panels || []).forEach(function (pan) {
+        var pid = pan.panel_id || "";
+        if (!pid || seenPanels[pid]) { return; }
+        seenPanels[pid] = true;
+        panelEntries.push({ panel_id: pid, panel_label: pan.panel_label || pid });
+      });
+    });
+    var panelsMeta = (DATA.panels && DATA.panels.panels) || [];
+    if (Array.isArray(panelsMeta)) {
+      panelsMeta.forEach(function (p) {
+        if (!p) { return; }
+        var pid = p.panel_id || p.id || "";
+        if (!pid || seenPanels[pid]) { return; }
+        seenPanels[pid] = true;
+        panelEntries.push({ panel_id: pid, panel_label: p.panel_label || p.label || pid });
+      });
+    }
+    var sources = [];
+    familyEntries.forEach(function (f) {
+      if (f.family_source && sources.indexOf(f.family_source) < 0) { sources.push(f.family_source); }
+    });
+    sources.sort(function (a, b) { return a.toLowerCase() < b.toLowerCase() ? -1 : (a.toLowerCase() > b.toLowerCase() ? 1 : 0); });
+    _searchVocab = {
+      models: modelEntries,
+      methods: methodEntries,
+      families: familyEntries,
+      panels: panelEntries,
+      family_sources: sources,
+      consensus_statuses: CONSENSUS_SEARCH_STATUSES.slice(),
+      directions: DIRECTION_SEARCH_VALUES.slice()
+    };
+    return _searchVocab;
+  }
+  function facetCandidate(facet, value, label) {
+    return { kind: "facet_value", facet: facet, value: value,
+      label: (label === undefined || label === null) ? value : label };
+  }
+  function resolveSimpleValues(rawValue, entries, facet, valueKey, labelKey) {
+    var norm = normalizeText(rawValue);
+    var keyExact = entries.filter(function (e) {
+      return normalizeText(e[valueKey]) === norm;
+    });
+    var exact = keyExact.length ? keyExact : entries.filter(function (e) {
+      return normalizeText(e[valueKey]) === norm || normalizeText(e[labelKey] || "") === norm;
+    });
+    var unique = [], seen = {};
+    exact.forEach(function (e) {
+      var val = String(e[valueKey]);
+      if (!seen[val]) { seen[val] = true; unique.push(e); }
+    });
+    var candidates = entries.slice(0, 50).map(function (e) {
+      return facetCandidate(facet, String(e[valueKey]), e[labelKey]);
+    });
+    if (unique.length === 1) { return { status: "ok", value: unique[0] }; }
+    if (unique.length > 1) {
+      return { status: "ambiguous", candidates: unique.slice(0, 50).map(function (e) {
+        return facetCandidate(facet, String(e[valueKey]), e[labelKey]);
+      }) };
+    }
+    return { status: "invalid", candidates: candidates };
+  }
+  function resolveFamilyValue(rawValue, vocab, facet) {
+    var norm = normalizeText(rawValue);
+    var families = vocab.families;
+    var idMatches = families.filter(function (e) { return normalizeText(e.family_id) === norm; });
+    if (idMatches.length) {
+      var ids = [];
+      idMatches.forEach(function (e) {
+        var nid = normalizeText(e.family_id);
+        if (ids.indexOf(nid) < 0) { ids.push(nid); }
+      });
+      ids.sort();
+      return { status: "ok", mode: "family_id", norm_ids: ids, display: idMatches[0].family_id };
+    }
+    var nameMatches = families.filter(function (e) { return normalizeText(e.family_name) === norm; });
+    var unique = [], seen = {};
+    nameMatches.forEach(function (e) {
+      var key = e.family_source + "\u001f" + normalizeText(e.family_id);
+      if (!seen[key]) { seen[key] = true; unique.push(e); }
+    });
+    if (unique.length === 1) {
+      return { status: "ok", mode: "family_key",
+        keys: [[unique[0].family_source, normalizeText(unique[0].family_id)]],
+        family_ids: [normalizeText(unique[0].family_id)], display: unique[0].family_name };
+    }
+    var distinct = [];
+    unique.forEach(function (e) {
+      var nid = normalizeText(e.family_id);
+      if (distinct.indexOf(nid) < 0) { distinct.push(nid); }
+    });
+    if (distinct.length > 1) {
+      return { status: "ambiguous", candidates: unique.slice(0, 50).map(function (e) {
+        return facetCandidate(facet, e.family_id, e.family_name + " (" + e.family_source + ")");
+      }) };
+    }
+    if (nameMatches.length) {
+      return { status: "ok", mode: "family_id",
+        norm_ids: [normalizeText(nameMatches[0].family_id)], display: nameMatches[0].family_id };
+    }
+    return { status: "invalid", candidates: families.slice(0, 50).map(function (e) {
+      return facetCandidate(facet, e.family_id, e.family_name);
+    }) };
+  }
+  function resolveFamilySourceValue(rawValue, vocab) {
+    var norm = normalizeText(rawValue);
+    var matches = vocab.family_sources.filter(function (s) { return normalizeText(s) === norm; });
+    var candidates = vocab.family_sources.slice(0, 50).map(function (s) {
+      return facetCandidate("family_source", s, s);
+    });
+    if (matches.length === 1) { return { status: "ok", value: matches[0], norm: normalizeText(matches[0]) }; }
+    if (matches.length > 1) {
+      return { status: "ambiguous", candidates: matches.map(function (s) { return facetCandidate("family_source", s, s); }) };
+    }
+    return { status: "invalid", candidates: candidates };
+  }
+  function resolveFacetTerm(term, vocab) {
+    var facet = term.facet, rawValue = term.raw_value;
+    if (facet === "model") {
+      var rm = resolveSimpleValues(rawValue, vocab.models, "model", "slug", "name");
+      return rm.status === "ok" ? { status: "ok", value: rm.value.slug, label: rm.value.name } : rm;
+    }
+    if (facet === "method") {
+      var rme = resolveSimpleValues(rawValue, vocab.methods, "method", "key", "label");
+      return rme.status === "ok" ? { status: "ok", value: rme.value.key, label: rme.value.label } : rme;
+    }
+    if (facet === "family" || facet === "orthogroup") { return resolveFamilyValue(rawValue, vocab, facet); }
+    if (facet === "family_source") { return resolveFamilySourceValue(rawValue, vocab); }
+    if (facet === "panel") {
+      var rp = resolveSimpleValues(rawValue, vocab.panels, "panel", "panel_id", "panel_label");
+      return rp.status === "ok" ? { status: "ok", value: rp.value.panel_id, label: rp.value.panel_label } : rp;
+    }
+    if (facet === "direction") { return { status: "ok", value: term.normalized_value }; }
+    if (facet === "consensus") { return { status: "ok", value: term.normalized_value }; }
+    return { status: "invalid", candidates: SEARCH_FACETS.slice() };
+  }
+  function compareValues(value, op, threshold) {
+    if (value === null || value === undefined || typeof value === "boolean") { return false; }
+    var v = Number(value);
+    if (!isFinite(v)) { return false; }
+    if (op === "<") { return v < threshold; }
+    if (op === "<=") { return v <= threshold; }
+    if (op === ">") { return v > threshold; }
+    if (op === ">=") { return v >= threshold; }
+    if (op === "=") { return v === threshold; }
+    return false;
+  }
+  function evaluateStructuredQuery(parsed) {
+    var maxResults = (DATA.limits && DATA.limits.max_search_results !== undefined)
+      ? parseInt(DATA.limits.max_search_results, 10) : 500;
+    if (!isFinite(maxResults) || maxResults < 0) { maxResults = 500; }
+    var result = { query: parsed.query || "", status: "not_found", message: "",
+      matches: [], total_matches: 0, shown_matches: 0, truncated: false,
+      max_results: maxResults, match_type: "structured_query", candidates: [],
+      parsed: parsed };
+    if (parsed.status === "empty_query") {
+      result.status = "empty_query"; result.message = parsed.message || ""; return result;
+    }
+    if (parsed.status === "invalid_query") {
+      result.status = "invalid_query"; result.message = parsed.message || "invalid query";
+      result.candidates = (parsed.candidates || []).slice(); return result;
+    }
+    var vocab = buildSearchVocabulary();
+    var resolvedGroups = [];
+    var modelSlugs = [], methodKeys = [];
+    for (var gi = 0; gi < parsed.groups.length; gi++) {
+      var group = parsed.groups[gi];
+      var outTerms = [];
+      for (var ti = 0; ti < group.length; ti++) {
+        var term = group[ti];
+        if (term.kind === "facet") {
+          var res = resolveFacetTerm(term, vocab);
+          if (res.status === "ambiguous") {
+            result.status = "ambiguous";
+            result.message = "Ambiguous " + term.facet + " value '" + term.raw_value + "'; choose one of the candidates.";
+            result.candidates = res.candidates || [];
+            return result;
+          }
+          if (res.status === "invalid") {
+            var available = res.candidates || [];
+            var hint = "";
+            if (available.length) {
+              hint = " Available: " + available.slice(0, 10).map(function (c) { return String(c.value); }).join(", ");
+            }
+            result.status = "invalid_query";
+            result.message = "Unknown " + term.facet + " value '" + term.raw_value + "'." + hint;
+            result.candidates = available;
+            return result;
+          }
+          if (term.facet === "model") { modelSlugs.push(res.value); }
+          else if (term.facet === "method") { methodKeys.push(res.value); }
+          outTerms.push({ kind: "facet", term: term, resolved: res });
+        } else if (term.kind === "free_text") {
+          var fres = searchGenesIndexed(term.raw);
+          if (fres.status === "ambiguous") {
+            result.status = "ambiguous";
+            result.message = "Ambiguous free-text term '" + term.raw + "': " + (fres.message || "choose a candidate");
+            result.candidates = (fres.candidates || []).map(function (c) {
+              return Object.assign({ kind: "gene" }, c);
+            });
+            return result;
+          }
+          outTerms.push({ kind: "free_text", term: term, result: fres });
+        } else {
+          outTerms.push({ kind: term.kind, term: term });
+        }
+      }
+      resolvedGroups.push(outTerms);
+    }
+    var meta = DATA._search_index_meta || {};
+    var modelSlugsMeta = meta.model_slugs || (DATA.models || []).map(function (m) { return m.slug; });
+    var modelIdxBySlug = Object.create(null);
+    modelSlugsMeta.forEach(function (s, i) { modelIdxBySlug[s] = i; });
+    var methodKeysMeta = meta.method_keys || [];
+    var methodIdxByKey = Object.create(null);
+    methodKeysMeta.forEach(function (k, i) { methodIdxByKey[k] = i; });
+    var consStatuses = meta.consensus_statuses || CONSENSUS_SEARCH_STATUSES;
+    var activeModels = modelSlugs.length ? {} : null;
+    if (activeModels) {
+      modelSlugs.forEach(function (s) {
+        if (modelIdxBySlug[s] !== undefined) { activeModels[modelIdxBySlug[s]] = true; }
+      });
+    }
+    var activeModelSlugsSet = modelSlugs.length ? {} : null;
+    if (activeModelSlugsSet) { modelSlugs.forEach(function (s) { activeModelSlugsSet[s] = true; }); }
+    var activeMethods = methodKeys.length ? {} : null;
+    if (activeMethods) {
+      methodKeys.forEach(function (k) {
+        if (methodIdxByKey[k] !== undefined) { activeMethods[methodIdxByKey[k]] = true; }
+      });
+    }
+    function geneDeRows(gene) { return (gene._sf && gene._sf.d) ? gene._sf.d : []; }
+    function geneConsRows(gene) { return (gene._sf && gene._sf.c) ? gene._sf.c : []; }
+    function geneHasDeModel(gene, mi) {
+      var rows = geneDeRows(gene);
+      if (rows.length) {
+        for (var i = 0; i < rows.length; i++) { if (rows[i][0] === mi) { return true; } }
+        return false;
+      }
+      var mask = String(gene._de_mask || "");
+      return mask.length > mi && mask.charAt(mi) === "1";
+    }
+    function activeDeRows(gene) {
+      var rows = geneDeRows(gene);
+      if (!activeModels && !activeMethods) { return rows; }
+      return rows.filter(function (r) {
+        if (activeModels && !activeModels[r[0]]) { return false; }
+        if (activeMethods && !activeMethods[r[1]]) { return false; }
+        return true;
+      });
+    }
+    function directionOfLfc(lfc) {
+      if (lfc === null || lfc === undefined || typeof lfc === "boolean") { return null; }
+      var v = Number(lfc);
+      if (!isFinite(v)) { return null; }
+      if (v > 0) { return "up"; }
+      if (v < 0) { return "down"; }
+      return "zero";
+    }
+    function familyMatches(gene, resolved) {
+      var families = gene.families || [];
+      if (!families.length) { return false; }
+      if (resolved.mode === "family_id") {
+        var ids = resolved.norm_ids || [];
+        return families.some(function (f) {
+          return ids.indexOf(normalizeText(f.family_id)) >= 0;
+        });
+      }
+      var keys = resolved.keys || [];
+      return families.some(function (f) {
+        var key = [f.family_source || "", normalizeText(f.family_id)];
+        return keys.some(function (k) {
+          return k[0] === key[0] && k[1] === key[1];
+        });
+      });
+    }
+    function termMatches(entry, gid, gene) {
+      var kind = entry.kind, term = entry.term || {};
+      if (kind === "free_text") {
+        return entry.result && entry.result.status === "found" &&
+          entry.result.selected_gene_id === gid;
+      }
+      if (kind === "threshold") {
+        var rows = activeDeRows(gene);
+        for (var i = 0; i < rows.length; i++) {
+          var val = null;
+          if (term.facet === "log2fc") { val = rows[i][2]; }
+          else if (term.facet === "padj") { val = rows[i][3]; }
+          else if (term.facet === "pvalue") { val = rows[i][4]; }
+          else if (term.facet === "stat") { val = rows[i][5]; }
+          else if (term.facet === "abs_log2fc") {
+            val = (rows[i][2] === null || rows[i][2] === undefined) ? null : Math.abs(Number(rows[i][2]));
+          }
+          if (compareValues(val, term.op, term.value)) { return true; }
+        }
+        return false;
+      }
+      if (kind === "facet") {
+        var facet = term.facet, res = entry.resolved || {};
+        if (facet === "model") {
+          var mi = modelIdxBySlug[res.value];
+          return mi !== undefined && geneHasDeModel(gene, mi);
+        }
+        if (facet === "method") {
+          var ki = methodIdxByKey[res.value];
+          if (ki === undefined) { return false; }
+          var rowsM = activeDeRows(gene);
+          for (var j = 0; j < rowsM.length; j++) {
+            if (rowsM[j][1] === ki) { return true; }
+          }
+          return false;
+        }
+        if (facet === "direction") {
+          var wanted = res.value;
+          var rowsD = activeDeRows(gene);
+          if (wanted === "none") {
+            for (var d = 0; d < rowsD.length; d++) {
+              if (directionOfLfc(rowsD[d][2]) !== null) { return false; }
+            }
+            return true;
+          }
+          for (var d2 = 0; d2 < rowsD.length; d2++) {
+            if (directionOfLfc(rowsD[d2][2]) === wanted) { return true; }
+          }
+          return false;
+        }
+        if (facet === "consensus") {
+          var consRows = geneConsRows(gene);
+          for (var c = 0; c < consRows.length; c++) {
+            var row = consRows[c];
+            if (activeModels && !activeModels[row[0]]) { continue; }
+            var status = consStatuses[row[1]];
+            if (status && normalizeText(status) === res.value) { return true; }
+          }
+          return false;
+        }
+        if (facet === "family" || facet === "orthogroup") { return familyMatches(gene, res); }
+        if (facet === "family_source") {
+          return (gene.families || []).some(function (f) {
+            return normalizeText(f.family_source) === res.norm;
+          });
+        }
+        if (facet === "panel") {
+          return (gene.panels || []).some(function (p) {
+            return normalizeText(p.panel_id) === normalizeText(res.value);
+          });
+        }
+        return false;
+      }
+      if (kind === "consensus_threshold") {
+        var cRows = geneConsRows(gene);
+        for (var cc = 0; cc < cRows.length; cc++) {
+          var cr = cRows[cc];
+          if (activeModels && !activeModels[cr[0]]) { continue; }
+          var nAvail = cr[2], nSig = cr[3];
+          if (nSig === null || nSig === undefined) { continue; }
+          if (term.n !== null && term.n !== undefined) {
+            if (nAvail === null || nAvail === undefined || parseInt(nAvail, 10) !== parseInt(term.n, 10)) { continue; }
+          }
+          if (compareValues(nSig, term.op, Number(term.k))) { return true; }
+        }
+        return false;
+      }
+      return false;
+    }
+    var matched = [];
+    genesSortedIds.forEach(function (gid) {
+      var gene = byId[gid];
+      var ok = false;
+      for (var g = 0; g < resolvedGroups.length; g++) {
+        var all = true;
+        for (var t = 0; t < resolvedGroups[g].length; t++) {
+          if (!termMatches(resolvedGroups[g][t], gid, gene)) { all = false; break; }
+        }
+        if (all) { ok = true; break; }
+      }
+      if (ok) { matched.push(gid); }
+    });
+    var total = matched.length;
+    var shown = matched.slice(0, maxResults);
+    var truncated = total > shown.length;
+    result.total_matches = total;
+    result.shown_matches = shown.length;
+    result.truncated = truncated;
+    if (total) {
+      result.status = "found";
+      result.matches = shown;
+      var msg = "Matched " + total + " gene(s)";
+      if (truncated) { msg += "; showing first " + shown.length + " (cap " + maxResults + ")"; }
+      result.message = msg + ".";
+    } else {
+      result.status = "not_found";
+      result.message = "No genes match the structured query in the current experiment index. No record was synthesized.";
+    }
+    return result;
+  }
+  function downloadTextFile(filename, text, mime) {
+    var blob = new Blob([text], { type: mime || "text/plain;charset=utf-8" });
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+  function maxSelectionGenes() {
+    var v = (DATA.limits && DATA.limits.max_selection_genes !== undefined)
+      ? parseInt(DATA.limits.max_selection_genes, 10) : 5000;
+    return (isFinite(v) && v > 0) ? v : 5000;
+  }
+  function selectedGeneCount() { return selectedGeneOrder.length; }
+  function setSelectionStatus(text) {
+    var el = document.getElementById("selection-status");
+    if (el) { el.textContent = text || ""; }
+  }
+  function updateSelectionUi() {
+    var countEl = document.getElementById("selection-count");
+    if (countEl) {
+      countEl.textContent = LF(
+        "selection_count",
+        "Selected genes: {count} (limit {cap})",
+        { count: selectedGeneOrder.length, cap: maxSelectionGenes() }
+      );
+    }
+    var cmdEl = document.getElementById("selection-command");
+    if (cmdEl) {
+      var resultsDir = DATA.results_dir || "results";
+      var cmd = "python bin/rtrans-gene-panel --results " + resultsDir +
+        " --config config/config.yaml --out results/gene_panels_custom " +
+        "--panel custom --genes-file gene_lookup_selection.tsv";
+      if (cmdEl.value !== cmd) { cmdEl.value = cmd; }
+    }
+    Array.prototype.forEach.call(
+      document.querySelectorAll("input[data-select-gene]"),
+      function (cb) {
+        var gid = cb.getAttribute("data-select-gene");
+        cb.checked = !!selectedGeneIds[gid];
+      }
+    );
+  }
+  function toggleSelectedGene(gid, on) {
+    if (!gid) { return; }
+    if (on) {
+      if (selectedGeneIds[gid]) { return; }
+      if (selectedGeneOrder.length >= maxSelectionGenes()) {
+        setSelectionStatus(LF(
+          "selection_limit_reached",
+          "Selection limit reached ({cap}); clear or export the current selection first.",
+          { cap: maxSelectionGenes() }
+        ));
+        updateSelectionUi();
+        return;
+      }
+      selectedGeneIds[gid] = true;
+      selectedGeneOrder.push(gid);
+      setSelectionStatus("");
+    } else {
+      if (!selectedGeneIds[gid]) { return; }
+      delete selectedGeneIds[gid];
+      selectedGeneOrder = selectedGeneOrder.filter(function (x) { return x !== gid; });
+      setSelectionStatus("");
+    }
+    updateSelectionUi();
+  }
+  function clearSelection() {
+    selectedGeneIds = Object.create(null);
+    selectedGeneOrder = [];
+    setSelectionStatus("");
+    updateSelectionUi();
+  }
+  function selectAllResults() {
+    var ids = [];
+    var seenId = Object.create(null);
+    Array.prototype.forEach.call(
+      document.querySelectorAll("input[data-select-gene]"),
+      function (cb) {
+        var gid = cb.getAttribute("data-select-gene");
+        if (gid && !seenId[gid]) { seenId[gid] = true; ids.push(gid); }
+      }
+    );
+    lastSelectableGeneIds.forEach(function (gid) {
+      if (gid && !seenId[gid]) { seenId[gid] = true; ids.push(gid); }
+    });
+    var added = 0, skipped = 0;
+    for (var i = 0; i < ids.length; i++) {
+      var gid = ids[i];
+      if (!byId[gid] || selectedGeneIds[gid]) { continue; }
+      if (selectedGeneOrder.length >= maxSelectionGenes()) { skipped++; continue; }
+      selectedGeneIds[gid] = true;
+      selectedGeneOrder.push(gid);
+      added++;
+    }
+    if (skipped) {
+      setSelectionStatus(LF(
+        "selection_select_all_truncated",
+        "Selected {added}; {skipped} result(s) omitted by selection limit {cap}.",
+        { added: added, skipped: skipped, cap: maxSelectionGenes() }
+      ));
+    } else {
+      setSelectionStatus("");
+    }
+    updateSelectionUi();
+  }
+  function selectionTsvText() {
+    function clean(v) {
+      return String(v == null ? "" : v).replace(/[\t\r\n]+/g, " ");
+    }
+    var lines = ["gene_id\tsymbol\tbiotype\tdescription\tentrez\taliases"];
+    selectedGeneOrder.forEach(function (gid) {
+      var g = byId[gid];
+      if (!g) { return; }
+      var aliases = (g.aliases || []).join(";");
+      lines.push([gid, g.symbol || "", g.biotype || "", g.description || "",
+        g.entrez || "", aliases].map(clean).join("\t"));
+    });
+    return lines.join("\n") + "\n";
+  }
+  function selectionIdsText() {
+    return selectedGeneOrder.length ? (selectedGeneOrder.join("\n") + "\n") : "";
+  }
+  function exportSelectionTsv() {
+    downloadTextFile("gene_lookup_selection.tsv", selectionTsvText(),
+      "text/tab-separated-values;charset=utf-8");
+  }
+  function exportSelectionIds() {
+    downloadTextFile("gene_lookup_selection_ids.txt", selectionIdsText(),
+      "text/plain;charset=utf-8");
+  }
+  function bulkInputTokens(raw) {
+    var text = String(raw == null ? "" : raw).trim();
+    if (!text) { return []; }
+    return text.split(/[\s,]+/).filter(function (t) { return t.length > 0; });
+  }
+  function bulkSearchGenes(rawInput) {
+    var tokens = bulkInputTokens(rawInput);
+    var maxItems = (DATA.limits && DATA.limits.max_bulk_items !== undefined)
+      ? parseInt(DATA.limits.max_bulk_items, 10) : 2000;
+    if (!isFinite(maxItems) || maxItems < 0) { maxItems = 2000; }
+    var maxCand = (DATA.limits && DATA.limits.max_bulk_candidates_per_item !== undefined)
+      ? parseInt(DATA.limits.max_bulk_candidates_per_item, 10) : 20;
+    if (!isFinite(maxCand) || maxCand < 0) { maxCand = 20; }
+    var result = {
+      status: tokens.length ? "ok" : "empty_query",
+      message: "",
+      inputs_total: tokens.length,
+      inputs_processed: 0,
+      omitted: 0,
+      truncated: false,
+      max_items: maxItems,
+      max_candidates_per_item: maxCand,
+      rows: [],
+      summary: { total_inputs: tokens.length, processed_inputs: 0,
+        omitted_inputs: 0, mapped: 0, unmapped: 0, ambiguous: 0,
+        duplicate: 0, empty: 0 }
+    };
+    if (!tokens.length) {
+      result.message = L("bulk_empty_msg", "Enter or upload a gene list (IDs/symbols/aliases/Entrez).");
+      return result;
+    }
+    var kept = tokens.slice(0, maxItems);
+    var omitted = Math.max(0, tokens.length - kept.length);
+    var seen = Object.create(null);
+    var rows = [];
+    var summary = result.summary;
+    kept.forEach(function (token, idx) {
+      var pos = idx + 1;
+      var norm = normalizeText(token);
+      if (!norm) {
+        rows.push({ input_index: pos, input: token, normalized_input: norm,
+          status: "empty", gene_id: null, symbol: null, biotype: null,
+          description: null, match_field: null, matched_value: null,
+          match_type: null, duplicate_of: null, candidates: [],
+          candidates_total: 0, candidates_truncated: false,
+          message: "empty input token" });
+        summary.empty++;
+        return;
+      }
+      if (seen[norm]) {
+        var first = seen[norm];
+        var dup = Object.assign({}, first);
+        dup.input_index = pos;
+        dup.input = token;
+        dup.normalized_input = norm;
+        dup.status = "duplicate";
+        dup.duplicate_of = first.input_index;
+        dup.candidates = (first.candidates || []).slice();
+        dup.message = "Duplicate of input #" + first.input_index + ".";
+        rows.push(dup);
+        summary.duplicate++;
+        return;
+      }
+      var res = searchGenesIndexed(token);
+      var row = { input_index: pos, input: token, normalized_input: norm,
+        status: "unmapped", gene_id: null, symbol: null, biotype: null,
+        description: null, match_field: null, matched_value: null,
+        match_type: null, duplicate_of: null, candidates: [],
+        candidates_total: 0, candidates_truncated: false,
+        message: res.message || "" };
+      if (res.status === "found") {
+        row.status = "mapped";
+        row.gene_id = res.selected_gene_id;
+        row.match_type = res.match_type;
+        var c = (res.candidates || [])[0] || {};
+        row.symbol = c.symbol || null;
+        row.biotype = c.biotype || null;
+        row.description = c.description || null;
+        row.match_field = c.match_field || null;
+        row.matched_value = c.matched_value || null;
+        summary.mapped++;
+      } else if (res.status === "ambiguous") {
+        var cands = (res.candidates || []).slice();
+        var totalC = cands.length;
+        var shownC = maxCand ? cands.slice(0, maxCand) : [];
+        row.status = "ambiguous";
+        row.candidates = shownC;
+        row.candidates_total = totalC;
+        row.candidates_truncated = totalC > shownC.length;
+        summary.ambiguous++;
+      } else if (res.status === "empty_query") {
+        row.status = "empty"; summary.empty++;
+      } else {
+        summary.unmapped++;
+      }
+      seen[norm] = row;
+      rows.push(row);
+    });
+    result.rows = rows;
+    result.inputs_processed = rows.length;
+    result.omitted = omitted;
+    result.truncated = omitted > 0;
+    summary.processed_inputs = rows.length;
+    summary.omitted_inputs = omitted;
+    result.message = "Processed " + rows.length + " input(s): " + summary.mapped +
+      " mapped, " + summary.unmapped + " unmapped, " + summary.ambiguous +
+      " ambiguous, " + summary.duplicate + " duplicate(s)" +
+      (omitted ? ("; " + omitted + " input(s) omitted by cap max_bulk_items=" + maxItems) : "") + ".";
+    return result;
+  }
+  function formatBulkResultsTsv(result) {
+    function clean(v) {
+      if (v === null || v === undefined) { return ""; }
+      if (typeof v === "boolean") { return v ? "TRUE" : "FALSE"; }
+      return String(v).replace(/\t/g, " ").replace(/\r/g, " ").replace(/\n/g, " ");
+    }
+    var header = ["input", "status", "gene_id", "symbol", "biotype", "description",
+      "match_field", "matched_value", "match_type", "duplicate_of",
+      "candidates_total", "candidates_truncated", "candidate_gene_ids",
+      "candidates_json", "message"];
+    var lines = [header.join("\t")];
+    ((result && result.rows) || []).forEach(function (row) {
+      var cands = row.candidates || [];
+      var candIds = cands.map(function (c) { return c.gene_id; })
+        .filter(function (x) { return x; }).join(";");
+      var values = [row.input, row.status, row.gene_id, row.symbol, row.biotype,
+        row.description, row.match_field, row.matched_value, row.match_type,
+        row.duplicate_of, row.candidates_total, row.candidates_truncated,
+        candIds, JSON.stringify(cands), row.message];
+      lines.push(values.map(clean).join("\t"));
+    });
+    return lines.join("\n") + "\n";
+  }
+  function renderBulkResults(result) {
+    lastBulkResult = result;
+    var statusEl = document.getElementById("bulk-status");
+    var summaryEl = document.getElementById("bulk-summary");
+    var tbody = document.getElementById("bulk-results-body");
+    if (!tbody) { return; }
+    tbody.innerHTML = "";
+    lastSelectableGeneIds = [];
+    var s = result.summary || {};
+    if (statusEl) {
+      if (result.status === "empty_query") {
+        statusEl.textContent = L("bulk_empty_msg", "Enter or upload a gene list (IDs/symbols/aliases/Entrez).");
+        statusEl.className = "message";
+      } else {
+        statusEl.textContent = LF(
+          "bulk_summary",
+          "Processed {processed} of {total} input(s): {mapped} mapped, {unmapped} unmapped, {ambiguous} ambiguous, {duplicate} duplicate(s), omitted by cap {omitted} (cap {cap}).",
+          { processed: result.inputs_processed, total: result.inputs_total,
+            mapped: s.mapped || 0, unmapped: s.unmapped || 0,
+            ambiguous: s.ambiguous || 0, duplicate: s.duplicate || 0,
+            omitted: result.omitted || 0, cap: result.max_items }
+        );
+        statusEl.className = "message" + (result.truncated ? " error" : "");
+      }
+    }
+    if (summaryEl) {
+      summaryEl.textContent = L("bulk_candidate_cap_note",
+        "Ambiguous candidates are capped per input; full candidates are in the exported TSV.") +
+        " (" + L("bulk_export_hint", "Bulk export filename: gene_lookup_bulk_results.tsv") + ")";
+    }
+    var seenSelectable = {};
+    (result.rows || []).forEach(function (row) {
+      var tr = document.createElement("tr");
+      function addCell(text, cls) {
+        var td = document.createElement("td");
+        if (cls) { td.className = cls; }
+        td.textContent = text == null ? "" : String(text);
+        tr.appendChild(td);
+        return td;
+      }
+      addCell(row.input);
+      addCell(row.status, "status-" + row.status);
+      addCell(row.gene_id || "—");
+      addCell(row.symbol || "—");
+      var detail = [];
+      if (row.biotype) { detail.push(row.biotype); }
+      if (row.description) { detail.push(row.description); }
+      if (row.match_field) { detail.push("match: " + row.match_field + " = " + (row.matched_value || "")); }
+      if (row.duplicate_of) { detail.push(L("bulk_duplicate_of", "duplicate of") + " #" + row.duplicate_of); }
+      if (row.message && row.status !== "mapped") { detail.push(row.message); }
+      addCell(detail.join(" — "));
+      var candText = "—";
+      if ((row.candidates || []).length) {
+        candText = row.candidates.map(function (c) {
+          return c.gene_id + (c.symbol ? " (" + c.symbol + ")" : "");
+        }).join("; ");
+        if (row.candidates_truncated) {
+          candText += " … (" + row.candidates.length + "/" + row.candidates_total + ")";
+        }
+      }
+      addCell(candText);
+      var selTd = document.createElement("td");
+      if (row.status === "mapped" && row.gene_id && byId[row.gene_id]) {
+        var cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.className = "search-item-check";
+        cb.setAttribute("data-select-gene", row.gene_id);
+        cb.checked = !!selectedGeneIds[row.gene_id];
+        cb.setAttribute("aria-label", LF("select_gene_aria", "Select gene {gene_id}", { gene_id: row.gene_id }));
+        cb.addEventListener("change", function () {
+          toggleSelectedGene(row.gene_id, cb.checked);
+        });
+        selTd.appendChild(cb);
+        if (!seenSelectable[row.gene_id]) {
+          seenSelectable[row.gene_id] = true;
+          lastSelectableGeneIds.push(row.gene_id);
+        }
+      } else {
+        selTd.textContent = "—";
+      }
+      tr.appendChild(selTd);
+      tbody.appendChild(tr);
+    });
+    updateSelectionUi();
+  }
+  function runBulkSearch() {
+    var ta = document.getElementById("bulk-input");
+    var result = bulkSearchGenes(ta ? ta.value : "");
+    renderBulkResults(result);
+  }
+  function exportBulkTsv() {
+    var result = lastBulkResult || bulkSearchGenes("");
+    downloadTextFile("gene_lookup_bulk_results.tsv", formatBulkResultsTsv(result),
+      "text/tab-separated-values;charset=utf-8");
+  }
+  function appendSearchCheckbox(li, gid) {
+    var cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.className = "search-item-check";
+    cb.setAttribute("data-select-gene", gid);
+    cb.checked = !!selectedGeneIds[gid];
+    cb.setAttribute("aria-label", LF("select_gene_aria", "Select gene {gene_id}", { gene_id: gid }));
+    cb.addEventListener("click", function (ev) { ev.stopPropagation(); });
+    cb.addEventListener("change", function () { toggleSelectedGene(gid, cb.checked); });
+    li.appendChild(cb);
+  }
+  function renderStructuredResults(result) {
     var list = document.getElementById("search-results");
     var statusEl = document.getElementById("search-status");
+    var countsEl = document.getElementById("search-counts");
     var input = document.getElementById("gene-search");
     list.innerHTML = "";
     currentCandidates = [];
     activeResultIndex = -1;
+    lastSelectableGeneIds = [];
+    if (statusEl) {
+      statusEl.textContent = result.message || "";
+      statusEl.className = "message" +
+        ((result.status === "not_found" || result.status === "invalid_query" || result.status === "ambiguous") ? " error" : "");
+    }
+    if (countsEl) {
+      if (result.status === "found" || result.status === "not_found") {
+        countsEl.textContent = LF(
+          "search_counts",
+          "Matches: {shown} shown of {total}; search cap {cap}; truncated: {truncated}",
+          { shown: result.shown_matches || 0, total: result.total_matches || 0,
+            cap: result.max_results, truncated: (result.truncated ? "yes" : "no") }
+        );
+      } else {
+        countsEl.textContent = "";
+      }
+    }
+    if (result.status === "empty_query") {
+      if (input) { input.setAttribute("aria-expanded", "false"); }
+      return;
+    }
+    if (result.status === "not_found" || result.status === "invalid_query") {
+      if (input) { input.setAttribute("aria-expanded", "false"); }
+      return;
+    }
+    if (result.status === "ambiguous") {
+      (result.candidates || []).slice(0, 50).forEach(function (c, idx) {
+        var li = document.createElement("li");
+        li.id = "search-option-" + idx;
+        li.textContent = c.gene_id
+          ? (c.gene_id + (c.symbol ? " (" + c.symbol + ")" : "") + " — " +
+             (c.match_field || "") + " = " + (c.matched_value || ""))
+          : ((c.facet || "facet") + ": " + (c.value || "") +
+             (c.label && c.label !== c.value ? " (" + c.label + ")" : ""));
+        if (c.gene_id && byId[c.gene_id]) {
+          appendSearchCheckbox(li, c.gene_id);
+          li.addEventListener("click", function () { selectGene(c.gene_id); });
+        }
+        list.appendChild(li);
+      });
+      if (input) { input.setAttribute("aria-expanded", "false"); }
+      return;
+    }
+    var matches = (result.matches || []).map(function (gid) {
+      var g = byId[gid] || {};
+      return {
+        gene_id: gid, symbol: g.symbol || null, biotype: g.biotype || null,
+        description: g.description || null, match_field: "structured_query",
+        matched_value: "", match_type: "structured_query", matched_fields: []
+      };
+    });
+    var filtered = matches.filter(function (c) {
+      return byId[c.gene_id] && passesFilter(byId[c.gene_id]);
+    });
+    if (!filtered.length && matches.length) {
+      if (statusEl) {
+        statusEl.textContent = L("search_hidden_by_filter",
+          "Matches were found but are hidden by the current model/DE filter.");
+        statusEl.className = "message error";
+      }
+      if (input) { input.setAttribute("aria-expanded", "false"); }
+      return;
+    }
+    currentCandidates = filtered;
+    filtered.forEach(function (c, idx) {
+      var li = document.createElement("li");
+      li.id = "search-option-" + idx;
+      li.setAttribute("role", "option");
+      li.setAttribute("aria-selected", "false");
+      li.tabIndex = -1;
+      appendSearchCheckbox(li, c.gene_id);
+      var span = document.createElement("span");
+      span.innerHTML = "<strong>" + escapeHtml(c.gene_id) + "</strong>" +
+        (c.symbol ? " (" + escapeHtml(c.symbol) + ")" : "") +
+        " <span class=\"hint\">" + escapeHtml(c.biotype || "biotype NA") +
+        " — " + escapeHtml(c.description || "description NA") + "</span>";
+      li.appendChild(span);
+      li.addEventListener("click", function () { selectGene(c.gene_id); });
+      list.appendChild(li);
+      if (lastSelectableGeneIds.indexOf(c.gene_id) < 0) {
+        lastSelectableGeneIds.push(c.gene_id);
+      }
+    });
+    if (input) {
+      input.setAttribute("aria-expanded", filtered.length ? "true" : "false");
+    }
+    if (filtered.length) {
+      setActiveResult(0, false);
+      if (result.status === "found" && filtered.length === 1 && result.total_matches === 1 &&
+          selectedGeneId === null) {
+        selectGene(filtered[0].gene_id);
+      }
+    }
+    updateSelectionUi();
+  }
+  function renderSearchResults(result) {
+    var list = document.getElementById("search-results");
+    var statusEl = document.getElementById("search-status");
+    var countsEl = document.getElementById("search-counts");
+    var input = document.getElementById("gene-search");
+    list.innerHTML = "";
+    currentCandidates = [];
+    activeResultIndex = -1;
+    lastSelectableGeneIds = [];
     if (statusEl) {
       statusEl.textContent = result.message || "";
       statusEl.className = "message" + (result.status === "not_found" ? " error" : "");
+    }
+    if (countsEl) {
+      if (result.status === "found" || result.status === "ambiguous") {
+        countsEl.textContent = LF(
+          "search_candidates_count",
+          "Candidates: {count}",
+          { count: (result.candidates || []).length }
+        );
+      } else {
+        countsEl.textContent = "";
+      }
     }
     if (result.status === "empty_query") {
       if (input) { input.setAttribute("aria-expanded", "false"); }
@@ -3855,7 +6605,8 @@ h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
     }
     if (!filtered.length && (result.candidates || []).length) {
       if (statusEl) {
-        statusEl.textContent = "Matches were found but are hidden by the current model/DE filter.";
+        statusEl.textContent = L("search_hidden_by_filter",
+          "Matches were found but are hidden by the current model/DE filter.");
         statusEl.className = "message error";
       }
       if (input) { input.setAttribute("aria-expanded", "false"); }
@@ -3868,14 +6619,20 @@ h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
       li.setAttribute("role", "option");
       li.setAttribute("aria-selected", "false");
       li.tabIndex = -1;
-      li.innerHTML = "<strong>" + escapeHtml(c.gene_id) + "</strong>" +
+      appendSearchCheckbox(li, c.gene_id);
+      var span = document.createElement("span");
+      span.innerHTML = "<strong>" + escapeHtml(c.gene_id) + "</strong>" +
         (c.symbol ? " (" + escapeHtml(c.symbol) + ")" : "") +
         " <span class=\"hint\">match: " + escapeHtml(c.match_field) +
         " = " + escapeHtml(c.matched_value) + "</span>" +
         " <span class=\"hint\">" + escapeHtml(c.biotype || "biotype NA") +
         " — " + escapeHtml(c.description || "description NA") + "</span>";
+      li.appendChild(span);
       li.addEventListener("click", function () { selectGene(c.gene_id); });
       list.appendChild(li);
+      if (lastSelectableGeneIds.indexOf(c.gene_id) < 0) {
+        lastSelectableGeneIds.push(c.gene_id);
+      }
     });
     if (input) {
       input.setAttribute("aria-expanded", filtered.length ? "true" : "false");
@@ -3886,6 +6643,7 @@ h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
     } else if (filtered.length) {
       setActiveResult(0, false);
     }
+    updateSelectionUi();
   }
   function setActiveResult(idx, focusInput) {
     var list = document.getElementById("search-results");
@@ -4824,7 +7582,31 @@ h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
   }
   function runSearch(focusInput) {
     var input = document.getElementById("gene-search");
-    var result = searchGenes(input ? input.value : "");
+    var text = input ? input.value : "";
+    var parsed = parseStructuredQuery(text);
+    var isStructured = parsed.status === "invalid_query" || parsed.uses_facets ||
+      parsed.uses_or || ((parsed.terms || []).length > 1);
+    if (isStructured) {
+      var sresult = evaluateStructuredQuery(parsed);
+      renderStructuredResults(sresult);
+      if (sresult.status === "found" && sresult.matches.length === 1) {
+        var singleId = sresult.matches[0];
+        var singleGene = byId[singleId];
+        if (singleGene && passesFilter(singleGene)) {
+          selectGene(singleId);
+        } else if (singleGene) {
+          selectedGeneId = singleId;
+          renderGeneFilteredOut(singleGene);
+        }
+      } else if (selectedGeneId && byId[selectedGeneId]) {
+        var sCur = byId[selectedGeneId];
+        if (passesFilter(sCur)) { selectGene(selectedGeneId); }
+        else { renderGeneFilteredOut(sCur); }
+      }
+      if (focusInput && input) { input.focus(); }
+      return;
+    }
+    var result = searchGenes(text);
     renderSearchResults(result);
     if (result.status === "found" && result.selected_gene_id) {
       var found = byId[result.selected_gene_id];
@@ -4843,6 +7625,19 @@ h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
       }
     }
     if (focusInput && input) { input.focus(); }
+  }
+  function nextSearchResult(step) {
+    if (!currentCandidates.length) { return; }
+    var next = activeResultIndex + step;
+    if (next < 0) { next = currentCandidates.length - 1; }
+    if (next >= currentCandidates.length) { next = 0; }
+    setActiveResult(next, false);
+  }
+  function updateActiveFromKeyboard() {
+    if (currentCandidates.length) {
+      var chosen = currentCandidates[activeResultIndex >= 0 ? activeResultIndex : 0];
+      if (chosen) { selectGene(chosen.gene_id); }
+    }
   }
   function exportCandidatesTsv() {
     var rows = [["gene_id", "symbol", "biotype", "description", "match_field", "matched_value"]];
@@ -4866,7 +7661,7 @@ h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
   if (input) {
     input.addEventListener("input", function () {
       if (input.value.trim() === "") {
-        renderSearchResults({ status: "empty_query", message: "Enter a stable gene ID, symbol, alias, or Entrez ID.", candidates: [] });
+        renderSearchResults({ status: "empty_query", message: L("search_empty_msg", "Enter a stable gene ID, symbol, alias, or Entrez ID."), candidates: [] });
       } else {
         runSearch(false);
       }
@@ -4874,22 +7669,16 @@ h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
     input.addEventListener("keydown", function (ev) {
       if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
         ev.preventDefault();
-        if (!currentCandidates.length) { return; }
-        var step = ev.key === "ArrowDown" ? 1 : -1;
-        var next = activeResultIndex + step;
-        if (next < 0) { next = currentCandidates.length - 1; }
-        if (next >= currentCandidates.length) { next = 0; }
-        setActiveResult(next, false);
+        nextSearchResult(ev.key === "ArrowDown" ? 1 : -1);
       } else if (ev.key === "Enter") {
         if (currentCandidates.length) {
           ev.preventDefault();
-          var chosen = currentCandidates[activeResultIndex >= 0 ? activeResultIndex : 0];
-          if (chosen) { selectGene(chosen.gene_id); }
+          updateActiveFromKeyboard();
         } else {
           runSearch(false);
         }
       } else if (ev.key === "Escape") {
-        renderSearchResults({ status: "empty_query", message: "Search cleared.", candidates: [] });
+        renderSearchResults({ status: "empty_query", message: L("search_cleared_msg", "Search cleared."), candidates: [] });
       }
     });
   }
@@ -4897,6 +7686,9 @@ h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
     list.addEventListener("keydown", function (ev) {
       if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
         ev.preventDefault();
+        if (list.querySelectorAll("li[role='option']").length) {
+          nextSearchResult(ev.key === "ArrowDown" ? 1 : -1);
+        }
         if (input) { input.focus(); }
       }
     });
@@ -4920,6 +7712,66 @@ h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
   });
   var exportCand = document.getElementById("export-candidates");
   if (exportCand) { exportCand.addEventListener("click", exportCandidatesTsv); }
+  function bindButton(id, handler) {
+    var el = document.getElementById(id);
+    if (el) { el.addEventListener("click", handler); }
+  }
+  bindButton("select-all-results", selectAllResults);
+  bindButton("clear-selection", clearSelection);
+  bindButton("export-selection-tsv", exportSelectionTsv);
+  bindButton("export-selection-ids", exportSelectionIds);
+  bindButton("bulk-run", function () { runBulkSearch(); });
+  bindButton("bulk-export", function () { exportBulkTsv(); });
+  bindButton("bulk-clear", function () {
+    var ta = document.getElementById("bulk-input");
+    if (ta) { ta.value = ""; }
+    renderBulkResults({ status: "empty_query", message: L("bulk_empty_msg", "Enter or upload a gene list (IDs/symbols/aliases/Entrez)."), inputs_total: 0, inputs_processed: 0, omitted: 0, truncated: false, max_items: (DATA.limits && DATA.limits.max_bulk_items) || 2000, rows: [], summary: { total_inputs: 0, processed_inputs: 0, omitted_inputs: 0, mapped: 0, unmapped: 0, ambiguous: 0, duplicate: 0, empty: 0 } });
+  });
+  bindButton("copy-selection-command", function () {
+    var cmdEl = document.getElementById("selection-command");
+    var cmd = cmdEl ? String(cmdEl.value || cmdEl.textContent || "") : "";
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(cmd).then(function () {
+        setSelectionStatus(L("selection_command_copied", "Command copied to clipboard."));
+      }, function () {
+        setSelectionStatus(L("selection_command_copy_failed", "Could not copy automatically; select and copy the command text."));
+      });
+    } else {
+      if (cmdEl) { try { cmdEl.select(); } catch (e) {} }
+      setSelectionStatus(L("selection_command_copy_failed", "Could not copy automatically; select and copy the command text."));
+    }
+  });
+  var bulkInput = document.getElementById("bulk-input");
+  if (bulkInput) {
+    bulkInput.addEventListener("keydown", function (ev) {
+      if ((ev.ctrlKey || ev.metaKey) && ev.key === "Enter") {
+        ev.preventDefault();
+        runBulkSearch();
+      }
+    });
+  }
+  var bulkFile = document.getElementById("bulk-file");
+  if (bulkFile) {
+    bulkFile.addEventListener("change", function (ev) {
+      var files = (ev.target && ev.target.files) || [];
+      if (!files.length) { return; }
+      var reader = new FileReader();
+      reader.onload = function () {
+        var text = String(reader.result == null ? "" : reader.result);
+        var ta = document.getElementById("bulk-input");
+        if (ta) { ta.value = text; }
+        runBulkSearch();
+      };
+      reader.onerror = function () {
+        var statusEl = document.getElementById("bulk-status");
+        if (statusEl) {
+          statusEl.textContent = L("bulk_file_read_error", "Could not read the selected file.");
+          statusEl.className = "message error";
+        }
+      };
+      reader.readAsText(files[0], "utf-8");
+    });
+  }
   var _geneDetailEl = document.getElementById("gene-detail");
   if (_geneDetailEl) {
     _geneDetailEl.addEventListener("click", function (ev) {
@@ -4937,13 +7789,90 @@ h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
       }
     });
   }
-  var _initialQuery = "";
   try {
     var _params = new URLSearchParams(window.location.search || "");
-    _initialQuery = _params.get("gene") || _params.get("q") || "";
-  } catch (err) { _initialQuery = ""; }
-  if (_initialQuery && input && !input.value.trim()) { input.value = _initialQuery; }
-  if (input && input.value.trim()) { runSearch(false); }
+    var _paramGene = _params.get("gene") || "";
+    var _paramQ = _params.get("q") || "";
+    var _paramQuery = _params.get("query") || "";
+    var _paramModel = _params.get("model") || "";
+    var _modelSel = document.getElementById("filter-model");
+    var _modelKnown = false;
+    if (_paramModel && _modelSel) {
+      for (var _oi = 0; _oi < _modelSel.options.length; _oi++) {
+        if (_modelSel.options[_oi].value === _paramModel) {
+          _modelSel.value = _paramModel;
+          _modelKnown = true;
+          break;
+        }
+      }
+    }
+    function _quoteFacetValue(v) {
+      var s = String(v == null ? "" : v);
+      if (/[\s"'\\]/.test(s)) {
+        return '"' + s.replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"';
+      }
+      return s;
+    }
+    var _bits = [];
+    if (_paramQuery) {
+      _bits.push(_paramQuery);
+    } else {
+      ["panel", "family", "orthogroup", "method", "direction", "consensus"].forEach(function (key) {
+        _params.getAll(key).forEach(function (v) {
+          if (v) { _bits.push(key + ":" + _quoteFacetValue(v)); }
+        });
+      });
+      var _thresholdKeys = { padj: "<", pvalue: "<", abs_log2fc: ">=", log2fc: ">=" };
+      Object.keys(_thresholdKeys).forEach(function (key) {
+        _params.getAll(key).forEach(function (v) {
+          if (!v) { return; }
+          var facetName = key === "abs_log2fc" ? "abs_log2FC" : key;
+          if (/^(<=|>=|<|>|=)/.test(v)) {
+            _bits.push(facetName + v);
+          } else {
+            _bits.push(facetName + _thresholdKeys[key] + v);
+          }
+        });
+      });
+      if (_paramModel && !_modelKnown) {
+        _bits.push("model:" + _quoteFacetValue(_paramModel));
+      }
+      if (!_bits.length && !_paramQ && !_paramGene && _paramModel && _modelKnown) {
+        _bits.push("model:" + _quoteFacetValue(_paramModel));
+      }
+    }
+    var _initialQuery = "";
+    if (_bits.length) {
+      _initialQuery = _bits.join(" ");
+    } else if (_paramQ) {
+      _initialQuery = _paramQ;
+    } else if (_paramGene) {
+      _initialQuery = _paramGene;
+    }
+    if (_initialQuery && input && !input.value.trim()) { input.value = _initialQuery; }
+    if (input && input.value.trim()) { runSearch(false); }
+    if (_paramGene && !(_bits.length === 0 && !_paramQ) && byId[_paramGene]) {
+      if (passesFilter(byId[_paramGene])) { selectGene(_paramGene); }
+      else { selectedGeneId = _paramGene; renderGeneFilteredOut(byId[_paramGene]); }
+    }
+  } catch (err) { /* URL params unavailable (e.g. restricted file:// context) */ }
+  updateSelectionUi();
+  if (typeof window !== "undefined") {
+    window.__RTRANS_GENE_SEARCH__ = {
+      parseStructuredQuery: parseStructuredQuery,
+      evaluateStructuredQuery: evaluateStructuredQuery,
+      searchGenesIndexed: searchGenesIndexed,
+      searchGenes: searchGenes,
+      bulkSearchGenes: bulkSearchGenes,
+      formatBulkResultsTsv: formatBulkResultsTsv,
+      selectionTsvText: selectionTsvText,
+      selectionIdsText: selectionIdsText,
+      toggleSelectedGene: toggleSelectedGene,
+      selectAllResults: selectAllResults,
+      clearSelection: clearSelection,
+      getSelectedIds: function () { return selectedGeneOrder.slice(); }
+    };
+  }
 })();
 """
 
@@ -5033,6 +7962,15 @@ h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
     locale_meta = locale_metadata(locale)
     locale_note = _tr(locale, "gl.locale_note", lang=locale,
                       version=locale_meta["locale_version"])
+    bulk_limits_text = _tr(
+        locale, "gl.bulk_limits",
+        max_items=DEFAULT_MAX_BULK_ITEMS,
+        max_candidates=DEFAULT_MAX_BULK_CANDIDATES,
+        max_selection=DEFAULT_MAX_SELECTED_GENES,
+    )
+    initial_selection_command = gene_selection_panel_command(
+        results_dir=str(data.get("results_dir") or "results"),
+    )
     ui_labels = {
         "de_evidence_heading": _tr(locale, "gl.de_evidence_heading"),
         "de_heatmap_caption": _tr(locale, "gl.de_heatmap_caption"),
@@ -5051,6 +7989,23 @@ h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
         "provenance_versions": _tr(locale, "gl.provenance_versions"),
         "provenance_consensus": _tr(locale, "gl.provenance_consensus"),
         "provenance_ci": _tr(locale, "gl.provenance_ci"),
+        "search_cleared_msg": _tr(locale, "gl.search_cleared_msg"),
+        "search_empty_msg": _tr(locale, "gl.search_empty_msg"),
+        "search_hidden_by_filter": _tr(locale, "gl.search_hidden_by_filter"),
+        "search_candidates_count": _tr(locale, "gl.search_candidates_count"),
+        "search_counts": _tr(locale, "gl.search_counts"),
+        "select_gene_aria": _tr(locale, "gl.select_gene_aria"),
+        "selection_count": _tr(locale, "gl.selection_count"),
+        "selection_limit_reached": _tr(locale, "gl.selection_limit_reached"),
+        "selection_select_all_truncated": _tr(locale, "gl.selection_select_all_truncated"),
+        "selection_command_copied": _tr(locale, "gl.selection_command_copied"),
+        "selection_command_copy_failed": _tr(locale, "gl.selection_command_copy_failed"),
+        "bulk_empty_msg": _tr(locale, "gl.bulk_empty_msg"),
+        "bulk_summary": _tr(locale, "gl.bulk_summary"),
+        "bulk_candidate_cap_note": _tr(locale, "gl.bulk_candidate_cap_note"),
+        "bulk_export_hint": _tr(locale, "gl.bulk_export_hint"),
+        "bulk_duplicate_of": _tr(locale, "gl.bulk_duplicate_of"),
+        "bulk_file_read_error": _tr(locale, "gl.bulk_file_read_error"),
     }
     ui_labels_json = _data_json_for_script(ui_labels)
 
@@ -5089,6 +8044,17 @@ h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
   aria-describedby="search-help" autocomplete="off" spellcheck="false"
   placeholder="{_html_escape(_tr(locale, "gl.search_placeholder"))}">
 <span id="search-help" class="hint">{_html_escape(_tr(locale, "gl.search_help"))}</span>
+<details class="structured-help" id="structured-help">
+<summary>{_html_escape(_tr(locale, "gl.syntax_help_toggle"))}</summary>
+<p class="hint">{_html_escape(_tr(locale, "gl.structured_help_intro"))}</p>
+<ul class="hint">
+<li><code>model:inferential_a method:edger_ql padj&lt;0.05 |log2FC|&gt;=1 direction:up</code></li>
+<li><code>family:OG0001234</code>, <code>family_source:orthofinder</code>, <code>orthogroup:OG0001234</code>, <code>panel:cell_wall</code></li>
+<li><code>consensus:robust_consensus</code>, <code>consensus:&gt;=2/4</code>, <code>method:"edgeR QL F-test"</code></li>
+<li><code>PTEN padj&lt;0.05 OR TP53 pvalue&lt;=0.01</code> (uppercase OR separates alternative AND-groups)</li>
+</ul>
+<p class="hint">{_html_escape(_tr(locale, "gl.deep_link_help"))}</p>
+</details>
 </div>
 <div>
 <label for="filter-model">{_html_escape(_tr(locale, "gl.filter_model"))}</label>
@@ -5100,7 +8066,58 @@ h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
 <button type="button" id="export-candidates">{_html_escape(_tr(locale, "gl.export_candidates"))}</button>
 </div>
 <div id="search-status" class="message" role="status" aria-live="polite"></div>
+<div id="search-counts" class="hint" role="status" aria-live="polite"></div>
 <ul id="search-results" class="results" role="listbox" aria-label="{_html_escape(_tr(locale, "gl.search"))}"></ul>
+<div id="selection-panel" class="selection-panel" aria-labelledby="selection-heading">
+<h3 id="selection-heading">{_html_escape(_tr(locale, "gl.selection_heading"))}</h3>
+<p id="selection-count" class="hint" role="status" aria-live="polite">{_html_escape(_tr(locale, "gl.selection_count", count=0, cap=DEFAULT_MAX_SELECTED_GENES))}</p>
+<div class="nav-buttons">
+<button type="button" id="select-all-results">{_html_escape(_tr(locale, "gl.select_all"))}</button>
+<button type="button" id="clear-selection">{_html_escape(_tr(locale, "gl.clear_selection"))}</button>
+<button type="button" id="export-selection-tsv">{_html_escape(_tr(locale, "gl.export_selection_tsv"))}</button>
+<button type="button" id="export-selection-ids">{_html_escape(_tr(locale, "gl.export_selection_ids"))}</button>
+<button type="button" id="copy-selection-command">{_html_escape(_tr(locale, "gl.copy_command"))}</button>
+</div>
+<p id="selection-status" class="hint" role="status" aria-live="polite"></p>
+<label for="selection-command">{_html_escape(_tr(locale, "gl.selection_command_label"))}</label>
+<textarea id="selection-command" readonly rows="2" spellcheck="false" aria-label="{_html_escape(_tr(locale, "gl.selection_command_label"))}">{_html_escape(initial_selection_command)}</textarea>
+</div>
+</section>
+<section id="bulk-section" aria-labelledby="bulk-heading">
+<h2 id="bulk-heading">{_html_escape(_tr(locale, "gl.bulk_heading"))}</h2>
+<p class="hint">{_html_escape(_tr(locale, "gl.bulk_help"))}</p>
+<div class="bulk-controls">
+<div>
+<label for="bulk-input">{_html_escape(_tr(locale, "gl.bulk_label"))}</label>
+<textarea id="bulk-input" class="bulk-input" rows="4" spellcheck="false"
+  aria-describedby="bulk-limits"></textarea>
+</div>
+<div>
+<label for="bulk-file">{_html_escape(_tr(locale, "gl.bulk_file_label"))}</label>
+<input id="bulk-file" type="file" accept=".txt,.tsv,.csv,text/plain,text/tab-separated-values,text/csv">
+</div>
+<button type="button" id="bulk-run">{_html_escape(_tr(locale, "gl.bulk_run"))}</button>
+<button type="button" id="bulk-clear">{_html_escape(_tr(locale, "gl.bulk_clear"))}</button>
+<button type="button" id="bulk-export">{_html_escape(_tr(locale, "gl.bulk_export"))}</button>
+</div>
+<p id="bulk-limits" class="hint">{_html_escape(bulk_limits_text)}</p>
+<div id="bulk-status" class="message" role="status" aria-live="polite"></div>
+<div id="bulk-summary" class="hint" aria-live="polite"></div>
+<div class="table-wrap bulk-table-wrap">
+<table id="bulk-results-table">
+<caption>{_html_escape(_tr(locale, "gl.bulk_results_caption"))}</caption>
+<thead><tr>
+<th scope="col">{_html_escape(_tr(locale, "gl.bulk_col_input"))}</th>
+<th scope="col">{_html_escape(_tr(locale, "gl.bulk_col_status"))}</th>
+<th scope="col">{_html_escape(_tr(locale, "gl.bulk_col_gene_id"))}</th>
+<th scope="col">{_html_escape(_tr(locale, "gl.bulk_col_symbol"))}</th>
+<th scope="col">{_html_escape(_tr(locale, "gl.bulk_col_details"))}</th>
+<th scope="col">{_html_escape(_tr(locale, "gl.bulk_col_candidates"))}</th>
+<th scope="col">{_html_escape(_tr(locale, "gl.bulk_col_select"))}</th>
+</tr></thead>
+<tbody id="bulk-results-body"></tbody>
+</table>
+</div>
 </section>
 <section id="gene-detail" aria-labelledby="gene-detail-heading" aria-live="polite">
 <h2 id="gene-detail-heading">{_html_escape(_tr(locale, "gl.gene_detail"))}</h2>
@@ -6759,6 +9776,51 @@ def _finish_gene_lookup(
         "static_table_truncated": n_genes_json > static_rows_shown,
         "expression_values_embedded": int(embed_state.get("values_embedded") or 0),
         "expression_embedding_status": manifest["expression_embedding"].get("status"),
+        "max_search_results": int(DEFAULT_MAX_SEARCH_RESULTS),
+        "max_bulk_items": int(DEFAULT_MAX_BULK_ITEMS),
+        "max_bulk_candidates_per_item": int(DEFAULT_MAX_BULK_CANDIDATES),
+        "max_selection_genes": int(DEFAULT_MAX_SELECTED_GENES),
+    }
+    manifest["search"] = {
+        "syntax_version": SEARCH_QUERY_SYNTAX_VERSION,
+        "docs": "docs/gene_search.md",
+        "default_combination": "AND",
+        "or_keyword": "OR (uppercase; lower precedence than implicit AND)",
+        "and_keyword": "AND (uppercase; optional explicit AND)",
+        "facets": list(SEARCH_FACETS),
+        "threshold_facets": list(SEARCH_THRESHOLD_FACETS),
+        "comparison_operators": ["<", "<=", ">", ">=", "="],
+        "consensus_statuses": list(CONSENSUS_SEARCH_STATUSES),
+        "directions": list(DIRECTION_SEARCH_VALUES),
+        "quoted_values_and_escapes": True,
+        "max_results": int(DEFAULT_MAX_SEARCH_RESULTS),
+        "max_bulk_items": int(DEFAULT_MAX_BULK_ITEMS),
+        "max_bulk_candidates_per_item": int(DEFAULT_MAX_BULK_CANDIDATES),
+        "max_selection_genes": int(DEFAULT_MAX_SELECTED_GENES),
+        "selection_tsv_filename": "gene_lookup_selection.tsv",
+        "selection_ids_filename": "gene_lookup_selection_ids.txt",
+        "bulk_tsv_filename": "gene_lookup_bulk_results.tsv",
+        "selection_tsv_columns": list(GENE_SELECTION_COLUMNS),
+        "truncation_policy": (
+            "Search results are capped by max_results with explicit total_matches/"
+            "shown_matches/truncated fields; bulk lists are capped by max_bulk_items "
+            "and per-item candidate lists by max_bulk_candidates_per_item; no silent "
+            "truncation."
+        ),
+        "html_search_index": {
+            "format": "compact-facets-v1",
+            "embedded_values": "rounded to embedded_significant_digits (exact values in gene_lookup_data.json/TSV)",
+            "includes": ["model/method DE log2FC,padj,pvalue,statistic", "per-model consensus status/counts"],
+        },
+        "evaluation_semantics": (
+            "AND terms must all match; OR groups are alternatives. Free-text terms "
+            "use search_genes disambiguation. model:/method: facets restrict active "
+            "models/methods; threshold and direction terms match when at least one "
+            "active model/method record satisfies them; direction:none means no "
+            "active record with finite log2FC. consensus terms match any active "
+            "model consensus record; consensus:>=k/N requires n_methods_available=N "
+            "and n_methods_significant>=k."
+        ),
     }
     manifest["truncation"] = {
         "static_gene_table": {

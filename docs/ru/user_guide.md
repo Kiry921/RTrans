@@ -2127,6 +2127,25 @@ offline-отчёт `results/gene_lookup/gene_lookup.html` (без CDN/внешн
   молча; неизвестный ID/символ даёт явный `not found` (без выдуманных
   записей). То же самое реализовано в Python (`gene_lookup.search_genes`) и в
   inline-JS HTML.
+- **Структурный/фасетный и пакетный поиск (issue #79):** в
+  `gene_lookup.html` и Python-хелперах (`parse_search_query`,
+  `evaluate_search_query`, `search_genes_structured`, `bulk_search_genes`)
+  поддержаны условия `model:`, `method:`, `direction:`, `padj<0.05`,
+  `pvalue<=...`, `|log2FC|>=1`, `abs_log2FC>=1`, `log2FC>=...`, `stat>=...`,
+  `family:`, `orthogroup:`, `family_source:`, `panel:`, `consensus:<status>`
+  и `consensus:>=k/N`; кавычки/экранирование, AND по умолчанию, `OR` в
+  верхнем регистре; неизвестные/неоднозначные значения дают явные
+  `invalid_query`/`ambiguous` с кандидатами. В HTML добавлены пакетный
+  ввод/загрузка списка (FileReader, offline) с таблицей
+  mapped/unmapped/ambiguous/duplicate и TSV `gene_lookup_bulk_results.tsv`,
+  явные лимиты/усечение (`limits`/`search` в манифесте), глубокие ссылки
+  (`?gene=`, `?q=`, `?query=`, `?panel=`, `?family=`, `?orthogroup=`,
+  `?model=`, ...), выбор генов чекбоксами с экспортом
+  `gene_lookup_selection.tsv`/`gene_lookup_selection_ids.txt` и командой
+  `bin/rtrans-gene-panel --genes-file`. `overview`/`gene_panels` ссылаются на
+  отфильтрованные карточки/семейства/панели; `--genes-file` пишет provenance
+  в манифест/README/Sources; полная семантика — в
+  [docs/gene_search.md](../gene_search.md).
 - **Карточка гена объединяет:** нормализованную экспрессию (CPM и
   `log2(CPM+1)` по образцам/моделям; при отсутствии матрицы — явный статус);
   DE-оценки по моделям и методам (`log2FC`, `padj`, метод, направление

@@ -2091,6 +2091,39 @@ class OverviewTests(unittest.TestCase):
             self.assertIn("family-source-select", html)
             self.assertIn("findings-export-tsv", html)
 
+    def test_gene_and_family_deep_links_use_filtered_gene_lookup(self):
+        with tempfile.TemporaryDirectory() as td:
+            fx = make_fixture(td)
+            manifest, payload = self._generate(fx["root"])
+            html = (fx["results"] / "index.html").read_text(encoding="utf-8")
+            gene_findings = [
+                f for f in payload["findings"]
+                if f["subject_type"] == "gene" and f.get("deep_link")
+            ]
+            self.assertTrue(gene_findings)
+            model_specific = [
+                f for f in gene_findings
+                if len(f.get("models") or []) == 1
+            ]
+            self.assertTrue(model_specific)
+            for f in model_specific:
+                self.assertIn("gene_lookup/gene_lookup.html?gene=", f["deep_link"])
+                self.assertIn("&model=" + f["models"][0], f["deep_link"])
+            top = [f for f in gene_findings if f["type"] == "top_effect"]
+            self.assertTrue(top)
+            for f in top:
+                self.assertIn("&model=", f["deep_link"])
+            # model filter links from findings are present in static/JSON HTML
+            self.assertIn("&model=", html)
+            # family browser adds a filtered gene_lookup link and keeps anchors
+            self.assertIn("familyLookupLink", html)
+            self.assertIn("family_source:", html)
+            self.assertIn("?query=", html)
+            self.assertIn("Open these family genes in gene lookup", html)
+            for item in payload["families"]["items"]:
+                self.assertIn(f'id="family-{item["anchor"]}"', html)
+            self.assertIn("#family-", html)
+
     def test_missing_manifests_and_family_unavailable(self):
         with tempfile.TemporaryDirectory() as td:
             fx = make_fixture(

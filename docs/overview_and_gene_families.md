@@ -275,6 +275,26 @@ SE `abs(logFC/t)`; edgeR QL CI is intentionally unavailable; panel membership is
 a thematic candidate filter (not functional proof) and depends on the declared
 gene_panels run; provenance reflects only manifest-declared files.
 
+## Gene search, deep links and custom panel export (issue #79)
+
+`results/gene_lookup/gene_lookup.html` now supports documented structured/
+faceted queries (models, methods, padj/pvalue/stat thresholds, `|log2FC|`,
+direction, families/orthogroups, panels, consensus status/threshold), bulk
+pasted or locally uploaded gene lists with mapped/unmapped/ambiguous/duplicate
+results and `gene_lookup_bulk_results.tsv`, explicit result/bulk/selection
+caps, and selection checkboxes with TSV/one-ID-per-line export plus a
+reproducible `bin/rtrans-gene-panel --genes-file` custom-panel command.
+Deep-link URL parameters (`?gene=`, `?q=`, `?query=`, `?panel=`, `?family=`,
+`?orthogroup=`, `?model=`, ...) are applied on page load. Overview findings
+link to gene cards with `gene` + `model` when a finding is model-specific,
+and the family browser card adds a filtered gene-lookup link
+(`?query=family_source:<source> family:<id>`) while preserving its
+`#family-<anchor>` anchors. Gene-panel manifests/README include per-panel
+`gene_lookup_url` deep links. Exact grammar, semantics, caps and tests are in
+[gene_search.md](gene_search.md); `gene_panels` `--genes-file` provenance is
+in [gene_panels.md](gene_panels.md). The offline HTML remains self-contained
+(embedded compact `_sf` facets; no external scripts/CDN).
+
 ## Limitations and reproducibility
 
 - External resources change over time: family memberships depend on the
