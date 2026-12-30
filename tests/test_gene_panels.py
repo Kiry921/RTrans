@@ -314,6 +314,158 @@ class GenePanelGenerationTests(unittest.TestCase):
             self.assertIn("G7", [r[0] for r in rows])
             wb2.close()
 
+    def test_edger_ql_columns_general_consensus_and_policy(self):
+        def add_edger_tables(results, *, model0_g1_opposite=False):
+            for idx, slug in enumerate(("org_a_vs_control", "org_b_vs_control")):
+                mdir = results / "models" / slug / "modern"
+                rows = [
+                    ["G1", (2.0, 0.001)],
+                    ["G2", (1.8, 0.002 if idx == 0 else 0.2)],
+                    ["G3", (0.2, 0.5)],
+                    ["G4", (-2.2, 0.001 if idx == 0 else 0.2)],
+                    ["G5", (-2.5, 0.001)],
+                    ["G6", (0.1, 0.9)],
+                    ["G7", (0.1, 0.9)],
+                    ["G8", (0.1, 0.9)],
+                ]
+                if idx == 0 and model0_g1_opposite:
+                    rows[0] = ["G1", (-2.0, 0.001)]
+                elif idx == 1:
+                    rows[0] = ["G1", (-1.5, 0.04)]
+                header = ["gene_id", "logFC", "padj", "symbol"]
+                _write(
+                    mdir / "de_edger_ql.tsv",
+                    _tsv(header, [[g, v[0], v[1], g] for g, v in rows]),
+                )
+                mp = mdir / "modern_de.manifest.json"
+                manifest = json.loads(mp.read_text(encoding="utf-8"))
+                if "de_edger_ql.tsv" not in manifest["files"]:
+                    manifest["files"].append("de_edger_ql.tsv")
+                mp.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+
+        with tempfile.TemporaryDirectory() as td:
+            root, config_path, results = _make_fixture(td)
+            add_edger_tables(results)
+            cfg = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+            cfg["de_comparison"] = {
+                "consensus": {"min_methods": 3, "padj_cutoff": 0.01},
+            }
+            manifest, out_dir = gp.generate_gene_panels(
+                root, results, config=cfg, config_path=config_path,
+                panel_ids=["cell_wall"],
+            )
+            self.assertEqual(
+                list(gp.METHOD_KEYS),
+                ["deseq2_apeglm", "limma_voom", "limma_trend", "edger_ql"],
+            )
+            self.assertIn("edgeR QL F-test", [m[1] for m in gp.METHODS])
+            # threshold override warning is explicit/info (panel thresholds win)
+            self.assertTrue(any(
+                w.get("code") == "consensus_thresholds_ignored"
+                for w in manifest["warnings"]
+            ))
+            self.assertEqual(manifest["consensus"]["min_methods"], 3)
+            self.assertEqual(
+                manifest["consensus"]["thresholds_source"],
+                "gene_panels.padj_threshold/lfc_threshold",
+            )
+            header, records = None, []
+            with open(out_dir / "cell_wall_de_significant.tsv", encoding="utf-8") as fh:
+                lines = fh.read().splitlines()
+            header = lines[0].split("\t")
+            records = [dict(zip(header, line.split("\t"))) for line in lines[1:]]
+            for col in (
+                "log2FC_edger_ql", "padj_edger_ql", "sig_edger_ql",
+                "consensus_status", "consensus_direction",
+                "consensus_min_methods", "n_methods_agreeing",
+                "is_robust_consensus", "is_all_available",
+            ):
+                self.assertIn(col, header)
+            g1m0 = [
+                r for r in records
+                if r["gene_id"] == "G1" and r["model_slug"] == "org_a_vs_control"
+            ][0]
+            self.assertIn("edger_ql", g1m0["methods_available"])
+            self.assertEqual(g1m0["n_methods_available"], "4")
+            self.assertEqual(g1m0["n_methods_sig"], "4")
+            self.assertEqual(g1m0["consensus"], "all_available")
+            self.assertEqual(g1m0["consensus_status"], "robust_consensus")
+            self.assertEqual(g1m0["consensus_direction"], "up")
+            self.assertEqual(g1m0["consensus_min_methods"], "3")
+            self.assertEqual(g1m0["n_methods_agreeing"], "4")
+            self.assertEqual(g1m0["is_robust_consensus"], "TRUE")
+            self.assertEqual(g1m0["is_all_available"], "TRUE")
+            # G2 model0: 3 of 4 significant -> robust with k=3; legacy all3 label
+            g2m0 = [
+                r for r in records
+                if r["gene_id"] == "G2" and r["model_slug"] == "org_a_vs_control"
+            ][0]
+            self.assertEqual(g2m0["n_methods_sig"], "3")
+            self.assertEqual(g2m0["consensus"], "all3")
+            self.assertEqual(g2m0["consensus_status"], "robust_consensus")
+            # README/TSV documentation mentions edgeR QL and general consensus
+            readme = (out_dir / "README.txt").read_text(encoding="utf-8")
+            self.assertIn("edgeR QL F-test", readme)
+            self.assertIn("robust_consensus", readme)
+            self.assertIn("not independent validation", readme)
+            # Model summary/cross-model general consensus counts
+            _, model_summary = gp._read_tsv_rows(out_dir / "cell_wall_model_summary.tsv")
+            m0 = [
+                r for r in model_summary if r["model_slug"] == "org_a_vs_control"
+            ][0]
+            self.assertEqual(m0["n_methods_available"], "4")
+            self.assertGreaterEqual(int(m0["n_robust_consensus"]), 2)
+            self.assertEqual(m0["n_direction_conflict"], "0")
+
+        # direction_conflict when one method is significant in opposite direction
+        with tempfile.TemporaryDirectory() as td:
+            root, config_path, results = _make_fixture(td)
+            add_edger_tables(results, model0_g1_opposite=True)
+            cfg = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+            cfg["de_comparison"] = {"consensus": {"min_methods": 2}}
+            manifest, out_dir = gp.generate_gene_panels(
+                root, results, config=cfg, config_path=config_path,
+                panel_ids=["cell_wall"],
+            )
+            with open(out_dir / "cell_wall_de_significant.tsv", encoding="utf-8") as fh:
+                lines = fh.read().splitlines()
+            header = lines[0].split("\t")
+            records = [dict(zip(header, line.split("\t"))) for line in lines[1:]]
+            g1m0 = [
+                r for r in records
+                if r["gene_id"] == "G1" and r["model_slug"] == "org_a_vs_control"
+            ][0]
+            self.assertEqual(g1m0["consensus_status"], "direction_conflict")
+            self.assertEqual(g1m0["consensus_direction"], "mixed")
+            self.assertEqual(g1m0["n_methods_sig"], "4")
+            self.assertFalse(g1m0["is_robust_consensus"] == "TRUE")
+
+        # explicit disable disables general consensus_status without removing columns
+        with tempfile.TemporaryDirectory() as td:
+            root, config_path, results = _make_fixture(td)
+            add_edger_tables(results)
+            cfg = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+            cfg["de_comparison"] = {"consensus": {"enabled": False}}
+            manifest, out_dir = gp.generate_gene_panels(
+                root, results, config=cfg, config_path=config_path,
+                panel_ids=["cell_wall"],
+            )
+            _, rows = gp._read_tsv_rows(out_dir / "cell_wall_de_significant.tsv")
+            self.assertTrue(rows)
+            self.assertTrue(all(r["consensus_status"] == "disabled" for r in rows))
+            self.assertFalse(manifest["consensus"]["enabled"])
+
+        # descriptive two-sample model never produces inferential consensus
+        desc_row = gp._build_de_row(
+            {"gene_id": "G1", "symbol": "G1", "description": ""},
+            {"slug": "desc", "name": "Desc", "model_class": "descriptive",
+             "status": "descriptive_no_pvalues", "de": {}, "methods_available": []},
+            0.05, 1.0, {"enabled": True, "min_methods": 2},
+        )
+        self.assertEqual(desc_row["consensus_status"], "not_applicable")
+        self.assertEqual(desc_row["consensus_direction"], "none")
+        self.assertFalse(desc_row["is_robust_consensus"])
+
     def test_row_limit_fallback_and_self_clusters_option(self):
         with tempfile.TemporaryDirectory() as td:
             root, config_path, results = _make_fixture(td)

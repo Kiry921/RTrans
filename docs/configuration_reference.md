@@ -1019,6 +1019,37 @@ Root schema constraints:
 - **Constraints:** minimum: `1`
 - **Description:** Maximum number of intersections displayed in the UpSet plot (full table is not truncated)
 
+#### `de_comparison.consensus`
+
+- **Type:** `object`
+- **Constraints:** additionalProperties: not allowed
+- **Description:** Multi-method consensus/robust DE evidence across usable inferential methods (issue #76: DESeq2, edgeR QL, limma-voom, limma-trend). Agreement on the same samples measures estimator sensitivity, not independent validation. Effective policy is recorded in de_comparison.manifest.json, de_comparison_thresholds.tsv, de_consensus_summary.tsv and de_comparison.html.
+
+##### `de_comparison.consensus.enabled`
+
+- **Type:** `boolean`
+- **Default:** `true`
+- **Description:** Compute consensus evidence and write de_consensus.tsv / de_consensus_summary.tsv (default true). When false the outputs are written header-only with explicit disabled status and policy.
+
+##### `de_comparison.consensus.min_methods`
+
+- **Type:** `integer`
+- **Default:** `2`
+- **Constraints:** minimum: `1`
+- **Description:** Required number k of significant methods in the same direction (no significant opposite-direction method) for robust_consensus; if the model has fewer than k usable inferential methods, every gene status is insufficient_methods.
+
+##### `de_comparison.consensus.padj_cutoff`
+
+- **Type:** `number`
+- **Constraints:** maximum: `1`; exclusiveMinimum: `0`
+- **Description:** Consensus FDR threshold (padj < padj_cutoff); defaults to de_comparison.padj_cutoff (0.05).
+
+##### `de_comparison.consensus.lfc_cutoff`
+
+- **Type:** `number`
+- **Constraints:** exclusiveMinimum: `0`
+- **Description:** Consensus absolute log2FC threshold (|threshold_lfc_column| > = lfc_cutoff); defaults to de_comparison.lfc_cutoff (1.0).
+
 ### `dashboard`
 
 - **Required:** no

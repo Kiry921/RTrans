@@ -208,6 +208,7 @@ def make_fixture(
     with_ann_manifest=True,
     include_missing_model=False,
     reports=True,
+    with_consensus=False,
 ):
     root = Path(root)
     res = root / "results"
@@ -751,17 +752,231 @@ def make_fixture(
         gl_files["gene_method_agreement.tsv"] = (
             "\n".join(["\t".join(AGREEMENT_HEADER)] + ["\t".join(row) for row in agr_rows]) + "\n"
         )
-        _write_manifest(
-            gl_dir,
-            "gene_lookup",
-            gl_files,
-            extra={
+        consensus_extra = {}
+        if with_consensus:
+            cons_header = [
+                "model_slug",
+                "model_name",
+                "gene_id",
+                "consensus_status",
+                "consensus_direction",
+                "n_methods_available",
+                "n_methods_significant",
+                "n_methods_significant_up",
+                "n_methods_significant_down",
+                "n_methods_agreeing",
+                "min_padj",
+                "max_abs_log2fc",
+                "consensus_score",
+                "consensus_rank",
+                "significant_methods",
+                "significant_up_methods",
+                "significant_down_methods",
+                "missing_methods",
+            ]
+
+            def c_row(
+                slug,
+                gid,
+                status,
+                direction,
+                nsig,
+                nup,
+                ndown,
+                nagree,
+                minp,
+                maxabs,
+                score,
+                rank,
+                sigm,
+                upm,
+                downm,
+            ):
+                return [
+                    slug,
+                    f"Model {slug[-1]}",
+                    gid,
+                    status,
+                    direction,
+                    "3",
+                    str(nsig),
+                    str(nup),
+                    str(ndown),
+                    str(nagree),
+                    str(minp),
+                    str(maxabs),
+                    f"{score:g}",
+                    str(rank),
+                    sigm,
+                    upm,
+                    downm,
+                    "",
+                ]
+
+            cons_rows = [
+                c_row(
+                    "m1",
+                    "G1",
+                    "robust_consensus",
+                    "up",
+                    2,
+                    2,
+                    0,
+                    2,
+                    0.001,
+                    2.0,
+                    2 / 3,
+                    1,
+                    "deseq2_apeglm;limma_voom",
+                    "deseq2_apeglm;limma_voom",
+                    "",
+                ),
+                c_row(
+                    "m2",
+                    "G1",
+                    "robust_consensus",
+                    "up",
+                    2,
+                    2,
+                    0,
+                    2,
+                    0.002,
+                    1.8,
+                    2 / 3,
+                    1,
+                    "deseq2_apeglm;limma_voom",
+                    "deseq2_apeglm;limma_voom",
+                    "",
+                ),
+                c_row(
+                    "m1",
+                    "G2",
+                    "direction_conflict",
+                    "mixed",
+                    2,
+                    1,
+                    1,
+                    1,
+                    0.001,
+                    2.0,
+                    1 / 3,
+                    2,
+                    "deseq2_apeglm;limma_voom",
+                    "deseq2_apeglm",
+                    "limma_voom",
+                ),
+                c_row(
+                    "m2",
+                    "G2",
+                    "robust_consensus",
+                    "down",
+                    2,
+                    0,
+                    2,
+                    2,
+                    0.002,
+                    1.8,
+                    2 / 3,
+                    1,
+                    "deseq2_apeglm;limma_voom",
+                    "",
+                    "deseq2_apeglm;limma_voom",
+                ),
+                c_row(
+                    "m1",
+                    "G3",
+                    "method_disagreement",
+                    "none",
+                    1,
+                    1,
+                    0,
+                    1,
+                    0.01,
+                    1.5,
+                    1 / 3,
+                    3,
+                    "deseq2_apeglm",
+                    "deseq2_apeglm",
+                    "",
+                ),
+                c_row(
+                    "m1",
+                    "G7",
+                    "direction_conflict",
+                    "mixed",
+                    2,
+                    1,
+                    1,
+                    1,
+                    0.01,
+                    1.5,
+                    1 / 3,
+                    2,
+                    "deseq2_apeglm;limma_voom",
+                    "deseq2_apeglm",
+                    "limma_voom",
+                ),
+            ]
+            gl_files["gene_consensus.tsv"] = (
+                "\n".join(
+                    ["\t".join(cons_header)] + ["\t".join(str(v) for v in row) for row in cons_rows]
+                )
+                + "\n"
+            )
+            consensus_extra = {
+                "consensus": {
+                    "status": "ok",
+                    "models": [
+                        {
+                            "model_slug": "m1",
+                            "model_name": "Model 1",
+                            "model_class": "inferential",
+                            "status": "ok",
+                            "reason": None,
+                            "counts": {
+                                "n_genes": 4,
+                                "n_robust_consensus": 1,
+                                "n_direction_conflict": 2,
+                                "n_method_disagreement": 1,
+                            },
+                            "thresholds": {"min_methods": 2},
+                        },
+                        {
+                            "model_slug": "m2",
+                            "model_name": "Model 2",
+                            "model_class": "inferential",
+                            "status": "ok",
+                            "reason": None,
+                            "counts": {
+                                "n_genes": 2,
+                                "n_robust_consensus": 2,
+                                "n_direction_conflict": 0,
+                                "n_method_disagreement": 0,
+                            },
+                            "thresholds": {"min_methods": 2},
+                        },
+                    ],
+                },
                 "status": "ok",
                 "n_genes": 8,
                 "n_models": 3,
                 "warnings": [],
                 "source_files": [],
-            },
+                "counts": {"n_gene_consensus_rows": 6},
+            }
+        else:
+            consensus_extra = {
+                "status": "ok",
+                "n_genes": 8,
+                "n_models": 3,
+                "warnings": [],
+                "source_files": [],
+            }
+        _write_manifest(
+            gl_dir,
+            "gene_lookup",
+            gl_files,
+            extra=consensus_extra,
         )
         # report HTML files are not part of the table contract for overview
         _write_text(gl_dir / "gene_lookup.html", "<html><body>gene lookup</body></html>\n")
@@ -1341,6 +1556,67 @@ class OverviewTests(unittest.TestCase):
             self.assertEqual(fj["summary"]["by_type"], manifest["findings"]["by_type"])
             self.assertEqual(fj["summary"]["by_severity"], manifest["findings"]["by_severity"])
             self.assertEqual(len(fj["findings"]), len(findings))
+
+    def test_consensus_annotates_robust_hit_and_adds_disagreement(self):
+        with tempfile.TemporaryDirectory() as td:
+            fx = make_fixture(td, with_consensus=True)
+            manifest, payload = self._generate(fx["root"])
+            self.assertEqual(manifest["consensus"]["status"], "ok")
+            self.assertEqual(manifest["consensus"]["source_kind"], "gene_lookup")
+            self.assertTrue(
+                manifest["consensus"]["source_file"].endswith("gene_lookup/gene_consensus.tsv")
+            )
+            self.assertEqual(manifest["consensus"]["n_rows"], 6)
+            self.assertTrue(
+                any(
+                    "estimator sensitivity" in c or "not independent validation" in c
+                    for c in payload["caveats"]
+                )
+            )
+            findings = payload["findings"]
+            by_key = {}
+            for f in findings:
+                by_key.setdefault((f["type"], f["subject_id"]), []).append(f)
+            g1 = by_key[("robust_hit", "G1")][0]
+            self.assertTrue(g1["evidence"]["consensus_qualified"])
+            self.assertIn("m1", g1["evidence"]["consensus_by_model"])
+            self.assertEqual(
+                g1["evidence"]["consensus_by_model"]["m1"]["consensus_status"],
+                "robust_consensus",
+            )
+            self.assertEqual(
+                g1["caveat"].count("estimator sensitivity") >= 1
+                or "not independent validation" in g1["caveat"],
+                True,
+            )
+            g2 = by_key[("robust_hit", "G2")][0]
+            self.assertFalse(g2["evidence"]["consensus_qualified"])
+            self.assertIn("m1", g2["evidence"]["consensus_mismatch_models"])
+            # model-level consensus disagreement yields method_disagreement once,
+            # deduplicated against existing per-pair disagreement rows
+            dis_findings = [
+                f
+                for f in findings
+                if f["type"] == "method_disagreement" and f["evidence"].get("model_slug") == "m1"
+            ]
+            consensus_dis = [f for f in dis_findings if f["evidence"].get("source") == "consensus"]
+            self.assertEqual(len(consensus_dis), 1)
+            g2dis = consensus_dis[0]
+            self.assertEqual(g2dis["subject_id"], "G2")
+            self.assertEqual(g2dis["evidence"]["consensus_status"], "direction_conflict")
+            self.assertEqual(g2dis["severity"], "warning")
+            self.assertTrue(g2dis["source_file"].endswith("gene_consensus.tsv"))
+            self.assertTrue(g2dis["deep_link"])
+            # G3 and G7 already have per-pair findings -> no duplicate consensus rows
+            for gid in ("G1", "G3", "G7"):
+                hits = [f for f in dis_findings if f["subject_id"] == gid]
+                self.assertEqual(len(hits), 1, gid)
+                self.assertNotEqual(hits[0]["evidence"].get("source"), "consensus")
+            # consensus is carried into overview JSON and model metadata
+            self.assertEqual(payload["consensus"]["status"], "ok")
+            models = {m["slug"]: m for m in payload["models"]}
+            self.assertEqual(models["m1"]["consensus_status"], "ok")
+            self.assertEqual(models["m1"]["consensus_min_methods"], 2)
 
     def test_qc_design_comparability_annotation_and_skips(self):
         with tempfile.TemporaryDirectory() as td:

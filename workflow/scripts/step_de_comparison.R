@@ -13,6 +13,11 @@
 #                                    correlations, sign disagreements, overlaps
 #   de_sign_disagreements.tsv        opposite-sign genes per method pair
 #   de_upset_intersections.tsv       significant-gene intersections (UpSet data)
+#   de_consensus.tsv                 per-gene multi-method consensus evidence
+#                                    (statuses: robust_consensus, direction_conflict,
+#                                    method_disagreement, not_significant,
+#                                    insufficient_methods; per-method m_* columns)
+#   de_consensus_summary.tsv         per-model consensus policy, status and counts
 #   de_comparison_thresholds.tsv     explicit thresholds and definitions
 #   plots/upset_significant.{png,pdf} UpSet-style plot (>=2 usable methods)
 #   de_comparison.html               standalone HTML report
@@ -175,6 +180,8 @@ write_tsv(result$overview, "de_method_overview.tsv")
 write_tsv(result$pairs, "de_method_pairs.tsv")
 write_tsv(result$disagreements, "de_sign_disagreements.tsv")
 write_tsv(result$intersections, "de_upset_intersections.tsv")
+write_tsv(result$consensus$genes, "de_consensus.tsv")
+write_tsv(result$consensus$summary, "de_consensus_summary.tsv")
 write_tsv(result$thresholds_df, "de_comparison_thresholds.tsv")
 
 # ---- UpSet-style plot (only when >=2 usable methods) ------------------------
@@ -268,6 +275,65 @@ lfc_by_method <- function(col) {
   names(vals) <- as.character(lfc_cols_df$method_key)
   as.list(vals)
 }
+cons <- result$consensus
+cons_summary_row <- if (is.data.frame(cons$summary) && nrow(cons$summary)) {
+  lapply(as.list(cons$summary[1L, , drop = FALSE]), function(v) v[[1L]])
+} else list()
+cons_count_fields <- c(
+  "n_genes", "n_robust_consensus", "n_robust_consensus_up",
+  "n_robust_consensus_down", "n_direction_conflict",
+  "n_method_disagreement", "n_method_disagreement_up",
+  "n_method_disagreement_down", "n_not_significant",
+  "n_insufficient_methods"
+)
+cons_counts <- list()
+for (field in cons_count_fields) {
+  cons_counts[[field]] <- if (field %in% names(cons_summary_row)) {
+    cons_summary_row[[field]]
+  } else NA
+}
+consensus_manifest <- list(
+  enabled = isTRUE(cons$policy$enabled),
+  status = cons$status,
+  status_reason = if (is.null(cons$reason) || is.na(cons$reason)) NA_character_ else cons$reason,
+  policy = cons$policy,
+  thresholds = list(
+    min_methods = as.integer(cons$policy$min_methods),
+    padj_cutoff = as.numeric(cons$policy$padj_cutoff),
+    lfc_cutoff = as.numeric(cons$policy$lfc_cutoff)
+  ),
+  rule = cons$policy$rule,
+  significance_definition = cons$policy$significance_definition,
+  status_definitions = cons$policy$status_definitions,
+  missing_method_treatment = cons$policy$missing_method_treatment,
+  rank_definition = cons$policy$rank_definition,
+  n_methods_candidates = length(result$methods[!vapply(result$methods, function(m) {
+    identical(as.character(m$key), DC_DESCRIPTIVE_KEY)
+  }, logical(1))]),
+  n_methods_usable = length(cons$usable_keys),
+  usable_methods = as.list(cons$usable_keys),
+  missing_methods = as.list(cons$missing_methods),
+  n_genes = if ("n_genes" %in% names(cons_summary_row) &&
+                !is.na(cons_summary_row$n_genes)) {
+    as.integer(cons_summary_row$n_genes)
+  } else NA_integer_,
+  counts = cons_counts,
+  summary = cons_summary_row,
+  summary_definition = list(
+    model_status = paste0(
+      "ok = consensus evaluated per gene; disabled = de_comparison.consensus.enabled=false; ",
+      "skipped = direction not verified or no usable inferential methods; ",
+      "not_applicable = descriptive two_sample_log2fc_only mode (no inferential p-values)"
+    ),
+    counts_for_non_ok_status = paste0(
+      "status/status_reason/policy/method counts are explicit; per-gene counts are NA ",
+      "and no consensus values are invented"
+    )
+  ),
+  files = list("de_consensus.tsv", "de_consensus_summary.tsv"),
+  caveat = DC_CONSENSUS_CAVEAT,
+  estimator_sensitivity_not_independent_validation = TRUE
+)
 write_manifest(
   file.path(out_dir, "de_comparison.manifest.json"),
   step = "de_comparison",
@@ -302,7 +368,14 @@ write_manifest(
       thresholded_sign_disagreement = paste0(
         "opposite signs among shared finite-threshold_lfc_column genes where ",
         "max(abs(threshold_lfc_a), abs(threshold_lfc_b)) >= lfc_cutoff"),
-      correlation_min_shared_genes = DC_MIN_CORRELATION_GENES
+      correlation_min_shared_genes = DC_MIN_CORRELATION_GENES,
+      consensus = paste0(
+        "de_comparison.consensus: k = min_methods same-direction significant methods ",
+        "(finite padj < consensus.padj_cutoff AND |threshold_lfc_column| >= ",
+        "consensus.lfc_cutoff) with no significant opposite-direction method; ",
+        "missing/skipped methods excluded from N and never counted as agreement. ",
+        DC_CONSENSUS_RULE
+      )
     ),
     lfc_column_policy = list(
       threshold_lfc_column_rule = paste0(
@@ -330,6 +403,11 @@ write_manifest(
     missing_methods = as.list(missing_methods),
     upset_plot_status = plot_status,
     plot_files = as.list(plot_rels),
+    consensus = consensus_manifest,
+    consensus_policy = cons$policy,
+    consensus_status = cons$status,
+    consensus_is_not_independent_validation = TRUE,
+    consensus_caveat = DC_CONSENSUS_CAVEAT,
     agreement_is_not_independent_validation = TRUE,
     caveat = DC_CAVEAT,
     shrinkage_note = DC_SHRINKAGE_NOTE,

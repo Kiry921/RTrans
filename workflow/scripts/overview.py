@@ -551,6 +551,8 @@ def _empty_gene_data():
         "descriptive_genes_by_model": {},
         "agreement_rows": [],
         "agreement_fields": [],
+        "consensus": {},
+        "consensus_models": {},
         "gene_index_count": 0,
         "annotation_count": 0,
         "skipped_non_ok_rows": 0,
@@ -650,6 +652,15 @@ class OverviewBuilder:
         self.href_by_id = {}
         self.gene_data = _empty_gene_data()
         self.gene_info = {}
+        self.consensus_info = {
+            "status": "not_available",
+            "source_kind": None,
+            "source_file": None,
+            "source_manifest": None,
+            "n_rows": 0,
+            "models": {},
+            "caveat": None,
+        }
         self.qc_info = {}
         self.qc_rows = []
         self.cross_info = {}
@@ -1954,6 +1965,183 @@ class OverviewBuilder:
             )
         self.gene_info = info
 
+    def _consensus_record_from_row(self, row, default_slug=None):
+        gid = _clean(row.get("gene_id"))
+        slug = _clean(row.get("model_slug")) or _clean(default_slug)
+        if not gid or not slug:
+            return None, None
+        rec = {
+            "gene_id": gid,
+            "model_slug": slug,
+            "consensus_status": _clean(row.get("consensus_status")),
+            "consensus_direction": _clean(row.get("consensus_direction")),
+            "n_methods_available": _opt_int(row.get("n_methods_available")),
+            "n_methods_significant": _opt_int(row.get("n_methods_significant")),
+            "n_methods_significant_up": _opt_int(row.get("n_methods_significant_up")),
+            "n_methods_significant_down": _opt_int(row.get("n_methods_significant_down")),
+            "n_methods_agreeing": _opt_int(row.get("n_methods_agreeing")),
+            "min_padj": _num(row.get("min_padj")),
+            "max_abs_log2fc": _num(row.get("max_abs_log2fc")),
+            "consensus_score": _num(row.get("consensus_score")),
+            "consensus_rank": _opt_int(row.get("consensus_rank")),
+            "significant_methods": _clean(row.get("significant_methods")),
+            "significant_up_methods": _clean(row.get("significant_up_methods")),
+            "significant_down_methods": _clean(row.get("significant_down_methods")),
+            "missing_methods": _clean(row.get("missing_methods")),
+        }
+        return (gid, slug), rec
+
+    def _ingest_consensus_rows(self, rows, *, source_row_default_slug=None):
+        gd = self.gene_data
+        count = 0
+        for row in rows:
+            key, rec = self._consensus_record_from_row(row, default_slug=source_row_default_slug)
+            if key is None:
+                continue
+            gd["consensus"][key] = rec
+            count += 1
+        return count
+
+    def _load_consensus(self):
+        info = {
+            "status": "not_available",
+            "source_kind": None,
+            "source_file": None,
+            "source_manifest": None,
+            "n_rows": 0,
+            "models": {},
+            "caveat": None,
+        }
+        loaded = False
+        # 1) Preferred: declared gene_lookup/gene_consensus.tsv
+        gl_dir = self.results_abs / "gene_lookup"
+        gl_manifest_path = gl_dir / "gene_lookup.manifest.json"
+        if gl_manifest_path.is_file():
+            gl_manifest, err = _read_json_file(gl_manifest_path)
+            if err is None and isinstance(gl_manifest, dict):
+                data, st, reason, fp = self._load_declared_tsv(
+                    gl_manifest,
+                    gl_dir,
+                    "gene_consensus.tsv",
+                    role="gene_lookup.gene_consensus",
+                    allow_undeclared=True,
+                )
+                if data is not None:
+                    fields, rows = data
+                    n = self._ingest_consensus_rows(rows)
+                    info.update(
+                        {
+                            "status": "ok" if n else "declared_empty",
+                            "source_kind": "gene_lookup",
+                            "source_file": _rel_display(fp, self.root),
+                            "source_manifest": _rel_display(gl_manifest_path, self.root),
+                            "n_rows": n,
+                        }
+                    )
+                    gl_cons = (
+                        gl_manifest.get("consensus")
+                        if isinstance(gl_manifest.get("consensus"), dict)
+                        else {}
+                    )
+                    for item in gl_cons.get("models") or []:
+                        if not isinstance(item, dict):
+                            continue
+                        slug = _clean(item.get("model_slug"))
+                        if not slug:
+                            continue
+                        info["models"][slug] = {
+                            "model_slug": slug,
+                            "model_name": _clean(item.get("model_name")),
+                            "model_class": _clean(item.get("model_class")),
+                            "status": _clean(item.get("status")),
+                            "reason": _clean(item.get("reason")),
+                            "enabled": item.get("enabled"),
+                            "rule": _clean(item.get("rule")),
+                            "thresholds": item.get("thresholds"),
+                            "counts": item.get("counts"),
+                            "n_genes": _opt_int(item.get("n_genes")),
+                            "source_file": _clean(item.get("genes_file")),
+                            "summary_file": _clean(item.get("summary_file")),
+                        }
+                    loaded = True
+                elif st in ("error", "unavailable"):
+                    info["status"] = st
+                    info["reason"] = reason
+        # 2) Fallback: manifest-declared de_comparison/de_consensus.tsv per model
+        if not loaded:
+            for slug in sorted(self.models_by_slug):
+                comp_dir = self.results_abs / "models" / slug / "de_comparison"
+                manifest_path = comp_dir / "de_comparison.manifest.json"
+                if not manifest_path.is_file():
+                    continue
+                manifest, err = _read_json_file(manifest_path)
+                if err is not None or not isinstance(manifest, dict):
+                    continue
+                if manifest.get("step") not in (None, "de_comparison"):
+                    continue
+                if manifest.get("slug") not in (None, slug):
+                    continue
+                cblock = (
+                    manifest.get("consensus")
+                    if isinstance(manifest.get("consensus"), dict)
+                    else None
+                )
+                if cblock is None:
+                    continue
+                data, st, reason, fp = self._load_declared_tsv(
+                    manifest,
+                    comp_dir,
+                    "de_consensus.tsv",
+                    role=f"de_comparison.{slug}.de_consensus",
+                    allow_undeclared=True,
+                )
+                if data is None:
+                    if st in ("error", "unavailable"):
+                        info["status"] = "partial"
+                        info["reason"] = reason
+                    continue
+                _, rows = data
+                n = self._ingest_consensus_rows(rows, source_row_default_slug=slug)
+                info["models"][slug] = {
+                    "model_slug": slug,
+                    "model_name": (self.models_by_slug.get(slug) or {}).get("name"),
+                    "model_class": (self.models_by_slug.get(slug) or {}).get("model_class"),
+                    "status": _clean(cblock.get("status")),
+                    "reason": _clean(cblock.get("status_reason")),
+                    "enabled": cblock.get("enabled"),
+                    "rule": _clean(cblock.get("rule")),
+                    "thresholds": cblock.get("thresholds"),
+                    "counts": cblock.get("counts"),
+                    "n_genes": _opt_int(cblock.get("n_genes")),
+                    "source_file": _rel_display(comp_dir / "de_consensus.tsv", self.root),
+                    "summary_file": _rel_display(comp_dir / "de_consensus_summary.tsv", self.root),
+                }
+                info["n_rows"] += n
+                info["status"] = "ok" if info["n_rows"] else "declared_empty"
+                info["source_kind"] = "de_comparison"
+                info["source_file"] = _rel_display(fp, self.root)
+                info["source_manifest"] = _rel_display(manifest_path, self.root)
+                loaded = True
+        if loaded:
+            info["caveat"] = _R("seg.s614")
+            for slug, minfo in info["models"].items():
+                model = self.models_by_slug.get(slug)
+                if model is None:
+                    continue
+                model["consensus_status"] = minfo.get("status")
+                model["consensus_reason"] = minfo.get("reason")
+                model["consensus_min_methods"] = (
+                    (minfo.get("thresholds") or {}).get("min_methods")
+                    if isinstance(minfo.get("thresholds"), dict)
+                    else None
+                )
+            self.gene_data["consensus_models"] = info["models"]
+        if "gene_lookup" in self.gene_info or self.gene_info:
+            self.gene_info["consensus_file"] = info.get("source_file")
+            self.gene_info["consensus_status"] = info.get("status")
+            self.gene_info["n_consensus_rows"] = info.get("n_rows", 0)
+        self.consensus_info = info
+
     def _build_gene_stats(self, raw_methods):
         gd = self.gene_data
         stats = {}
@@ -2847,6 +3035,24 @@ class OverviewBuilder:
             )
         return "gene_lookup", source, manifest
 
+    def _consensus_source(self, slug):
+        info = self.consensus_info or {}
+        if info.get("source_kind") == "gene_lookup" and info.get("source_file"):
+            return (
+                "gene_lookup",
+                info.get("source_file"),
+                info.get("source_manifest"),
+            )
+        rel = _rel_display(
+            self.results_abs / "models" / slug / "de_comparison" / "de_consensus.tsv",
+            self.root,
+        )
+        manifest = _rel_display(
+            self.results_abs / "models" / slug / "de_comparison" / "de_comparison.manifest.json",
+            self.root,
+        )
+        return "de_comparison", rel, manifest
+
     def _significant(self, lfc, padj):
         if lfc is None or padj is None:
             return False
@@ -2875,6 +3081,7 @@ class OverviewBuilder:
         required = min_models if n_inf >= min_models else n_inf
         padj_thr = self.options["padj_threshold"]
         lfc_thr = self.options["lfc_threshold"]
+        consensus_by_key = gd.get("consensus") or {}
         src_kind, src_file, src_manifest = self._gene_source("gene_de")
         # ---- shared / robust hits ------------------------------------------
         if n_inf > 0 and required >= 1:
@@ -2882,6 +3089,7 @@ class OverviewBuilder:
                 entry = stats[gid]
                 sig_slugs = []
                 model_ev = {}
+                cons_by_model = {}
                 best_padj = None
                 max_abs = 0.0
                 directions = {}
@@ -2889,6 +3097,22 @@ class OverviewBuilder:
                     me = entry["models"].get(slug)
                     if not me:
                         continue
+                    c_rec = consensus_by_key.get((gid, slug))
+                    if c_rec:
+                        cons_by_model[slug] = {
+                            "consensus_status": c_rec.get("consensus_status"),
+                            "consensus_direction": c_rec.get("consensus_direction"),
+                            "n_methods_available": c_rec.get("n_methods_available"),
+                            "n_methods_significant": c_rec.get("n_methods_significant"),
+                            "n_methods_significant_up": c_rec.get("n_methods_significant_up"),
+                            "n_methods_significant_down": c_rec.get("n_methods_significant_down"),
+                            "n_methods_agreeing": c_rec.get("n_methods_agreeing"),
+                            "min_padj": c_rec.get("min_padj"),
+                            "max_abs_log2fc": c_rec.get("max_abs_log2fc"),
+                            "consensus_rank": c_rec.get("consensus_rank"),
+                            "significant_methods": c_rec.get("significant_methods"),
+                            "missing_methods": c_rec.get("missing_methods"),
+                        }
                     lfc = me.get("log2fc")
                     padj = me.get("padj")
                     if lfc is not None and math.isfinite(lfc):
@@ -2944,10 +3168,40 @@ class OverviewBuilder:
                     "opposite_direction": opposite,
                     "models": model_ev,
                 }
+                consensus_present = bool(cons_by_model)
+                consensus_qualified = None
+                if consensus_present:
+                    cons_robust_models = [
+                        s
+                        for s in sig_slugs
+                        if (cons_by_model.get(s) or {}).get("consensus_status")
+                        == "robust_consensus"
+                    ]
+                    cons_mismatch_models = [
+                        s
+                        for s in sig_slugs
+                        if (cons_by_model.get(s) or {}).get("consensus_status")
+                        in ("direction_conflict", "method_disagreement")
+                    ]
+                    consensus_qualified = bool(
+                        all(s in cons_by_model for s in sig_slugs)
+                        and len(cons_robust_models) == len(sig_slugs)
+                        and not cons_mismatch_models
+                    )
+                    evidence.update(
+                        {
+                            "consensus_qualified": consensus_qualified,
+                            "consensus_by_model": cons_by_model,
+                            "consensus_robust_models": cons_robust_models,
+                            "consensus_mismatch_models": cons_mismatch_models,
+                        }
+                    )
                 if opposite:
                     caveat = f"{_R('seg.s512')}{_R('seg.s513')}"
                 else:
                     caveat = f"{_R('seg.s514')}{_R('seg.s515')}"
+                if consensus_present:
+                    caveat = f"{caveat} {_R('seg.s614')}"
                 cats["shared"].append(
                     self._make_finding(
                         ftype,
@@ -3053,6 +3307,7 @@ class OverviewBuilder:
                 ),
             )
         seen_pairs = set()
+        existing_disagreement_keys = set()
         for row in gd.get("agreement_rows") or []:
             gid = _clean(row.get("gene_id"))
             slug = _clean(row.get("model_slug"))
@@ -3144,6 +3399,71 @@ class OverviewBuilder:
                         "method_key_a": ka,
                         "method_key_b": kb,
                         "pair": [min(ka, kb), max(ka, kb)],
+                    },
+                )
+            )
+            existing_disagreement_keys.add((gid, slug))
+        # ---- consensus-derived method disagreement (deduplicated) ----------
+        for (gid, slug), c_rec in sorted(consensus_by_key.items()):
+            status = _clean(c_rec.get("consensus_status")) or ""
+            if status not in ("direction_conflict", "method_disagreement"):
+                continue
+            if (gid, slug) in existing_disagreement_keys:
+                continue
+            model = self.models_by_slug.get(slug)
+            if model is not None and model.get("model_class") == "descriptive":
+                continue
+            sym = gd["symbols"].get(gid)
+            label = (
+                f"{sym} ({gid}{_R('seg.s613')}{status})"
+                if sym
+                else f"{gid}{_R('seg.s613')}{status}"
+            )
+            severity = "warning" if status == "direction_conflict" else "notable"
+            evidence = {
+                "gene_id": gid,
+                "symbol": sym,
+                "model_slug": slug,
+                "model_name": model.get("name") if model else None,
+                "consensus_status": status,
+                "consensus_direction": c_rec.get("consensus_direction"),
+                "n_methods_available": c_rec.get("n_methods_available"),
+                "n_methods_significant": c_rec.get("n_methods_significant"),
+                "n_methods_significant_up": c_rec.get("n_methods_significant_up"),
+                "n_methods_significant_down": c_rec.get("n_methods_significant_down"),
+                "n_methods_agreeing": c_rec.get("n_methods_agreeing"),
+                "min_padj": c_rec.get("min_padj"),
+                "max_abs_log2fc": c_rec.get("max_abs_log2fc"),
+                "significant_methods": c_rec.get("significant_methods"),
+                "significant_up_methods": c_rec.get("significant_up_methods"),
+                "significant_down_methods": c_rec.get("significant_down_methods"),
+                "missing_methods": c_rec.get("missing_methods"),
+                "source": "consensus",
+                "thresholds": {
+                    "padj_threshold": padj_thr,
+                    "lfc_threshold": lfc_thr,
+                },
+            }
+            caveat = f"{_R('seg.s520')}{_R('seg.s521')} {_R('seg.s614')}"
+            c_kind, c_file, c_manifest = self._consensus_source(slug)
+            cats["method_disagreement"].append(
+                self._make_finding(
+                    "method_disagreement",
+                    severity,
+                    "gene",
+                    gid,
+                    label,
+                    [slug],
+                    evidence,
+                    caveat,
+                    c_kind,
+                    c_file,
+                    c_manifest,
+                    self._gene_link(gid),
+                    discriminator={
+                        "model_slug": slug,
+                        "consensus_status": status,
+                        "source": "consensus",
                     },
                 )
             )
@@ -4223,6 +4543,8 @@ class OverviewBuilder:
             caveats.append(f"{_R('seg.s568')}{_R('seg.s569')}{_R('seg.s570')}")
         if self.gene_data.get("fallback_loaded"):
             caveats.append(f"{_R('seg.s571')}{_R('seg.s572')}{_R('seg.s573')}")
+        if (self.consensus_info or {}).get("status") == "ok":
+            caveats.append(f"{_R('seg.s614')}")
         if self.truncation.get("any_truncated"):
             caveats.append(f"{_R('seg.s574')}{_R('seg.s575')}")
         if self.plan_status != "ok":
@@ -4363,6 +4685,8 @@ class OverviewBuilder:
             "n_families_total": len(self.family_summaries),
             "families_status": families_status,
             "families_status_detail": self.fam_info.get("status_detail"),
+            "consensus_status": (self.consensus_info or {}).get("status"),
+            "n_consensus_rows": (self.consensus_info or {}).get("n_rows", 0),
             "plan_status": self.plan_status,
             "plan_status_detail": self.plan_status_detail,
             "thresholds": {
@@ -4381,6 +4705,7 @@ class OverviewBuilder:
             "truncation": self.truncation,
             "plan": self.plan_info,
             "gene_lookup": dict(self.gene_info),
+            "consensus": dict(self.consensus_info or {}),
             "qc": self.qc_info,
             "cross_model": self.cross_info,
             "annotation_coverage": {
@@ -4413,6 +4738,7 @@ class OverviewBuilder:
             "report_status": self.report_status,
             "plan": self.plan_info,
             "gene_lookup": quality["gene_lookup"],
+            "consensus": quality["consensus"],
             "qc": quality["qc"],
             "cross_model": quality["cross_model"],
             "annotation_coverage": quality["annotation_coverage"],
@@ -4667,6 +4993,7 @@ class OverviewBuilder:
         self._load_cross_model()
         self._load_annotation_coverage()
         self._load_gene_lookup()
+        self._load_consensus()
         self._maybe_fallback_genes()
         self._load_gene_families()
         if not self.families_payload:
@@ -4777,6 +5104,7 @@ class OverviewBuilder:
             ),
             "n_findings": len(self.findings),
             "findings": findings_counts,
+            "consensus": dict(self.consensus_info or {}),
             "families": {
                 "status": families_status,
                 "status_detail": self.fam_info.get("status_detail"),

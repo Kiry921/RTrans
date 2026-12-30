@@ -183,10 +183,35 @@ metadata profiles/pairing candidates are informational.
 **Status:** implemented (issue #16; `steps.de_comparison`, requires
 `modern_de`).
 
-- Compares DESeq2 (apeglm or explicit MLE), limma-voom and limma-trend (and
-  edgeR QL when the method registry/consumer integration is enabled) on the
-  same active manifest-declared effect; genes are matched exactly by `gene_id`,
-  and effect direction is verified from the manifest before comparison.
+- Compares DESeq2 (apeglm or explicit MLE), limma-voom, limma-trend and edgeR
+  QL (issue #73/#76) on the same active manifest-declared effect; genes are
+  matched exactly by `gene_id`, and effect direction is verified from the
+  manifest before comparison.
+- **Four-method consensus evidence (issue #76):** writes `de_consensus.tsv`
+  and `de_consensus_summary.tsv` with deterministic per-gene statuses
+  (`robust_consensus`, `direction_conflict`, `method_disagreement`,
+  `not_significant`, `insufficient_methods`; `disabled`/`skipped`/
+  `not_applicable` at model level), configurable via
+  `de_comparison.consensus` (`enabled`, `min_methods`, inherited or overridden
+  `padj_cutoff`/`lfc_cutoff`). Let N be usable inferential methods and k =
+  `min_methods`; a method is significant when finite
+  `padj < consensus.padj_cutoff` and finite
+  `|threshold_lfc_column| >= consensus.lfc_cutoff`; `robust_consensus` requires
+  >= k same-direction significant methods and no significant opposite-direction
+  method, `direction_conflict` any significant up and down methods,
+  `insufficient_methods` N < k, `not_significant` no significant method, else
+  `method_disagreement`. Missing/skipped/errored methods are excluded from N
+  and never counted as agreement; gene-absent/non-finite evidence is explicit
+  in per-method `m_*` status/reason columns. Deterministic `consensus_rank` uses
+  `n_methods_agreeing` desc, `min_padj` asc, `max_abs_log2fc` desc, `gene_id`
+  asc. Descriptive two-sample models produce explicit `not_applicable` status
+  and no gene consensus values. Exact rule/columns/config/caveat:
+  [consensus_de.md](consensus_de.md). Consumers (`gene_lookup` gene_consensus.tsv
+  and gene cards, `gene_panels` general consensus columns, overview
+  `robust_hit` annotation and deduplicated `method_disagreement` findings, and
+  `contrast_meta` consensus columns) use these manifest-declared outputs
+  additively; legacy/manifest-missing consensus is explicit `not_declared`/
+  `not_available`.
 - Metrics include Pearson/Spearman/Kendall correlations, sign disagreements,
   significant-set intersection/Jaccard and UpSet-style intersections at
   explicit thresholds (`padj < padj_cutoff`, `|log2FC| >= lfc_cutoff`;
@@ -203,13 +228,14 @@ metadata profiles/pairing candidates are informational.
   `de_method_pairs.tsv`, `de_sign_disagreements.tsv`,
   `de_comparison_thresholds.tsv`, `de_comparison.html` and
   `de_comparison.manifest.json`. p-values still come from the DESeq2 MLE test.
-- **Critical limitation:** agreement among methods on the same samples is
-  **not independent validation** (RU: «согласие методов не является
+- **Critical limitation:** agreement/consensus among methods on the same
+  samples measures estimator/variance-model sensitivity and is **not
+  independent validation** (RU: «согласие методов не является
   независимой валидацией»). All methods reuse the same counts, samples,
   design and target effect and differ only in estimator/variance model.
   Independent validation requires new samples/experiments or orthogonal
-  measurements. This caveat is repeated in the HTML, manifest, Quarto reports
-  and documentation.
+  measurements. This caveat is repeated in the HTML, manifest, consensus
+  outputs, Quarto reports and documentation.
 - Missing methods/genes are shown as explicit statuses/`NA`, not zero-filled.
 - **Offline inferential CI fixture (issue #55):** `benchmarks/profiles/ci_inferential.yaml`
   (8 samples, 100 genes, 2 contrasts, 3 gene sets) exercises DESeq2/apeglm,

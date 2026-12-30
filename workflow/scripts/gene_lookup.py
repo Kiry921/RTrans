@@ -113,12 +113,24 @@ METHOD_AGREEMENT_COLUMNS = [
     "n_both_significant_opposite_direction", "jaccard_significant",
     "padj_cutoff", "lfc_cutoff", "source_file",
 ]
+GENE_CONSENSUS_COLUMNS = [
+    "gene_id", "symbol", "model_slug", "model_name", "model_class",
+    "consensus_status", "consensus_direction",
+    "n_methods_available", "n_methods_significant",
+    "n_methods_significant_up", "n_methods_significant_down",
+    "n_methods_agreeing", "min_padj", "max_abs_log2fc",
+    "consensus_score", "consensus_rank",
+    "significant_methods", "significant_up_methods",
+    "significant_down_methods", "missing_methods",
+    "method_evidence", "source_file", "summary_source_file",
+]
 MODEL_STATUS_COLUMNS = [
     "model_slug", "model_name", "manifest_path", "manifest_status", "status",
     "model_class", "method", "direction", "direction_verified",
     "effect_description", "de_status", "de_reason", "expression_status",
     "expression_source", "expression_reason", "comparison_status",
-    "comparison_reason", "wgcna_status", "report_status", "report_path",
+    "comparison_reason", "consensus_status", "consensus_reason",
+    "wgcna_status", "report_status", "report_path",
 ]
 DE_METHOD_STATUS_COLUMNS = [
     "model_slug", "model_name", "method_key", "method_label", "model_class",
@@ -889,6 +901,123 @@ def _read_de_table(path, spec, model_name, slug, warnings, results_display):
     return records, "ok", None, len(rows)
 
 
+CONSENSUS_COUNT_FIELDS = (
+    "n_genes",
+    "n_robust_consensus",
+    "n_robust_consensus_up",
+    "n_robust_consensus_down",
+    "n_direction_conflict",
+    "n_method_disagreement",
+    "n_method_disagreement_up",
+    "n_method_disagreement_down",
+    "n_not_significant",
+    "n_insufficient_methods",
+)
+
+
+def _parse_consensus_summary_row(row):
+    rec = {
+        "model_slug": _clean(row.get("model_slug")),
+        "model_name": _clean(row.get("model_name")),
+        "status": _clean(row.get("status")),
+        "status_reason": _clean(row.get("status_reason")),
+        "enabled": _parse_bool(row.get("enabled")),
+        "min_methods": _num(row.get("min_methods")),
+        "padj_cutoff": _num(row.get("padj_cutoff")),
+        "lfc_cutoff": _num(row.get("lfc_cutoff")),
+        "rule": _clean(row.get("rule")),
+        "n_methods_candidates": _num(row.get("n_methods_candidates")),
+        "n_methods_usable": _num(row.get("n_methods_usable")),
+        "n_methods_missing": _num(row.get("n_methods_missing")),
+        "usable_methods": _clean(row.get("usable_methods")),
+        "missing_methods": _clean(row.get("missing_methods")),
+    }
+    for field in CONSENSUS_COUNT_FIELDS:
+        rec[field] = _num(row.get(field))
+    return rec
+
+
+def _parse_consensus_gene_rows(fields, rows):
+    method_keys = []
+    for field_name in fields:
+        if field_name.startswith("m_evidence_status_"):
+            key = field_name[len("m_evidence_status_"):]
+            if key and key not in method_keys:
+                method_keys.append(key)
+    if not method_keys:
+        for field_name in fields:
+            if field_name.startswith("m_threshold_lfc_"):
+                key = field_name[len("m_threshold_lfc_"):]
+                if key and key not in method_keys:
+                    method_keys.append(key)
+    records = {}
+    for row in rows:
+        gid = _clean(row.get("gene_id"))
+        if not gid:
+            continue
+        rec = {
+            "gene_id": gid,
+            "model_slug": _clean(row.get("model_slug")),
+            "consensus_status": _clean(row.get("consensus_status")),
+            "consensus_direction": _clean(row.get("consensus_direction")),
+            "n_methods_available": _num(row.get("n_methods_available")),
+            "n_methods_significant": _num(row.get("n_methods_significant")),
+            "n_methods_significant_up": _num(row.get("n_methods_significant_up")),
+            "n_methods_significant_down": _num(row.get("n_methods_significant_down")),
+            "n_methods_agreeing": _num(row.get("n_methods_agreeing")),
+            "min_padj": _num(row.get("min_padj")),
+            "max_abs_log2fc": _num(row.get("max_abs_log2fc")),
+            "consensus_score": _num(row.get("consensus_score")),
+            "consensus_rank": _num(row.get("consensus_rank")),
+            "significant_methods": _clean(row.get("significant_methods")),
+            "significant_up_methods": _clean(row.get("significant_up_methods")),
+            "significant_down_methods": _clean(row.get("significant_down_methods")),
+            "missing_methods": _clean(row.get("missing_methods")),
+            "evidence": {},
+        }
+        for key in method_keys:
+            rec["evidence"][key] = {
+                "threshold_lfc": _num(row.get(f"m_threshold_lfc_{key}")),
+                "effect_lfc": _num(row.get(f"m_effect_lfc_{key}")),
+                "padj": _num(row.get(f"m_padj_{key}")),
+                "significant": _parse_bool(row.get(f"m_significant_{key}")),
+                "direction": _clean(row.get(f"m_direction_{key}")),
+                "status": _clean(row.get(f"m_evidence_status_{key}")),
+                "reason": _clean(row.get(f"m_evidence_reason_{key}")),
+            }
+        records[gid] = rec
+    return records, method_keys
+
+
+def _consensus_evidence_text(evidence):
+    if not isinstance(evidence, dict) or not evidence:
+        return None
+    parts = []
+    for key, ev in evidence.items():
+        if not isinstance(ev, dict):
+            continue
+        bits = [f"status={ev.get('status') or 'NA'}"]
+        for label, fld, digits in (
+            ("threshold_lfc", "threshold_lfc", 8),
+            ("effect_lfc", "effect_lfc", 8),
+            ("padj", "padj", 6),
+        ):
+            val = ev.get(fld)
+            if val is not None:
+                bits.append(f"{label}={_fmt_num(val, digits)}")
+        sig = ev.get("significant")
+        bits.append(
+            "significant=NA" if sig is None
+            else ("significant=TRUE" if sig else "significant=FALSE")
+        )
+        if ev.get("direction"):
+            bits.append(f"direction={ev.get('direction')}")
+        if ev.get("reason"):
+            bits.append(f"reason={ev.get('reason')}")
+        parts.append(f"{key}{{{';'.join(bits)}}}")
+    return "|".join(parts) if parts else None
+
+
 def _read_comparison(root, results_dir, slug, model_name, warnings):
     """Read optional de_comparison manifest/tables for one model."""
     comp_dir = Path(results_dir) / "models" / slug / "de_comparison"
@@ -904,6 +1033,22 @@ def _read_comparison(root, results_dir, slug, model_name, warnings):
         "overview": [],
         "pairs": [],
         "disagreements": {},
+        "consensus": {
+            "status": "not_available",
+            "reason": "de_comparison.manifest.json not found",
+            "enabled": None,
+            "policy": None,
+            "thresholds": None,
+            "summary": None,
+            "counts": None,
+            "method_keys": [],
+            "n_genes": None,
+            "genes_file": None,
+            "summary_file": None,
+            "source_file": None,
+            "summary_source_file": None,
+        },
+        "consensus_records": {},
         "sources": [],
     }
     if not manifest_path.exists():
@@ -912,12 +1057,16 @@ def _read_comparison(root, results_dir, slug, model_name, warnings):
     if not isinstance(manifest, dict):
         out["status"] = "error (cannot parse de_comparison.manifest.json)"
         out["reason"] = out["status"]
+        out["consensus"]["status"] = "error"
+        out["consensus"]["reason"] = out["reason"]
         return out
     if manifest.get("step") not in (None, "de_comparison") or (
         manifest.get("slug") not in (None, slug)
     ):
         out["status"] = "error (stale de_comparison manifest does not match model/slug)"
         out["reason"] = out["status"]
+        out["consensus"]["status"] = "error"
+        out["consensus"]["reason"] = out["reason"]
         return out
     html_p = comp_dir / "de_comparison.html"
     out["html_path"] = _rel_display(html_p, root)
@@ -1021,8 +1170,128 @@ def _read_comparison(root, results_dir, slug, model_name, warnings):
                     "lfc_cutoff": _num(r.get("lfc_cutoff")),
                 }
                 out["disagreements"].setdefault(gid, []).append(rec)
+    # ---- consensus outputs (issue #76; strict when declared) -----------------
+    consensus_error = None
+    cblock = manifest.get("consensus") if isinstance(manifest.get("consensus"), dict) else None
+    declared_files = {
+        str(x).replace("\\", "/")
+        for x in (manifest.get("files") or [])
+    } if isinstance(manifest.get("files"), list) else set()
+    has_c_files = (
+        "de_consensus.tsv" in declared_files
+        or "de_consensus_summary.tsv" in declared_files
+    )
+    if cblock is None and not has_c_files:
+        out["consensus"].update({
+            "status": "not_declared",
+            "reason": (
+                "de_comparison.manifest.json does not declare consensus outputs "
+                "(legacy manifest; consensus unavailable)"
+            ),
+        })
+    else:
+        if cblock is None:
+            consensus_error = (
+                "manifest declares consensus files without a consensus policy block"
+            )
+        elif (
+            "de_consensus.tsv" not in declared_files
+            or "de_consensus_summary.tsv" not in declared_files
+        ):
+            consensus_error = (
+                "manifest consensus block must declare both de_consensus.tsv and "
+                "de_consensus_summary.tsv"
+            )
+        else:
+            sum_problem = _file_problem(manifest, comp_dir, "de_consensus_summary.tsv")
+            gen_problem = _file_problem(manifest, comp_dir, "de_consensus.tsv")
+            if sum_problem or gen_problem:
+                consensus_error = "; ".join(
+                    p for p in (sum_problem, gen_problem) if p
+                )
+        summary_rec = None
+        records = {}
+        method_keys = []
+        if consensus_error is None:
+            try:
+                _, srows = _read_tsv_rows(comp_dir / "de_consensus_summary.tsv")
+                if not srows:
+                    raise ValueError("de_consensus_summary.tsv has no rows")
+                summary_rec = _parse_consensus_summary_row(srows[0])
+                gfields, grows = _read_tsv_rows(comp_dir / "de_consensus.tsv")
+                records, method_keys = _parse_consensus_gene_rows(gfields, grows)
+            except Exception as exc:
+                consensus_error = (
+                    f"cannot read consensus outputs: {type(exc).__name__}: {exc}"
+                )
+        if consensus_error is not None:
+            out["consensus"].update({
+                "status": "error",
+                "reason": consensus_error,
+                "genes_file": "de_consensus.tsv",
+                "summary_file": "de_consensus_summary.tsv",
+            })
+            warnings.append({
+                "code": "de_comparison_consensus_problem",
+                "target": slug,
+                "message": f"model '{slug}': consensus error: {consensus_error}",
+            })
+            for rel in ("de_consensus.tsv", "de_consensus_summary.tsv"):
+                out["sources"].append({
+                    "role": f"de_comparison.{rel}",
+                    "path": _rel_display(comp_dir / rel, root),
+                    "status": "unavailable",
+                    "reason": consensus_error,
+                })
+        else:
+            counts = {
+                field: summary_rec.get(field) for field in CONSENSUS_COUNT_FIELDS
+            }
+            c_status = _clean(cblock.get("status")) or summary_rec.get("status") or "ok"
+            c_reason = _clean(cblock.get("status_reason"))
+            if c_reason is None:
+                c_reason = summary_rec.get("status_reason")
+            out["consensus"].update({
+                "status": c_status,
+                "reason": c_reason,
+                "enabled": (
+                    _parse_bool(cblock.get("enabled"))
+                    if "enabled" in cblock else summary_rec.get("enabled")
+                ),
+                "policy": cblock.get("policy") if isinstance(cblock.get("policy"), dict) else None,
+                "thresholds": (
+                    cblock.get("thresholds")
+                    if isinstance(cblock.get("thresholds"), dict)
+                    else {
+                        "min_methods": summary_rec.get("min_methods"),
+                        "padj_cutoff": summary_rec.get("padj_cutoff"),
+                        "lfc_cutoff": summary_rec.get("lfc_cutoff"),
+                    }
+                ),
+                "rule": _clean(cblock.get("rule")) or summary_rec.get("rule"),
+                "summary": summary_rec,
+                "counts": counts,
+                "method_keys": method_keys,
+                "n_genes": len(records),
+                "genes_file": "de_consensus.tsv",
+                "summary_file": "de_consensus_summary.tsv",
+                "source_file": _rel_display(comp_dir / "de_consensus.tsv", root),
+                "summary_source_file": _rel_display(
+                    comp_dir / "de_consensus_summary.tsv", root
+                ),
+            })
+            out["consensus_records"] = records
+            for rel in ("de_consensus.tsv", "de_consensus_summary.tsv"):
+                out["sources"].append({
+                    "role": f"de_comparison.{rel}",
+                    "path": _rel_display(comp_dir / rel, root),
+                    "status": "ok",
+                    "reason": None,
+                })
     ok_parts = [k for k, v in table_status.items() if v == "ok"]
     bad_parts = [f"{k}: {v}" for k, v in table_status.items() if v != "ok"]
+    if consensus_error is not None:
+        bad_parts.append(f"consensus: {consensus_error}")
     if ok_parts:
         out["status"] = "ok" if not bad_parts else "partial (" + "; ".join(bad_parts) + ")"
         out["reason"] = "; ".join(bad_parts) if bad_parts else None
@@ -3113,6 +3382,41 @@ h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
         methodRows = "<tr><td colspan=\"6\" class=\"missing\">No supported DE table declared for this model: " +
           escapeHtml(m.de_status_reason || m.model_class || "not available") + "</td></tr>";
       }
+      var consHtml = "";
+      if (md.consensus) {
+        var co = md.consensus;
+        consHtml = "<p><strong>Method consensus:</strong> " +
+          escapeHtml(co.consensus_status || "NA") +
+          (co.consensus_direction ? " (" + escapeHtml(co.consensus_direction) + ")" : "") +
+          "; agreeing methods " + fmtVal(co.n_methods_agreeing) + "/" +
+          fmtVal(co.n_methods_available) +
+          "; significant " + fmtVal(co.n_methods_significant) +
+          " (up " + fmtVal(co.n_methods_significant_up) +
+          ", down " + fmtVal(co.n_methods_significant_down) + ")" +
+          "; rank " + fmtVal(co.consensus_rank) +
+          "; significant methods: " + escapeHtml(co.significant_methods || "none") +
+          (co.missing_methods ? "; missing methods: " + escapeHtml(co.missing_methods) : "") +
+          "</p>";
+        if (co.evidence && typeof co.evidence === "object") {
+          var evParts = Object.keys(co.evidence).map(function (k) {
+            var e = co.evidence[k] || {};
+            return escapeHtml(k) + ": status=" + escapeHtml(e.status || "NA") +
+              ", threshold_lfc=" + fmtNum(e.threshold_lfc, 5) +
+              ", effect_lfc=" + fmtNum(e.effect_lfc, 5) +
+              ", padj=" + fmtNum(e.padj, 4) +
+              ", significant=" + (e.significant === true ? "TRUE" : (e.significant === false ? "FALSE" : "NA")) +
+              ", direction=" + escapeHtml(e.direction || "NA") +
+              (e.reason ? ", reason=" + escapeHtml(e.reason) : "");
+          });
+          consHtml += "<p class=\"hint\"><strong>Per-method consensus evidence:</strong> " +
+            evParts.join("; ") + "</p>";
+        }
+      } else if (m.comparison && m.comparison.consensus && m.comparison.consensus.status) {
+        var mc = m.comparison.consensus;
+        consHtml = "<p class=\"hint\"><strong>Method consensus:</strong> " +
+          escapeHtml(mc.status) +
+          (mc.reason ? " — " + escapeHtml(mc.reason) : "") + "</p>";
+      }
       return "<div class=\"card\"><h3>" + escapeHtml(m.name) + " <code>" +
         escapeHtml(m.slug) + "</code> <span class=\"badge " +
         escapeHtml(m.model_class) + "\">" + escapeHtml(m.model_class) + "</span></h3>" +
@@ -3124,7 +3428,7 @@ h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
         "<th scope=\"col\">class</th><th scope=\"col\">log2FC</th>" +
         "<th scope=\"col\">padj</th><th scope=\"col\">direction</th>" +
         "<th scope=\"col\">status</th></tr></thead><tbody>" + methodRows +
-        "</tbody></table></div></div>";
+        "</tbody></table></div>" + consHtml + "</div>";
     }).join("");
     return "<section aria-labelledby=\"de-heading\"><h2 id=\"de-heading\">DE estimates across models and methods</h2>" +
       sections + "</section>";
@@ -3169,11 +3473,26 @@ h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
           fmtNum(p.fraction_sign_disagreements, 4) + "</td><td>" +
           fmtVal(p.n_both_significant_opposite_direction) + "</td></tr>";
       }).join("");
+      var consSummary = "";
+      if (comp.consensus && comp.consensus.status) {
+        var csum = comp.consensus.summary || {};
+        var counts = comp.consensus.counts || {};
+        consSummary = "<p><strong>Method consensus status:</strong> " +
+          escapeHtml(comp.consensus.status) +
+          (comp.consensus.reason ? " — " + escapeHtml(comp.consensus.reason) : "") +
+          (csum.min_methods !== undefined && csum.min_methods !== null
+            ? "; min_methods k=" + fmtVal(csum.min_methods) : "") +
+          (counts.n_robust_consensus !== undefined && counts.n_robust_consensus !== null
+            ? "; robust=" + fmtVal(counts.n_robust_consensus)
+              + ", conflict=" + fmtVal(counts.n_direction_conflict)
+              + ", disagreement=" + fmtVal(counts.n_method_disagreement)
+            : "") + "</p>";
+      }
       return "<div class=\"card\"><h3>" + escapeHtml(m.name) + " <code>" +
         escapeHtml(m.slug) + "</code></h3>" +
         "<p><strong>de_comparison status:</strong> " + escapeHtml(comp.status || "not available") +
         (comp.html_exists && comp.html_url ? " — <a href=\"" + escapeHtml(comp.html_url) +
-          "\">de_comparison.html</a>" : "") + "</p>" +
+          "\">de_comparison.html</a>" : "") + "</p>" + consSummary +
         "<h4>Gene-level sign agreement</h4>" +
         "<div class=\"table-wrap\"><table><thead><tr><th scope=\"col\">method pair</th>" +
         "<th scope=\"col\">log2FC A</th><th scope=\"col\">log2FC B</th>" +
@@ -3191,7 +3510,8 @@ h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
         "</div>";
     }).join("");
     return "<section aria-labelledby=\"agreement-heading\"><h2 id=\"agreement-heading\">Method agreement</h2>" +
-      "<p class=\"hint\">Method agreement is descriptive concordance, not independent validation.</p>" +
+      "<p class=\"hint\">Method agreement is descriptive concordance, not independent validation. " +
+      "Consensus across methods on the same samples measures estimator/model sensitivity, not independent validation.</p>" +
       blocks + "</section>";
   }
   function renderWgcna(g) {
@@ -4152,6 +4472,7 @@ def generate_gene_lookup(
 
             # de_comparison
             comp = _read_comparison(root, results_abs, slug, name, warnings)
+            consensus_records = comp.pop("consensus_records", {}) or {}
             if comp.get("html_exists"):
                 comp["html_url"] = _rel_url(out_abs, results_abs / "models" / slug / "de_comparison" / "de_comparison.html")
             if comp.get("manifest_path"):
@@ -4159,6 +4480,7 @@ def generate_gene_lookup(
                     out_abs, results_abs / "models" / slug / "de_comparison" / "de_comparison.manifest.json"
                 )
             meta["comparison"] = comp
+            meta["_consensus_records"] = consensus_records
             source_files.extend(comp.get("sources") or [])
             if comp.get("pairs"):
                 for p in comp["pairs"]:
@@ -4251,6 +4573,22 @@ def generate_gene_lookup(
             meta["expression"]["reason"] = f"not available ({manifest_problem})"
             meta["comparison"]["status"] = "not available (modern_de manifest missing/invalid)"
             meta["comparison"]["reason"] = meta["comparison"]["status"]
+            meta["comparison"]["consensus"] = {
+                "status": "not_available",
+                "reason": "modern_de manifest missing/invalid",
+                "enabled": None,
+                "policy": None,
+                "thresholds": None,
+                "summary": None,
+                "counts": None,
+                "method_keys": [],
+                "n_genes": None,
+                "genes_file": None,
+                "summary_file": None,
+                "source_file": None,
+                "summary_source_file": None,
+            }
+            meta["_consensus_records"] = {}
             comparison_overview_rows.append({
                 "model_slug": slug,
                 "model_name": name,
@@ -4284,6 +4622,8 @@ def generate_gene_lookup(
             "expression_reason": meta["expression"].get("reason"),
             "comparison_status": meta["comparison"].get("status"),
             "comparison_reason": meta["comparison"].get("reason"),
+            "consensus_status": (meta["comparison"].get("consensus") or {}).get("status"),
+            "consensus_reason": (meta["comparison"].get("consensus") or {}).get("reason"),
             "wgcna_status": None,
             "report_status": meta["report"]["status"],
             "report_path": meta["report"]["path"],
@@ -4603,6 +4943,55 @@ def _finish_gene_lookup(
             }
             disagreements_by_slug.setdefault(slug, {}).setdefault(gid, []).append(rec)
 
+    consensus_by_slug = {}
+    consensus_model_summaries = []
+    for meta in model_metas:
+        slug = meta["slug"]
+        consensus_by_slug[slug] = meta.get("_consensus_records") or {}
+        cons_meta = (meta.get("comparison") or {}).get("consensus") or {}
+        summary = cons_meta.get("summary") if isinstance(cons_meta, dict) else None
+        consensus_model_summaries.append({
+            "model_slug": slug,
+            "model_name": meta.get("name"),
+            "model_class": meta.get("model_class"),
+            "status": (summary or {}).get("status") if isinstance(summary, dict) else cons_meta.get("status"),
+            "reason": (
+                (summary or {}).get("status_reason")
+                if isinstance(summary, dict) and (summary or {}).get("status_reason") is not None
+                else cons_meta.get("reason")
+            ),
+            "enabled": cons_meta.get("enabled"),
+            "rule": cons_meta.get("rule"),
+            "thresholds": cons_meta.get("thresholds"),
+            "counts": cons_meta.get("counts"),
+            "n_genes": cons_meta.get("n_genes"),
+            "genes_file": cons_meta.get("source_file"),
+            "summary_file": cons_meta.get("summary_source_file"),
+            "summary": summary,
+        })
+    consensus_statuses = [
+        str(item.get("status") or "") for item in consensus_model_summaries
+    ]
+    if not consensus_statuses or all(
+        s in ("", "not_declared", "not_available") for s in consensus_statuses
+    ):
+        consensus_overall = "not_declared"
+    elif all(s == "not_applicable" for s in consensus_statuses):
+        consensus_overall = "not_applicable"
+    elif any(s == "error" for s in consensus_statuses):
+        consensus_overall = "partial"
+    elif any(s == "ok" for s in consensus_statuses):
+        consensus_overall = (
+            "ok" if all(
+                s in ("ok", "not_applicable", "not_available", "not_declared", "")
+                for s in consensus_statuses
+            )
+            else "partial"
+        )
+    else:
+        consensus_overall = "partial"
+    gene_consensus_rows = []
+    model_order_c = {m["slug"]: i for i, m in enumerate(model_metas)}
     genes_json = []
     for gid in sorted_ids:
         gene = genes[gid]
@@ -4619,6 +5008,40 @@ def _finish_gene_lookup(
             dis = (disagreements_by_slug.get(slug) or {}).get(gid)
             if dis:
                 entry["disagreements"] = dis
+            cons_rec = (consensus_by_slug.get(slug) or {}).get(gid)
+            if cons_rec:
+                entry["consensus"] = cons_rec
+                gene_consensus_rows.append({
+                    "gene_id": gid,
+                    "symbol": gene.get("symbol") or gid,
+                    "model_slug": slug,
+                    "model_name": m.get("name"),
+                    "model_class": m.get("model_class"),
+                    "consensus_status": cons_rec.get("consensus_status"),
+                    "consensus_direction": cons_rec.get("consensus_direction"),
+                    "n_methods_available": cons_rec.get("n_methods_available"),
+                    "n_methods_significant": cons_rec.get("n_methods_significant"),
+                    "n_methods_significant_up": cons_rec.get("n_methods_significant_up"),
+                    "n_methods_significant_down": cons_rec.get("n_methods_significant_down"),
+                    "n_methods_agreeing": cons_rec.get("n_methods_agreeing"),
+                    "min_padj": cons_rec.get("min_padj"),
+                    "max_abs_log2fc": cons_rec.get("max_abs_log2fc"),
+                    "consensus_score": cons_rec.get("consensus_score"),
+                    "consensus_rank": cons_rec.get("consensus_rank"),
+                    "significant_methods": cons_rec.get("significant_methods"),
+                    "significant_up_methods": cons_rec.get("significant_up_methods"),
+                    "significant_down_methods": cons_rec.get("significant_down_methods"),
+                    "missing_methods": cons_rec.get("missing_methods"),
+                    "method_evidence": _consensus_evidence_text(cons_rec.get("evidence")),
+                    "source_file": _rel_display(
+                        results_abs / "models" / slug / "de_comparison" / "de_consensus.tsv",
+                        root,
+                    ),
+                    "summary_source_file": _rel_display(
+                        results_abs / "models" / slug / "de_comparison" / "de_consensus_summary.tsv",
+                        root,
+                    ),
+                })
             if entry:
                 model_data[slug] = entry
         g = {
@@ -4637,6 +5060,48 @@ def _finish_gene_lookup(
             "model_data": model_data,
         }
         genes_json.append(g)
+
+    gene_consensus_rows.sort(key=lambda r: (
+        r.get("gene_id") or "",
+        model_order_c.get(r.get("model_slug"), 999),
+    ))
+    consensus_block = {
+        "status": consensus_overall,
+        "status_detail": (
+            "consensus outputs declared by de_comparison manifests"
+            if consensus_overall in ("ok", "partial", "not_applicable")
+            else "consensus outputs not declared/unavailable (legacy de_comparison manifests)"
+        ),
+        "models": consensus_model_summaries,
+        "n_gene_rows": len(gene_consensus_rows),
+    }
+    if any(
+        isinstance(item.get("summary"), dict) and
+        item["summary"].get("n_robust_consensus") is not None
+        for item in consensus_model_summaries
+    ):
+        consensus_block["n_robust_consensus"] = int(sum(
+            (item.get("counts") or {}).get("n_robust_consensus") or 0
+            for item in consensus_model_summaries
+        ))
+    if any(
+        isinstance(item.get("summary"), dict) and
+        item["summary"].get("n_direction_conflict") is not None
+        for item in consensus_model_summaries
+    ):
+        consensus_block["n_direction_conflict"] = int(sum(
+            (item.get("counts") or {}).get("n_direction_conflict") or 0
+            for item in consensus_model_summaries
+        ))
+    if any(
+        isinstance(item.get("summary"), dict) and
+        item["summary"].get("n_method_disagreement") is not None
+        for item in consensus_model_summaries
+    ):
+        consensus_block["n_method_disagreement"] = int(sum(
+            (item.get("counts") or {}).get("n_method_disagreement") or 0
+            for item in consensus_model_summaries
+        ))
 
     families_block = {
         "status": families_info.get("status"),
@@ -4703,6 +5168,7 @@ def _finish_gene_lookup(
             "n_genes": wgcna_info.get("n_genes"),
         },
         "families": families_block,
+        "consensus": consensus_block,
         "models": models_json,
         "genes": genes_json,
     }
@@ -4719,6 +5185,7 @@ def _finish_gene_lookup(
     _write_report_tsv(out_abs / "gene_de.tsv", GENE_DE_COLUMNS, de_rows)
     _write_report_tsv(out_abs / "gene_method_agreement.tsv", GENE_AGREEMENT_COLUMNS, method_agreement_rows)
     _write_report_tsv(out_abs / "method_agreement_overview.tsv", METHOD_AGREEMENT_COLUMNS, comparison_overview_rows)
+    _write_report_tsv(out_abs / "gene_consensus.tsv", GENE_CONSENSUS_COLUMNS, gene_consensus_rows)
     _write_report_tsv(out_abs / "gene_model_status.tsv", MODEL_STATUS_COLUMNS, model_status_rows)
     _write_report_tsv(out_abs / "de_method_status.tsv", DE_METHOD_STATUS_COLUMNS, de_method_status_rows)
     _write_report_tsv(out_abs / "gene_expression_summary.tsv", EXPRESSION_SUMMARY_COLUMNS, expression_summary_rows)
@@ -4736,6 +5203,7 @@ def _finish_gene_lookup(
         "gene_de.tsv",
         "gene_method_agreement.tsv",
         "method_agreement_overview.tsv",
+        "gene_consensus.tsv",
         "gene_model_status.tsv",
         "de_method_status.tsv",
         "gene_expression_summary.tsv",
@@ -4816,6 +5284,7 @@ def _finish_gene_lookup(
                 families_info.get("n_unmapped_memberships") or 0
             ),
         },
+        "consensus": consensus_block,
         "expression_embedding": {
             "max_values": embed_state.get("max_values"),
             "values_embedded": embed_state.get("values_embedded"),
@@ -4835,6 +5304,7 @@ def _finish_gene_lookup(
                 "de_status": r.get("de_status"),
                 "expression_status": r.get("expression_status"),
                 "comparison_status": r.get("comparison_status"),
+                "consensus_status": r.get("consensus_status"),
             }
             for r in model_status_rows
         ],
@@ -4843,6 +5313,7 @@ def _finish_gene_lookup(
             "n_alias_rows": len(alias_rows),
             "n_method_agreement_rows": len(method_agreement_rows),
             "n_comparison_pairs": len([r for r in comparison_overview_rows if r.get("pair_id")]),
+            "n_gene_consensus_rows": len(gene_consensus_rows),
             "n_expression_summary_rows": len(expression_summary_rows),
             "n_family_membership_rows": len(gene_families_rows),
             "n_external_link_rows": len(external_link_rows),

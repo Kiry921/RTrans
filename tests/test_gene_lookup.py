@@ -71,7 +71,8 @@ def _write_manifest(base_dir, step, model, files, extra=None, write_files=True):
 
 
 def make_fixture(root, *, with_wgcna=False, with_comparison=True,
-                 annotation_rows=None, models_extra=None, include_pseudo=True):
+                 with_consensus=False, annotation_rows=None, models_extra=None,
+                 include_pseudo=True):
     """Create a synthetic multi-model RTrans results tree under root."""
     root = Path(root)
     results = root / "results"
@@ -239,10 +240,189 @@ def make_fixture(root, *, with_wgcna=False, with_comparison=True,
             ),
             "de_comparison.html": "<html><body>de comparison</body></html>\n",
         }
+        consensus_extra = {}
+        if with_consensus:
+            cons_methods = ["deseq2_apeglm", "limma_voom", "limma_trend", "edger_ql"]
+            cons_base = [
+                "model_slug", "model_name", "gene_id",
+                "consensus_status", "consensus_direction",
+                "n_methods_available", "n_methods_significant",
+                "n_methods_significant_up", "n_methods_significant_down",
+                "n_methods_agreeing", "min_padj", "max_abs_log2fc",
+                "consensus_score", "consensus_rank",
+                "significant_methods", "significant_up_methods",
+                "significant_down_methods", "missing_methods",
+            ]
+            cons_method_cols = []
+            for mk in cons_methods:
+                cons_method_cols.extend([
+                    f"m_threshold_lfc_{mk}", f"m_effect_lfc_{mk}",
+                    f"m_padj_{mk}", f"m_significant_{mk}",
+                    f"m_direction_{mk}", f"m_evidence_status_{mk}",
+                    f"m_evidence_reason_{mk}",
+                ])
+            cons_header = cons_base + cons_method_cols
+
+            def cons_row(gid, status, direction, n_sig, n_up, n_down,
+                         agreeing, min_padj, max_abs, score, rank,
+                         sig_methods, up_methods, down_methods,
+                         missing, per_method):
+                row = [
+                    "inferential_a", "Model A", gid, status, direction,
+                    "3", str(n_sig), str(n_up), str(n_down), str(agreeing),
+                    str(min_padj), str(max_abs), f"{score:g}", str(rank),
+                    sig_methods, up_methods, down_methods, missing,
+                ]
+                for mk in cons_methods:
+                    ev = per_method.get(mk, {
+                        "threshold_lfc": "NA", "effect_lfc": "NA", "padj": "NA",
+                        "significant": "FALSE", "direction": "NA",
+                        "status": "method_missing", "reason": "not declared",
+                    })
+                    for field in (
+                        "threshold_lfc", "effect_lfc", "padj",
+                        "significant", "direction", "status", "reason",
+                    ):
+                        row.append(str(ev.get(field, "NA")))
+                return row
+
+            pten_ev = {
+                "deseq2_apeglm": {
+                    "threshold_lfc": "1.3", "effect_lfc": "1.2", "padj": "0.01",
+                    "significant": "TRUE", "direction": "up",
+                    "status": "ok", "reason": "NA",
+                },
+                "limma_voom": {
+                    "threshold_lfc": "-0.8", "effect_lfc": "-0.8", "padj": "0.02",
+                    "significant": "FALSE", "direction": "none",
+                    "status": "ok", "reason": "NA",
+                },
+                "limma_trend": {
+                    "threshold_lfc": "-0.7", "effect_lfc": "-0.7", "padj": "0.03",
+                    "significant": "FALSE", "direction": "none",
+                    "status": "ok", "reason": "NA",
+                },
+                "edger_ql": {
+                    "threshold_lfc": "NA", "effect_lfc": "NA", "padj": "NA",
+                    "significant": "FALSE", "direction": "NA",
+                    "status": "method_missing",
+                    "reason": "de_edger_ql.tsv is not declared in modern_de manifest",
+                },
+            }
+            pten_row = cons_row(
+                "ENSG00000171862", "robust_consensus", "up", 2, 2, 0, 2,
+                0.01, 1.3, 2 / 3, 1,
+                "deseq2_apeglm;limma_voom", "deseq2_apeglm;limma_voom",
+                "", "edger_ql", pten_ev,
+            )
+            braf_ev = {
+                "deseq2_apeglm": {
+                    "threshold_lfc": "-1.9", "effect_lfc": "-2.0", "padj": "0.001",
+                    "significant": "TRUE", "direction": "down",
+                    "status": "ok", "reason": "NA",
+                },
+                "limma_voom": {
+                    "threshold_lfc": "-1.9", "effect_lfc": "-1.9", "padj": "0.002",
+                    "significant": "TRUE", "direction": "down",
+                    "status": "ok", "reason": "NA",
+                },
+                "limma_trend": {
+                    "threshold_lfc": "-2.1", "effect_lfc": "-2.1", "padj": "0.001",
+                    "significant": "TRUE", "direction": "down",
+                    "status": "ok", "reason": "NA",
+                },
+                "edger_ql": {
+                    "threshold_lfc": "NA", "effect_lfc": "NA", "padj": "NA",
+                    "significant": "FALSE", "direction": "NA",
+                    "status": "method_missing", "reason": "not declared",
+                },
+            }
+            braf_row = cons_row(
+                "ENSG00000157764", "robust_consensus", "down", 3, 0, 3, 3,
+                0.001, 2.1, 1.0, 2,
+                "deseq2_apeglm;limma_voom;limma_trend", "",
+                "deseq2_apeglm;limma_voom;limma_trend", "edger_ql", braf_ev,
+            )
+            tp53_ev = {
+                "deseq2_apeglm": {
+                    "threshold_lfc": "-1.4", "effect_lfc": "-1.5", "padj": "NA",
+                    "significant": "FALSE", "direction": "NA",
+                    "status": "non_finite",
+                    "reason": "non-finite threshold_lfc_column or padj",
+                },
+                "limma_voom": {
+                    "threshold_lfc": "NA", "effect_lfc": "NA", "padj": "NA",
+                    "significant": "FALSE", "direction": "NA",
+                    "status": "gene_absent",
+                    "reason": "gene_id absent from method table",
+                },
+                "limma_trend": {
+                    "threshold_lfc": "NA", "effect_lfc": "NA", "padj": "NA",
+                    "significant": "FALSE", "direction": "NA",
+                    "status": "gene_absent",
+                    "reason": "gene_id absent from method table",
+                },
+                "edger_ql": {
+                    "threshold_lfc": "NA", "effect_lfc": "NA", "padj": "NA",
+                    "significant": "FALSE", "direction": "NA",
+                    "status": "method_missing", "reason": "not declared",
+                },
+            }
+            tp53_row = cons_row(
+                "ENSG00000141510", "not_significant", "none", 0, 0, 0, 0,
+                "", "", 0, 3, "", "", "", "edger_ql", tp53_ev,
+            )
+            cons_header_tsv = "\t".join(cons_header) + "\n"
+            cons_genes_txt = cons_header_tsv + "\n".join(
+                "\t".join(str(v) for v in r) for r in (pten_row, braf_row, tp53_row)
+            ) + "\n"
+            summary_header = [
+                "model_slug", "model_name", "status", "status_reason", "enabled",
+                "min_methods", "padj_cutoff", "lfc_cutoff", "rule",
+                "n_methods_candidates", "n_methods_usable", "n_methods_missing",
+                "usable_methods", "missing_methods", "n_genes",
+                "n_robust_consensus", "n_robust_consensus_up",
+                "n_robust_consensus_down", "n_direction_conflict",
+                "n_method_disagreement", "n_method_disagreement_up",
+                "n_method_disagreement_down", "n_not_significant",
+                "n_insufficient_methods",
+            ]
+            summary_row = [
+                "inferential_a", "Model A", "ok", "NA", "TRUE", "2", "0.05",
+                "1", "per gene consensus rule", "4", "3", "1",
+                "deseq2_apeglm;limma_voom;limma_trend", "edger_ql", "3",
+                "2", "1", "1", "0", "0", "0", "0", "1", "0",
+            ]
+            cons_summary_txt = (
+                "\t".join(summary_header) + "\n"
+                + "\t".join(summary_row) + "\n"
+            )
+            dc_files["de_consensus.tsv"] = cons_genes_txt
+            dc_files["de_consensus_summary.tsv"] = cons_summary_txt
+            consensus_extra = {
+                "consensus": {
+                    "enabled": True,
+                    "status": "ok",
+                    "status_reason": None,
+                    "thresholds": {
+                        "min_methods": 2, "padj_cutoff": 0.05, "lfc_cutoff": 1.0,
+                    },
+                    "rule": "per gene consensus rule",
+                    "policy": {
+                        "enabled": True, "min_methods": 2,
+                        "padj_cutoff": 0.05, "lfc_cutoff": 1.0,
+                        "rule": "per gene consensus rule",
+                    },
+                    "n_genes": 3,
+                    "files": ["de_consensus.tsv", "de_consensus_summary.tsv"],
+                },
+                "consensus_status": "ok",
+            }
         _write_manifest(
             dc_dir, "de_comparison", "Model A", dc_files,
             extra={"slug": "inferential_a", "organism": ANNOTATION_CODE,
-                   "status": "ok (comparison performed across 3 methods)"},
+                   "status": "ok (comparison performed across 3 methods)",
+                   **consensus_extra},
         )
     report_dir = results / "models" / "inferential_a" / "report"
     _write_text(report_dir / "model_report.html", "<html><body>Model A report</body></html>\n")
@@ -716,6 +896,85 @@ class GeneLookupGenerationTests(unittest.TestCase):
             self.assertTrue(methods_meta[0]["source_file"])
             for m in models_json.values():
                 self.assertNotIn("disagreements", m["comparison"])
+
+    def test_consensus_outputs_manifest_and_gene_card_data(self):
+        with tempfile.TemporaryDirectory() as td:
+            fx = make_fixture(Path(td), with_consensus=True)
+            manifest, data, out = self._generate(
+                fx["root"], fx["models"], fx["organism"]
+            )
+            self.assertIn("gene_consensus.tsv", manifest["files"])
+            header, rows = read_tsv(out / "gene_consensus.tsv")
+            self.assertEqual(header, gl.GENE_CONSENSUS_COLUMNS)
+            self.assertEqual(len(rows), 3)
+            pten = [r for r in rows if r["gene_id"] == "ENSG00000171862"][0]
+            self.assertEqual(pten["consensus_status"], "robust_consensus")
+            self.assertEqual(pten["consensus_direction"], "up")
+            self.assertEqual(pten["n_methods_available"], "3")
+            self.assertEqual(pten["n_methods_significant"], "2")
+            self.assertEqual(pten["n_methods_agreeing"], "2")
+            self.assertIn("deseq2_apeglm{status=ok", pten["method_evidence"])
+            self.assertIn("edger_ql{status=method_missing", pten["method_evidence"])
+            # manifest counts/status/sources
+            self.assertEqual(manifest["counts"]["n_gene_consensus_rows"], 3)
+            self.assertEqual(manifest["consensus"]["status"], "ok")
+            self.assertEqual(manifest["consensus"]["n_gene_rows"], 3)
+            self.assertEqual(manifest["consensus"]["n_robust_consensus"], 2)
+            by_model = {
+                m["model_slug"]: m for m in manifest["consensus"]["models"]
+            }
+            self.assertEqual(by_model["inferential_a"]["status"], "ok")
+            self.assertEqual(
+                by_model["inferential_a"]["counts"]["n_robust_consensus"], 2
+            )
+            self.assertEqual(by_model["descriptive_b"]["status"], "not_available")
+            # model-level consensus status in status table and JSON
+            mheader, model_status = read_tsv(out / "gene_model_status.tsv")
+            ms = {r["model_slug"]: r for r in model_status}
+            self.assertEqual(ms["inferential_a"]["consensus_status"], "ok")
+            self.assertIn("consensus_reason", mheader)
+            data_json = json.loads(
+                (out / "gene_lookup_data.json").read_text(encoding="utf-8")
+            )
+            genes = {g["gene_id"]: g for g in data_json["genes"]}
+            cons = genes["ENSG00000171862"]["model_data"]["inferential_a"]["consensus"]
+            self.assertEqual(cons["consensus_status"], "robust_consensus")
+            self.assertEqual(set(cons["evidence"]), {
+                "deseq2_apeglm", "limma_voom", "limma_trend", "edger_ql",
+            })
+            self.assertEqual(cons["evidence"]["edger_ql"]["status"], "method_missing")
+            self.assertTrue(cons["evidence"]["deseq2_apeglm"]["significant"])
+            self.assertEqual(data_json["consensus"]["status"], "ok")
+            models_json = {m["slug"]: m for m in data_json["models"]}
+            self.assertEqual(
+                models_json["inferential_a"]["comparison"]["consensus"]["status"],
+                "ok",
+            )
+            # HTML gene card shows consensus record + evidence; caveat present
+            html_doc = (out / "gene_lookup.html").read_text(encoding="utf-8")
+            self.assertIn("Method consensus:", html_doc)
+            self.assertIn("robust_consensus", html_doc)
+            self.assertIn("Per-method consensus evidence:", html_doc)
+            self.assertIn("not independent validation", html_doc)
+            self.assertIn("de_consensus.tsv", html_doc)
+            # strict manifest validation: changed declared consensus size -> error
+            dc_dir = fx["results"] / "models" / "inferential_a" / "de_comparison"
+            with open(dc_dir / "de_consensus.tsv", "a", encoding="utf-8") as fh:
+                fh.write("\n")
+            manifest2, _, out2 = self._generate(
+                fx["root"], fx["models"], fx["organism"],
+                out_dir=Path(td) / "results2",
+            )
+            self.assertEqual(manifest2["consensus"]["status"], "partial")
+            by_model2 = {
+                m["model_slug"]: m for m in manifest2["consensus"]["models"]
+            }
+            self.assertEqual(by_model2["inferential_a"]["status"], "error")
+            self.assertTrue(any(
+                w.get("code") == "de_comparison_unavailable" or
+                "consensus" in str(w.get("message", ""))
+                for w in manifest2["warnings"]
+            ))
 
     def test_html_offline_accessibility_fallback_and_data(self):
         with tempfile.TemporaryDirectory() as td:

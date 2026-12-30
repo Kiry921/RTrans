@@ -737,6 +737,46 @@ properties:
         type: integer
         minimum: 1
         description: Maximum number of intersections displayed in the UpSet plot (full table is not truncated)
+      consensus:
+        type: object
+        additionalProperties: false
+        description: >-
+          Multi-method consensus/robust DE evidence across usable inferential
+          methods (issue #76: DESeq2, edgeR QL, limma-voom, limma-trend). Agreement
+          on the same samples measures estimator sensitivity, not independent
+          validation. Effective policy is recorded in de_comparison.manifest.json,
+          de_comparison_thresholds.tsv, de_consensus_summary.tsv and
+          de_comparison.html.
+        properties:
+          enabled:
+            type: boolean
+            default: true
+            description: >-
+              Compute consensus evidence and write de_consensus.tsv /
+              de_consensus_summary.tsv (default true). When false the outputs are
+              written header-only with explicit disabled status and policy.
+          min_methods:
+            type: integer
+            minimum: 1
+            default: 2
+            description: >-
+              Required number k of significant methods in the same direction (no
+              significant opposite-direction method) for robust_consensus; if the
+              model has fewer than k usable inferential methods, every gene status
+              is insufficient_methods.
+          padj_cutoff:
+            type: number
+            exclusiveMinimum: 0
+            maximum: 1
+            description: >-
+              Consensus FDR threshold (padj < padj_cutoff); defaults to
+              de_comparison.padj_cutoff (0.05).
+          lfc_cutoff:
+            type: number
+            exclusiveMinimum: 0
+            description: >-
+              Consensus absolute log2FC threshold (|threshold_lfc_column| >
+              = lfc_cutoff); defaults to de_comparison.lfc_cutoff (1.0).
   dashboard:
     type: object
     additionalProperties: false

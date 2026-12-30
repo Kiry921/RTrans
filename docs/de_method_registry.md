@@ -17,7 +17,8 @@ Each entry in `methods` declares:
 - `label` — canonical user-facing method label;
 - `inferential` / `descriptive` / `implemented` — role and availability flags;
   `implemented: false` marks a prepared definition not yet exposed as an
-  active `modern_de` feature (currently `edger_ql`, implemented by issue #73);
+  active `modern_de` feature (all current registry methods, including
+  `edger_ql` from issue #73, are implemented);
 - `priority` and `primary_candidate` — deterministic primary/representative
   method selection policy (`priority` lower is preferred; descriptive methods
   have `priority: null` and never participate in inferential selection);
@@ -36,10 +37,11 @@ Each entry in `methods` declares:
 
 Top-level `priority_policy` documents selection rules. Top-level
 `consumer_method_keys` holds registry-defined method subsets where a consumer
-has an explicit fixed contract: `gene_panels` uses the three-method consensus
-(`deseq2_apeglm`, `limma_voom`, `limma_trend`), while `de_uncertainty` includes
-`edger_ql` (issue #80) in addition to those three methods when `de_edger_ql.tsv`
-is declared for a model.
+has an explicit fixed contract: `gene_panels` and `de_uncertainty` include all
+active inferential methods (`deseq2_apeglm`, `limma_voom`, `limma_trend`,
+`edger_ql`; issues #76/#80) when the declared table is present for a model.
+Multi-method consensus uses all usable inferential methods resolved from the
+active `modern_de.manifest.json` (see [consensus_de.md](consensus_de.md)).
 
 `edger_ql` (implemented by issue #73): output `de_edger_ql.tsv`, effect `logFC`
 (log2), `padj`, statistic `F` (label `F`), label `edgeR QL F-test`, edgeR

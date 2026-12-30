@@ -473,7 +473,7 @@ def _validate_de_comparison_config(config):
     if not isinstance(dc_cfg, dict):
         errors.append("`de_comparison` must be a mapping")
         return errors
-    allowed = {"padj_cutoff", "lfc_cutoff", "max_upset_intersections"}
+    allowed = {"padj_cutoff", "lfc_cutoff", "max_upset_intersections", "consensus"}
     for key in dc_cfg:
         if key not in allowed:
             errors.append(f"unknown `de_comparison` configuration key: {key!r}")
@@ -493,6 +493,53 @@ def _validate_de_comparison_config(config):
         val = dc_cfg["max_upset_intersections"]
         if isinstance(val, bool) or not isinstance(val, int) or val < 1:
             errors.append("`de_comparison.max_upset_intersections` must be an integer >= 1")
+    if "consensus" in dc_cfg:
+        consensus = dc_cfg["consensus"]
+        if consensus is None:
+            errors.append("`de_comparison.consensus` must be a mapping (not null)")
+        elif not isinstance(consensus, dict):
+            errors.append("`de_comparison.consensus` must be a mapping")
+        else:
+            consensus_allowed = {"enabled", "min_methods", "padj_cutoff", "lfc_cutoff"}
+            for key in consensus:
+                if key not in consensus_allowed:
+                    errors.append(
+                        f"unknown `de_comparison.consensus` configuration key: {key!r}"
+                    )
+            if "enabled" in consensus and not isinstance(consensus["enabled"], bool):
+                errors.append("`de_comparison.consensus.enabled` must be a boolean")
+            if "min_methods" in consensus:
+                val = consensus["min_methods"]
+                if isinstance(val, bool) or not isinstance(val, int) or val < 1:
+                    errors.append(
+                        "`de_comparison.consensus.min_methods` must be an integer >= 1"
+                    )
+            if "padj_cutoff" in consensus:
+                val = consensus["padj_cutoff"]
+                if (
+                    isinstance(val, bool)
+                    or not isinstance(val, (int, float))
+                    or not math.isfinite(val)
+                ):
+                    errors.append(
+                        "`de_comparison.consensus.padj_cutoff` must be a finite number"
+                    )
+                elif val <= 0 or val > 1:
+                    errors.append(
+                        "`de_comparison.consensus.padj_cutoff` must be > 0 and <= 1"
+                    )
+            if "lfc_cutoff" in consensus:
+                val = consensus["lfc_cutoff"]
+                if (
+                    isinstance(val, bool)
+                    or not isinstance(val, (int, float))
+                    or not math.isfinite(val)
+                ):
+                    errors.append(
+                        "`de_comparison.consensus.lfc_cutoff` must be a finite number"
+                    )
+                elif val <= 0:
+                    errors.append("`de_comparison.consensus.lfc_cutoff` must be > 0")
     return errors
 
 

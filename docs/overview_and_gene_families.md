@@ -134,9 +134,13 @@ caveat, source manifest/file and deep link:
 
 - **Biological (inferential models only):** `shared_hit`/`robust_hit` (a gene
   significant in at least `min_models` inferential models or all tested
-  models; concordant/opposite direction is recorded), `top_effect`,
-  `method_disagreement`, and `family_candidate` (families ranked by counts
-  and fractions of significant members, without new statistical tests).
+  models; concordant/opposite direction is recorded; when consensus evidence
+  is available, `consensus_qualified` and per-model `consensus_by_model`
+  annotate the finding without changing the significance rule), `top_effect`,
+  `method_disagreement` (per-pair findings plus deduplicated model-level
+  consensus `direction_conflict`/`method_disagreement` findings, issue #76),
+  and `family_candidate` (families ranked by counts and fractions of
+  significant members, without new statistical tests).
 - **QC/data/method:** `qc_warning`, `design_warning`, `comparability_issue`,
   `annotation_gap`, `missing_or_skipped_source`, `family_source_unavailable`,
   `truncation_note`.
@@ -183,6 +187,23 @@ source version and a link to the corresponding family anchor in
 usable data, the card shows an explicit unavailable status; when families are
 available but a gene has no membership, it states that explicitly. Existing
 gene lookup search/deep-link/descriptive-separation contracts are unchanged.
+
+`gene_lookup` also reads manifest-declared `de_comparison/de_consensus.tsv` /
+`de_consensus_summary.tsv` (strict declared-file/size validation; legacy
+manifests without consensus are explicit `not_declared`), attaches consensus
+records/status/per-method evidence to gene/model data and the gene card
+(`Method consensus` section), and writes
+`results/gene_lookup/gene_consensus.tsv` with columns `gene_id`, `symbol`,
+`model_slug`, `model_name`, `model_class`, `consensus_status`,
+`consensus_direction`, `n_methods_available`, `n_methods_significant`,
+`n_methods_significant_up`, `n_methods_significant_down`,
+`n_methods_agreeing`, `min_padj`, `max_abs_log2fc`, `consensus_score`,
+`consensus_rank`, `significant_methods`, `significant_up_methods`,
+`significant_down_methods`, `missing_methods`, `method_evidence`,
+`source_file`, `summary_source_file`. Manifest records consensus status,
+per-model counts/sources and `counts.n_gene_consensus_rows`.
+`gene_model_status.tsv` adds additive `consensus_status`/`consensus_reason`
+columns. Consensus columns/statuses/caveat: [consensus_de.md](consensus_de.md).
 
 ## Limitations and reproducibility
 

@@ -386,6 +386,8 @@ class CheckResultsTests(unittest.TestCase):
                     "de_comparison.html": "<html>comparison</html>",
                     "de_method_overview.tsv": "method_key\tstatus\n",
                     "de_method_pairs.tsv": "pair_id\n",
+                    "de_consensus.tsv": "gene_id\tconsensus_status\n",
+                    "de_consensus_summary.tsv": "model_slug\tstatus\n",
                 },
             )
             cfg_ok = {

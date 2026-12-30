@@ -63,6 +63,8 @@ class DeComparisonWiringTests(unittest.TestCase):
         self.assertIn("padj_cutoff:", schema)
         self.assertIn("lfc_cutoff:", schema)
         self.assertIn("max_upset_intersections:", schema)
+        self.assertIn("consensus:", schema)
+        self.assertIn("min_methods:", schema)
         qmd = (ROOT / "reports" / "model_report.qmd").read_text(encoding="utf-8")
         self.assertIn('"de_comparison"', qmd)
         self.assertIn('qmd.m58', qmd)
@@ -97,6 +99,13 @@ class DeComparisonWiringTests(unittest.TestCase):
         self.assertIn("effect_lfc_column", helper)
         self.assertIn("log2FoldChange_MLE", helper)
         self.assertIn("DC_LFC_COLUMN_POLICY_NOTE", helper)
+        self.assertIn("dc_compute_consensus", helper)
+        self.assertIn("robust_consensus", helper)
+        self.assertIn("direction_conflict", helper)
+        self.assertIn("method_disagreement", helper)
+        self.assertIn("insufficient_methods", helper)
+        self.assertIn("de_consensus.tsv", script)
+        self.assertIn("de_consensus_summary.tsv", script)
 
 
 if __name__ == "__main__":

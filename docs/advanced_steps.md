@@ -16,8 +16,8 @@
 | `pathway_activity_de` | limma по GSVA/ssGSEA-матрицам с дизайном/контрастом модели | `pathway_activity_de.tsv.gz`, `pathway_activity_de_summary.tsv` |
 | `plant_annotation` | Exploratory rule-based (эвристические) TF-семейства, CAZy-семейства, функциональные классы; PlantTFDB TF-семейства через общую OrthoFinder-ортологию; опционально внешние mapping-таблицы. В манифесте и таблице помечается `evidence_level=exploratory`, `method_class=exploratory` | `functional_annotations.tsv`, `functional_annotation_summary.tsv` |
 | `regulator_activity` | Exploratory эвристика активности TF (`method_class=exploratory`, `evidence_level=exploratory`) по внешнему TF-target prior, PlantRegMap через общую OrthoFinder-ортологию (`plantregmap_orthology`) или явному co-expression proxy; это не валидированные ULM/AUCell | `regulator_activity.tsv.gz`, `regulator_activity_summary.tsv`, `tf_targets_used.tsv.gz` |
-| `contrast_meta` | Direction-aware сводка по группам контрастов (`contrast_groups` или авто по префиксу): n моделей, up/down, consistency, meta-score, rank | `contrast_meta_genes.tsv`, `contrast_meta_summary.tsv` |
-| `robustness` | Leave-one-sample-out чувствительность (быстрые OLS-обновления) и PCA surrogate-чувствительность на `log2(CPM+1)`; опционально (opt-in): edgeR QL full fit + LOO sign stability, voom sample/quality weights и correlated-block (`duplicateCorrelation`) чувствительность для paired-дизайнов | `robustness_genes.tsv.gz`, `robustness_summary.tsv` |
+| `contrast_meta` | Direction-aware consistency across contrast groups (`contrast_groups` or models in the same group): n models, up/down, consistency, meta-score, rank; additive consensus status counts from manifest-declared `de_consensus.tsv` | `contrast_meta_genes.tsv`, `contrast_meta_summary.tsv` |
+| `robustness` | Leave-one-sample-out sensitivity (exact OLS updates) and PCA surrogate sensitivity on `log2(CPM+1)`; optional paths: edgeR QL full fit + LOO sign stability, voom sample/quality weights, and paired correlated-block (`duplicateCorrelation`) sensitivity | `robustness_genes.tsv.gz`, `robustness_summary.tsv` |
 | `isoform_dtu` | Exploratory limma transcript-level DE и transcript-usage из декларированной матрицы транскриптов; sample-колонки ограничены declared sample IDs; NA-строки исключаются (не заменяются нулём); не DTU-тест (DRIMSeq/DEXSeq/stageR не реализованы); при отсутствии матрицы — явный `unavailable` | `isoform_dtu.tsv.gz`, `isoform_dtu_summary.tsv` или `isoform_dtu_status.tsv` |
 | `external_validation` | Ортологи из общей семейной БД (medicago/arabidopsis/linum/amaranthus) и опциональные внешние replication-таблицы | `external_validation_orthologs.tsv.gz`, `external_validation_replication.tsv`, `external_validation_summary.tsv` |
 | `reporting_checklist` | Автоаудит отчётности: образцы, модели, методы DE, shrinkage, FDR, статусы манифестов advanced-шагов (`status`/`status_detail`), provenance, ручные пункты | `reporting_checklist.tsv` |
@@ -183,7 +183,17 @@ PlantRegMap на гены организма через общие ортогр�
   `prior_provenance`) записывается в манифест. Это prior для ранжирования и
   интерпретации, а не доказательство прямой регуляции.
 - `contrast_meta`: образцы переиспользуются между контрастами; `meta_score` —
-  сводка согласованности, а не независимый мета-анализ.
+  сводка согласованности, а не независимый мета-анализ. Дополнительно читает
+  manifest-declared `de_comparison/de_consensus.tsv` по моделям и добавляет
+  аддитивные колонки консенсуса (`consensus_status`, `consensus_direction`,
+  `n_models_with_consensus`, `n_models_robust_consensus`,
+  `n_models_consensus_up/down`, `n_models_direction_conflict`,
+  `n_models_method_disagreement`, `max_methods_agreeing`,
+  `mean_methods_agreeing`) и счётчики в `contrast_meta_summary.tsv`;
+  поведение `meta_score`/`rank` по primary-методу сохранено. Отсутствующий/
+  legacy-консенсус явно `not_available`; согласие методов на одних и тех же
+  образцах измеряет чувствительность к оценщику, а не независимую валидацию
+  (см. [consensus_de.md](consensus_de.md)).
 - `robustness`: LOO-эффекты считаются по OLS на `log2(CPM+1)`, p-value
   приближённые; PCA surrogate — чувствительность, не RUVSeq/SVA. Opt-in пути
   (по умолчанию выключены) пишут статусы в `robustness_summary.tsv` и

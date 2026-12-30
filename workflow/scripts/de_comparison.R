@@ -23,6 +23,45 @@ DC_PADJ_CUTOFF_DEFAULT <- 0.05
 DC_LFC_CUTOFF_DEFAULT <- 1.0
 DC_MAX_UPSET_INTERSECTIONS_DEFAULT <- 20L
 DC_MIN_CORRELATION_GENES <- 3L
+DC_CONSENSUS_ENABLED_DEFAULT <- TRUE
+DC_CONSENSUS_MIN_METHODS_DEFAULT <- 2L
+DC_CONSENSUS_STATUSES <- c(
+  "robust_consensus", "direction_conflict", "method_disagreement",
+  "not_significant", "insufficient_methods"
+)
+DC_CONSENSUS_RULE <- paste0(
+  "Per gene, each usable inferential method is significant when finite padj < ",
+  "consensus.padj_cutoff AND finite |threshold_lfc_column| >= consensus.lfc_cutoff ",
+  "(threshold_lfc_column policy from de_method_registry.json; DESeq2+apeglm uses ",
+  "unshrunken log2FoldChange_MLE when present with explicit fallback). Direction of a ",
+  "significant method is the sign of threshold_lfc_column (up/down). Let N be the number ",
+  "of usable inferential methods for the model (missing/skipped/error methods excluded ",
+  "from N and never counted as agreement), k = consensus.min_methods. Status precedence: ",
+  "insufficient_methods if N < k; else direction_conflict if at least one significant ",
+  "up method and at least one significant down method; else robust_consensus if at least ",
+  "k significant methods in one direction with no significant opposite-direction method; ",
+  "else not_significant if no method is significant; else method_disagreement (some but ",
+  "fewer than k same-direction significant methods). consensus_direction is up/down only ",
+  "for robust_consensus, mixed for direction_conflict and none otherwise."
+)
+DC_CONSENSUS_MISSING_TREATMENT <- paste0(
+  "Methods that are not usable (missing from the modern_de manifest, missing on disk, ",
+  "skipped, or errored) are excluded from N and never counted as agreement; they are ",
+  "listed in missing_methods and per-method evidence_status_<key>/evidence_reason_<key> ",
+  "columns. A usable method whose table lacks a gene_id contributes evidence_status_<key>=",
+  "gene_absent (not significant); non-finite padj/threshold LFC contributes non_finite."
+)
+DC_CONSENSUS_RANK_RULE <- paste0(
+  "consensus_rank is deterministic within a model: n_methods_agreeing descending ",
+  "(max of significant up/down counts), min_padj ascending (NA last), max_abs_log2fc ",
+  "descending (NA last), gene_id ascending."
+)
+DC_CONSENSUS_CAVEAT <- paste0(
+  "Consensus across DE methods on the same samples measures estimator/model sensitivity, ",
+  "NOT independent validation: all methods reuse the same raw counts, samples, design ",
+  "and tested effect and differ only in normalization/variance/estimator. Use it to ",
+  "flag fragile calls, not as orthogonal replication."
+)
 
 # Canonical DE method metadata (issue #75) is read from the shared registry.
 if (!exists("de_registry_load", mode = "function")) {
@@ -127,6 +166,94 @@ dc_manifest_files <- function(manifest) {
   unique(f)
 }
 
+dc_normalize_consensus <- function(thresholds = NULL) {
+  if (is.null(thresholds)) thresholds <- list()
+  if (!is.list(thresholds)) stop("de_comparison thresholds must be a list")
+  parent_padj <- if (!is.null(thresholds$padj_cutoff)) thresholds$padj_cutoff else DC_PADJ_CUTOFF_DEFAULT
+  parent_lfc <- if (!is.null(thresholds$lfc_cutoff)) thresholds$lfc_cutoff else DC_LFC_CUTOFF_DEFAULT
+  if (is.logical(parent_padj) || !is.numeric(parent_padj) || length(parent_padj) != 1L ||
+      !is.finite(parent_padj) || parent_padj <= 0 || parent_padj > 1) {
+    stop("`de_comparison.padj_cutoff` must be a finite number in (0, 1]")
+  }
+  if (is.logical(parent_lfc) || !is.numeric(parent_lfc) || length(parent_lfc) != 1L ||
+      !is.finite(parent_lfc) || parent_lfc <= 0) {
+    stop("`de_comparison.lfc_cutoff` must be a finite number > 0")
+  }
+  raw <- thresholds$consensus
+  if (is.null(raw)) raw <- list()
+  if (!is.list(raw)) stop("`de_comparison.consensus` must be a mapping")
+  # Idempotent: accept an already-normalized policy object (e.g. when
+  # dc_thresholds_df/dc_build_comparison receive normalized thresholds).
+  if (length(raw) && all(c("enabled", "min_methods", "padj_cutoff", "lfc_cutoff",
+                           "rule", "statuses", "status_definitions") %in%
+                         names(raw))) {
+    return(raw)
+  }
+  if (length(raw) && (is.null(names(raw)) || any(!nzchar(names(raw))))) {
+    stop("`de_comparison.consensus` must be a named mapping")
+  }
+  allowed <- c("enabled", "min_methods", "padj_cutoff", "lfc_cutoff")
+  unknown <- setdiff(names(raw), allowed)
+  if (length(unknown)) {
+    stop("unknown `de_comparison.consensus` configuration key(s): ",
+         paste(unknown, collapse = ", "))
+  }
+  enabled <- if (!is.null(raw$enabled)) raw$enabled else DC_CONSENSUS_ENABLED_DEFAULT
+  if (!is.logical(enabled) || length(enabled) != 1L || is.na(enabled)) {
+    stop("`de_comparison.consensus.enabled` must be a boolean")
+  }
+  k <- if (!is.null(raw$min_methods)) raw$min_methods else DC_CONSENSUS_MIN_METHODS_DEFAULT
+  if (is.logical(k) || !is.numeric(k) || length(k) != 1L || !is.finite(k) ||
+      k < 1 || k != as.integer(k)) {
+    stop("`de_comparison.consensus.min_methods` must be an integer >= 1")
+  }
+  padj <- if (!is.null(raw$padj_cutoff)) raw$padj_cutoff else parent_padj
+  if (is.logical(padj) || !is.numeric(padj) || length(padj) != 1L || !is.finite(padj) ||
+      padj <= 0 || padj > 1) {
+    stop("`de_comparison.consensus.padj_cutoff` must be a finite number in (0, 1]")
+  }
+  lfc <- if (!is.null(raw$lfc_cutoff)) raw$lfc_cutoff else parent_lfc
+  if (is.logical(lfc) || !is.numeric(lfc) || length(lfc) != 1L || !is.finite(lfc) ||
+      lfc <= 0) {
+    stop("`de_comparison.consensus.lfc_cutoff` must be a finite number > 0")
+  }
+  list(
+    enabled = isTRUE(enabled),
+    min_methods = as.integer(k),
+    padj_cutoff = as.numeric(padj),
+    lfc_cutoff = as.numeric(lfc),
+    rule = DC_CONSENSUS_RULE,
+    statuses = as.list(DC_CONSENSUS_STATUSES),
+    status_definitions = list(
+      robust_consensus = paste0(
+        "at least min_methods significant methods in the same direction and no ",
+        "significant method in the opposite direction"
+      ),
+      direction_conflict = paste0(
+        "at least one significant up and at least one significant down method"
+      ),
+      method_disagreement = paste0(
+        "some significant method(s) in one direction but fewer than min_methods ",
+        "(not reaching robust_consensus; significance threshold disagreement)"
+      ),
+      not_significant = "no usable inferential method is significant",
+      insufficient_methods = paste0(
+        "fewer than min_methods usable inferential methods for the model (N < k)"
+      )
+    ),
+    significance_definition = paste0(
+      "finite padj < consensus.padj_cutoff AND finite |threshold_lfc_column| >= ",
+      "consensus.lfc_cutoff"
+    ),
+    missing_method_treatment = DC_CONSENSUS_MISSING_TREATMENT,
+    rank_definition = DC_CONSENSUS_RANK_RULE,
+    inheritance = list(
+      padj_source = if (!is.null(raw$padj_cutoff)) "de_comparison.consensus.padj_cutoff" else "de_comparison.padj_cutoff",
+      lfc_source = if (!is.null(raw$lfc_cutoff)) "de_comparison.consensus.lfc_cutoff" else "de_comparison.lfc_cutoff"
+    )
+  )
+}
+
 dc_normalize_thresholds <- function(thresholds = NULL) {
   if (is.null(thresholds)) thresholds <- list()
   if (!is.list(thresholds)) stop("de_comparison thresholds must be a list")
@@ -147,7 +274,8 @@ dc_normalize_thresholds <- function(thresholds = NULL) {
   }
   list(padj_cutoff = as.numeric(padj),
        lfc_cutoff = as.numeric(lfc),
-       max_upset_intersections = as.integer(mx))
+       max_upset_intersections = as.integer(mx),
+       consensus = dc_normalize_consensus(thresholds))
 }
 
 dc_thresholds_df <- function(thresholds, lfc_columns = NULL) {
@@ -187,6 +315,44 @@ dc_thresholds_df <- function(thresholds, lfc_columns = NULL) {
     ),
     stringsAsFactors = FALSE
   )
+  cons <- th$consensus
+  cons_df <- data.frame(
+    parameter = c(
+      "consensus_enabled", "consensus_min_methods",
+      "consensus_padj_cutoff", "consensus_lfc_cutoff",
+      "consensus_rule", "consensus_statuses",
+      "consensus_missing_method_treatment", "consensus_rank_definition",
+      "consensus_caveat"
+    ),
+    value = c(
+      if (isTRUE(cons$enabled)) "TRUE" else "FALSE",
+      as.character(cons$min_methods),
+      format(cons$padj_cutoff, scientific = FALSE, trim = TRUE),
+      format(cons$lfc_cutoff, scientific = FALSE, trim = TRUE),
+      cons$rule,
+      paste(DC_CONSENSUS_STATUSES, collapse = "; "),
+      cons$missing_method_treatment,
+      cons$rank_definition,
+      DC_CONSENSUS_CAVEAT
+    ),
+    scope = c(
+      "consensus", "consensus", "consensus", "consensus",
+      "definition", "definition", "definition", "definition", "definition"
+    ),
+    description = c(
+      "Whether multi-method consensus evidence is enabled (de_comparison.consensus.enabled)",
+      "Required number k of significant same-direction methods for robust_consensus",
+      "Consensus FDR threshold (padj < value; inherits de_comparison.padj_cutoff unless overridden)",
+      "Consensus absolute log2FC threshold (|threshold_lfc_column| >= value; inherits de_comparison.lfc_cutoff unless overridden)",
+      "Exact deterministic consensus rule and status precedence",
+      "Per-gene consensus status values",
+      "How missing/skipped/error or gene-absent methods are treated in N and evidence columns",
+      "Deterministic consensus_rank ordering",
+      "Interpretation caveat: same-sample methods measure estimator sensitivity, not independent validation"
+    ),
+    stringsAsFactors = FALSE
+  )
+  out <- rbind(out, cons_df)
   if (is.data.frame(lfc_columns) && nrow(lfc_columns)) {
     extra <- lapply(seq_len(nrow(lfc_columns)), function(i) {
       fb <- lfc_columns$threshold_lfc_fallback[i]
@@ -997,6 +1163,321 @@ dc_intersections <- function(tables, methods, thresholds) {
   df
 }
 
+# ---------------------------------------------------------------------------
+# Four-method consensus/robust DE evidence (issue #76)
+# ---------------------------------------------------------------------------
+dc_consensus_base_columns <- function() {
+  c(
+    "model_slug", "model_name", "gene_id",
+    "consensus_status", "consensus_direction",
+    "n_methods_available", "n_methods_significant",
+    "n_methods_significant_up", "n_methods_significant_down",
+    "n_methods_agreeing", "min_padj", "max_abs_log2fc",
+    "consensus_score", "consensus_rank",
+    "significant_methods", "significant_up_methods",
+    "significant_down_methods", "missing_methods"
+  )
+}
+
+dc_consensus_method_columns <- function(key) {
+  paste0(
+    c("m_threshold_lfc_", "m_effect_lfc_", "m_padj_", "m_significant_",
+      "m_direction_", "m_evidence_status_", "m_evidence_reason_"),
+    key
+  )
+}
+
+dc_empty_consensus_genes <- function(keys = character()) {
+  df <- data.frame(
+    model_slug = character(), model_name = character(), gene_id = character(),
+    consensus_status = character(), consensus_direction = character(),
+    n_methods_available = integer(), n_methods_significant = integer(),
+    n_methods_significant_up = integer(), n_methods_significant_down = integer(),
+    n_methods_agreeing = integer(), min_padj = numeric(),
+    max_abs_log2fc = numeric(), consensus_score = numeric(),
+    consensus_rank = integer(),
+    significant_methods = character(), significant_up_methods = character(),
+    significant_down_methods = character(), missing_methods = character(),
+    stringsAsFactors = FALSE
+  )
+  for (k in keys) {
+    df[[paste0("m_threshold_lfc_", k)]] <- numeric()
+    df[[paste0("m_effect_lfc_", k)]] <- numeric()
+    df[[paste0("m_padj_", k)]] <- numeric()
+    df[[paste0("m_significant_", k)]] <- logical()
+    df[[paste0("m_direction_", k)]] <- character()
+    df[[paste0("m_evidence_status_", k)]] <- character()
+    df[[paste0("m_evidence_reason_", k)]] <- character()
+  }
+  df
+}
+
+dc_consensus_summary_row <- function(model_slug, model_name, status, reason,
+                                     policy, keys, usable_keys, missing_keys,
+                                     genes = NULL, candidate_keys = keys) {
+  ok <- identical(status, "ok") && is.data.frame(genes)
+  n_genes <- if (ok) as.integer(nrow(genes)) else NA_integer_
+  cnt <- function(pred) {
+    if (!ok) return(NA_integer_)
+    as.integer(sum(pred))
+  }
+  st <- if (ok) as.character(genes$consensus_status) else character()
+  dir <- if (ok) as.character(genes$consensus_direction) else character()
+  up_sig <- if (ok) as.integer(genes$n_methods_significant_up) else integer()
+  down_sig <- if (ok) as.integer(genes$n_methods_significant_down) else integer()
+  data.frame(
+    model_slug = as.character(model_slug),
+    model_name = as.character(model_name),
+    status = as.character(status),
+    status_reason = if (is.null(reason)) NA_character_ else as.character(reason),
+    enabled = isTRUE(policy$enabled),
+    min_methods = as.integer(policy$min_methods),
+    padj_cutoff = as.numeric(policy$padj_cutoff),
+    lfc_cutoff = as.numeric(policy$lfc_cutoff),
+    rule = DC_CONSENSUS_RULE,
+    n_methods_candidates = as.integer(length(candidate_keys)),
+    n_methods_usable = as.integer(length(usable_keys)),
+    n_methods_missing = as.integer(length(missing_keys)),
+    usable_methods = paste(usable_keys, collapse = ";"),
+    missing_methods = paste(missing_keys, collapse = ";"),
+    n_genes = n_genes,
+    n_robust_consensus = cnt(st == "robust_consensus"),
+    n_robust_consensus_up = cnt(st == "robust_consensus" & dir == "up"),
+    n_robust_consensus_down = cnt(st == "robust_consensus" & dir == "down"),
+    n_direction_conflict = cnt(st == "direction_conflict"),
+    n_method_disagreement = cnt(st == "method_disagreement"),
+    n_method_disagreement_up = cnt(st == "method_disagreement" & up_sig > 0 & down_sig == 0),
+    n_method_disagreement_down = cnt(st == "method_disagreement" & down_sig > 0 & up_sig == 0),
+    n_not_significant = cnt(st == "not_significant"),
+    n_insufficient_methods = cnt(st == "insufficient_methods"),
+    stringsAsFactors = FALSE
+  )
+}
+
+dc_compute_consensus <- function(methods, prepared, direction, thresholds,
+                                 model_slug = NA_character_,
+                                 model_name = NA_character_) {
+  th <- if (!is.null(thresholds$consensus)) thresholds else dc_normalize_thresholds(thresholds)
+  policy <- th$consensus
+  if (is.null(methods)) methods <- list()
+  is_descriptive <- any(vapply(methods, function(m) {
+    identical(as.character(m$key), DC_DESCRIPTIVE_KEY) ||
+      identical(as.character(m$family), "descriptive")
+  }, logical(1)))
+  cand <- Filter(function(m) {
+    !identical(as.character(m$key), DC_DESCRIPTIVE_KEY) &&
+      !identical(as.character(m$family), "descriptive")
+  }, methods)
+  candidate_keys <- vapply(cand, function(m) as.character(m$key), character(1))
+  method_by_key <- stats::setNames(cand, candidate_keys)
+  usable_flag <- vapply(cand, function(m) {
+    identical(m$status, "ok") && !is.null(prepared[[m$key]]) && isTRUE(prepared[[m$key]]$ok)
+  }, logical(1))
+  usable_keys <- candidate_keys[usable_flag]
+  missing_keys <- candidate_keys[!usable_flag]
+
+  status <- "ok"
+  reason <- NULL
+  if (is_descriptive) {
+    status <- "not_applicable"
+    reason <- paste0(
+      "descriptive two-sample log2FC-only mode (no inferential p-values); ",
+      "inferential consensus not applicable"
+    )
+  } else if (!isTRUE(policy$enabled)) {
+    status <- "disabled"
+    reason <- "de_comparison.consensus.enabled=false"
+  } else if (identical(direction$status, "skipped")) {
+    status <- "skipped"
+    reason <- direction$reason
+  } else if (!identical(direction$status, "ok")) {
+    status <- "skipped"
+    reason <- sprintf("effect direction not verified (%s): %s",
+                      direction$status, direction$reason)
+  } else if (!length(usable_keys)) {
+    status <- "skipped"
+    reason <- "no usable inferential methods resolved from the modern_de manifest"
+  }
+
+  if (!identical(status, "ok")) {
+    genes <- dc_empty_consensus_genes(candidate_keys)
+    summary <- dc_consensus_summary_row(
+      model_slug, model_name, status, reason, policy,
+      candidate_keys, usable_keys, missing_keys, NULL, candidate_keys
+    )
+    return(list(
+      genes = genes, summary = summary, status = status, reason = reason,
+      policy = policy, n_genes = NA_integer_, usable_keys = usable_keys,
+      missing_methods = missing_keys, caveat = DC_CONSENSUS_CAVEAT
+    ))
+  }
+
+  universe <- sort(unique(unlist(lapply(usable_keys, function(k) {
+    prepared[[k]]$df$gene_id
+  }), use.names = FALSE)))
+  n <- length(universe)
+  cols <- list()
+  for (k in candidate_keys) {
+    m <- method_by_key[[k]]
+    if (!(k %in% usable_keys)) {
+      st_code <- if (identical(m$status, "skipped")) "method_skipped"
+                 else if (identical(m$status, "error")) "method_error"
+                 else "method_missing"
+      rsn <- if (length(m$status_reason) == 1L && !is.na(m$status_reason) &&
+                 nzchar(as.character(m$status_reason))) {
+        as.character(m$status_reason)
+      } else {
+        as.character(m$status)
+      }
+      cols[[paste0("m_threshold_lfc_", k)]] <- rep(NA_real_, n)
+      cols[[paste0("m_effect_lfc_", k)]] <- rep(NA_real_, n)
+      cols[[paste0("m_padj_", k)]] <- rep(NA_real_, n)
+      cols[[paste0("m_significant_", k)]] <- rep(FALSE, n)
+      cols[[paste0("m_direction_", k)]] <- rep(NA_character_, n)
+      cols[[paste0("m_evidence_status_", k)]] <- rep(st_code, n)
+      cols[[paste0("m_evidence_reason_", k)]] <- rep(rsn, n)
+      next
+    }
+    prep <- prepared[[k]]
+    d <- prep$df
+    idx <- match(universe, d$gene_id)
+    present <- !is.na(idx)
+    thr <- rep(NA_real_, n)
+    eff <- rep(NA_real_, n)
+    padj <- rep(NA_real_, n)
+    if (any(present)) {
+      thr[present] <- d$lfc_threshold[idx[present]]
+      eff[present] <- d$lfc[idx[present]]
+      padj[present] <- d$padj[idx[present]]
+    }
+    finite <- present & is.finite(thr) & is.finite(padj)
+    sig <- finite & padj < policy$padj_cutoff & abs(thr) >= policy$lfc_cutoff
+    direction_col <- rep(NA_character_, n)
+    ok_idx <- which(finite)
+    if (length(ok_idx)) {
+      direction_col[ok_idx] <- ifelse(
+        sig[ok_idx] & thr[ok_idx] > 0, "up",
+        ifelse(sig[ok_idx] & thr[ok_idx] < 0, "down", "none")
+      )
+    }
+    ev_status <- rep(NA_character_, n)
+    ev_status[!present] <- "gene_absent"
+    ev_status[present & !finite] <- "non_finite"
+    ev_status[finite] <- "ok"
+    ev_reason <- rep(NA_character_, n)
+    ev_reason[!present] <- "gene_id absent from method table"
+    ev_reason[present & !finite] <- "non-finite threshold_lfc_column or padj"
+    cols[[paste0("m_threshold_lfc_", k)]] <- thr
+    cols[[paste0("m_effect_lfc_", k)]] <- eff
+    cols[[paste0("m_padj_", k)]] <- padj
+    cols[[paste0("m_significant_", k)]] <- sig
+    cols[[paste0("m_direction_", k)]] <- direction_col
+    cols[[paste0("m_evidence_status_", k)]] <- ev_status
+    cols[[paste0("m_evidence_reason_", k)]] <- ev_reason
+  }
+
+  # Aggregate over usable inferential methods only (N = length(usable_keys)).
+  n_available <- length(usable_keys)
+  sig_mat <- do.call(cbind, lapply(usable_keys, function(k) cols[[paste0("m_significant_", k)]]))
+  if (!is.matrix(sig_mat)) sig_mat <- matrix(sig_mat, nrow = n, ncol = length(usable_keys))
+  dir_mat <- do.call(cbind, lapply(usable_keys, function(k) cols[[paste0("m_direction_", k)]]))
+  if (!is.matrix(dir_mat)) dir_mat <- matrix(dir_mat, nrow = n, ncol = length(usable_keys))
+  padj_mat <- do.call(cbind, lapply(usable_keys, function(k) cols[[paste0("m_padj_", k)]]))
+  if (!is.matrix(padj_mat)) padj_mat <- matrix(padj_mat, nrow = n, ncol = length(usable_keys))
+  thr_mat <- do.call(cbind, lapply(usable_keys, function(k) cols[[paste0("m_threshold_lfc_", k)]]))
+  if (!is.matrix(thr_mat)) thr_mat <- matrix(thr_mat, nrow = n, ncol = length(usable_keys))
+  sig_mat[is.na(sig_mat)] <- FALSE
+  n_sig <- as.integer(rowSums(sig_mat))
+  n_up <- as.integer(rowSums(sig_mat & dir_mat == "up", na.rm = TRUE))
+  n_down <- as.integer(rowSums(sig_mat & dir_mat == "down", na.rm = TRUE))
+  n_agree <- as.integer(pmax(n_up, n_down))
+  k <- as.integer(policy$min_methods)
+  insufficient <- rep(n_available < k, n)
+  consensus_status <- as.character(ifelse(
+    insufficient, "insufficient_methods",
+    ifelse(n_up > 0L & n_down > 0L, "direction_conflict",
+           ifelse(n_agree >= k, "robust_consensus",
+                  ifelse(n_sig == 0L, "not_significant", "method_disagreement")))
+  ))
+  consensus_direction <- as.character(ifelse(
+    consensus_status == "robust_consensus",
+    ifelse(n_up >= n_down, "up", "down"),
+    ifelse(consensus_status == "direction_conflict", "mixed", "none")
+  ))
+  if (n == 0L) {
+    consensus_status <- character(0)
+    consensus_direction <- character(0)
+  }
+  if (n > 0L) {
+    min_padj <- apply(padj_mat, 1L, function(x) {
+      x <- x[is.finite(x)]
+      if (length(x)) min(x) else NA_real_
+    })
+    max_abs <- apply(thr_mat, 1L, function(x) {
+      x <- x[is.finite(x)]
+      if (length(x)) max(abs(x)) else NA_real_
+    })
+  } else {
+    min_padj <- numeric(0)
+    max_abs <- numeric(0)
+  }
+  sig_keys <- lapply(seq_len(n), function(i) usable_keys[which(sig_mat[i, ])])
+  up_keys <- lapply(seq_len(n), function(i) usable_keys[which(sig_mat[i, ] & dir_mat[i, ] == "up")])
+  down_keys <- lapply(seq_len(n), function(i) usable_keys[which(sig_mat[i, ] & dir_mat[i, ] == "down")])
+  consensus_score <- if (n_available > 0L) n_agree / n_available else rep(NA_real_, n)
+
+  out <- data.frame(
+    model_slug = rep(as.character(model_slug), n),
+    model_name = rep(as.character(model_name), n),
+    gene_id = universe,
+    consensus_status = as.character(consensus_status),
+    consensus_direction = as.character(consensus_direction),
+    n_methods_available = rep(as.integer(n_available), n),
+    n_methods_significant = n_sig,
+    n_methods_significant_up = n_up,
+    n_methods_significant_down = n_down,
+    n_methods_agreeing = n_agree,
+    min_padj = as.numeric(min_padj),
+    max_abs_log2fc = as.numeric(max_abs),
+    consensus_score = as.numeric(consensus_score),
+    consensus_rank = rep(NA_integer_, n),
+    significant_methods = vapply(sig_keys, paste, character(1), collapse = ";"),
+    significant_up_methods = vapply(up_keys, paste, character(1), collapse = ";"),
+    significant_down_methods = vapply(down_keys, paste, character(1), collapse = ";"),
+    missing_methods = rep(paste(missing_keys, collapse = ";"), n),
+    stringsAsFactors = FALSE
+  )
+  for (kkey in candidate_keys) {
+    for (col in dc_consensus_method_columns(kkey)) out[[col]] <- cols[[col]]
+  }
+  out <- out[, c(dc_consensus_base_columns(),
+                 unlist(lapply(candidate_keys, dc_consensus_method_columns))),
+             drop = FALSE]
+  if (n > 0L) {
+    ord <- order(
+      -out$n_methods_agreeing,
+      ifelse(is.na(out$min_padj), Inf, out$min_padj),
+      -ifelse(is.na(out$max_abs_log2fc), -Inf, out$max_abs_log2fc),
+      out$gene_id,
+      method = "radix"
+    )
+    out$consensus_rank <- integer(n)
+    out$consensus_rank[ord] <- seq_len(n)
+    out <- out[ord, , drop = FALSE]
+    rownames(out) <- NULL
+  }
+  summary <- dc_consensus_summary_row(
+    model_slug, model_name, status, reason, policy,
+    candidate_keys, usable_keys, missing_keys, out, candidate_keys
+  )
+  list(
+    genes = out, summary = summary, status = status, reason = reason,
+    policy = policy, n_genes = as.integer(nrow(out)),
+    usable_keys = usable_keys, missing_methods = missing_keys,
+    caveat = DC_CONSENSUS_CAVEAT
+  )
+}
+
 dc_build_comparison <- function(manifest, modern_dir, thresholds = NULL,
                                 table_reader = NULL) {
   th <- dc_normalize_thresholds(thresholds)
@@ -1115,6 +1596,13 @@ dc_build_comparison <- function(manifest, modern_dir, thresholds = NULL,
     }
     intersections <- dc_intersections(tables, usable_methods, th)
   }
+  m_slug <- dc_scalar(manifest$slug)
+  m_model <- dc_scalar(manifest$model)
+  consensus <- dc_compute_consensus(
+    methods, prepared, direction, th,
+    model_slug = if (is.null(m_slug)) NA_character_ else m_slug,
+    model_name = if (is.null(m_model)) NA_character_ else m_model
+  )
   list(
     status = status, reason = reason,
     comparison_performed = comparison_performed,
@@ -1124,7 +1612,8 @@ dc_build_comparison <- function(manifest, modern_dir, thresholds = NULL,
     intersections = intersections, thresholds = th,
     thresholds_df = dc_thresholds_df(th, lfc_columns),
     lfc_columns = lfc_columns,
-    lfc_column_policy = DC_LFC_COLUMN_POLICY_NOTE
+    lfc_column_policy = DC_LFC_COLUMN_POLICY_NOTE,
+    consensus = consensus
   )
 }
 
@@ -1371,9 +1860,11 @@ dc_html_report <- function(result, meta, out_dir = NULL, plot_rel = NULL, locale
     sprintf("<div class=\"note\"><strong>LFC column policy.</strong> %s</div>",
             esc(DC_LFC_COLUMN_POLICY_NOTE)),
     "<h2>Explicit thresholds and metric definitions</h2>",
-    sprintf("<p>Significant gene: <code>padj &lt; %s</code> and <code>|threshold_lfc_column| &gt;= %s</code>. Sign disagreement: opposite signs of <code>threshold_lfc_column</code> on shared genes; thresholded sign disagreement additionally requires <code>max(|threshold_lfc_a|,|threshold_lfc_b|) &gt;= %s</code>. UpSet plot displays at most %d intersections.</p>",
+    sprintf("<p>Significant gene: <code>padj &lt; %s</code> and <code>|threshold_lfc_column| &gt;= %s</code>. Sign disagreement: opposite signs of <code>threshold_lfc_column</code> on shared genes; thresholded sign disagreement additionally requires <code>max(|threshold_lfc_a|,|threshold_lfc_b|) &gt;= %s</code>. UpSet plot displays at most %d intersections. Consensus uses k = %d same-direction significant methods with consensus thresholds padj &lt; %s and |threshold_lfc_column| &gt;= %s (see consensus section).</p>",
             esc(thr$padj_cutoff), esc(thr$lfc_cutoff), esc(thr$lfc_cutoff),
-            as.integer(thr$max_upset_intersections)),
+            as.integer(thr$max_upset_intersections),
+            as.integer(thr$consensus$min_methods), esc(thr$consensus$padj_cutoff),
+            esc(thr$consensus$lfc_cutoff)),
     dc_table_html(result$thresholds_df, caption = "de_comparison_thresholds.tsv"),
     "<h2>LFC column usage per method</h2>",
     sprintf("<p><code>threshold_lfc_column</code> drives significance, overlaps, UpSet intersections and sign disagreements. <code>effect_lfc_column</code> drives log2FC correlations/effect-size summaries. %s A missing threshold column is recorded as <code>threshold_lfc_fallback=TRUE</code> with the reason in <code>threshold_lfc_note</code> (never silent).</p>",
@@ -1382,6 +1873,49 @@ dc_html_report <- function(result, meta, out_dir = NULL, plot_rel = NULL, locale
     "<h2>Methods overview (including missing methods)</h2>",
     "<p>Missing/skipped methods keep NA counts (never zero). <code>is_shrunken=TRUE</code> marks DESeq2 apeglm-shrunken log2FC; <code>deseq2_mle</code> is the explicit unshrunken fallback. Overview counts (<code>n_significant</code>, up/down, finite LFC) use <code>threshold_lfc_column</code>. Gene IDs are aligned exactly on <code>gene_id</code>; duplicate/empty IDs are explicit errors.</p>",
     dc_table_html(result$overview, caption = "de_method_overview.tsv"),
+    "<h2>Four-method consensus/robust DE evidence</h2>",
+    {
+      cons <- result$consensus
+      if (is.null(cons)) {
+        "<p class=\"empty\">Consensus evidence was not computed for this result.</p>"
+      } else {
+        cp <- cons$policy
+        cstatus <- if (is.null(cons$reason) || !nzchar(cons$reason)) {
+          cons$status
+        } else {
+          sprintf("%s: %s", cons$status, cons$reason)
+        }
+        c(
+          sprintf("<p><strong>Consensus status:</strong> <code>%s</code>; enabled: <strong>%s</strong>; min_methods k = <strong>%d</strong>; consensus thresholds: padj &lt; <strong>%s</strong> and |threshold_lfc_column| &gt;= <strong>%s</strong> (inherited from de_comparison thresholds unless overridden).</p>",
+                  esc(cstatus), if (isTRUE(cp$enabled)) "yes" else "no",
+                  as.integer(cp$min_methods), esc(cp$padj_cutoff), esc(cp$lfc_cutoff)),
+          sprintf("<div class=\"caveat\"><strong>Consensus caveat.</strong> %s</div>",
+                  esc(DC_CONSENSUS_CAVEAT)),
+          sprintf("<p><strong>Exact rule.</strong> %s</p>", esc(cp$rule)),
+          sprintf("<p><strong>Missing/skipped methods.</strong> %s</p>",
+                  esc(cp$missing_method_treatment)),
+          sprintf("<p><strong>Ranking.</strong> %s</p>", esc(cp$rank_definition)),
+          dc_table_html(cons$summary, caption = "de_consensus_summary.tsv"),
+          "<p>Per-gene evidence with per-method threshold/effect log2FC, padj, significance, direction and missing/skipped status is in <code>de_consensus.tsv</code> (per-method columns prefixed <code>m_</code> per candidate method). Missing/skipped methods are excluded from N and never counted as agreement.</p>",
+          dc_table_html(
+            if (is.data.frame(cons$genes) && nrow(cons$genes) &&
+                all(c("gene_id", "consensus_status", "consensus_direction") %in%
+                    names(cons$genes))) {
+              cons$genes[, intersect(c(
+                "model_slug", "gene_id", "consensus_status", "consensus_direction",
+                "n_methods_available", "n_methods_significant",
+                "n_methods_significant_up", "n_methods_significant_down",
+                "n_methods_agreeing", "min_padj", "max_abs_log2fc",
+                "consensus_score", "consensus_rank",
+                "significant_methods", "missing_methods"
+              ), names(cons$genes)), drop = FALSE]
+            } else cons$genes,
+            caption = "de_consensus.tsv (preview; full per-method evidence in file)",
+            max_rows = 20L
+          )
+        )
+      }
+    },
     "<h2>Pairwise log2FC agreement, sign disagreements and overlaps</h2>",
     "<p>Pearson/Spearman/Kendall correlations are computed on shared genes with finite <code>effect_lfc_column</code> values in both methods (at least 3 genes and non-zero variance; otherwise NA). Threshold, sign-disagreement and overlap metrics use each method's <code>threshold_lfc_column</code> at the explicit thresholds above; <code>n_both_significant_opposite_direction</code> counts genes significant in both methods with opposite threshold-log2FC signs. See the per-pair <code>effect_lfc_column_*</code>/<code>threshold_lfc_column_*</code> fields.</p>",
     dc_table_html(result$pairs, caption = "de_method_pairs.tsv"),

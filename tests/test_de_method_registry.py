@@ -137,18 +137,20 @@ class DeMethodRegistrySchemaTests(unittest.TestCase):
             self.assertTrue(keys)
             for key in keys:
                 self.assertIn(key, reg.method_specs())
+        # gene_panels (#76) and de_uncertainty (#80) include all active
+        # inferential methods, including edgeR QL.
+        self.assertEqual(
+            reg.consumer_method_keys("gene_panels"),
+            ["deseq2_apeglm", "limma_voom", "limma_trend", "edger_ql"],
+        )
         self.assertEqual(
             reg.consumer_method_keys("de_uncertainty"),
             ["deseq2_apeglm", "limma_voom", "limma_trend", "edger_ql"],
         )
-        self.assertEqual(
-            reg.consumer_method_keys("gene_panels"),
-            ["deseq2_apeglm", "limma_voom", "limma_trend"],
-        )
-        self.assertTrue(
-            set(reg.consumer_method_keys("gene_panels"))
-            <= set(reg.consumer_method_keys("de_uncertainty"))
-        )
+        keys = reg.consumer_method_keys("gene_panels")
+        for key in keys:
+            self.assertTrue(reg.get_method(key)["inferential"])
+            self.assertFalse(reg.get_method(key)["descriptive"])
 
 
 class DeMethodRegistryConsumerDriftTests(unittest.TestCase):

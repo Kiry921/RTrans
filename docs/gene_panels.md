@@ -76,7 +76,9 @@ TERM2GENE-таблицам, `explicit_genes` добавляет гены вру�
   превышает `max_excel_rows` и лимит Excel; иначе лист пропускается с
   предупреждением, полная матрица остаётся в `<panel>_de_full.tsv.gz`);
 - `Model_summary` — число значимых генов по моделям (`any`/`majority2`/`all3`,
-  up/down), счётчики категорий и топ релевантных терминов FGSEA/ORA;
+  up/down), общие счётчики консенсуса (`n_robust_consensus`,
+  `n_direction_conflict`, `n_method_disagreement`), счётчики категорий и топ
+  релевантных терминов FGSEA/ORA;
 - `Enrichment` — FGSEA/ORA по терминам, релевантным панели (по ID терминов и
   regex названий), с `leading_edge`, пересечением с генами панели, `padj`/`NES`
   или `p_adjust`/`FoldEnrichment`/`Count`;
@@ -97,12 +99,26 @@ TERM2GENE-таблицам, `explicit_genes` добавляет гены вру�
 
 ## Методы, консенсус и направления
 
-- Три инференциальных метода: `DESeq2 + apeglm` (shrunken log2FC),
-  `limma-voom`, `limma-trend` (unshrunken log2FC). Они используют одни и те же
-  образцы и **не являются независимой валидацией**.
-- `consensus`: `all3` = 3 значимых метода, `majority2` = ровно 2, `any` = ровно
-  1, `none` = 0. Для фильтра «>= 2 методов» используйте булевы `is_majority2` и
-  `is_all3`.
+- Инференциальные методы из канонического реестра (`consumer_method_keys.gene_panels`):
+  `DESeq2 + apeglm` (MLE fallback при явном `de_deseq2_mle.tsv`), `limma-voom`,
+  `limma-trend`, `edgeR QL F-test` (`edger_ql`, unshrunken log2FC; колонки
+  `log2FC_edger_ql`/`padj_edger_ql`/`sig_edger_ql`). Используются только
+  объявленные/доступные методы; они используют одни и те же образцы и
+  **не являются независимой валидацией**.
+- Устаревшая метка `consensus`: `all3` = 3 значимых метода, `majority2` = ровно
+  2, `any` = ровно 1, `none` = 0 (для >3 методов — `all_available`/`majority`).
+  Для фильтра «>= 2 методов» используйте булевы `is_majority2` и `is_all3`.
+- Общий статус консенсуса (`consensus_status`, `consensus_direction`,
+  `consensus_min_methods`, `n_methods_agreeing`, `is_robust_consensus`,
+  `is_all_available`) использует `de_comparison.consensus.enabled` и
+  `min_methods` (по умолчанию `true`/2): `robust_consensus`,
+  `direction_conflict`, `method_disagreement`, `not_significant`,
+  `insufficient_methods` (плюс `disabled`, `not_applicable` для descriptive
+  two-sample и `not_available` для недоступных моделей). Пороги значимости для колонок
+  панели — `gene_panels.padj_threshold`/`lfc_threshold`; если
+  `de_comparison.consensus` явно задаёт другие пороги, это фиксируется
+  info-предупреждением `consensus_thresholds_ignored` и не смешивается молча.
+  Отсутствующие методы исключаются из N и никогда не считаются согласием.
 - Направление всегда относительно числителя контраста (`numerator` vs
   `denominator`): `log2FC > 0` = выше в numerator; `direction` — up/down/mixed
   по значимым методам, `direction_primary` — знак DESeq2+apeglm (или первого

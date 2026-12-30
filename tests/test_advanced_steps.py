@@ -193,6 +193,157 @@ class AdvancedPythonStepsTests(unittest.TestCase):
             self.assertIn("evidence_level=exploratory", by_item["step:regulator_activity"]["note"])
             self.assertIn("method_class=exploratory", by_item["step:plant_annotation"]["note"])
 
+    def test_contrast_meta_consensus_columns_and_summary(self):
+        with tempfile.TemporaryDirectory() as td:
+            root, config_path, results = _add_advanced_fixture(td)
+            cfg = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+
+            def add_consensus(slug, status, per_gene):
+                comp_dir = results / "models" / slug / "de_comparison"
+                comp_dir.mkdir(parents=True, exist_ok=True)
+                header = [
+                    "model_slug", "gene_id", "consensus_status",
+                    "consensus_direction", "n_methods_available",
+                    "n_methods_significant", "n_methods_significant_up",
+                    "n_methods_significant_down", "n_methods_agreeing",
+                    "min_padj", "max_abs_log2fc", "consensus_score",
+                    "consensus_rank", "missing_methods", "significant_methods",
+                ]
+                rows = []
+                for idx, (gid, st, direction, nup, ndown, agree, minp) in enumerate(
+                    per_gene, start=1
+                ):
+                    rows.append([
+                        slug, gid, st, direction, "3",
+                        str(nup + ndown), str(nup), str(ndown), str(agree),
+                        str(minp), "2.0", f"{agree / 3:g}", str(idx), "", "",
+                    ])
+                genes_txt = (
+                    "\t".join(header) + "\n"
+                    + "\n".join("\t".join(r) for r in rows) + "\n"
+                )
+                summary_header = [
+                    "model_slug", "model_name", "status", "status_reason",
+                    "enabled", "min_methods", "padj_cutoff", "lfc_cutoff",
+                    "rule", "n_methods_candidates", "n_methods_usable",
+                    "n_methods_missing", "usable_methods", "missing_methods",
+                    "n_genes", "n_robust_consensus", "n_robust_consensus_up",
+                    "n_robust_consensus_down", "n_direction_conflict",
+                    "n_method_disagreement", "n_method_disagreement_up",
+                    "n_method_disagreement_down", "n_not_significant",
+                    "n_insufficient_methods",
+                ]
+                n_rob = sum(1 for r in per_gene if r[1] == "robust_consensus")
+                n_conf = sum(1 for r in per_gene if r[1] == "direction_conflict")
+                n_dis = sum(1 for r in per_gene if r[1] == "method_disagreement")
+                n_not = sum(1 for r in per_gene if r[1] == "not_significant")
+                summary_row = [
+                    slug, slug, "ok", "NA", "TRUE", "2", "0.05", "1",
+                    "rule", "3", "3", "0", "a;b;c", "", str(len(per_gene)),
+                    str(n_rob), "0", "0", str(n_conf), str(n_dis), "0", "0",
+                    str(n_not), "0",
+                ]
+                summary_txt = (
+                    "\t".join(summary_header) + "\n"
+                    + "\t".join(summary_row) + "\n"
+                )
+                (comp_dir / "de_consensus.tsv").write_text(genes_txt, encoding="utf-8")
+                (comp_dir / "de_consensus_summary.tsv").write_text(
+                    summary_txt, encoding="utf-8"
+                )
+                manifest = {
+                    "step": "de_comparison",
+                    "slug": slug,
+                    "files": ["de_consensus.tsv", "de_consensus_summary.tsv"],
+                    "file_sizes": {
+                        "de_consensus.tsv": (comp_dir / "de_consensus.tsv").stat().st_size,
+                        "de_consensus_summary.tsv": (
+                            comp_dir / "de_consensus_summary.tsv"
+                        ).stat().st_size,
+                    },
+                    "consensus": {
+                        "enabled": True,
+                        "status": "ok",
+                        "status_reason": None,
+                        "thresholds": {
+                            "min_methods": 2, "padj_cutoff": 0.05, "lfc_cutoff": 1.0,
+                        },
+                        "rule": "rule",
+                        "n_genes": len(per_gene),
+                    },
+                    "status": "ok",
+                }
+                (comp_dir / "de_comparison.manifest.json").write_text(
+                    json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
+                )
+
+            add_consensus("org_a_vs_control", "ok", [
+                ("G1", "robust_consensus", "up", 2, 0, 2, 0.001),
+                ("G2", "direction_conflict", "mixed", 1, 1, 1, 0.002),
+                ("G3", "method_disagreement", "none", 1, 0, 1, 0.01),
+                ("G4", "not_significant", "none", 0, 0, 0, 0.5),
+                ("G5", "robust_consensus", "down", 0, 2, 2, 0.003),
+            ])
+            add_consensus("org_b_vs_control", "ok", [
+                ("G1", "robust_consensus", "up", 3, 0, 3, 0.001),
+                ("G2", "robust_consensus", "down", 0, 2, 2, 0.002),
+                ("G3", "method_disagreement", "none", 1, 0, 1, 0.02),
+                ("G4", "direction_conflict", "mixed", 1, 1, 1, 0.004),
+                ("G5", "insufficient_methods", "none", 0, 0, 0, 0.5),
+            ])
+            m, out = adv.generate_contrast_meta(root, results, config=cfg)
+            self.assertEqual(m["step"], "contrast_meta")
+            with open(out / "contrast_meta_genes.tsv", encoding="utf-8") as fh:
+                reader = csv.DictReader(fh, delimiter="\t")
+                rows = {r["gene_id"]: r for r in reader}
+                header = reader.fieldnames
+            for col in (
+                "consensus_status", "consensus_direction",
+                "n_models_with_consensus", "n_models_robust_consensus",
+                "n_models_consensus_up", "n_models_consensus_down",
+                "n_models_direction_conflict", "n_models_method_disagreement",
+                "max_methods_agreeing", "mean_methods_agreeing",
+            ):
+                self.assertIn(col, header)
+            g1 = rows["G1"]
+            self.assertEqual(g1["consensus_status"], "robust_consensus")
+            self.assertEqual(g1["consensus_direction"], "up")
+            self.assertEqual(g1["n_models_with_consensus"], "2")
+            self.assertEqual(g1["n_models_robust_consensus"], "2")
+            self.assertEqual(g1["n_models_consensus_up"], "2")
+            self.assertEqual(g1["max_methods_agreeing"], "3")
+            g2 = rows["G2"]
+            self.assertEqual(g2["consensus_status"], "direction_conflict")
+            self.assertEqual(g2["consensus_direction"], "mixed")
+            self.assertEqual(g2["n_models_direction_conflict"], "1")
+            g3 = rows["G3"]
+            self.assertEqual(g3["consensus_status"], "method_disagreement")
+            self.assertEqual(g3["n_models_method_disagreement"], "2")
+            g4 = rows["G4"]
+            self.assertEqual(g4["consensus_status"], "direction_conflict")
+            self.assertEqual(g4["n_models_not_significant"], "1")
+            self.assertEqual(g4["n_models_direction_conflict"], "1")
+            tf1 = rows["TF1"]
+            self.assertEqual(tf1["consensus_status"], "not_available")
+            self.assertEqual(tf1["n_models_with_consensus"], "0")
+            with open(out / "contrast_meta_summary.tsv", encoding="utf-8") as fh:
+                srows = list(csv.DictReader(fh, delimiter="\t"))
+            s = srows[0]
+            self.assertEqual(s["n_models_with_consensus"], "2")
+            self.assertEqual(
+                s["consensus_model_statuses"],
+                "org_a_vs_control:ok;org_b_vs_control:ok",
+            )
+            self.assertGreaterEqual(int(s["n_genes_robust_consensus"]), 1)
+            self.assertGreaterEqual(int(s["n_genes_direction_conflict"]), 1)
+            self.assertIn("consensus_by_model", m)
+            self.assertEqual(
+                m["consensus_by_model"]["org_a_vs_control"]["status"], "ok"
+            )
+            self.assertEqual(
+                m["consensus_by_model"]["org_a_vs_control"]["summary"]["n_genes"], 5.0
+            )
+
     def test_plantregmap_orthology_prior_projection_and_evidence_filter(self):
         with tempfile.TemporaryDirectory() as td:
             root, config_path, results = _add_advanced_fixture(td)

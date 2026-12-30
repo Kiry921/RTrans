@@ -88,10 +88,29 @@ docs/                             user/configuration/methods/developer docs, val
   same JSON; comparison, cross-model, enrichplot, gene lookup/panels, overview,
   advanced steps, de_excel, dashboard, publication, compare_runs, step_registry
   `MODERN_FEATURES` and Quarto reports derive their method lists/columns from
-  it. The `edger_ql` entry is prepared for issue #73 (`implemented: false` until
-  the edgeR QL stage producer lands); add future methods in one place per
+  it. `edger_ql` is implemented (#73) and included in the `gene_panels`
+  consumer subset (#76); add future methods in one place per
   [docs/de_method_registry.md](de_method_registry.md) and keep drift tests
   `tests/test_de_method_registry.py` / `.R` passing.
+- **Four-method consensus / robust DE evidence (issue #76).**
+  `de_comparison.R` computes deterministic per-gene consensus across usable
+  inferential methods declared by the registry (`dc_compute_consensus`,
+  `dc_normalize_consensus`): `robust_consensus`, `direction_conflict`,
+  `method_disagreement`, `not_significant`, `insufficient_methods` with
+  `de_comparison.consensus` config (`enabled`, `min_methods`,
+  `padj_cutoff`/`lfc_cutoff` inherited or overridden), per-method evidence
+  columns/intermediate statuses, deterministic `consensus_rank` and explicit
+  skipped/not_applicable handling for descriptive two-sample models.
+  `step_de_comparison.R` writes `de_consensus.tsv` / `de_consensus_summary.tsv`
+  transactionally and records full policy/status/counts in
+  `de_comparison.manifest.json` and the HTML report. `gene_lookup.py` reads
+  manifest-declared consensus files strictly and writes `gene_consensus.tsv`
+  plus gene-card consensus evidence; `gene_panels.py` includes edgeR QL and
+  adds general `consensus_status` columns while preserving legacy
+  `all3`/`majority2` labels; `overview.py` annotates `robust_hit` with
+  `consensus_qualified` and emits deduplicated consensus-derived
+  `method_disagreement` findings; `contrast_meta` adds consensus status/count
+  columns. Full rule/columns/caveat: [consensus_de.md](consensus_de.md).
 - **Canonical outputs and manifests.** Every step writes explicit outputs under
   `results/` and a manifest containing `files`/`file_sizes`, statuses and
   provenance. Reports and downstream steps read only active manifest-declared
@@ -252,6 +271,7 @@ of issues and outcomes:
 | #60, #61, #62 | External gene-family sources/cache (`gene_families`), unified offline overview (`results/index.html`, findings + family browser) and gene-card family membership | `docs/overview_and_gene_families.md`, sections 46–47 of `docs/architecture.md` |
 | #63, #64, #65, #69, #70 | Transactional R stage commits preserving outputs/state on failed reruns; DE comparison MLE threshold vs shrunken effect LFC columns/fallback; MSigDB species resolver/cache keys without silent human fallback; advanced-step manifest status schema; exploratory labels/caveats and isoform declared-sample/NA policy | this page, `docs/advanced_steps.md`, `docs/methods_and_limitations.md`, R/Python tests |
 | #66, #67, #68 | Shared-database `auto` mode explicit DIAMOND fallback on SHA mismatch/zero mapped rows with manifest fallback metadata/warnings (explicit `sources` and unrelated errors do not fallback); `import_orthogroups` accepts real eggNOG `#query` headers and single-species OrthoFinder wide TSV; shared DB import normalizes Orthogroups gene IDs like the collapsed proteome and rejects empty membership exports/DBs | `docs/gene_family_db.md`, `docs/overview_and_gene_families.md`, `tests/test_audit_p1_regressions.py` |
+| #76 | Four-method consensus/robust DE evidence across DESeq2/edgeR QL/limma-voom/limma-trend with configurable k/thresholds, explicit statuses/missing-method treatment, deterministic ranking, `de_consensus.tsv`/`de_consensus_summary.tsv` outputs, gene_lookup/gene_panels/overview/contrast_meta integration and consensus caveat (estimator sensitivity, not independent validation) | `docs/consensus_de.md`, `tests/test_de_comparison.R`, `tests/test_de_method_registry.*`, Python consumer tests |
 | #37 | Annotation release/URL/checksum pins (`rtrans_pin_error` on mismatch), per-collection provenance in `annotation.manifest.json`, checksummed offline bundle CLI/module and drift-policy docs | `docs/annotation_reproducibility.md`, `tests/test_annotation_pins.*`, `tests/test_annotation_bundle.py` |
 | #45 | Opt-in `batch_sensitivity` step: known-batch/surrogate side-by-side sensitivity summaries, confounding diagnostics, explicit guards, counts never modified | `docs/batch_effects.md`, `tests/test_batch_sensitivity.*` |
 | #80 | EdgeR/limma robustness & sensitivity extension: `edger_ql` in `de_uncertainty` (explicit NA CI, dynamic consensus), opt-in edgeR QL LOO/voom sample weights/correlated-block paired sensitivity, opt-in batch `count_model: edgeR_ql` separate outputs | `docs/advanced_steps.md`, `docs/batch_effects.md`, `docs/validation/paired_random_effects_assessment.md`, `tests/test_advanced_steps.*`, `tests/test_batch_sensitivity.*` |

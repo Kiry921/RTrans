@@ -310,6 +310,135 @@ def _de_paths(manifest, modern_dir):
     return paths
 
 
+def _read_model_consensus(results, slug):
+    """Read manifest-declared de_comparison consensus outputs for one model.
+
+    Returns (records_by_gene, summary_dict, status, warnings). Missing/legacy
+    de_comparison manifests yield status 'not_available' without warnings.
+    Declared but missing/changed files are reported as explicit warnings.
+    """
+    comp_dir = Path(results) / "models" / slug / "de_comparison"
+    manifest_path = comp_dir / "de_comparison.manifest.json"
+    warnings = []
+    if not manifest_path.is_file():
+        return {}, None, "not_available", warnings
+    try:
+        manifest = _read_json(manifest_path)
+    except Exception as exc:
+        warnings.append(_warn(
+            "consensus_manifest_unreadable", f"{slug}: cannot read de_comparison manifest: {exc}",
+            severity="info",
+        ))
+        return {}, None, "unavailable", warnings
+    if not isinstance(manifest, dict):
+        warnings.append(_warn(
+            "consensus_manifest_invalid", f"{slug}: de_comparison manifest is not an object",
+            severity="info",
+        ))
+        return {}, None, "unavailable", warnings
+    if manifest.get("step") not in (None, "de_comparison") or manifest.get("slug") not in (None, slug):
+        warnings.append(_warn(
+            "consensus_manifest_stale", f"{slug}: de_comparison manifest does not match model/slug",
+            severity="info",
+        ))
+        return {}, None, "unavailable", warnings
+    cblock = manifest.get("consensus") if isinstance(manifest.get("consensus"), dict) else None
+    declared = _manifest_files(manifest)
+    if cblock is None and not any(
+        Path(rel).name in ("de_consensus.tsv", "de_consensus_summary.tsv") for rel in declared
+    ):
+        return {}, None, "not_declared", warnings
+    declared_names = {Path(rel).name: rel for rel in declared}
+    sizes = manifest.get("file_sizes") if isinstance(manifest.get("file_sizes"), dict) else {}
+
+    def check_declared(name):
+        rel = declared_names.get(name)
+        if not rel:
+            return None, f"'{name}' is not declared in de_comparison.manifest.json"
+        fp = comp_dir / rel
+        if not fp.is_file():
+            return None, f"declared consensus file '{rel}' is missing on disk"
+        exp = _parse_float(sizes.get(rel, sizes.get(name)))
+        if exp is not None and int(fp.stat().st_size) != int(exp):
+            return None, (
+                f"declared consensus file '{rel}' changed size "
+                f"({fp.stat().st_size} != {int(exp)})"
+            )
+        return fp, None
+
+    summary = {}
+    summary_rel = declared_names.get("de_consensus_summary.tsv")
+    if summary_rel:
+        sp, problem = check_declared("de_consensus_summary.tsv")
+        if problem:
+            warnings.append(_warn("consensus_file_problem", f"{slug}: {problem}", severity="info"))
+            return {}, None, "error", warnings
+        try:
+            with open(sp, "r", encoding="utf-8-sig", newline="") as fh:
+                rows = list(csv.DictReader(fh, delimiter="\t"))
+            if rows:
+                sr = rows[0]
+                summary = {
+                    "status": _clean_str(sr.get("status")),
+                    "status_reason": _clean_str(sr.get("status_reason")),
+                    "enabled": _clean_str(sr.get("enabled")),
+                    "min_methods": _parse_float(sr.get("min_methods")),
+                    "padj_cutoff": _parse_float(sr.get("padj_cutoff")),
+                    "lfc_cutoff": _parse_float(sr.get("lfc_cutoff")),
+                    "n_methods_usable": _parse_float(sr.get("n_methods_usable")),
+                    "rule": _clean_str(sr.get("rule")),
+                    "n_genes": _parse_float(sr.get("n_genes")),
+                    "n_robust_consensus": _parse_float(sr.get("n_robust_consensus")),
+                    "n_direction_conflict": _parse_float(sr.get("n_direction_conflict")),
+                    "n_method_disagreement": _parse_float(sr.get("n_method_disagreement")),
+                }
+        except Exception as exc:
+            warnings.append(_warn(
+                "consensus_summary_unreadable", f"{slug}: cannot read de_consensus_summary.tsv: {exc}",
+                severity="info",
+            ))
+            return {}, None, "error", warnings
+    gp, problem = check_declared("de_consensus.tsv")
+    status = (
+        _clean_str((cblock or {}).get("status"))
+        or summary.get("status")
+        or ("ok" if gp else "not_available")
+    )
+    if problem:
+        warnings.append(_warn("consensus_file_problem", f"{slug}: {problem}", severity="info"))
+        return {}, summary or None, "error", warnings
+    records = {}
+    try:
+        with open(gp, "r", encoding="utf-8-sig", newline="") as fh:
+            reader = csv.DictReader(fh, delimiter="\t")
+            for row in reader:
+                gid = _clean_str(row.get("gene_id"))
+                if not gid:
+                    continue
+                records[gid] = {
+                    "consensus_status": _clean_str(row.get("consensus_status")),
+                    "consensus_direction": _clean_str(row.get("consensus_direction")),
+                    "n_methods_available": _parse_float(row.get("n_methods_available")),
+                    "n_methods_significant": _parse_float(row.get("n_methods_significant")),
+                    "n_methods_significant_up": _parse_float(row.get("n_methods_significant_up")),
+                    "n_methods_significant_down": _parse_float(row.get("n_methods_significant_down")),
+                    "n_methods_agreeing": _parse_float(row.get("n_methods_agreeing")),
+                    "min_padj": _parse_float(row.get("min_padj")),
+                    "max_abs_log2fc": _parse_float(row.get("max_abs_log2fc")),
+                    "consensus_score": _parse_float(row.get("consensus_score")),
+                    "consensus_rank": _parse_float(row.get("consensus_rank")),
+                    "missing_methods": _clean_str(row.get("missing_methods")),
+                    "significant_methods": _clean_str(row.get("significant_methods")),
+                }
+    except Exception as exc:
+        warnings.append(_warn(
+            "consensus_table_unreadable", f"{slug}: cannot read de_consensus.tsv: {exc}",
+            severity="info",
+        ))
+        return {}, summary or None, "error", warnings
+    return records, summary or None, status, warnings
+
+
 _T_CRIT_95 = {
     1: 12.706, 2: 4.303, 3: 3.182, 4: 2.776, 5: 2.571, 6: 2.447,
     7: 2.365, 8: 2.306, 9: 2.262, 10: 2.228, 11: 2.201, 12: 2.179,
@@ -2086,8 +2215,19 @@ def generate_contrast_meta(root, results_dir, config=None, config_path=None,
         "n_models": 0, "n_finite": 0, "sum_lfc": 0.0, "sum_score": 0.0,
         "n_sig": 0, "n_up": 0, "n_down": 0, "min_padj": None,
         "best_abs_lfc": None, "symbol": None,
+        "n_models_with_consensus": 0,
+        "n_models_robust_consensus": 0,
+        "n_models_consensus_up": 0, "n_models_consensus_down": 0,
+        "n_models_direction_conflict": 0,
+        "n_models_method_disagreement": 0,
+        "n_models_not_significant": 0,
+        "n_models_insufficient_methods": 0,
+        "n_consensus_agreeing": 0, "sum_consensus_agreeing": 0.0,
+        "max_consensus_agreeing": None,
     })
     group_models = defaultdict(list)
+    consensus_status_by_model = {}
+    consensus_summary_by_model = {}
     for slug in sorted(slug_to_group):
         g = slug_to_group[slug]
         model = model_by_slug.get(slug)
@@ -2105,6 +2245,12 @@ def generate_contrast_meta(root, results_dir, config=None, config_path=None,
         de, w = _read_de_full(p, primary_key)
         for msg in w:
             warnings.append(_warn("de_read", f"{slug}: {msg}"))
+        cons_records, cons_summary, cons_status, cons_warnings = _read_model_consensus(
+            results, slug
+        )
+        warnings.extend(cons_warnings)
+        consensus_status_by_model[slug] = cons_status
+        consensus_summary_by_model[slug] = cons_summary
         if not de:
             continue
         group_models[g].append(slug)
@@ -2128,6 +2274,33 @@ def generate_contrast_meta(root, results_dir, config=None, config_path=None,
                         a["n_up"] += 1
                     elif lfc < 0:
                         a["n_down"] += 1
+            c = cons_records.get(gid) if isinstance(cons_records, dict) else None
+            if c:
+                a["n_models_with_consensus"] += 1
+                cstatus = c.get("consensus_status") or ""
+                if cstatus == "robust_consensus":
+                    a["n_models_robust_consensus"] += 1
+                    if c.get("consensus_direction") == "up":
+                        a["n_models_consensus_up"] += 1
+                    elif c.get("consensus_direction") == "down":
+                        a["n_models_consensus_down"] += 1
+                elif cstatus == "direction_conflict":
+                    a["n_models_direction_conflict"] += 1
+                elif cstatus == "method_disagreement":
+                    a["n_models_method_disagreement"] += 1
+                elif cstatus == "not_significant":
+                    a["n_models_not_significant"] += 1
+                elif cstatus == "insufficient_methods":
+                    a["n_models_insufficient_methods"] += 1
+                agree = c.get("n_methods_agreeing")
+                if agree is not None:
+                    a["n_consensus_agreeing"] += 1
+                    a["sum_consensus_agreeing"] += agree
+                    if (
+                        a["max_consensus_agreeing"] is None
+                        or agree > a["max_consensus_agreeing"]
+                    ):
+                        a["max_consensus_agreeing"] = agree
     rows = []
     for (g, gid), a in accum.items():
         nf = a["n_finite"]
@@ -2145,6 +2318,46 @@ def generate_contrast_meta(root, results_dir, config=None, config_path=None,
             max(a["n_up"], a["n_down"]) / (a["n_up"] + a["n_down"])
             if (a["n_up"] + a["n_down"]) else None
         )
+        n_cons = a["n_models_with_consensus"]
+        n_robust = a["n_models_robust_consensus"]
+        n_cons_up = a["n_models_consensus_up"]
+        n_cons_down = a["n_models_consensus_down"]
+        if n_cons == 0:
+            consensus_status_g = "not_available"
+            consensus_direction_g = "none"
+        elif (
+            a["n_models_direction_conflict"] > 0
+            or (n_cons_up > 0 and n_cons_down > 0)
+        ):
+            consensus_status_g = "direction_conflict"
+            consensus_direction_g = "mixed"
+        elif n_robust > 0 and n_robust == n_cons:
+            consensus_status_g = "robust_consensus"
+            consensus_direction_g = (
+                "up" if n_cons_up >= n_cons_down else "down"
+            )
+        elif n_robust > 0:
+            consensus_status_g = "partial_robust_consensus"
+            consensus_direction_g = (
+                "up" if n_cons_up > n_cons_down
+                else ("down" if n_cons_down > n_cons_up else "mixed")
+            )
+        elif a["n_models_method_disagreement"] > 0:
+            consensus_status_g = "method_disagreement"
+            consensus_direction_g = "none"
+        elif a["n_models_not_significant"] > 0:
+            consensus_status_g = "not_significant"
+            consensus_direction_g = "none"
+        elif a["n_models_insufficient_methods"] > 0:
+            consensus_status_g = "insufficient_methods"
+            consensus_direction_g = "none"
+        else:
+            consensus_status_g = "mixed"
+            consensus_direction_g = "none"
+        mean_agreeing = (
+            a["sum_consensus_agreeing"] / a["n_consensus_agreeing"]
+            if a["n_consensus_agreeing"] else None
+        )
         rows.append({
             "group": g, "gene_id": gid, "symbol": a["symbol"] or gid,
             "n_models": a["n_models"], "n_models_finite": nf,
@@ -2152,7 +2365,20 @@ def generate_contrast_meta(root, results_dir, config=None, config_path=None,
             "n_down": a["n_down"], "direction": direction,
             "consistency": consistency, "mean_log2fc": mean_lfc,
             "meta_score": meta_score, "min_padj": a["min_padj"],
-            "max_abs_log2fc": a["best_abs_lfc"], "rank": None,
+            "max_abs_log2fc": a["best_abs_lfc"],
+            "consensus_status": consensus_status_g,
+            "consensus_direction": consensus_direction_g,
+            "n_models_with_consensus": n_cons,
+            "n_models_robust_consensus": n_robust,
+            "n_models_consensus_up": n_cons_up,
+            "n_models_consensus_down": n_cons_down,
+            "n_models_direction_conflict": a["n_models_direction_conflict"],
+            "n_models_method_disagreement": a["n_models_method_disagreement"],
+            "n_models_not_significant": a["n_models_not_significant"],
+            "n_models_insufficient_methods": a["n_models_insufficient_methods"],
+            "mean_methods_agreeing": mean_agreeing,
+            "max_methods_agreeing": a["max_consensus_agreeing"],
+            "rank": None,
         })
     # ranks per group
     by_group = defaultdict(list)
@@ -2172,25 +2398,56 @@ def generate_contrast_meta(root, results_dir, config=None, config_path=None,
         "n_models_significant", "n_up", "n_down", "direction",
         "consistency", "mean_log2fc", "meta_score", "min_padj",
         "max_abs_log2fc",
+        "consensus_status", "consensus_direction",
+        "n_models_with_consensus", "n_models_robust_consensus",
+        "n_models_consensus_up", "n_models_consensus_down",
+        "n_models_direction_conflict", "n_models_method_disagreement",
+        "n_models_not_significant", "n_models_insufficient_methods",
+        "mean_methods_agreeing", "max_methods_agreeing",
     ]
     genes_path = out / "contrast_meta_genes.tsv"
     _write_tsv(genes_path, cols, rows)
     summary_rows = []
     for g, slugs in groups.items():
         present = group_models.get(g, [])
+        group_rows = by_group.get(g, [])
         summary_rows.append({
             "group": g,
             "n_configured_models": len(slugs),
             "n_models_with_de": len(present),
             "models": ";".join(present),
-            "n_genes": len(by_group.get(g, [])),
-            "n_genes_significant_any": sum(1 for r in by_group.get(g, []) if r["n_models_significant"] > 0),
+            "n_genes": len(group_rows),
+            "n_genes_significant_any": sum(1 for r in group_rows if r["n_models_significant"] > 0),
+            "n_models_with_consensus": len([
+                s for s in present
+                if consensus_summary_by_model.get(s) is not None
+                and consensus_status_by_model.get(s) == "ok"
+            ]),
+            "consensus_model_statuses": ";".join(
+                f"{s}:{consensus_status_by_model.get(s) or 'not_available'}"
+                for s in present
+            ),
+            "n_genes_robust_consensus": sum(
+                1 for r in group_rows if r["consensus_status"] == "robust_consensus"
+            ),
+            "n_genes_direction_conflict": sum(
+                1 for r in group_rows if r["consensus_status"] == "direction_conflict"
+            ),
+            "n_genes_method_disagreement": sum(
+                1 for r in group_rows
+                if r["consensus_status"] in ("method_disagreement", "partial_robust_consensus")
+            ),
         })
     sum_path = out / "contrast_meta_summary.tsv"
     _write_tsv(
         sum_path,
-        ["group", "n_configured_models", "n_models_with_de", "models",
-         "n_genes", "n_genes_significant_any"],
+        [
+            "group", "n_configured_models", "n_models_with_de", "models",
+            "n_genes", "n_genes_significant_any",
+            "n_models_with_consensus", "consensus_model_statuses",
+            "n_genes_robust_consensus", "n_genes_direction_conflict",
+            "n_genes_method_disagreement",
+        ],
         summary_rows,
     )
     n_models_with_de = sum(len(v) for v in group_models.values())
@@ -2216,9 +2473,18 @@ def generate_contrast_meta(root, results_dir, config=None, config_path=None,
                         "contrast_groups": {g: s for g, s in groups.items()}},
             "n_groups": len(groups),
             "n_rows": len(rows),
+            "consensus_by_model": {
+                slug: {
+                    "status": consensus_status_by_model.get(slug),
+                    "summary": consensus_summary_by_model.get(slug),
+                }
+                for slug in sorted(consensus_status_by_model)
+            },
             "notes": [
                 "Contrast groups combine related models; samples are reused across models, so meta_score/rank are consistency summaries, not independent meta-analysis p-values.",
                 "meta_score = mean over models of sign(log2FC) * -log10(padj).",
+                "consensus_* columns aggregate manifest-declared de_comparison/de_consensus.tsv evidence per model/gene: robust_consensus, direction_conflict, method_disagreement, not_significant, insufficient_methods; missing/legacy consensus is reported as not_available. Consensus across methods on the same samples measures estimator sensitivity, not independent validation.",
+                "primary-method meta_score/rank behavior is unchanged; consensus columns are additive evidence.",
             ],
         },
         warnings,

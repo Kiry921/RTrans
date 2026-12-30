@@ -89,6 +89,26 @@ METHODS = tuple(
 )
 METHOD_KEYS = tuple(m[0] for m in METHODS)
 _PRIMARY_METHOD_KEY = METHOD_KEYS[0] if METHOD_KEYS else None
+CONSENSUS_STATUSES = (
+    "robust_consensus", "direction_conflict", "method_disagreement",
+    "not_significant", "insufficient_methods", "disabled",
+    "not_applicable", "not_available",
+)
+CONSENSUS_RULE = (
+    "Per gene, each available inferential method is significant when finite padj < "
+    "gene_panels.padj_threshold AND finite |log2FC| >= gene_panels.lfc_threshold. "
+    "Let N = number of available inferential methods and k = de_comparison.consensus.min_methods "
+    "(default 2). Status precedence: not_applicable for descriptive two-sample models; "
+    "not_available for unavailable models; disabled if de_comparison.consensus.enabled=false; "
+    "insufficient_methods if N < k; direction_conflict if at least one significant up and "
+    "one significant down method; robust_consensus if at least k significant methods in one "
+    "direction and no significant opposite-direction method; not_significant if no method is "
+    "significant; else method_disagreement. consensus_direction is up/down for "
+    "robust_consensus, mixed for direction_conflict and none otherwise. Legacy consensus "
+    "labels keep all3=3, majority2=2, any=1, none=0 significant methods."
+)
+CONSENSUS_POLICY_DEFAULT_ENABLED = True
+CONSENSUS_POLICY_DEFAULT_MIN_METHODS = 2
 
 MISSING_TOKENS = {"", "NA", "NAN", "N/A", "NULL", "NONE", "INF", "-INF", "+INF"}
 
@@ -509,6 +529,76 @@ def normalize_gene_panels_config(raw):
         "include_self_clusters": include_self,
         "include_full_matrix": include_full,
         "max_excel_rows": int(max_rows),
+    }
+
+
+def _panel_consensus_policy(cfg, padj_threshold, lfc_threshold):
+    """Resolve the panel consensus policy (k/enabled) from de_comparison.consensus.
+
+    Panel per-method significance always uses gene_panels.padj_threshold and
+    gene_panels.lfc_threshold (the values recorded in thresholds); explicit
+    de_comparison.consensus thresholds are reported if they differ instead of
+    being silently mixed.
+    """
+    dc = cfg.get("de_comparison") if isinstance(cfg, dict) else None
+    dc = dc if isinstance(dc, dict) else {}
+    raw = dc.get("consensus")
+    raw = raw if isinstance(raw, dict) else {}
+    enabled = raw.get("enabled", CONSENSUS_POLICY_DEFAULT_ENABLED)
+    if not isinstance(enabled, bool):
+        raise ValueError("`de_comparison.consensus.enabled` must be a boolean")
+    k = raw.get("min_methods", CONSENSUS_POLICY_DEFAULT_MIN_METHODS)
+    if isinstance(k, bool) or not isinstance(k, int) or k < 1:
+        raise ValueError("`de_comparison.consensus.min_methods` must be an integer >= 1")
+    explicit_padj = raw.get("padj_cutoff")
+    explicit_lfc = raw.get("lfc_cutoff")
+    if explicit_padj is not None:
+        if (
+            isinstance(explicit_padj, bool)
+            or not isinstance(explicit_padj, (int, float))
+            or not math.isfinite(explicit_padj)
+            or explicit_padj <= 0
+            or explicit_padj > 1
+        ):
+            raise ValueError(
+                "`de_comparison.consensus.padj_cutoff` must be a finite number in (0, 1]"
+            )
+    if explicit_lfc is not None:
+        if (
+            isinstance(explicit_lfc, bool)
+            or not isinstance(explicit_lfc, (int, float))
+            or not math.isfinite(explicit_lfc)
+            or explicit_lfc <= 0
+        ):
+            raise ValueError("`de_comparison.consensus.lfc_cutoff` must be a finite number > 0")
+    threshold_differences = []
+    if explicit_padj is not None and float(explicit_padj) != float(padj_threshold):
+        threshold_differences.append(
+            f"padj_cutoff={explicit_padj} (gene_panels uses {padj_threshold})"
+        )
+    if explicit_lfc is not None and float(explicit_lfc) != float(lfc_threshold):
+        threshold_differences.append(
+            f"lfc_cutoff={explicit_lfc} (gene_panels uses {lfc_threshold})"
+        )
+    threshold_warning = None
+    if threshold_differences:
+        threshold_warning = (
+            "de_comparison.consensus threshold override differs from gene_panels "
+            "thresholds and is not applied to panel columns (panel thresholds are "
+            "authoritative): " + "; ".join(threshold_differences)
+        )
+    return {
+        "enabled": enabled,
+        "min_methods": int(k),
+        "rule": CONSENSUS_RULE,
+        "thresholds_source": "gene_panels.padj_threshold/lfc_threshold",
+        "padj_threshold": float(padj_threshold),
+        "lfc_threshold": float(lfc_threshold),
+        "de_comparison_consensus_padj_cutoff": explicit_padj,
+        "de_comparison_consensus_lfc_cutoff": explicit_lfc,
+        "threshold_override_ignored": bool(threshold_differences),
+        "threshold_warning": threshold_warning,
+        "statuses": list(CONSENSUS_STATUSES),
     }
 
 
@@ -1355,6 +1445,8 @@ DE_METADATA_COLUMNS = [
     "model_class", "contrast_factor", "numerator", "denominator",
     "effect_description", "methods_available", "n_methods_available",
     "n_methods_sig", "consensus", "is_any", "is_majority2", "is_all3",
+    "consensus_status", "consensus_direction", "consensus_min_methods",
+    "n_methods_agreeing", "is_robust_consensus", "is_all_available",
     "direction", "direction_primary",
     *[
         col
@@ -1366,9 +1458,29 @@ DE_METADATA_COLUMNS = [
 DE_COLUMNS = DE_METADATA_COLUMNS
 
 
-def _build_de_row(gene_rec, model, padj_threshold, lfc_threshold):
+def _legacy_consensus_label(n_sig, n_available):
+    if n_sig <= 0:
+        return "none"
+    if n_sig == 1:
+        return "any"
+    if n_sig == 2:
+        return "majority2"
+    if n_sig == 3:
+        return "all3"
+    if n_available > 0 and n_sig >= n_available:
+        return "all_available"
+    return "majority"
+
+
+def _build_de_row(gene_rec, model, padj_threshold, lfc_threshold,
+                  consensus_policy=None):
     gid = gene_rec["gene_id"]
     de = model["de"]
+    if not isinstance(consensus_policy, dict):
+        consensus_policy = {
+            "enabled": CONSENSUS_POLICY_DEFAULT_ENABLED,
+            "min_methods": CONSENSUS_POLICY_DEFAULT_MIN_METHODS,
+        }
     method_values = {}
     n_sig = 0
     up_sig = 0
@@ -1399,17 +1511,44 @@ def _build_de_row(gene_rec, model, padj_threshold, lfc_threshold):
         method_values[method_key] = {"log2FC": lfc, "padj": padj, "sig": is_sig}
     if primary_lfc is not None:
         primary_direction = "up" if primary_lfc > 0 else ("down" if primary_lfc < 0 else "none")
+    n_available = len(model.get("methods_available") or [])
+    consensus = _legacy_consensus_label(n_sig, n_available)
     if n_sig == 0:
-        consensus = "none"
         direction = "none"
+    elif up_sig > down_sig:
+        direction = "up"
+    elif down_sig > up_sig:
+        direction = "down"
     else:
-        consensus = "all3" if n_sig == 3 else ("majority2" if n_sig == 2 else "any")
-        if up_sig > down_sig:
-            direction = "up"
-        elif down_sig > up_sig:
-            direction = "down"
-        else:
-            direction = "mixed"
+        direction = "mixed"
+    enabled = bool(consensus_policy.get("enabled", True))
+    k = int(consensus_policy.get("min_methods", CONSENSUS_POLICY_DEFAULT_MIN_METHODS))
+    model_class = model.get("model_class")
+    if model_class == "descriptive":
+        consensus_status = "not_applicable"
+        consensus_direction = "none"
+    elif model_class != "inferential":
+        consensus_status = "not_available"
+        consensus_direction = "none"
+    elif not enabled:
+        consensus_status = "disabled"
+        consensus_direction = "none"
+    elif n_available < k:
+        consensus_status = "insufficient_methods"
+        consensus_direction = "none"
+    elif up_sig > 0 and down_sig > 0:
+        consensus_status = "direction_conflict"
+        consensus_direction = "mixed"
+    elif n_sig >= k:
+        consensus_status = "robust_consensus"
+        consensus_direction = "up" if up_sig >= down_sig else "down"
+    elif n_sig == 0:
+        consensus_status = "not_significant"
+        consensus_direction = "none"
+    else:
+        consensus_status = "method_disagreement"
+        consensus_direction = "none"
+    n_agreeing = max(up_sig, down_sig)
     contrast = model.get("contrast") or {}
     row = {
         "gene_id": gid,
@@ -1424,12 +1563,18 @@ def _build_de_row(gene_rec, model, padj_threshold, lfc_threshold):
         "denominator": contrast.get("denominator") or "",
         "effect_description": model.get("effect_description") or "",
         "methods_available": ";".join(model.get("methods_available") or []),
-        "n_methods_available": len(model.get("methods_available") or []),
+        "n_methods_available": n_available,
         "n_methods_sig": n_sig,
         "consensus": consensus,
         "is_any": n_sig >= 1,
         "is_majority2": n_sig >= 2,
         "is_all3": n_sig == 3,
+        "consensus_status": consensus_status,
+        "consensus_direction": consensus_direction,
+        "consensus_min_methods": k,
+        "n_methods_agreeing": n_agreeing,
+        "is_robust_consensus": consensus_status == "robust_consensus",
+        "is_all_available": n_available > 0 and n_sig == n_available,
         "direction": direction,
         "direction_primary": primary_direction,
         "min_padj_sig": min(sig_padjs) if sig_padjs else None,
@@ -1589,6 +1734,14 @@ def _write_readme_sheet(wb, panel, meta, warnings, locale="en"):
             "gp.p.thresholds", padj=meta["padj_threshold"], lfc=meta["lfc_threshold"]
         )),
         ("p", tr("gp.p.consensus")),
+        ("p", tr(
+            "gp.p.consensus_status",
+            k=meta.get("consensus_min_methods", CONSENSUS_POLICY_DEFAULT_MIN_METHODS),
+            enabled=("true" if meta.get("consensus_enabled", True) else "false"),
+            thresholds_source=meta.get(
+                "consensus_thresholds_source", "gene_panels.padj_threshold/lfc_threshold"
+            ),
+        )),
         ("h", tr("gp.h.direction")),
         ("p", tr("gp.p.direction")),
         ("h", tr("gp.h.sheets")),
@@ -1670,6 +1823,21 @@ def _write_sheet_body(wb, ws, columns, row_iter, n_rows):
             ws.conditional_format(
                 1, cidx, last, cidx,
                 {"type": "cell", "criteria": "==", "value": val, "format": fmt},
+            )
+    if "consensus_status" in low_cols:
+        cidx = low_cols["consensus_status"]
+        for val, color in (
+            ("robust_consensus", _COLOR_ALL3),
+            ("direction_conflict", "#FFC7CE"),
+            ("method_disagreement", _COLOR_ANY),
+            ("not_significant", _COLOR_NONE),
+            ("insufficient_methods", _COLOR_NONE),
+            ("disabled", _COLOR_NONE),
+        ):
+            fmt = wb.add_format({"bg_color": color})
+            ws.conditional_format(
+                1, cidx, last, cidx,
+                {"type": "text", "criteria": "containing", "value": val, "format": fmt},
             )
     return ws
 
@@ -1806,6 +1974,11 @@ def build_model_summary_rows(panel_id, selected, loaded_models, agg_by_model,
             "n_sig_all3": agg.get("n_all3", 0),
             "n_up_all3": agg.get("up_all3", 0),
             "n_down_all3": agg.get("down_all3", 0),
+            "n_robust_consensus": agg.get("n_robust_consensus", 0),
+            "n_up_robust_consensus": agg.get("up_robust_consensus", 0),
+            "n_down_robust_consensus": agg.get("down_robust_consensus", 0),
+            "n_direction_conflict": agg.get("n_direction_conflict", 0),
+            "n_method_disagreement": agg.get("n_method_disagreement", 0),
             "n_sig_majority2_cell_wall": cats.get("cell_wall", 0),
             "n_sig_majority2_lignin": cats.get("lignin", 0),
             "n_sig_majority2_phenylpropanoid": cats.get("phenylpropanoid", 0),
@@ -1896,6 +2069,11 @@ def build_cross_model_rows(selected, stats_by_gene, families_info, panel_categor
             "n_models_down_majority2": down_maj,
             "n_models_up_all3": st.get("up_all3", 0),
             "n_models_down_all3": st.get("down_all3", 0),
+            "n_models_robust_consensus": st.get("n_robust_consensus", 0),
+            "n_models_up_robust_consensus": st.get("up_robust", 0),
+            "n_models_down_robust_consensus": st.get("down_robust", 0),
+            "n_models_direction_conflict": st.get("n_direction_conflict", 0),
+            "n_models_method_disagreement": st.get("n_method_disagreement", 0),
             "dominant_direction_majority2": dom_maj,
             "dominant_direction_any": dom_any,
             "min_padj_sig": st.get("min_padj_sig"),
@@ -1955,6 +2133,11 @@ def build_sources_rows(panel, meta, panel_options, input_records, counts, warnin
         add("meta", "xlsxwriter_version", None)
     add("parameter", "padj_threshold", panel_options.get("padj_threshold"))
     add("parameter", "lfc_threshold", panel_options.get("lfc_threshold"))
+    cons_policy = panel_options.get("_consensus_policy") or {}
+    add("parameter", "consensus_enabled", cons_policy.get("enabled"))
+    add("parameter", "consensus_min_methods", cons_policy.get("min_methods"))
+    add("parameter", "consensus_thresholds_source", cons_policy.get("thresholds_source"))
+    add("parameter", "consensus_rule", cons_policy.get("rule"))
     add("parameter", "include_self_clusters", panel_options.get("include_self_clusters"))
     add("parameter", "include_full_matrix", panel_options.get("include_full_matrix"))
     add("parameter", "max_excel_rows", panel_options.get("max_excel_rows"))
@@ -2002,6 +2185,8 @@ MODEL_SUMMARY_COLUMNS = [
     "n_panel_genes", "n_panel_genes_with_de", "n_sig_any", "n_up_any",
     "n_down_any", "n_sig_majority2", "n_up_majority2", "n_down_majority2",
     "n_sig_all3", "n_up_all3", "n_down_all3",
+    "n_robust_consensus", "n_up_robust_consensus", "n_down_robust_consensus",
+    "n_direction_conflict", "n_method_disagreement",
     "n_sig_majority2_cell_wall", "n_sig_majority2_lignin",
     "n_sig_majority2_phenylpropanoid", "category_counts_majority2",
     "n_fgsea_terms", "n_fgsea_padj_lt_0.05", "n_ora_terms",
@@ -2013,6 +2198,9 @@ CROSS_MODEL_COLUMNS = [
     "n_models_majority2", "n_models_all3", "n_models_up_any",
     "n_models_down_any", "n_models_up_majority2", "n_models_down_majority2",
     "n_models_up_all3", "n_models_down_all3",
+    "n_models_robust_consensus", "n_models_up_robust_consensus",
+    "n_models_down_robust_consensus", "n_models_direction_conflict",
+    "n_models_method_disagreement",
     "dominant_direction_majority2", "dominant_direction_any",
     "min_padj_sig", "max_abs_log2fc_sig", "top_models_majority2",
     "group_counts_majority2",
@@ -2023,13 +2211,27 @@ def _update_stats(stats, row, model):
     gid = row["gene_id"]
     st = stats.setdefault(gid, {
         "n_any": 0, "n_majority2": 0, "n_all3": 0,
+        "n_robust_consensus": 0, "n_direction_conflict": 0,
+        "n_method_disagreement": 0,
         "up_any": 0, "down_any": 0,
         "up_majority2": 0, "down_majority2": 0,
         "up_all3": 0, "down_all3": 0,
+        "up_robust": 0, "down_robust": 0,
         "min_padj_sig": None, "max_abs_log2fc_sig": None,
         "models_majority2": [],
         "group_counts_majority2": Counter(),
     })
+    cons_status = row.get("consensus_status")
+    if cons_status == "robust_consensus":
+        st["n_robust_consensus"] += 1
+        if row.get("consensus_direction") == "up":
+            st["up_robust"] += 1
+        elif row.get("consensus_direction") == "down":
+            st["down_robust"] += 1
+    elif cons_status == "direction_conflict":
+        st["n_direction_conflict"] += 1
+    elif cons_status == "method_disagreement":
+        st["n_method_disagreement"] += 1
     n_sig = row["n_methods_sig"]
     if n_sig == 0:
         return
@@ -2081,11 +2283,25 @@ def _update_model_agg(agg, row, model, membership_by_gene, active_panel_ids):
         "n_with_de": 0, "n_any": 0, "up_any": 0, "down_any": 0,
         "n_majority2": 0, "up_majority2": 0, "down_majority2": 0,
         "n_all3": 0, "up_all3": 0, "down_all3": 0,
+        "n_robust_consensus": 0, "up_robust_consensus": 0,
+        "down_robust_consensus": 0,
+        "n_direction_conflict": 0, "n_method_disagreement": 0,
         "category_counts_majority2": Counter(),
     })
     if any(row.get(f"log2FC_{k}") is not None and row.get(f"padj_{k}") is not None
            for k in METHOD_KEYS):
         a["n_with_de"] += 1
+    cons_status = row.get("consensus_status")
+    if cons_status == "robust_consensus":
+        a["n_robust_consensus"] += 1
+        if row.get("consensus_direction") == "up":
+            a["up_robust_consensus"] += 1
+        elif row.get("consensus_direction") == "down":
+            a["down_robust_consensus"] += 1
+    elif cons_status == "direction_conflict":
+        a["n_direction_conflict"] += 1
+    elif cons_status == "method_disagreement":
+        a["n_method_disagreement"] += 1
     n_sig = row["n_methods_sig"]
     if n_sig == 0:
         return
@@ -2123,7 +2339,9 @@ def _gene_columns(active_panel_ids):
         "panel_categories", "matched_by", "matched_keywords",
         "matched_go_terms", "matched_interpro_terms", "explicit",
         "family_source", "family_id", "n_models_any", "n_models_majority2",
-        "n_models_all3", "top_models_majority2", "dominant_direction_majority2",
+        "n_models_all3", "n_models_robust_consensus",
+        "n_models_direction_conflict", "n_models_method_disagreement",
+        "top_models_majority2", "dominant_direction_majority2",
         "dominant_direction_any",
     ])
     return cols
@@ -2189,6 +2407,9 @@ def _build_gene_table_rows(selected, active_panel_ids, panel_categories,
             "n_models_any": n_any,
             "n_models_majority2": n_maj,
             "n_models_all3": st.get("n_all3", 0),
+            "n_models_robust_consensus": st.get("n_robust_consensus", 0),
+            "n_models_direction_conflict": st.get("n_direction_conflict", 0),
+            "n_models_method_disagreement": st.get("n_method_disagreement", 0),
             "top_models_majority2": ";".join(
                 f"{m['slug']}({m.get('direction', 'none')})" for m in models_maj[:10]
             ) or None,
@@ -2222,13 +2443,20 @@ def _build_panel_outputs(*, root, out_dir, panel, selected, active_panel_ids,
     sig_rows = []
     de_full_count = 0
     full_path = out_dir / f"{pid}_de_full.tsv.gz"
+    consensus_policy = options.get("_consensus_policy") or {
+        "enabled": CONSENSUS_POLICY_DEFAULT_ENABLED,
+        "min_methods": CONSENSUS_POLICY_DEFAULT_MIN_METHODS,
+    }
     # First pass: stream full DE TSV, collect significant rows and cross-model stats.
     with gzip.open(full_path, "wt", encoding="utf-8", newline="\n") as fh:
         writer = csv.writer(fh, delimiter="\t", lineterminator="\n")
         writer.writerow(DE_COLUMNS)
         for model in loaded_models:
             for gid, rec in selected.items():
-                row = _build_de_row(rec, model, options["padj_threshold"], options["lfc_threshold"])
+                row = _build_de_row(
+                    rec, model, options["padj_threshold"], options["lfc_threshold"],
+                    consensus_policy=consensus_policy,
+                )
                 writer.writerow([_tsv_cell(row.get(c)) for c in DE_COLUMNS])
                 de_full_count += 1
                 _update_stats(stats, row, model)
@@ -2298,6 +2526,20 @@ def _build_panel_outputs(*, root, out_dir, panel, selected, active_panel_ids,
         "max_excel_rows": options["max_excel_rows"],
         "padj_threshold": options["padj_threshold"],
         "lfc_threshold": options["lfc_threshold"],
+        "consensus_enabled": consensus_policy.get("enabled", True),
+        "consensus_min_methods": consensus_policy.get(
+            "min_methods", CONSENSUS_POLICY_DEFAULT_MIN_METHODS
+        ),
+        "consensus_thresholds_source": consensus_policy.get(
+            "thresholds_source", "gene_panels.padj_threshold/lfc_threshold"
+        ),
+        "method_labels": [label for _key, label, _file in METHODS],
+    }
+    panel_info_consensus = {
+        "enabled": meta["consensus_enabled"],
+        "min_methods": meta["consensus_min_methods"],
+        "thresholds_source": meta["consensus_thresholds_source"],
+        "rule": CONSENSUS_RULE,
     }
     source_rows = build_sources_rows(
         panel, meta, options, input_records, counts, warnings
@@ -2347,7 +2589,8 @@ def _build_panel_outputs(*, root, out_dir, panel, selected, active_panel_ids,
                 for model in loaded_models:
                     for gid, rec in selected.items():
                         yield _build_de_row(
-                            rec, model, options["padj_threshold"], options["lfc_threshold"]
+                            rec, model, options["padj_threshold"], options["lfc_threshold"],
+                            consensus_policy=consensus_policy,
                         )
 
             _write_streaming_sheet(
@@ -2378,6 +2621,7 @@ def _build_panel_outputs(*, root, out_dir, panel, selected, active_panel_ids,
         "sheets": sheets,
         "counts": counts,
         "enrichment_rows_by_type": enrich_counts,
+        "consensus": panel_info_consensus,
         "warnings": warnings,
     }
     return panel_info, warnings
@@ -2523,6 +2767,26 @@ def generate_gene_panels(root, results_dir, *, out_dir=None, config=None,
             else:
                 child.unlink()
     out_dir.mkdir(parents=True, exist_ok=True)
+    consensus_policy = _panel_consensus_policy(
+        cfg, norm["padj_threshold"], norm["lfc_threshold"]
+    )
+    if consensus_policy.get("threshold_warning"):
+        warn(
+            "consensus_thresholds_ignored",
+            consensus_policy["threshold_warning"],
+            details={
+                "thresholds_source": consensus_policy["thresholds_source"],
+                "panel_padj_threshold": norm["padj_threshold"],
+                "panel_lfc_threshold": norm["lfc_threshold"],
+                "de_comparison_consensus_padj_cutoff": consensus_policy.get(
+                    "de_comparison_consensus_padj_cutoff"
+                ),
+                "de_comparison_consensus_lfc_cutoff": consensus_policy.get(
+                    "de_comparison_consensus_lfc_cutoff"
+                ),
+            },
+            severity="info",
+        )
     panel_options = {
         "padj_threshold": norm["padj_threshold"],
         "lfc_threshold": norm["lfc_threshold"],
@@ -2530,6 +2794,7 @@ def generate_gene_panels(root, results_dir, *, out_dir=None, config=None,
         "include_full_matrix": norm["include_full_matrix"],
         "max_excel_rows": norm["max_excel_rows"],
         "_results_dir": str(results_dir),
+        "_consensus_policy": consensus_policy,
     }
     panels_manifest = OrderedDict()
     all_files = []
@@ -2590,8 +2855,17 @@ def generate_gene_panels(root, results_dir, *, out_dir=None, config=None,
         "  <panel>_de_full.tsv.gz, <panel>_model_summary.tsv, <panel>_enrichment.tsv,",
         "  <panel>_cross_model_top.tsv, <panel>_families.tsv, <panel>_sources.tsv",
         "",
-        "Thresholds: padj < {p}; |log2FC| >= {l}; consensus: all3=3, majority2=2,",
-        "any=1, none=0 significant methods (DESeq2+apeglm, limma-voom, limma-trend).",
+        "Thresholds: padj < {p}; |log2FC| >= {l}; legacy consensus labels:",
+        "all3=3, majority2=2, any=1, none=0 significant methods.",
+        "Methods: " + ", ".join(label for _k, label, _f in METHODS) + ".",
+        "General consensus_status uses de_comparison.consensus.min_methods k = "
+        + str(consensus_policy["min_methods"])
+        + " (enabled=" + str(bool(consensus_policy["enabled"])).lower()
+        + "); statuses: robust_consensus, direction_conflict, method_disagreement,"
+        + " not_significant, insufficient_methods (thresholds source: "
+        + consensus_policy["thresholds_source"] + ").",
+        "Consensus across methods on the same samples measures estimator sensitivity,",
+        "not independent validation.",
         "Directions are relative to contrast numerator. Missing values are explicit NA.",
         "Panels are candidate filters (annotation/GO/InterPro), not function proof.",
         "",
@@ -2631,8 +2905,20 @@ def generate_gene_panels(root, results_dir, *, out_dir=None, config=None,
         "thresholds": {
             "padj_threshold": norm["padj_threshold"],
             "lfc_threshold": norm["lfc_threshold"],
-            "consensus": "all3=3 methods; majority2=2 methods; any=1 method; none=0",
+            "consensus": CONSENSUS_RULE,
+            "consensus_min_methods": consensus_policy["min_methods"],
+            "consensus_enabled": consensus_policy["enabled"],
+            "consensus_thresholds_source": consensus_policy["thresholds_source"],
+            "legacy_consensus_labels": (
+                "all3=3 significant methods; majority2=2; any=1; none=0; "
+                "all_available when >3 methods all significant; majority otherwise"
+            ),
         },
+        "consensus": consensus_policy,
+        "methods": [
+            {"key": key, "label": label, "output_file": filename}
+            for key, label, filename in METHODS
+        ],
         "options": {
             "padj_threshold": norm["padj_threshold"],
             "lfc_threshold": norm["lfc_threshold"],
@@ -2641,6 +2927,8 @@ def generate_gene_panels(root, results_dir, *, out_dir=None, config=None,
             "include_self_clusters": norm["include_self_clusters"],
             "include_full_matrix": norm["include_full_matrix"],
             "max_excel_rows": norm["max_excel_rows"],
+            "consensus_min_methods": consensus_policy["min_methods"],
+            "consensus_enabled": consensus_policy["enabled"],
         },
         "n_models": len(loaded_models),
         "models": [

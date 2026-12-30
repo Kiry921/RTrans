@@ -218,7 +218,17 @@ class ConfigValidationTests(unittest.TestCase):
             "padj_cutoff": 0.1,
             "lfc_cutoff": 0.5,
             "max_upset_intersections": 25,
+            "consensus": {
+                "enabled": True,
+                "min_methods": 3,
+                "padj_cutoff": 0.01,
+                "lfc_cutoff": 0.25,
+            },
         }
+        validate_workflow_config(cfg, ROOT)
+        cfg["de_comparison"]["consensus"] = {"enabled": False}
+        validate_workflow_config(cfg, ROOT)
+        cfg["de_comparison"]["consensus"] = {}
         validate_workflow_config(cfg, ROOT)
         cfg["steps"]["de_comparison"] = False
         validate_workflow_config(cfg, ROOT)
@@ -241,6 +251,30 @@ class ConfigValidationTests(unittest.TestCase):
             ("max_upset_zero", {"max_upset_intersections": 0},
              "de_comparison.max_upset_intersections"),
             ("not_mapping", "fast", "de_comparison"),
+            ("consensus_not_mapping", {"consensus": "yes"},
+             "de_comparison.consensus"),
+            ("consensus_null", {"consensus": None},
+             "de_comparison.consensus"),
+            ("consensus_unknown", {"consensus": {"unknown": 1}},
+             "de_comparison.consensus"),
+            ("consensus_enabled_type", {"consensus": {"enabled": "yes"}},
+             "de_comparison.consensus.enabled"),
+            ("consensus_min_zero", {"consensus": {"min_methods": 0}},
+             "de_comparison.consensus.min_methods"),
+            ("consensus_min_float", {"consensus": {"min_methods": 2.5}},
+             "de_comparison.consensus.min_methods"),
+            ("consensus_min_bool", {"consensus": {"min_methods": True}},
+             "de_comparison.consensus.min_methods"),
+            ("consensus_padj_zero", {"consensus": {"padj_cutoff": 0}},
+             "de_comparison.consensus.padj_cutoff"),
+            ("consensus_padj_high", {"consensus": {"padj_cutoff": 1.5}},
+             "de_comparison.consensus.padj_cutoff"),
+            ("consensus_padj_type", {"consensus": {"padj_cutoff": "0.05"}},
+             "de_comparison.consensus.padj_cutoff"),
+            ("consensus_lfc_zero", {"consensus": {"lfc_cutoff": 0}},
+             "de_comparison.consensus.lfc_cutoff"),
+            ("consensus_lfc_neg", {"consensus": {"lfc_cutoff": -1}},
+             "de_comparison.consensus.lfc_cutoff"),
         ]
         for label, value, needle in invalid_cases:
             with self.subTest(case=label):

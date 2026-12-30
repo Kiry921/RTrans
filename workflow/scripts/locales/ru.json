@@ -120,12 +120,12 @@
     "gp.h.sheets": "Листы книги",
     "gp.h.thresholds": "Пороги и консенсус методов",
     "gp.p.build": "Сборка: {created}. Моделей: {n_models}; генов панели: {n_genes}; строк DE_significant: {n_de_significant}; строк DE_full: {n_de_full} (лист DE_full {de_full_state}; порог max_excel_rows={max_excel_rows}).",
-    "gp.p.consensus": "consensus — точное число значимых методов: all3 = 3, majority2 = ровно 2, any = ровно 1, none = 0. Для фильтра «>= 2 методов» используйте булевы колонки is_majority2 / is_all3 / is_any.",
+    "gp.p.consensus": "consensus — устаревшие метки подсчитывают число значимых методов: all3 = 3, majority2 = ровно 2, any = ровно 1, none = 0 (all_available/majority при >3 методах); общий consensus_status классифицирует ген по доступным методам (robust_consensus, direction_conflict, method_disagreement, not_significant, insufficient_methods; см. consensus_min_methods/consensus_direction/n_methods_agreeing/is_robust_consensus). Для фильтра «>= 2 методов» используйте булевы колонки is_majority2 / is_all3 / is_any.",
     "gp.p.direction": "log2FC > 0 означает более высокий уровень в numerator, чем в denominator соответствующего контраста (колонки model_slug, numerator, denominator, effect_description). direction вычислен относительно numerator: up/down/mixed/none; direction_primary — знак DESeq2+apeglm (или первого доступного метода).",
     "gp.p.filter": "1) DE_significant: автофильтр model_slug = нужный контраст, затем is_majority2 = TRUE (или consensus = all3) и direction = up/down. 2) Genes: фильтр in_<panel> = TRUE, matched_by / panel_categories. 3) Enrichment: фильтр model_slug и padj < 0.05, при необходимости direction. 4) DE_full: полная матрица для произвольных порогов; отсутствующие значения — NA, не ноль.",
     "gp.p.limits": "Панель — тематический фильтр кандидатов по ключевым словам аннотации, GO и InterPro; она не доказывает функцию гена. Ортогруппа (OG...) — контекст гомологии, а не название функции; diamond_self_clusters — внутривидовые паралогичные кластеры, а не межвидовые ортогруппы. Проверяйте аннотацию, экспрессию и литературу.",
     "gp.p.sheets": "Genes — гены панели, аннотация, доказательства (annotation/GO/InterPro/explicit), семейства и категории in_<panel>. DE_significant — только строки ген×модель, значимые хотя бы одним методом. DE_full — все гены панели × все модели. Model_summary — сводка по моделям и топ релевантных терминов обогащения. Enrichment — FGSEA/ORA по терминам, релевантным панели, с leading edge. Cross_model_top — гены, отсортированные по числу моделей значимости. Gene_families — семейства и другие члены семейства в организме. Sources — параметры, версии, SHA-256 и счётчики строк.",
-    "gp.p.thresholds": "Значимость метода: finite padj < {padj} AND finite |log2FC| >= {lfc}. Методы: DESeq2 + apeglm (shrunken log2FC), limma-voom и limma-trend (unshrunken log2FC). Методы используют одни и те же образцы и не являются независимой валидацией.",
+    "gp.p.thresholds": "Значимость метода: finite padj < {padj} AND finite |log2FC| >= {lfc}. Методы (канонический реестр DE-методов): DESeq2 + apeglm (shrunken log2FC), limma-voom, limma-trend, edgeR QL F-test (unshrunken log2FC); используются только объявленные/доступные методы. Методы используют одни и те же образцы и не являются независимой валидацией.",
     "gp.warnings": "Предупреждения сборки",
     "qmd.m.head_decomp": "Сравнение DE-методов (de_comparison)",
     "qmd.m.head_enrichplot": "Современные визуализации обогащения (enrichplot)",
@@ -877,6 +877,9 @@
     "seg.s612": "<h3>Предупреждения</h3><ul>",
     "ui.locale_en": "English",
     "ui.locale_label": "Язык интерфейса",
-    "ui.locale_ru": "Русский"
+    "ui.locale_ru": "Русский",
+    "gp.p.consensus_status": "Общий consensus_status использует k = {k} значимых методов одного направления (consensus включён: {enabled}; источник порогов: {thresholds_source}). Согласие методов на одних и тех же образцах измеряет чувствительность к оценщику, а не независимую валидацию.",
+    "seg.s613": "; статус консенсуса: ",
+    "seg.s614": "Согласие методов на одних и тех же образцах измеряет чувствительность к оценщику, а не независимую валидацию."
   }
 }

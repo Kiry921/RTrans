@@ -82,8 +82,8 @@ assert_equal(inf_keys,
              c("deseq2_apeglm", "deseq2_mle", "limma_voom", "limma_trend", "edger_ql"),
              "inferential registry order")
 assert_equal(de_registry_consumer_keys("gene_panels", root = root),
-             c("deseq2_apeglm", "limma_voom", "limma_trend"),
-             "gene_panels consumer subset")
+             c("deseq2_apeglm", "limma_voom", "limma_trend", "edger_ql"),
+             "gene_panels consumer subset (issue #76 adds edgeR QL)")
 assert_equal(de_registry_consumer_keys("de_uncertainty", root = root),
              c("deseq2_apeglm", "limma_voom", "limma_trend", "edger_ql"),
              "de_uncertainty consumer subset")
