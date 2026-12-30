@@ -37,6 +37,17 @@ Across the workflow, missing or failed values are never silently replaced:
   `run_manifest.json` warnings/fallbacks.
 - Reports and HTML outputs are self-contained where documented; they are not
   a substitute for inspecting `*_issues.tsv`, warnings and manifests.
+- **Display vs analysis (issue #50):** localization changes only UI labels and
+  display formatting (English default; Russian selectable). Analytical values,
+  row ordering, NA semantics and machine-readable TSV/JSON stay unchanged;
+  Russian display grouping/decimal/date formats are presentation-only, while
+  machine outputs keep ISO/raw values.
+- **Shareable report copies (issue #52):** `reporting.redaction` is opt-in for
+  report copies/HTML; local raw `results/` tables stay untouched by default.
+  Redaction masks configured/auto-detected identifiers and phenotype fields in
+  tables, embedded JSON/chunks, tooltips/links and manifests, but is not a
+  substitute for access control and does not re-render raster plots (see
+  [report_redaction.md](report_redaction.md)).
 
 ## Differential expression (`modern_de` and legacy `de`)
 
@@ -105,6 +116,21 @@ thresholds overrides/definitions are written to `qc_thresholds.tsv`,
 metrics (Spearman, Cramér's V, correlation ratio η²) and z-score outlier flags
 are screening heuristics, not formal causal or hypothesis tests. Repeated
 metadata profiles/pairing candidates are informational.
+- **Optional sex-check and sample-identity diagnostics (issue #46):**
+  `qc.sex_check` is opt-in and uses validated X/Y marker panels only for
+  profiles that declare them (`human`, `mouse`); other organisms or missing
+  marker genes get explicit `not_applicable` status, never guessed markers or
+  silent human fallback. Biological sex metadata accepts only explicit
+  `male/m`/`female/f` tokens (`metadata_unavailable`/`metadata_ambiguous`
+  otherwise), reports `concordant`/`mismatched`/ambiguous states and never
+  removes or renames samples. `qc.sample_identity` is opt-in and flags
+  unexpected high-similarity/duplicate-expression pairs above configured
+  thresholds while excluding self-pairs and marking expected pairs (shared
+  metadata profile or paired subject) separately. Limitations: marker panels
+  depend on species/assembly/gene-ID symbols and are tissue/developmental-stage/
+  hormonal-status sensitive; sex-chromosome anomalies are not diagnosed;
+  identity checks use top-variable genes and cannot catch all swaps between
+  very similar samples/replicates/clones. Details: [qc_sex_swap.md](qc_sex_swap.md).
 
 ## Method comparison (`de_comparison`)
 
@@ -138,6 +164,12 @@ metadata profiles/pairing candidates are informational.
   measurements. This caveat is repeated in the HTML, manifest, Quarto reports
   and documentation.
 - Missing methods/genes are shown as explicit statuses/`NA`, not zero-filled.
+- **Offline inferential CI fixture (issue #55):** `benchmarks/profiles/ci_inferential.yaml`
+  (8 samples, 100 genes, 2 contrasts, 3 gene sets) exercises DESeq2/apeglm,
+  limma-voom/trend, fgsea/GSVA, stage manifests, direction checks and reports
+  through real Snakemake rules in the pinned lockfile job; it is a synthetic
+  contract fixture, not biological validation, and production/CI package patch
+  versions can differ.
 
 ## Excel workbooks (`de_excel`)
 
@@ -192,9 +224,25 @@ metadata profiles/pairing candidates are informational.
   `empty collection (0 pairs)` with real zero counts. Low enrichment may reflect
   incomplete annotation (e.g. a custom genome with only InterPro); coverage
   helps separate that from biological signal.
+- **Pins, provenance and checksummed bundles (issue #37):** organism profiles
+  may pin Ensembl release/URL/SHA-256, custom source URLs/checksums, GTF/
+  annotation TSV checksums, GO/KEGG/Plant Reactome/PLAZA/custom gene-set and
+  ID-mapping checksums; conflicting pins or mismatches are fatal
+  (`rtrans_pin_error`), while unpinned profiles remain compatible.
+  `annotation.manifest.json` records source URL/API, release/version, fetch
+  date, SHA-256 and tool versions for every generated collection plus
+  `provenance_policy`/`pins`. `bin/rtrans-annotation-bundle.py
+  export|import|verify` creates/restores checksummed offline bundles
+  (`rtrans.annotation_bundle/v1`) that reproduce a clean annotation cache
+  without network; pin drift policy and deliberate update steps are documented
+  in [annotation_reproducibility.md](annotation_reproducibility.md).
 - **Limitations:** coverage measures annotation completeness/mapping quality;
   it does not validate gene-level identifiers against external databases beyond
   declared sources and does not correct annotation bias in enrichment tests.
+  Provenance/checksums attest source identity and drift visibility, not
+  biological correctness; unpinned live sources may drift (recorded in the
+  manifest), and Ensembl release pins require a verifiable release token in
+  the resolved URL/filename.
 
 ## Gene search and gene card (`gene_lookup`)
 
@@ -290,6 +338,73 @@ metadata profiles/pairing candidates are informational.
 - **Limitations:** dashboard is a client-side viewer over capped/precomputed
   data, not a statistical reanalysis engine; browser interaction/accessibility
   is verified manually/server-side in addition to automated contract tests.
+
+## Reporting localization, redaction and verification tooling
+
+- **Localization (issue #50):** shared catalogs
+  `workflow/scripts/locales/{en,ru}.json` (`i18n.py`/`i18n.R`) provide English
+  default labels and selectable Russian translations for dashboard, overview,
+  gene lookup, annotation coverage/de_comparison HTML, Quarto reports, gene
+  panel README and CLI metadata. Reports record `locale`/`locale_version`/
+  `locale_catalog`; legacy configs remain English default. English-only
+  reports without Russian source strings (e.g. QC/cross-model/survival/time-
+  course) keep analytical/English labels; some gene-lookup JS runtime messages
+  remain English. See [localization.md](localization.md).
+- **Redaction (issue #52):** `reporting.redaction` (`enabled`, `mode:
+  local|share`, `sensitive_columns`, `identifier_columns`, `mask_columns`,
+  `auto_identifiers`, `mask_value`) redacts shareable copies of dashboard,
+  overview, gene lookup, publication, compare-runs, QC, annotation coverage,
+  de_comparison, cross-model, time-course, survival, batch-sensitivity and
+  Quarto reports; local raw results are untouched. Manifests/report_params
+  record the `redaction` policy/status/columns. Limitations: redaction is not
+  access control, raster PNG/PDF plots are not re-rendered, and arbitrary
+  free-text fields outside auto-detected/configured columns are not guaranteed
+  to be masked.
+- **Shared counts cache (issues #10/#35/#59):** `counts.cache: auto` now uses
+  an adaptive threshold (`counts.cache_auto_max_bytes`, default 1 MiB): below
+  it, validated counts are read directly (`status="bypassed"`, no fingerprint/
+  publication/cache-directory creation); at/above it the normal cache with
+  integrity checks/fallback is used. Explicit `on` forces cache read/publish
+  (fail loudly), `off` bypasses cache; `cache_summary`/manifests record
+  `bypassed`/`auto_policy` decisions. Large disjoint/single-consumer workloads
+  may still be slower with cache and are documented as candidates for `off`;
+  see [cache_management.md](cache_management.md) and measured baseline
+  `benchmarks/baselines/counts_cache_auto_policy.yaml`.
+- **Real-data reference baseline (issues #42/#56):**
+  `tests/reference/real_atlant_2026/baseline.json` stores the verified Atlant
+  184-library/13-model reference metrics with refresh policy; raw data is not
+  committed. `tests/reference/refresh_real_atlant_baseline.py` rebuilds it and
+  compares against the previous baseline; `bin/check_release_readiness.py
+  --require-fresh` exposes stale baselines pre-release. Coverage limits remain:
+  no survival/time-course (metadata absent), fixed subject effects, and
+  annotation-cache origin recorded in the manifest.
+
+## Batch-effect sensitivity analysis (`batch_sensitivity`, opt-in)
+
+**Status:** opt-in; requires explicit `batch_sensitivity:` config; does not
+change the default DAG or auto-correct counts.
+
+- **Workflows (issue #45):** side-by-side per-gene OLS sensitivity on
+  `log2(CPM+1)` for `unadjusted`, `known_batch` (known batch columns as design
+  covariates), optional `surrogate` (`residual_svd` deterministic base-R SVD or
+  `sva::svaseq` with fixed seed/recorded version) and `batch_surrogate`
+  models on the same complete samples. Confounding of known batch with the
+  tested effect is reported via Cramér's V / eta²; full confounding makes the
+  adjusted model rank-deficient/non-estimable explicitly.
+- **Guards:** surrogate estimation checks min samples, missingness fraction,
+  confounded/rank-deficient designs, residual degrees of freedom, requested
+  vs available rank, variance threshold, `max_surrogates` and package
+  availability; failed guards produce explicit statuses and no surrogate model.
+- **No silent adjustments:** counts are never modified (`counts_modified=false`
+  in manifest); batch/surrogate terms are design covariates only. Samples with
+  missing metadata/zero library are excluded explicitly in issue/sample tables,
+  never imputed. Outputs include side-by-side sensitivity summary, per-gene
+  effects, design/confounding/diagnostics tables, offline HTML and manifest.
+- **Limitations:** this is a sensitivity screen, not a replacement for
+  DESeq2/limma inference; it does not select a "correct" adjustment
+  automatically, does not over-correct, and should be used with known batch in
+  `modern_de` model formulas when design is known in advance. See
+  [batch_effects.md](batch_effects.md).
 
 ## WGCNA
 
@@ -487,11 +602,23 @@ configuration, outputs and caveats are in
   DIAMOND executable are reported explicitly (`skipped (...)`), never silently
   substituted. Set lineage/provenance is recorded in
   `annotation.manifest.json`/`annotation_coverage`.
-- **Benchmark tooling (issues #11/#33):** fixture profiles, `benchmark_summary`
-  and counts-cache benchmarks are optional/exploratory and outside `all`.
-  Measured baselines are observations on a specific server/date/environment;
-  requested resource defaults are not guaranteed runtimes. Unattributable
-  timings are excluded from aggregates with explicit issues.
+- **Benchmark tooling (issues #11/#33/#59):** fixture profiles,
+  `benchmark_summary` and counts-cache benchmarks are optional/exploratory and
+  outside `all`. Measured baselines are observations on a specific
+  server/date/environment; requested resource defaults are not guaranteed
+  runtimes. Unattributable timings are excluded from aggregates with explicit
+  issues.
+- **Realistic validation of experimental tools (issue #58):** time-course
+  concordance vs limma-trend on a deterministic realistic longitudinal
+  synthetic fixture (`docs/validation/time_course_realistic_*`), power analysis
+  benchmarks vs independent analytic Monte-Carlo/edgeR references
+  (`docs/power_validation.md`, `docs/validation/power_*`), and featureCounts
+  adapter validation on realistic matrix/per-sample/annotation-version edge
+  cases (`docs/featurecounts_validation.md`) are reproducible offline
+  validation artifacts. They remain **experimental / pending review**, based on
+  synthetic realistic fixtures (not external biological datasets), and
+  explicitly report discrepancies/limits rather than promoting tools to
+  production.
 
 ## Feasibility-only modules
 

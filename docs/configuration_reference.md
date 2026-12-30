@@ -24,6 +24,10 @@ python bin/gen_config_reference.py --check
 | `wgcna_groups` | no | `string` \| `null` |  |
 | `analyses_groups` | no | `string` \| `null` |  |
 | `excel_reports` | no | `boolean` | `true` |
+| `locale` | no | `string` | `"en"` |
+| `ui` | no | `object` |  |
+| `reports` | no | `object` |  |
+| `reporting` | no | `object` |  |
 | `merge_samples_separator` | no | `string` \| `null` |  |
 | `paired` | no | `object` \| `null` |  |
 | `counts` | yes | `object` |  |
@@ -53,6 +57,7 @@ python bin/gen_config_reference.py --check
 | `de_excel` | no | `object` |  |
 | `survival` | no | `object` |  |
 | `time_course` | no | `object` |  |
+| `batch_sensitivity` | no | `object` |  |
 | `run_manifest` | no | `object` |  |
 | `consistency` | no | `object` |  |
 
@@ -99,15 +104,69 @@ Root schema constraints:
 - **Type:** `string` | `null`
 - **Description:** Optional local path or URL to the organism protein FASTA used by shared-family-database DIAMOND projection and de novo clustering.
 
+#### `organism.annotation_tsv`
+
+- **Type:** `string` | `object` | `null`
+- **Description:** Optional external annotation table (local path or URL, or a mapping {path|url, sha256?, release?}) with gene_id/symbol/ description/biotype/entrez columns. Pin its checksum with organism.annotation_tsv_sha256 or organism.pins for reproducible runs (issue #37).
+
+#### `organism.annotation_tsv_sha256`
+
+- **Type:** `string` | `null`
+- **Description:** Optional SHA-256 checksum pin for organism.annotation_tsv (64 hex characters). A mismatch is a fatal annotation pin error.
+
+#### `organism.pins`
+
+- **Type:** `object` | `null`
+- **Constraints:** additionalProperties: not allowed
+- **Description:** Explicit external-resource pins for reproducible annotation runs (issue #37). Pins are verified before use; a checksum or release mismatch is a fatal error (never a silent fallback). Unpinned sources are still recorded in annotation.manifest.json with observed URL/release/fetch date/SHA-256 for drift detection. Inline keys (ensembl.release, ensembl.sha256, annotation_tsv_sha256) are accepted as aliases; conflicting inline and pins values are rejected.
+
+##### `organism.pins.ensembl_release`
+
+- **Type:** `string` | `integer` | `null`
+- **Description:** Ensembl (or Ensembl Genomes) release number, e.g. "115" or "release-115". Switches Ensembl FTP URLs from current/ to release-<N>/ and fails if the listing/file does not match.
+
+##### `organism.pins.ensembl_url`
+
+- **Type:** `string` | `null`
+- **Description:** Explicit Ensembl/custom GTF (or archive) URL pin. For custom sources a conflicting ensembl.url is an error.
+
+##### `organism.pins.ensembl_sha256`
+
+- **Type:** `string` | `null`
+- **Description:** SHA-256 pin of the custom/local Ensembl GTF or archive (64 hex characters).
+
+##### `organism.pins.annotation_tsv_sha256`
+
+- **Type:** `string` | `null`
+- **Description:** SHA-256 pin of the external annotation table.
+
+##### `organism.pins.urls`
+
+- **Type:** `object` | `null`
+- **Constraints:** additionalProperties schema: `{"type": ["string", "null"]}`
+- **Description:** Explicit URL pins keyed by source id (ensembl, annotation_tsv, plant_reactome, go_gaf, go_tsv, or a custom_gene_sets/ id_mappings id). Conflicting profile URLs are an error.
+
+##### `organism.pins.sha256`
+
+- **Type:** `object` | `null`
+- **Constraints:** additionalProperties schema: `{"type": ["string", "null"]}`
+- **Description:** SHA-256 pins keyed by source id, custom collection/mapping id or exact source URL (e.g. kegg_link, plant_reactome, wikipathways, "https://.../go.gaf.gz").
+
+##### `organism.pins.release`
+
+- **Type:** `object` | `null`
+- **Constraints:** additionalProperties schema: `{"type": ["string", "integer", "null"]}`
+- **Description:** Release/version labels keyed by source id (ensembl, kegg, go, plant_reactome, plaza, wikipathways, or a custom collection/ mapping id). Recorded in annotation.manifest.json; verified where the source exposes an observable release (Ensembl, WikiPathways).
+
 #### `organism.custom_gene_sets`
 
 - **Type:** `array` | `object` | `null`
-- **Description:** Declarative custom TERM2GENE/GMT collections (issue #28): list of {id, format: gmt|term2gene, path|url, ... columns ..., id_map?}. Validated by the custom_annotation_config check; local files are declared inputs of annotation_resources.
+- **Description:** Declarative custom TERM2GENE/GMT collections (issue #28): list of {id, format: gmt|term2gene, path|url, ..., sha256?, release?}. Optional sha256 pins the source file checksum (issue #37); a mismatch is a fatal pin error. Validated by the custom_annotation_config check; local files are declared inputs of annotation_resources.
 
 #### `organism.id_mappings`
 
 - **Type:** `array` | `object` | `null`
-- **Description:** Declarative source->target ID/orthology mappings (issue #28): list of {id, method: table|diamond, ...}. For diamond, query_fasta is the source/reference proteome and subject_fasta the target organism proteome.
+- **Description:** Declarative source->target ID/orthology mappings (issue #28): list of {id, method: table|diamond, ...}. For diamond, query_fasta is the source/reference proteome and subject_fasta the target organism proteome. Optional sha256 (table source) or query_sha256/subject_sha256 (diamond FASTAs) and release pins are supported for reproducible runs (issue #37).
 
 #### `organism.id_mapping`
 
@@ -169,6 +228,154 @@ Root schema constraints:
 - **Required:** no
 - **Type:** `boolean`
 - **Default:** `true`
+
+### `locale`
+
+- **Required:** no
+- **Type:** `string`
+- **Default:** `"en"`
+- **Constraints:** enum: `"en"`, `"ru"`
+- **Description:** UI/report locale (issue #50). English (`en`) is the default; Russian (`ru`) is a selectable translation. Equivalent selectors `ui.locale` and `reports.locale` are also accepted; CLI entry points accept `--locale`. The selected locale, catalog version and catalog path are recorded in generated report manifests (`locale`, `locale_version`, `locale_catalog`).
+
+### `ui`
+
+- **Required:** no
+- **Type:** `object`
+- **Constraints:** additionalProperties: not allowed
+- **Description:** Interface/report presentation options (issue
+
+#### `ui.locale`
+
+- **Type:** `string`
+- **Default:** `"en"`
+- **Constraints:** enum: `"en"`, `"ru"`
+- **Description:** UI/report language (`en` default, `ru` translation).
+
+### `reports`
+
+- **Required:** no
+- **Type:** `object`
+- **Constraints:** additionalProperties: not allowed
+- **Description:** Quarto/HTML report presentation options (issue
+
+#### `reports.locale`
+
+- **Type:** `string`
+- **Default:** `"en"`
+- **Constraints:** enum: `"en"`, `"ru"`
+- **Description:** Report language (`en` default, `ru` translation).
+
+### `reporting`
+
+- **Required:** no
+- **Type:** `object`
+- **Constraints:** additionalProperties: not allowed
+- **Description:** Reporting/export presentation options (issue #52). `reporting.redaction` (or shorthand `reporting.share_mode` + `sensitive_columns` / `identifier_columns` / `mask_columns`) controls sensitive-metadata redaction of generated report copies (HTML, embedded JSON/chunks, publication copies). Local raw machine-readable results under `results/` are never modified. Default mode is local/disabled. Redaction is not a substitute for access control; see docs/report_redaction.md.
+
+#### `reporting.redaction`
+
+- **Type:** `object`
+- **Constraints:** additionalProperties: not allowed
+- **Description:** Sensitive-metadata redaction policy for report outputs.
+
+##### `reporting.redaction.enabled`
+
+- **Type:** `boolean`
+- **Default:** `false`
+- **Description:** Enable redaction of generated report copies. Default false (local reports unchanged). `mode: share` also enables redaction.
+
+##### `reporting.redaction.mode`
+
+- **Type:** `string`
+- **Default:** `"local"`
+- **Constraints:** enum: `"local"`, `"share"`
+- **Description:** `local` (default; no redaction) or `share` (redact sample IDs and selected sensitive metadata from report copies).
+
+##### `reporting.redaction.share_mode`
+
+- **Type:** `boolean`
+- **Default:** `false`
+- **Description:** Shorthand alias that forces share mode (`mode` set to `share`).
+
+##### `reporting.redaction.sensitive_columns`
+
+- **Type:** `array`
+- **Default:** `[]`
+- **Constraints:** uniqueItems: true
+- **Description:** Explicit sample-metadata/table columns whose values are masked with `mask_value` in report copies (e.g. clinical/phenotype fields such as patient status).
+- **Array items:** `string`
+
+##### `reporting.redaction.mask_columns`
+
+- **Type:** `array`
+- **Default:** `[]`
+- **Constraints:** uniqueItems: true
+- **Description:** Alias merged into `sensitive_columns`.
+- **Array items:** `string`
+
+##### `reporting.redaction.identifier_columns`
+
+- **Type:** `array`
+- **Default:** `[]`
+- **Constraints:** uniqueItems: true
+- **Description:** Explicit identifier columns whose values are consistently replaced by stable pseudonyms (`REDACTED_<COLUMN>_001`, ...).
+- **Array items:** `string`
+
+##### `reporting.redaction.auto_identifiers`
+
+- **Type:** `boolean`
+- **Default:** `true`
+- **Description:** In share mode, also detect sample identifiers and safe default sensitive metadata columns (subject/patient/donor/individual/ participant/clinical/phenotype/diagnosis/disease/medical/health/ sex/gender/age/bmi/race/ethnicity and *_id columns) while keeping analysis fields such as Condition/Batch/gene_id/model/method.
+
+##### `reporting.redaction.mask_value`
+
+- **Type:** `string`
+- **Default:** `"[REDACTED]"`
+- **Constraints:** minLength: `1`
+- **Description:** Replacement text for masked sensitive cell values.
+
+#### `reporting.share_mode`
+
+- **Type:** `boolean`
+- **Default:** `false`
+- **Description:** Shorthand forcing share mode in `reporting.redaction`.
+
+#### `reporting.enabled`
+
+- **Type:** `boolean`
+- **Description:** Shorthand for `reporting.redaction.enabled`.
+
+#### `reporting.mode`
+
+- **Type:** `string`
+- **Constraints:** enum: `"local"`, `"share"`
+- **Description:** Shorthand for `reporting.redaction.mode`.
+
+#### `reporting.sensitive_columns`
+
+- **Type:** `array`
+- **Constraints:** uniqueItems: true
+- **Description:** Shorthand merged into `reporting.redaction.sensitive_columns`.
+- **Array items:** `string`
+
+#### `reporting.identifier_columns`
+
+- **Type:** `array`
+- **Constraints:** uniqueItems: true
+- **Description:** Shorthand merged into `reporting.redaction.identifier_columns`.
+- **Array items:** `string`
+
+#### `reporting.mask_columns`
+
+- **Type:** `array`
+- **Constraints:** uniqueItems: true
+- **Description:** Shorthand merged into `reporting.redaction.mask_columns`.
+- **Array items:** `string`
+
+#### `reporting.auto_identifiers`
+
+- **Type:** `boolean`
+- **Description:** Shorthand for `reporting.redaction.auto_identifiers`.
 
 ### `merge_samples_separator`
 
@@ -245,7 +452,15 @@ Root schema constraints:
 - **Type:** `string`
 - **Default:** `"auto"`
 - **Constraints:** enum: `"auto"`, `"on"`, `"off"`
-- **Description:** Shared validated raw-counts cache under resources/cache/counts/ (issue #10): "auto" (default; read/publish cache, fall back to the direct validated read with an explicit warning/status if the cache entry is invalid or cannot be published), "on" (require a valid cache read/publish; fail instead of falling back) or "off" (direct validated read only, no cache reads/writes). Lifecycle tooling (issue #35): `python bin/rtrans-cache.py list|info|prune` (dry-run by default, TTL/size/entry LRU policies, atomic deletion and in-use lock protection); run_manifest records `cache_summary` footprint and hit/miss savings. Recommended: keep `auto` for multi-model/QC/WGCNA runs and cross-run reuse; use `"off"` for one-off single-consumer or small disjoint workloads (see docs/cache_management.md).
+- **Description:** Shared validated raw-counts cache under resources/cache/counts/ (issues #10/#35/#59): "auto" (default; adaptive policy: inputs below `cache_auto_max_bytes`, 1 MiB by default, bypass the cache with a direct validated read and status="bypassed" to avoid fingerprint/ publication overhead without reuse; larger inputs read/publish the cache and fall back to the direct validated read with an explicit warning/status if the cache entry is invalid or cannot be published), "on" (explicitly always use/require a valid cache read/publish regardless of size; fail instead of falling back) or "off" (direct validated read only, no cache reads/writes). Lifecycle tooling (issue #35): `python bin/rtrans-cache.py list|info|prune` (dry-run by default, TTL/size/entry LRU policies, atomic deletion and in-use lock protection); run_manifest records `cache_summary` footprint and hit/miss/bypassed savings. Recommended: keep `auto` for multi-model/QC/WGCNA runs and cross-run reuse; use `"on"` to force caching on small inputs, or `"off"` for explicit one-off direct reads (see docs/cache_management.md).
+
+#### `counts.cache_auto_max_bytes`
+
+- **Required:** no
+- **Type:** `integer`
+- **Default:** `1048576`
+- **Constraints:** minimum: `0`
+- **Description:** Adaptive `counts.cache: auto` threshold in bytes for total input count-file size (issue #59). Inputs strictly below this threshold use a direct validated read without cache fingerprinting or publication (status="bypassed"); inputs at/above it use the normal cache lookup/publish/fallback path. `0` disables the bypass (restores always-on cache behavior in auto mode); explicit `counts.cache: "on"` always uses the cache regardless of this value. Documented default: 1048576 (1 MiB), based on the small/medium/larger benchmarks in docs/cache_management.md.
 
 ### `models`
 
@@ -536,6 +751,10 @@ Root schema constraints:
 
 - **Type:** `boolean`
 
+#### `steps.batch_sensitivity`
+
+- **Type:** `boolean`
+
 #### `steps.run_manifest`
 
 - **Type:** `boolean`
@@ -717,6 +936,63 @@ Root schema constraints:
 - **Type:** `array`
 - **Array items:** `string`
 
+#### `qc.sex_check`
+
+- **Type:** `object` | `null`
+- **Constraints:** additionalProperties: not allowed
+- **Description:** Opt-in organism-aware biological-sex marker check (issue #46). Disabled by default (`enabled: false`), which leaves existing QC outputs and warnings unchanged. Uses validated X/Y marker panels from workflow/organisms.yaml only for profiles that declare `sex_markers.status: validated` (currently human and mouse); other organisms/profiles report explicit `not_applicable` (never guessed markers). Marker gene IDs must match count-matrix gene IDs exactly (no fuzzy mapping). When enabled, results are written to sex_check.tsv, qc_thresholds.tsv, qc.manifest.json and qc_report.html. Discordant/ambiguous samples are flagged but never removed or relabeled.
+
+##### `qc.sex_check.enabled`
+
+- **Type:** `boolean`
+- **Default:** `false`
+- **Description:** Master opt-in switch (default false).
+
+##### `qc.sex_check.biological_sex_column`
+
+- **Type:** `string` | `null`
+- **Description:** Optional samples-table column with recorded biological sex. Accepted values (case-insensitive) are male/m and female/f; empty values are reported as missing/unavailable and any other token is reported as ambiguous (never silently coerced). The column is never inferred from sample names.
+
+##### `qc.sex_check.min_marker_log2_cpm`
+
+- **Type:** `number`
+- **Default:** `1.0`
+- **Constraints:** minimum: `0`
+- **Description:** Minimum marker score (log2(CPM+1)) required as evidence for a sex call on the X or Y marker set.
+
+##### `qc.sex_check.min_call_margin`
+
+- **Type:** `number`
+- **Default:** `1.0`
+- **Constraints:** minimum: `0`
+- **Description:** Minimum difference (log2(CPM+1) units) between the dominant and opposite marker score required for a male/female call; smaller differences produce an explicit ambiguous call.
+
+#### `qc.sample_identity`
+
+- **Type:** `object` | `null`
+- **Constraints:** additionalProperties: not allowed
+- **Description:** Opt-in sample-identity / duplicate-expression diagnostic (issue #46). Disabled by default (`enabled: false`), leaving existing QC outputs and warnings unchanged. Evaluates unordered sample pairs from the sample-sample Pearson correlation on selected top-variable genes (self-pairs excluded) and flags high-similarity unexpected pairs and duplicate-expression pairs in warning_summary.tsv, sample_identity_pairs.tsv, qc_thresholds.tsv, qc.manifest.json and qc_report.html. Expected pairs (identical metadata profile or shared paired.subject_column) are reported separately. Samples are never removed, merged or relabeled.
+
+##### `qc.sample_identity.enabled`
+
+- **Type:** `boolean`
+- **Default:** `false`
+- **Description:** Master opt-in switch (default false).
+
+##### `qc.sample_identity.high_similarity_threshold`
+
+- **Type:** `number`
+- **Default:** `0.98`
+- **Constraints:** minimum: `0`; maximum: `1`
+- **Description:** Correlation threshold for high-similarity pair warnings (unexpected pairs are warnings; expected pairs are informational).
+
+##### `qc.sample_identity.duplicate_threshold`
+
+- **Type:** `number`
+- **Default:** `0.999`
+- **Constraints:** minimum: `0`; maximum: `1`
+- **Description:** Correlation threshold for duplicate-expression warnings. Must be >= high_similarity_threshold.
+
 ### `de_comparison`
 
 - **Required:** no
@@ -790,6 +1066,12 @@ Root schema constraints:
 - **Default:** `3000`
 - **Constraints:** minimum: `10`
 - **Description:** Maximum rows embedded per declared table (total_rows, shown_rows, truncated and selection are recorded)
+
+#### `dashboard.locale`
+
+- **Type:** `string`
+- **Constraints:** enum: `"en"`, `"ru"`
+- **Description:** Optional dashboard-only locale override (`en` default, `ru`).
 
 ### `gene_panels`
 
@@ -1422,6 +1704,12 @@ Root schema constraints:
 - **Constraints:** minimum: `1`
 - **Description:** Maximum family membership rows embedded for family cards.
 
+#### `overview.locale`
+
+- **Type:** `string`
+- **Constraints:** enum: `"en"`, `"ru"`
+- **Description:** Optional overview-only locale override (`en` default, `ru`).
+
 ### `de_excel`
 
 - **Required:** no
@@ -1776,6 +2064,143 @@ Root schema constraints:
 - **Default:** `20`
 - **Constraints:** minimum: `1`
 - **Description:** Number of top genes shown in the HTML report (full TSV tables are not truncated).
+
+### `batch_sensitivity`
+
+- **Required:** no
+- **Type:** `object`
+- **Constraints:** additionalProperties: not allowed; required: `"effect"`
+- **Description:** Opt-in explicit batch-effect modelling and sensitivity configuration (issue #45, step steps.batch_sensitivity / target batch_sensitivity_all). Declares the tested categorical effect (factor/numerator/denominator), known batch/technical covariates (batch_columns) and optional guarded surrogate-variable estimation (surrogates). Counts and expression values are never modified or batch-corrected: known batch columns and estimated surrogate factors are added as design covariates only in adjusted models, and every unadjusted vs adjusted comparison, guard status and limitation is recorded in results/batch_sensitivity/ (TSVs, standalone HTML report, manifest). Without a `batch_sensitivity:` block the step is skipped with skip reason `not_configured`.
+
+#### `batch_sensitivity.effect`
+
+- **Required:** yes
+- **Type:** `object`
+- **Constraints:** additionalProperties: not allowed; required: `"factor"`, `"numerator"`, `"denominator"`
+- **Description:** Explicit tested effect: categorical factor with numerator vs denominator levels (contrast numerator - denominator; never inferred).
+
+##### `batch_sensitivity.effect.factor`
+
+- **Required:** yes
+- **Type:** `string`
+- **Constraints:** minLength: `1`
+
+##### `batch_sensitivity.effect.numerator`
+
+- **Required:** yes
+- **Type:** `string`
+- **Constraints:** minLength: `1`
+
+##### `batch_sensitivity.effect.denominator`
+
+- **Required:** yes
+- **Type:** `string`
+- **Constraints:** minLength: `1`
+
+#### `batch_sensitivity.batch_columns`
+
+- **Required:** no
+- **Type:** `array`
+- **Default:** `[]`
+- **Constraints:** uniqueItems: true
+- **Description:** Known batch/technical covariate columns included as fixed-effect covariates in adjusted designs only (~ effect + batch_columns). Categorical columns use reference_levels or an alphabetical reference; numeric columns are continuous per unit. Constant or empty columns are excluded explicitly and recorded. Must not include the tested effect factor.
+- **Array items:** `string`
+
+#### `batch_sensitivity.reference_levels`
+
+- **Required:** no
+- **Type:** `object`
+- **Constraints:** additionalProperties schema: `{"minLength": 1, "type": "string"}`
+- **Description:** Optional explicit reference level per categorical predictor (tested effect factor or batch_columns), mapping column -> level.
+
+#### `batch_sensitivity.surrogates`
+
+- **Required:** no
+- **Type:** `object`
+- **Constraints:** additionalProperties: not allowed
+- **Description:** Optional surrogate-variable estimation. Disabled by default (enabled: false); requires explicit opt-in and passes explicit guards (min samples, missingness, confounded design, rank, residual df, requested count/variance threshold, package availability). residual_svd is deterministic base-R SVD of reduced-model residuals; sva uses sva::svaseq with an explicit seed and no silent fallback between methods. Guarded/failed estimation produces explicit status and no surrogate model.
+
+##### `batch_sensitivity.surrogates.enabled`
+
+- **Type:** `boolean`
+- **Default:** `false`
+
+##### `batch_sensitivity.surrogates.method`
+
+- **Type:** `string`
+- **Default:** `"residual_svd"`
+- **Constraints:** enum: `"residual_svd"`, `"sva"`
+
+##### `batch_sensitivity.surrogates.n_surrogates`
+
+- **Type:** `integer` | `null`
+- **Constraints:** minimum: `1`
+- **Description:** Explicit number of surrogate variables to use (must be <= max_surrogates and available residual rank/df); when null, residual_svd selects components with variance proportion >= variance_threshold up to max_surrogates and sva::svaseq selects its own count (guarded by max_surrogates).
+
+##### `batch_sensitivity.surrogates.max_surrogates`
+
+- **Type:** `integer`
+- **Default:** `2`
+- **Constraints:** minimum: `1`
+
+##### `batch_sensitivity.surrogates.variance_threshold`
+
+- **Type:** `number`
+- **Default:** `0.5`
+- **Constraints:** maximum: `1`; exclusiveMinimum: `0`
+- **Description:** Minimum variance proportion of a residual SVD component for automatic selection when n_surrogates is null (residual_svd).
+
+##### `batch_sensitivity.surrogates.seed`
+
+- **Type:** `integer`
+- **Default:** `1`
+- **Description:** Seed recorded and used for sva::svaseq reproducibility.
+
+#### `batch_sensitivity.padj_threshold`
+
+- **Required:** no
+- **Type:** `number`
+- **Default:** `0.05`
+- **Constraints:** maximum: `1`; exclusiveMinimum: `0`
+
+#### `batch_sensitivity.lfc_threshold`
+
+- **Required:** no
+- **Type:** `number`
+- **Default:** `1.0`
+- **Constraints:** minimum: `0`
+
+#### `batch_sensitivity.min_samples`
+
+- **Required:** no
+- **Type:** `integer`
+- **Default:** `6`
+- **Constraints:** minimum: `3`
+- **Description:** Minimum complete samples required after explicit exclusions.
+
+#### `batch_sensitivity.min_residual_df`
+
+- **Required:** no
+- **Type:** `integer`
+- **Default:** `3`
+- **Constraints:** minimum: `1`
+- **Description:** Minimum residual degrees of freedom required for fitted designs and after adding surrogate variables (guard).
+
+#### `batch_sensitivity.max_missing_fraction`
+
+- **Required:** no
+- **Type:** `number`
+- **Default:** `0.2`
+- **Constraints:** minimum: `0`; exclusiveMaximum: `1`
+- **Description:** Guard: maximum fraction of samples with missing effect/batch metadata that may be excluded explicitly; exceeding it is a fatal data guard.
+
+#### `batch_sensitivity.confounding_threshold`
+
+- **Required:** no
+- **Type:** `number`
+- **Default:** `0.8`
+- **Constraints:** minimum: `0`; maximum: `1`
+- **Description:** Association threshold (Cramer's V or eta^2) at which batch-effect association is flagged; complete confounding is flagged at >= 0.999 or deterministic/nested level mapping.
 
 ### `run_manifest`
 

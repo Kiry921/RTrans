@@ -27,22 +27,33 @@ Snakefile                         entry point; configfile + include workflow rul
 workflow/rules/*.smk              Snakemake rules and target aliases (all, *_all)
 workflow/scripts/                 step CLIs, R helpers, Python modules, rtrans_core/
 workflow/scripts/rtrans_core/     reusable Python core: hashing/IO/paths/tables/
-                                  metadata/numbers/text/time/lock_parse/env_lock (#30)
+                                  metadata/numbers/text/time/lock_parse/env_lock/cache
+                                  + cache_adapter (shared cache CLI view) + annotation_bundle (#30/#37/#57)
+workflow/scripts/rtrans_cli/      decomposed rtrans CLI commands (validate/plan/run/status/report/cache) (#57)
+workflow/scripts/*_lib/           decomposed library packages for compare_runs/publication/
+                                  de_excel/power_analysis with compatibility shims (#57)
 workflow/scripts/step_registry.py single source of truth for steps, flags, defaults,
                                   expected manifests/reports/publication outputs (#30)
 workflow/scripts/design_spec.R    canonical R design/formula/contrast/estimability (#30)
+workflow/scripts/i18n.py, i18n.R, locales/{en,ru}.json  locale catalogs + safe formatting (#50)
+workflow/scripts/report_redaction.py, report_redaction.R  opt-in shareable-report redaction (#52)
+workflow/scripts/annotation_resources.R pin/provenance layer (#37)
+workflow/scripts/batch_sensitivity.R, batch_sensitivity_metadata.py  opt-in batch sensitivity (#45)
 workflow/scripts/analysis_plan.py unified organism-aware plan (analysis_plan.json)
 workflow/scripts/gene_families.py external gene-family providers + cache/normalized tables (#60)
 workflow/scripts/overview.py, overview_template.html unified results/index.html overview + findings (#61)
 workflow/scripts/config_validation.py strict config + metadata validation
 workflow/schemas/config.schema.yaml JSON Schema for config.yaml
-workflow/organisms.yaml           organism profiles and annotation sources
+workflow/organisms.yaml           organism profiles, annotation sources + validated QC markers
 workflow/envs/                    production pinned yaml+explicit lock; CI envs
-bin/                              CLI utilities/checks, Excel->YAML converter, rtrans
-benchmarks/                       fixture profiles, runner, resource defaults/baselines
+bin/                              CLI utilities/checks, Excel->YAML converter, rtrans,
+                                  rtrans-annotation-bundle.py, check_release_readiness.py
+benchmarks/                       fixture profiles (ci_smoke/ci_inferential), runner,
+                                  resource defaults/baselines/validation scripts
 reports/model_report.qmd, summary_report.qmd  Quarto report templates
-tests/                            Python unittest suites and R integration tests
-docs/                             user/configuration/methods/developer docs + journal
+tests/                            Python unittest suites, R integration tests, fixtures,
+                                  reference baselines (real_atlant, bioc, repo plan)
+docs/                             user/configuration/methods/developer docs, validation + journal
 ```
 
 ### Execution model and invariants
@@ -79,6 +90,44 @@ docs/                             user/configuration/methods/developer docs + jo
   or model error) therefore preserves the previous valid outputs, stage/final
   manifests and RDS state, and staging directories are removed on failure;
   manifests are replaced atomically via sibling temp files.
+- **Annotation pins and bundles (issue #37).** `annotation_resources.R`
+  validates explicit release/URL/checksum pins from organism profiles/custom
+  sources (fatal `rtrans_pin_error` on mismatch/conflict, backward-compatible
+  unpinned profiles), records URL/API, release/version, fetch date, SHA-256 and
+  tool versions per collection in `annotation.manifest.json`, and supports
+  checksummed offline export/import via `bin/rtrans-annotation-bundle.py` and
+  `rtrans_core.annotation_bundle` (`rtrans.annotation_bundle/v1`). Pin drift
+  policy: `docs/annotation_reproducibility.md`.
+- **Adaptive counts cache (issue #59).** `counts.cache: auto` measures input
+  file bytes before fingerprinting; inputs below `counts.cache_auto_max_bytes`
+  (default 1 MiB, configurable) use direct validated read with
+  `status="bypassed"`, `auto_policy` and no cache publication/directory
+  creation; at/above threshold the cached path with fingerprint/integrity/
+  fallback is used. Explicit `on`/`off` semantics, in-use locks and
+  `cache_summary`/`bypassed` fields are preserved; `bin/rtrans.py cache` and
+  `bin/rtrans-cache.py` share the `rtrans_core.cache` adapter (#57).
+- **Reporting localization and redaction (issues #50/#52).** Shared catalogs
+  `workflow/scripts/locales/{en,ru}.json` with `i18n.py`/`i18n.R` provide
+  English default labels and selectable Russian translations, locale-safe
+  number/date display formatting and `locale`/`locale_version`/`locale_catalog`
+  metadata in report manifests/params. `reporting.redaction` (default off)
+  redacts configured/auto-detected sensitive identifiers and phenotype fields
+  in report copies/HTML/embedded JSON/chunks/tooltips/links while keeping local
+  raw `results/` intact; manifests/report_params record `redaction` status and
+  columns and `check_results.py` validates consistency. Raster plots are not
+  re-rendered; redaction is not access control (`docs/report_redaction.md`).
+- **Validation, baselines and CI fixtures (issues #55/#56/#58).**
+  `lockfile-e2e` runs both `ci_smoke` and the offline inferential
+  `ci_inferential` profile (8 samples, 100 genes, 2 contrasts, 3 gene sets;
+  DESeq2/apeglm + limma-voom/trend + fgsea/GSVA + plots) and verifies manifests,
+  effect directions, reports and explicit skipped/fallback labels.
+  `tests/reference/real_atlant_2026/baseline.json` stores the refreshed
+  real-data Atlant baseline with `baseline_policy`, refresh helper
+  `tests/reference/refresh_real_atlant_baseline.py` and pre-release staleness
+  check `bin/check_release_readiness.py --require-fresh`. Realistic offline
+  validation artifacts for time-course/power/featureCounts live under
+  `docs/validation/` and `benchmarks/*_validation*` (experimental/pending
+  review).
 - **No silent substitution.** Missing/failed values are explicit `NA`/`skipped`/
   `failed`/`unavailable`; NA-to-zero, silent rounding, silent gene dropping,
   implicit effect selection, silent organism fallback and hidden cache fallback
@@ -115,9 +164,14 @@ developers:
   `analysis_plan`/`check_results`.
 - **opt-in:** `paired` (fixed subject effects only; random/correlated blocking
   not implemented), `survival` (mandatory explicit time/unit/event/censor
-  metadata), `time_course` (mandatory explicit time/unit metadata). All three
-  have schema blocks, validators, plan wiring, synthetic fixtures and tests;
-  without their config blocks they are `not_configured`.
+  metadata), `time_course` (mandatory explicit time/unit metadata),
+  `batch_sensitivity` (explicit `batch_sensitivity:` config; side-by-side
+  unadjusted/known-batch/surrogate sensitivity with guards, counts never
+  modified; #45). All have schema blocks, validators, plan wiring, synthetic
+  fixtures and tests; without their config blocks they are `not_configured`.
+  Optional QC diagnostics (`qc.sex_check`, `qc.sample_identity`; #46) are off
+  by default and report explicit `not_applicable` where markers/metadata are
+  unavailable.
 - **opt-in advanced interpretation:** `advanced_steps` (issues #69/#70) uses a
   shared manifest status schema (`ok`/`partial`/`empty`/`unavailable`/`error`/
   `skipped`) derived from actual inputs/results across Python and R steps;
@@ -141,13 +195,14 @@ developers:
 | Layer | Components | Notes |
 | --- | --- | --- |
 | Configuration | `bin/rtrans-params-to-yaml.py`, `workflow/scripts/analysis_plan.py`, `config_validation.py`, `workflow/schemas/config.schema.yaml`, `workflow/organisms.yaml` | Excel→YAML converter; consistency hashes; plan; strict schema |
-| Annotation | `annotation_resources` rules/scripts, `workflow/scripts/annotation_coverage.R`, custom sets/ID mappings | cache under `resources/annotation_cache/<code>/` |
+| Annotation | `annotation_resources` rules/scripts, `workflow/scripts/annotation_coverage.R`, custom sets/ID mappings, `bin/rtrans-annotation-bundle.py` | cache under `resources/annotation_cache/<code>/`; explicit release/URL/checksum pins + per-collection provenance; checksummed offline bundle export/import (#37) |
 | Legacy steps | `prepare`, `de`, `enrichment`, `heatmaps`, `indetails`, `kegg_viz`, `profile`, `summaries` | only legacy organisms; scratch under hidden `results/.legacy/`, canonical links/copies |
 | Modern DE | `modern_de_design` → `modern_de_de` → `modern_de_genesets`/`modern_de_plots` → `modern_de`; monolithic `step_modern_de.R` kept compatible | DESeq2+apeglm/MLE, limma-voom/trend, fgsea/GSVA/ssGSEA, plots; per-stage manifests/state; transactional staging commits (#63); MSigDB species resolver/cache keys (#65) |
-| Counting | `workflow/scripts/count_io.R`, `count_cache.R` | strict validated raw counts; shared cache `auto`/`"on"`/`"off"` |
-| Advanced (opt-in) | `advanced_steps.py`, `step_pathway_activity_de.R`, `step_robustness.R`, `step_isoform_dtu.R`, `run_manifest.py` | explicit manifest status schema (#69), exploratory labels/caveats and declared-sample/NA policy for `isoform_dtu` (#70); `docs/advanced_steps.md` |
+| Counting | `workflow/scripts/count_io.R`, `count_cache.R`, `rtrans_core/cache.py`, `rtrans_core/cache_adapter.py` | strict validated raw counts; adaptive shared cache `auto`/`"on"`/`"off"` with `bypassed`/`auto_policy` below `counts.cache_auto_max_bytes` (#59); shared `rtrans_core.cache` CLI view (#57) |
+| Advanced (opt-in) | `advanced_steps.py`, `step_pathway_activity_de.R`, `step_robustness.R`, `step_isoform_dtu.R`, `batch_sensitivity.R`, `step_batch_sensitivity.R`, `run_manifest.py` | explicit manifest status schema (#69), exploratory labels/caveats and declared-sample/NA policy for `isoform_dtu` (#70); batch-effect sensitivity workflow with counts untouched and surrogate guards (#45); `docs/advanced_steps.md`, `docs/batch_effects.md` |
 | Downstream modern | `de_comparison`, `de_excel`, `enrichplot_viz`, `cross_model`, `gene_families`, `gene_lookup`, `qc`, `dashboard`, `overview`, `publication` | manifest-declared inputs only; explicit statuses/caveats; `gene_families` caches external providers with provenance; `overview` writes `results/index.html` and must run before `run_manifest` |
-| Reports | `report_params`, `summary_report_params`, Quarto `reports/*.qmd` | HTML per model and summary |
+| Reports | `report_params`, `summary_report_params`, Quarto `reports/*.qmd`, `i18n.py`/`i18n.R`, `report_redaction.py`/`.R` | HTML per model and summary; English-default/Russian-selectable locale catalogs + locale metadata (#50); opt-in shareable-report redaction with manifest metadata (#52) |
+| Verification/CI | `benchmarks/profiles/ci_inferential.yaml`, `bin/check_e2e_fixture.py`, `tests/reference/real_atlant_2026/`, `bin/check_release_readiness.py`, `benchmarks/*_validation*` | offline inferential e2e fixture in pinned lock job (#55); refreshed Atlant baseline + freshness policy (#56); realistic validation artifacts for time-course/power/featureCounts (#58) |
 | Provenance | `run_manifest`, `check_run.py`, `rtrans compare` (`bin/rtrans.py`), `publication` | archives, integrity, comparison and editable publication package |
 | Opt-in | `paired` (design layer + QC/manifests), `survival`, `time_course` | explicit metadata; fixed effects only; records excluded with issues tables |
 | Benchmarks | `benchmarks.smk`, `summarize_benchmarks.py`, `benchmarks/` | optional targets; requested defaults vs measured baselines |
@@ -178,6 +233,16 @@ of issues and outcomes:
 | #60, #61, #62 | External gene-family sources/cache (`gene_families`), unified offline overview (`results/index.html`, findings + family browser) and gene-card family membership | `docs/overview_and_gene_families.md`, sections 46–47 of `docs/architecture.md` |
 | #63, #64, #65, #69, #70 | Transactional R stage commits preserving outputs/state on failed reruns; DE comparison MLE threshold vs shrunken effect LFC columns/fallback; MSigDB species resolver/cache keys without silent human fallback; advanced-step manifest status schema; exploratory labels/caveats and isoform declared-sample/NA policy | this page, `docs/advanced_steps.md`, `docs/methods_and_limitations.md`, R/Python tests |
 | #66, #67, #68 | Shared-database `auto` mode explicit DIAMOND fallback on SHA mismatch/zero mapped rows with manifest fallback metadata/warnings (explicit `sources` and unrelated errors do not fallback); `import_orthogroups` accepts real eggNOG `#query` headers and single-species OrthoFinder wide TSV; shared DB import normalizes Orthogroups gene IDs like the collapsed proteome and rejects empty membership exports/DBs | `docs/gene_family_db.md`, `docs/overview_and_gene_families.md`, `tests/test_audit_p1_regressions.py` |
+| #37 | Annotation release/URL/checksum pins (`rtrans_pin_error` on mismatch), per-collection provenance in `annotation.manifest.json`, checksummed offline bundle CLI/module and drift-policy docs | `docs/annotation_reproducibility.md`, `tests/test_annotation_pins.*`, `tests/test_annotation_bundle.py` |
+| #45 | Opt-in `batch_sensitivity` step: known-batch/surrogate side-by-side sensitivity summaries, confounding diagnostics, explicit guards, counts never modified | `docs/batch_effects.md`, `tests/test_batch_sensitivity.*` |
+| #46 | Opt-in `qc.sex_check` (validated human/mouse markers, explicit not_applicable elsewhere) and `qc.sample_identity` duplicate-expression diagnostics; no sample removal/default change | `docs/qc_sex_swap.md`, `tests/test_qc_sex_swap.R` |
+| #50 | Locale/catalog mechanism (English default, Russian selectable), localized dashboard/overview/gene-lookup/coverage/de_comparison/Quarto/CLI metadata and locale-safe formatting | `docs/localization.md`, `tests/test_i18n.py`, `tests/test_localization.R` |
+| #52 | Opt-in `reporting.redaction` share mode masking sensitive identifiers/phenotype fields in report copies/HTML/embedded data while preserving local raw results; manifest redaction metadata | `docs/report_redaction.md`, `tests/test_report_redaction.*` |
+| #55 | Offline deterministic `ci_inferential` e2e fixture through real Snakemake rules (DESeq2/apeglm, limma-voom/trend, fgsea/GSVA, plots, reports) in pinned lockfile CI | `docs/validation/inferential_e2e_fixture.md`, `tests/test_inferential_e2e.py` |
+| #56 | Refreshed real-data Atlant baseline, refresh/comparison helper and pre-release freshness policy/check | `tests/reference/real_atlant_2026/README.md`, `bin/check_release_readiness.py` |
+| #57 | Shared `rtrans_core.cache` adapter for `bin/rtrans.py cache`, decomposition into `rtrans_cli/` + `*_lib/` packages with shims, expanded mypy/coverage/format ratchets | `docs/architecture_refactor.md`, `tests/test_cache_parity.py` |
+| #58 | Realistic/offline validation artifacts for time-course vs limma-trend, power vs independent references, and featureCounts adapter edge cases (experimental/pending review) | `docs/power_validation.md`, `docs/featurecounts_validation.md`, `docs/validation/` |
+| #59 | Adaptive `counts.cache: auto` policy (below `counts.cache_auto_max_bytes` direct validated read with `bypassed`/`auto_policy`), benchmarks and migration guidance preserving explicit `on`/`off`/locks/integrity | `docs/cache_management.md`, `benchmarks/baselines/counts_cache_auto_policy.yaml` |
 
 Where a journal entry is not present in `docs/architecture.md`, the issue
 implementation and tests in the repository are authoritative; the journal is
@@ -221,15 +286,27 @@ Rscript tests/test_count_cache.R
 Rscript tests/test_modern_de.R
 Rscript tests/test_modern_de_stages.R
 Rscript tests/test_annotation_coverage.R
+Rscript tests/test_annotation_pins.R
 Rscript tests/test_qc.R
+Rscript tests/test_qc_sex_swap.R
 Rscript tests/test_de_comparison.R
+Rscript tests/test_localization.R
+Rscript tests/test_report_redaction.R
 Rscript tests/test_advanced_steps.R
+Rscript tests/test_batch_sensitivity.R
 Rscript tests/test_cross_model.R
 Rscript tests/test_paired_designs.R
 Rscript tests/test_survival.R
 Rscript tests/test_time_course.R
 Rscript tests/test_custom_annotation.R
 ```
+
+Pre-release additionally run `python bin/check_release_readiness.py --require-fresh`
+(real-data reference baseline freshness) and the real-data baseline refresh
+recipe in `tests/reference/real_atlant_2026/README.md` when workflow/reporting
+code changed. Result/report changes such as `reporting.redaction` can be
+checked with `docs/report_redaction.md`; annotation pins/bundles with
+`docs/annotation_reproducibility.md`.
 
 The canonical R test list is maintained in `.github/workflows/ci.yml`.
 

@@ -563,6 +563,15 @@ def build_all() -> dict[str, bytes]:
     return files
 
 
+def _fixture_bytes_match(existing: bytes, expected: bytes) -> bool:
+    """Compare fixture bytes tolerating platform text newline checkout (CRLF)."""
+    if existing == expected:
+        return True
+    if b"\x00" in existing or b"\x00" in expected:
+        return False
+    return existing.replace(b"\r\n", b"\n") == expected.replace(b"\r\n", b"\n")
+
+
 def generate(out_dir: Path, *, force: bool = False) -> list[str]:
     files = build_all()
     written: list[str] = []
@@ -570,7 +579,7 @@ def generate(out_dir: Path, *, force: bool = False) -> list[str]:
         target = out_dir / rel
         if target.exists() and not force:
             existing = target.read_bytes()
-            if existing != data:
+            if not _fixture_bytes_match(existing, data):
                 raise SystemExit(
                     f"{target.as_posix()} differs from deterministic generator output; "
                     "pass --force to overwrite"
@@ -589,7 +598,7 @@ def verify(out_dir: Path) -> list[str]:
         target = out_dir / rel
         if not target.is_file():
             issues.append(f"missing fixture file: {rel}")
-        elif target.read_bytes() != data:
+        elif not _fixture_bytes_match(target.read_bytes(), data):
             issues.append(f"fixture differs from deterministic generator: {rel}")
     return issues
 

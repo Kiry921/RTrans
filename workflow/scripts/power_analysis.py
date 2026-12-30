@@ -121,6 +121,8 @@ from power_analysis_lib.cli import (  # noqa: E402,F401
     main,
 )
 
+from rtrans_core.time import utc_now_iso  # noqa: E402,F401
+
 
 __all__ = [
     "ALLOWED_PARAMETER_KEYS",

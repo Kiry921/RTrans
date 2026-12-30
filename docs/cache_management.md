@@ -16,6 +16,12 @@ python bin/rtrans-cache.py prune --dry-run --ttl-days 30 --max-mb 512 --max-entr
 python bin/rtrans-cache.py prune --apply --ttl-days 30 --max-mb 512
 ```
 
+`python bin/rtrans.py cache list|info [--no-verify]|prune ...` is an equivalent
+interface over the same `rtrans_core.cache` adapter (`rtrans cache` keeps the
+legacy read-only `list`/`info` view and supports dry-run-by-default `prune`
+with the same JSON fields/exit codes as `bin/rtrans-cache.py`; see
+`docs/architecture_refactor.md`).
+
 Options:
 
 - `--root PATH` / `--cache-dir PATH` select the project root / cache store.

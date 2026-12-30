@@ -46,11 +46,29 @@
       "do",
       "hallmark"
     ],
+    "sex_markers": {
+      "status": "validated",
+      "source": "standard human XIST/Y-linked gene-symbol panel",
+      "x_markers": [
+        "XIST"
+      ],
+      "y_markers": [
+        "RPS4Y1",
+        "DDX3Y",
+        "KDM5D",
+        "UTY",
+        "ZFY",
+        "EIF1AY",
+        "USP9Y",
+        "NLGN4Y"
+      ],
+      "note": "Validated marker panel for human gene-symbol count matrices.  XIST/Y expression is affected by tissue/cell composition, developmental stage, hormonal status and sex-chromosome anomalies; ambiguous calls are reported explicitly and samples are never removed or relabeled."
+    },
     "profile_key": "human"
   },
   "profile_source": {
     "path": "workflow/organisms.yaml",
-    "sha256": "076ede908b834ad3ea906e9e496c4e86c0ff430deb55e42f217263e51d45149e",
+    "sha256": "2369125f05c84785dba70cda52c9250ee053e975af2e173663ce2663a6583644",
     "resolved": true,
     "warning": null
   },
@@ -3624,7 +3642,7 @@
   "resources": {
     "organism_profiles": {
       "file": "workflow/organisms.yaml",
-      "sha256": "076ede908b834ad3ea906e9e496c4e86c0ff430deb55e42f217263e51d45149e",
+      "sha256": "2369125f05c84785dba70cda52c9250ee053e975af2e173663ce2663a6583644",
       "profile_key": "human",
       "code": "hsa",
       "name": "Homo sapiens",

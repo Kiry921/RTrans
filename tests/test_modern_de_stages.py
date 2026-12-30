@@ -345,10 +345,12 @@ class ModernDeStageWiringTests(unittest.TestCase):
         reports = (ROOT / "workflow" / "rules" / "reports.smk").read_text(encoding="utf-8")
         ri = _func(reports, "report_inputs")
         self.assertIn('"model_report.qmd"', ri)
-        self.assertIn('script_list("report_params.py", "analysis_plan.py")', ri)
+        for helper in ("report_params.py", "analysis_plan.py", "report_redaction.py"):
+            self.assertIn(f'"{helper}"', ri)
         sri = _func(reports, "summary_report_inputs")
         self.assertIn('"summary_report.qmd"', sri)
-        self.assertIn('script_list("analysis_plan.py", "report_params.py")', sri)
+        for helper in ("analysis_plan.py", "report_params.py", "report_redaction.py"):
+            self.assertIn(f'"{helper}"', sri)
         for sid in ("report_params", "summary_report_params"):
             block = _rule(reports, sid)
             self.assertIn('"report_params.py"', block)
