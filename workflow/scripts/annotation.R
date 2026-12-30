@@ -36,7 +36,9 @@ fetch_ensembl_gtf <- function(species, cache_dir) {
   if (is.null(sp_dir)) return(NULL)
   base_url <- sprintf("https://ftp.ensembl.org/pub/current/gtf/%s/", sp_dir)
   listing <- tryCatch({
-    h <- curl::new_handle()
+    # Bound network calls so offline/blocked hosts (tests, CI, firewalled
+    # servers) fail explicitly instead of hanging annotation loading.
+    h <- curl::new_handle(connecttimeout = 10L, timeout = 30L)
     res <- curl::curl_fetch_memory(base_url, handle = h)
     if (res$status_code != 200) stop("HTTP ", res$status_code)
     rawToChar(res$content)
@@ -54,7 +56,9 @@ fetch_ensembl_gtf <- function(species, cache_dir) {
     dir.create(dirname(dest), recursive = TRUE, showWarnings = FALSE)
     log_msg("annotation", sprintf("Downloading %s%s ...", base_url, gtf_file))
     ok <- tryCatch({
-      curl::curl_download(paste0(base_url, gtf_file), dest, quiet = TRUE)
+      dl_handle <- curl::new_handle(connecttimeout = 10L, timeout = 120L)
+      curl::curl_download(paste0(base_url, gtf_file), dest, quiet = TRUE,
+                          handle = dl_handle)
       TRUE
     }, error = function(e) {
       warning(sprintf("Failed to download GTF %s: %s", paste0(base_url, gtf_file), conditionMessage(e)))

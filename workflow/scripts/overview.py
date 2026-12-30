@@ -598,8 +598,19 @@ def _normalize_family_sources(raw):
 
 class OverviewBuilder:
     def __init__(
-        self, root, results_abs, out_abs, html_abs, config, plan_arg, options_arg, created,
-        locale=None, redaction=None, share=False, redact=False,
+        self,
+        root,
+        results_abs,
+        out_abs,
+        html_abs,
+        config,
+        plan_arg,
+        options_arg,
+        created,
+        locale=None,
+        redaction=None,
+        share=False,
+        redact=False,
     ):
         self.root = root
         self.results_abs = results_abs
@@ -2157,11 +2168,7 @@ class OverviewBuilder:
                 "gene_lookup unavailable/disabled; biology fallback uses declared "
                 "cross_model/significant_genes.tsv (limited)",
             )
-            self.caveats.append(
-                f"{_R('seg.s508')}"
-                f"{_R('seg.s509')}"
-                f"{_R('seg.s510')}"
-            )
+            self.caveats.append(f"{_R('seg.s508')}{_R('seg.s509')}{_R('seg.s510')}")
             if info.get("status") != "not_available":
                 self.degraded.append(
                     "gene_lookup unavailable/disabled: fallback to cross_model/significant_genes.tsv"
@@ -2175,10 +2182,7 @@ class OverviewBuilder:
         info["fallback"] = fallback
         if info.get("status") != "not_available":
             self.degraded.append("gene_lookup unavailable and no fallback biology source")
-        self.caveats.append(
-            f"{_R('seg.s511')}"
-            "cross_model/significant_genes.tsv."
-        )
+        self.caveats.append(f"{_R('seg.s511')}cross_model/significant_genes.tsv.")
 
     # ------------------------------------------------------------------
     # Gene families
@@ -2932,15 +2936,9 @@ class OverviewBuilder:
                     "models": model_ev,
                 }
                 if opposite:
-                    caveat = (
-                        f"{_R('seg.s512')}"
-                        f"{_R('seg.s513')}"
-                    )
+                    caveat = f"{_R('seg.s512')}{_R('seg.s513')}"
                 else:
-                    caveat = (
-                        f"{_R('seg.s514')}"
-                        f"{_R('seg.s515')}"
-                    )
+                    caveat = f"{_R('seg.s514')}{_R('seg.s515')}"
                 cats["shared"].append(
                     self._make_finding(
                         ftype,
@@ -3015,10 +3013,7 @@ class OverviewBuilder:
                     },
                     "ranking": "padj asc, |log2fc| desc, gene_id",
                 }
-                caveat = (
-                    f"{_R('seg.s516')}"
-                    f"{_R('seg.s517')}"
-                )
+                caveat = f"{_R('seg.s516')}{_R('seg.s517')}"
                 cats["top_effect"].append(
                     self._make_finding(
                         "top_effect",
@@ -3085,9 +3080,7 @@ class OverviewBuilder:
             else:
                 severity = "notable"
             sym = gd["symbols"].get(gid)
-            label = (
-                f"{sym} ({gid}{_R('seg.s518')}" if sym else f"{gid}{_R('seg.s519')}"
-            )
+            label = f"{sym} ({gid}{_R('seg.s518')}" if sym else f"{gid}{_R('seg.s519')}"
             ml_a = _clean(row.get("method_label_a")) or ka
             ml_b = _clean(row.get("method_label_b")) or kb
             evidence = {
@@ -3122,10 +3115,7 @@ class OverviewBuilder:
                     "lfc_threshold": lfc_thr,
                 },
             }
-            caveat = (
-                f"{_R('seg.s520')}"
-                f"{_R('seg.s521')}"
-            )
+            caveat = f"{_R('seg.s520')}{_R('seg.s521')}"
             cats["method_disagreement"].append(
                 self._make_finding(
                     "method_disagreement",
@@ -3178,11 +3168,7 @@ class OverviewBuilder:
                 "top_genes": summary["top_genes"],
                 "anchor": summary["anchor"],
             }
-            caveat = (
-                f"{_R('seg.s522')}"
-                f"{_R('seg.s523')}"
-                f"{_R('seg.s524')}"
-            )
+            caveat = f"{_R('seg.s522')}{_R('seg.s523')}{_R('seg.s524')}"
             deep_link = f"#family-{summary['anchor']}" if key in embedded else None
             cats["family_candidate"].append(
                 self._make_finding(
@@ -3494,8 +3480,7 @@ class OverviewBuilder:
                         message or code,
                         models,
                         evidence,
-                        f"{_R('seg.s526')}"
-                        f"{_R('seg.s527')}",
+                        f"{_R('seg.s526')}{_R('seg.s527')}",
                         "cross_model",
                         cm_warnings_file,
                         cm_manifest_rel,
@@ -4082,8 +4067,7 @@ class OverviewBuilder:
                 f"{_R('seg.s555')}{key}{_R('seg.s556')}{shown}{_R('seg.s096')}{total})",
                 [],
                 evidence,
-                f"{_R('seg.s557')}"
-                f"{_R('seg.s558')}",
+                f"{_R('seg.s557')}{_R('seg.s558')}",
                 "overview",
                 None,
                 None,
@@ -4215,10 +4199,7 @@ class OverviewBuilder:
     # ------------------------------------------------------------------
     def _add_caveats(self):
         caveats = []
-        caveats.append(
-            f"{_R('seg.s559')}"
-            f"{_R('seg.s560')}"
-        )
+        caveats.append(f"{_R('seg.s559')}{_R('seg.s560')}")
         caveats.append(
             f"{_R('seg.s561')}{self.options['padj_threshold']}{_R('seg.s562')}"
             f"{self.options['lfc_threshold']}{_R('seg.s563')}"
@@ -4227,37 +4208,17 @@ class OverviewBuilder:
         desc_models = [m["slug"] for m in self.models if m.get("model_class") == "descriptive"]
         if desc_models:
             caveats.append(
-                f"{_R('seg.s565')}"
-                + ", ".join(desc_models)
-                + f"{_R('seg.s566')}"
-                f"{_R('seg.s567')}"
+                f"{_R('seg.s565')}" + ", ".join(desc_models) + f"{_R('seg.s566')}{_R('seg.s567')}"
             )
         if self.family_summaries:
-            caveats.append(
-                f"{_R('seg.s568')}"
-                f"{_R('seg.s569')}"
-                f"{_R('seg.s570')}"
-            )
+            caveats.append(f"{_R('seg.s568')}{_R('seg.s569')}{_R('seg.s570')}")
         if self.gene_data.get("fallback_loaded"):
-            caveats.append(
-                f"{_R('seg.s571')}"
-                f"{_R('seg.s572')}"
-                f"{_R('seg.s573')}"
-            )
+            caveats.append(f"{_R('seg.s571')}{_R('seg.s572')}{_R('seg.s573')}")
         if self.truncation.get("any_truncated"):
-            caveats.append(
-                f"{_R('seg.s574')}"
-                f"{_R('seg.s575')}"
-            )
+            caveats.append(f"{_R('seg.s574')}{_R('seg.s575')}")
         if self.plan_status != "ok":
-            caveats.append(
-                f"{_R('seg.s576')}"
-                f"{_R('seg.s577')}"
-            )
-        caveats.append(
-            f"{_R('seg.s578')}"
-            f"{_R('seg.s579')}"
-        )
+            caveats.append(f"{_R('seg.s576')}{_R('seg.s577')}")
+        caveats.append(f"{_R('seg.s578')}{_R('seg.s579')}")
         # preserve earlier fallback caveat? avoid exact duplicates
         for c in self.caveats:
             if c not in caveats:
@@ -4458,9 +4419,7 @@ class OverviewBuilder:
         ov = payload["overview"]
         parts = [
             '<div id="noscript-fallback" class="static-fallback">',
-            f"{_R('seg.s581')}"
-            f"{_R('seg.s582')}"
-            f"{_R('seg.s583')}",
+            f"{_R('seg.s581')}{_R('seg.s582')}{_R('seg.s583')}",
         ]
         org = payload.get("organism") or {}
         parts.append(
@@ -4506,9 +4465,9 @@ class OverviewBuilder:
             link = ""
             if f.get("deep_link"):
                 if str(f["deep_link"]).startswith("#"):
-                    link = f' <a href="{_html_text(f["deep_link"])}{_R('seg.s595')}'
+                    link = f' <a href="{_html_text(f["deep_link"])}{_R("seg.s595")}'
                 else:
-                    link = f' <a href="{_html_text(f["deep_link"])}{_R('seg.s595')}'
+                    link = f' <a href="{_html_text(f["deep_link"])}{_R("seg.s595")}'
             models = ";".join(f.get("models") or [])
             rows_html.append(
                 "<tr>"
@@ -4565,9 +4524,7 @@ class OverviewBuilder:
                 "</tr>"
             )
         if not rows_html:
-            rows_html.append(
-                f"{_R('seg.s600')}"
-            )
+            rows_html.append(f"{_R('seg.s600')}")
         parts.append(
             '<div class="static-table-wrap"><table class="static-table">'
             f"<thead><tr>{th}</tr></thead><tbody>{''.join(rows_html)}</tbody></table></div>"
@@ -4581,7 +4538,7 @@ class OverviewBuilder:
         if fstatus not in ("ok", "empty") or not fams.get("items"):
             detail = fams.get("status_detail") or fams.get("manifest_status") or ""
             parts.append(
-                f'{_R('seg.s602')}{_html_text(fstatus)}'
+                f"{_R('seg.s602')}{_html_text(fstatus)}"
                 + (f"; {_html_text(detail)}" if detail else "")
                 + ").</p>"
             )
@@ -4646,7 +4603,7 @@ class OverviewBuilder:
         parts.append(f"{_R('seg.s609')}")
         trunc = payload.get("truncation") or {}
         parts.append(
-            f"{_R('seg.s610')}{f"{_R('seg.s158')}" if trunc.get('any_truncated') else f"{_R('seg.s159')}"}. "
+            f"{_R('seg.s610')}{f'{_R("seg.s158")}' if trunc.get('any_truncated') else f'{_R("seg.s159")}'}. "
             f"{_R('seg.s611')}{_html_text(json.dumps(payload.get('limits') or {}, ensure_ascii=False, sort_keys=True))}</p>"
         )
         caveats = payload.get("caveats") or []
@@ -4939,15 +4896,15 @@ def main(argv=None):
     parser.add_argument(
         "--created", default=None, help="Override created timestamp (reproducible tests)"
     )
+    parser.add_argument("--locale", default=None, help="UI/report language: en (default) or ru")
     parser.add_argument(
-        "--locale", default=None, help="UI/report language: en (default) or ru"
-    )
-    parser.add_argument(
-        "--redact", action="store_true",
+        "--redact",
+        action="store_true",
         help="Enable sensitive-metadata redaction for report copies",
     )
     parser.add_argument(
-        "--share", action="store_true",
+        "--share",
+        action="store_true",
         help="Alias for --redact (shareable report mode)",
     )
     args = parser.parse_args(argv)
