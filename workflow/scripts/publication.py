@@ -318,6 +318,19 @@ def build_methods_blocks(facts):
                     method_lines.append(
                         f"ssGSEA gene set variation scores were computed; output `{meth.get('output_file')}`."
                     )
+                elif key in ("camera", "fry", "roast"):
+                    method_lines.append(
+                        f"{key} correlation-aware competitive gene-set testing was run"
+                        + (f" ({meth.get('detail')})" if meth.get("detail") else "")
+                        + f"; output `{meth.get('output_file')}`."
+                    )
+                elif key in ("kegga", "goana"):
+                    method_lines.append(
+                        f"{key} over-representation testing (ORA-like, thresholded DE list; "
+                        "not equivalent to GSEA/camera/fry) was run"
+                        + (f" ({meth.get('detail')})" if meth.get("detail") else "")
+                        + f"; output `{meth.get('output_file')}`."
+                    )
             bullets(method_lines)
         de_rows = []
         for meth in facts["methods"]:

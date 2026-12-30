@@ -926,11 +926,28 @@ def collect_facts(root, config, results_dir=None, plan=None):
                     if _first_str(c.get("analysis")).lower() == "gsva"
                     and _first_str(c.get("status")).lower().startswith("ok")
                 ]
+                correlation_methods = ("camera", "fry", "roast")
+                ora_methods = ("kegga", "goana")
+                corr_files = {
+                    m: [f for f in files if re.match(rf"^{m}_.*\.tsv$", f, re.I)]
+                    for m in correlation_methods + ora_methods
+                }
+                corr_ok = {
+                    m: [
+                        c
+                        for c in collections
+                        if _first_str(c.get("analysis")).lower() == m
+                        and _first_str(c.get("status")).lower().startswith("ok")
+                    ]
+                    for m in correlation_methods + ora_methods
+                }
                 if descriptive:
                     # Two-sample log2FC-only mode skips gene-set analyses;
                     # never credit them even if stale files/collections exist.
                     fgsea_files, gsva_files, ssgsea_files = [], [], []
                     fgsea_ok, gsva_ok = [], []
+                    corr_files = {m: [] for m in corr_files}
+                    corr_ok = {m: [] for m in corr_ok}
                 if fgsea_files or fgsea_ok:
                     entry = {
                         "model": model["name"],
@@ -987,6 +1004,44 @@ def collect_facts(root, config, results_dir=None, plan=None):
                     model_info["de_methods"].append(entry)
                     facts["methods"].append(entry)
                     credit_method("gsva")
+                for method_key in correlation_methods + ora_methods:
+                    method_files = corr_files.get(method_key) or []
+                    method_ok = corr_ok.get(method_key) or []
+                    if not method_files and not method_ok:
+                        continue
+                    role = (
+                        "gene_set_enrichment_correlation_aware"
+                        if method_key in correlation_methods
+                        else "gene_set_ora"
+                    )
+                    entry = {
+                        "model": model["name"],
+                        "slug": slug,
+                        "method_key": method_key,
+                        "method_label": method_key,
+                        "role": role,
+                        "status": "ok",
+                        "shrinkage_applied": "false",
+                        "fallback": "false",
+                        "output_file": "; ".join(method_files)
+                        if method_files
+                        else "declared_in_manifest_collections",
+                        "detail": f"collections_ok={len(method_ok)}" if method_ok else "",
+                        "effect_description": model_info["effect_description"],
+                    }
+                    model_info["de_methods"].append(entry)
+                    facts["methods"].append(entry)
+                    credit_method("limma")
+                    if method_key == "goana":
+                        use_package("GO.db", "R", "GO annotation database")
+                        use_package("AnnotationDbi", "R", "GO/OrgDb annotation")
+                        settings = manifest.get("geneset_settings")
+                        if isinstance(settings, dict):
+                            go_settings = settings.get("goana")
+                            if isinstance(go_settings, dict):
+                                org_pkg = _first_str(go_settings.get("orgdb_package"))
+                                if org_pkg:
+                                    use_package(org_pkg, "R", "organism OrgDb annotation")
                 if any(f.startswith("plots/") or f.startswith("plots\\") for f in files):
                     use_package("ggplot2", "R", "diagnostic plots")
                 cv = manifest.get("counts_validation")

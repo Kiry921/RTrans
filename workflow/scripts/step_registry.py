@@ -24,6 +24,8 @@ __all__ = [
     "ENRICHMENT_KINDS",
     "PROFILE_DBS",
     "MODERN_FEATURES",
+    "MODERN_OPT_IN_FEATURES",
+    "MODERN_FEATURES_DEFAULT",
     "MODERN_DE_STAGE_IDS",
     "LEGACY_MODEL_STEPS",
     "LEGACY_GLOBAL_STEPS",
@@ -66,7 +68,7 @@ ENRICHMENT_DBS = (
 )
 ENRICHMENT_KINDS = ("classic", "trends")
 PROFILE_DBS = ("go", "kegg", "reactome", "topgo", "topgo_enriched")
-_NON_DE_MODERN_FEATURES = ("fgsea", "gsva", "ssgsea", "plots")
+_NON_DE_MODERN_FEATURES = ("fgsea", "gsva", "ssgsea", "camera", "fry", "roast", "kegga", "goana", "plots")
 
 
 def _registry_de_features() -> tuple[str, ...]:
@@ -82,6 +84,13 @@ def _registry_de_features() -> tuple[str, ...]:
 
 
 MODERN_FEATURES = _registry_de_features() + _NON_DE_MODERN_FEATURES
+# Opt-in gene-set features (issue #77) and newer DE features (edgeR QL, #73)
+# are accepted by the schema/registry but never enabled implicitly when
+# modern_de.features is omitted (historical default feature list is retained).
+MODERN_OPT_IN_FEATURES = ("camera", "fry", "roast", "kegga", "goana")
+MODERN_FEATURES_DEFAULT = tuple(
+    f for f in MODERN_FEATURES if f not in MODERN_OPT_IN_FEATURES and f != "edger_ql"
+)
 MODERN_DE_STAGE_IDS = (
     "modern_de_design",
     "modern_de_de",

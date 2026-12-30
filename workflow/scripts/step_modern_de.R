@@ -23,6 +23,11 @@
 #   fgsea        fast GSEA (MSigDB collections, default: H)
 #   gsva         GSVA scores (MSigDB collections)
 #   ssgsea       ssGSEA scores (MSigDB collections)
+#   camera       opt-in correlation-aware competitive gene-set test (edgeR/limma)
+#   fry          opt-in rotation-based competitive gene-set test (edgeR/limma)
+#   roast        opt-in self-contained rotation gene-set test (edgeR/limma)
+#   kegga        opt-in ORA-like KEGG pathway over-representation test
+#   goana        opt-in ORA-like GO over-representation test
 #   plots        volcano / MA plots for DE results
 #
 # Inputs: results/CPMs.tsv (normalized CPMs and filtered gene set), config

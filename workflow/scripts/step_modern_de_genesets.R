@@ -1,6 +1,7 @@
 #!/usr/bin/env Rscript
 # Rule: modern_de_genesets -- stage 3 of modern_de (issue #9).
-# Runs fgsea/GSVA/ssGSEA using the design state and DE tables/state.
+# Runs fgsea/GSVA/ssGSEA and opt-in correlation-aware camera/fry/roast plus
+# ORA-like kegga/goana using the design state and DE tables/state.
 
 .argv <- commandArgs(trailingOnly = TRUE)
 .root_idx <- which(.argv == "--root")
@@ -23,7 +24,7 @@ modern_de_assert_state(de_state, "de", ctx$model, ctx$slug)
 # replaced after a successful run (issue #63).
 tx <- stage_tx_begin(ctx$out_dir, state_dir = ctx$state_dir,
                      mode = "merge", state_mode = "merge",
-                     owned_patterns = "^(fgsea|ssgsea|gsva)_.*\\.tsv$")
+                     owned_patterns = "^(fgsea|ssgsea|gsva|camera|fry|roast|kegga|goana)_.*\\.tsv$")
 ctx_run <- ctx
 ctx_run$out_dir <- tx$staging_out_dir
 ctx_run$canonical_out_dir <- tx$out_dir

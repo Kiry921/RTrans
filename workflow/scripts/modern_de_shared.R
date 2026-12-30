@@ -98,11 +98,15 @@ modern_de_require_packages <- function(features, org) {
   if ("deseq2" %in% features) need_pkgs <- c(need_pkgs, "DESeq2", "apeglm")
   if (any(c("limma_voom", "limma_trend") %in% features)) need_pkgs <- c(need_pkgs, "limma", "edgeR")
   if ("edger_ql" %in% features) need_pkgs <- c(need_pkgs, "edgeR")
-  if (any(c("fgsea", "gsva", "ssgsea") %in% features) && isTRUE(org$msigdb)) {
+  if (any(c("fgsea", "gsva", "ssgsea", "camera", "fry", "roast") %in% features) &&
+      isTRUE(org$msigdb)) {
     need_pkgs <- c(need_pkgs, "msigdbr")
   }
   if ("fgsea" %in% features) need_pkgs <- c(need_pkgs, "fgsea")
   if (any(c("gsva", "ssgsea") %in% features)) need_pkgs <- c(need_pkgs, "GSVA")
+  if (any(c("camera", "fry", "roast", "kegga", "goana") %in% features)) {
+    need_pkgs <- c(need_pkgs, "limma", "edgeR")
+  }
   for (p in unique(need_pkgs)) {
     if (!requireNamespace(p, quietly = TRUE)) {
       stop(sprintf("Package %s is required for modern_de", p))

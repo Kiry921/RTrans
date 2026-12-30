@@ -145,6 +145,9 @@ modern_de_manifest_stage <- function(ctx, design_state, de_state, genesets_state
       gene_universe_size = universe_info$gene_universe_size,
       gene_universe_definition = universe_info$gene_universe_definition,
       collections = collections,
+      geneset_settings = if (!is.null(genesets_state$geneset_settings)) {
+        genesets_state$geneset_settings
+      } else NA_character_,
       msigdb = if (!is.null(msigdb_state)) msigdb_state else NA_character_,
       msigdb_species = msigdb_species,
       msigdbr_database_mode = msigdbr_database_mode,

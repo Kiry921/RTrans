@@ -784,7 +784,8 @@ Root schema constraints:
 #### `modern_de.features`
 
 - **Type:** `array`
-- **Array items:** `string` (enum: `"deseq2"`, `"limma_voom"`, `"limma_trend"`, `"edger_ql"`, `"fgsea"`, `"gsva"`, `"ssgsea"`, `"plots"`)
+- **Description:** Enabled modern_de features. Opt-in correlation-aware tests `camera`, `fry`, `roast` (edgeR/limma competitive/rotation tests) and ORA-like `kegga`/`goana` (limma over-representation; require an applicable organism KEGG/OrgDb mapping) are never enabled implicitly when this key is omitted; list them explicitly to activate them.
+- **Array items:** `string` (enum: `"deseq2"`, `"limma_voom"`, `"limma_trend"`, `"edger_ql"`, `"fgsea"`, `"gsva"`, `"ssgsea"`, `"camera"`, `"fry"`, `"roast"`, `"kegga"`, `"goana"`, `"plots"`)
 
 #### `modern_de.gene_sets`
 

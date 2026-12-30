@@ -105,6 +105,30 @@ organism).
   (`ok`, `skipped (...)/failed (...)`) are recorded. ORA/enrichplot consumes
   only the active DE manifest and declared tables; it never scans directories.
   Empty/unavailable collections are not reported as zero enrichment.
+- **Correlation-aware gene-set tests (opt-in, issue #77):** `camera`, `fry` and
+  `roast` share one TMM-normalized `edgeR` `DGEList` built from `counts_nz` and
+  the active design samples (`normLibSizes` with guarded `calcNormFactors`
+  fallback, `estimateDisp`), and use the same active design/contrast/coefficient
+  (including interactions) as DE. `camera` estimates per-set inter-gene
+  correlation (`inter.gene.cor = NA`, `use.ranks = FALSE`,
+  `allow.neg.cor = FALSE`), `fry` records seed 42, and `roast` records seed 42
+  and `nrot = 1999` (self-contained rotation caveats: resolution bounded by
+  `nrot`, not equivalent to gene-sampling GSEA). Collections are filtered to
+  5–500 genes (15–500 for MSigDB/GO), with excluded small/large/empty sets and
+  missing genes recorded. Singular/rank-deficient designs, missing active
+  samples and non-estimable effects are skipped explicitly; two-sample
+  descriptive models skip all five opt-in features. `kegga`/`goana` are
+  ORA-like thresholded hypergeometric tests (DE table chosen deterministically
+  edgeR QL > DESeq2 > limma-voom > limma-trend, FDR < 0.05), not equivalent to
+  GSEA/`camera`/`fry`: `kegga` requires an organism KEGG mapping (cached
+  TERM2GENE or KEGG REST with configured species code and Entrez IDs), and
+  `goana` requires a supported `org.*.eg.db` + `GO.db` + Entrez IDs; otherwise
+  they are explicitly `skipped (not applicable: ...)` and never fall back to
+  human. Outputs `camera_*`, `fry_*`, `roast_*`, `kegga_*`, `goana_*` are
+  separated from fgsea/GSVA/ssGSEA; harmonized columns, thresholds/API
+  settings, sources/versions and package versions are recorded in
+  `geneset_settings` and collection status rows. Details:
+  [correlation_aware_genesets.md](correlation_aware_genesets.md).
 - **MSigDB species (issue #65):** the MSigDB species is resolved from
   `org$msigdb_species` through a shared alias/scientific-name resolver (with a
   recognizable profile-code fallback; no silent fallback to human). Supported

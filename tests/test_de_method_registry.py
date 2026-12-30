@@ -350,7 +350,17 @@ class DeMethodRegistryConsumerDriftTests(unittest.TestCase):
         for spec in specs.values():
             if spec["implemented"] and spec["inferential"] and spec["feature"] not in expected_de:
                 expected_de.append(spec["feature"])
-        expected = tuple(expected_de) + ("fgsea", "gsva", "ssgsea", "plots")
+        expected = tuple(expected_de) + (
+            "fgsea",
+            "gsva",
+            "ssgsea",
+            "camera",
+            "fry",
+            "roast",
+            "kegga",
+            "goana",
+            "plots",
+        )
         self.assertEqual(step_registry.MODERN_FEATURES, expected)
         edger = specs["edger_ql"]
         self.assertEqual("edger_ql" in step_registry.MODERN_FEATURES, bool(edger["implemented"]))

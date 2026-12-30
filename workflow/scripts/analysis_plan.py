@@ -55,6 +55,7 @@ from step_registry import (
     LEGACY_MODEL_STEPS,
     MODERN_DE_STAGE_IDS,
     MODERN_FEATURES,
+    MODERN_FEATURES_DEFAULT,
     PRESETS,
     PROFILE_DBS,
     PUBLICATION_STEP_OUTPUTS,
@@ -252,7 +253,7 @@ def resolve_organism_profile(cfg, root, allow_unresolved=False):
 
 def resolve_modern_features(cfg):
     md = cfg.get("modern_de", {}) if isinstance(cfg.get("modern_de"), dict) else {}
-    feats = md.get("features", MODERN_FEATURES)
+    feats = md.get("features", MODERN_FEATURES_DEFAULT)
     if isinstance(feats, str):
         feats = [f.strip() for f in feats.split(",") if f.strip()]
     feats = list(feats or [])

@@ -42,6 +42,13 @@ R 4.5 / Bioconductor 3.22).
   is compared against the plain modern path on the same fixture within
   `legacy_parity_abs` (all fixture genes present, no silent zero-fill or
   dropped raw genes).
+- **Correlation-aware gene sets (issue #77):**
+  `tests/test_correlation_genesets_bioc.R` runs real `camera`/`fry`/`roast`
+  (factor contrast, coefficient, interaction, size filters/missing genes,
+  determinism, singular-design skip), applicable cached `kegga` and `goana`
+  (when the OrgDb/GO packages are installed), an optional KEGG REST smoke test
+  (`RTRANS_TEST_KEGG_REST=1`), and explicit non-applicable organism skips; see
+  [docs/correlation_aware_genesets.md](../../docs/correlation_aware_genesets.md).
 
 ## Running
 

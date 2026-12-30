@@ -805,7 +805,7 @@ Legacy-шаги пишут в скрытый `results/.legacy/` (там же о�
 |---|---|---|---|
 | design/data | `modern_de_design`, `step_modern_de_design.R` + `modern_de_design_impl.R` | samples, counts, аннотация, Prepare (`CPMs.tsv`/`Startup.Data.rds`) для legacy | дизайн/валидация, `cpm_matrix.tsv`, `stages/modern_de_design.manifest.json`, `.modern_de_stages/<slug>/design.rds` |
 | DE methods | `modern_de_de`, `step_modern_de_de.R` + `modern_de_de_impl.R` | только design state | `de_deseq2_{apeglm,mle}.tsv`, `de_limma_voom.tsv`, `de_limma_trend.tsv`, `de_log2fc_only.tsv`, `stages/modern_de_de.manifest.json` |
-| gene sets | `modern_de_genesets`, `step_modern_de_genesets.R` + `modern_de_genesets_impl.R` | design + DE state, annotation | `fgsea_*.tsv`, `gsva_*.tsv`, `ssgsea_*.tsv`, `stages/modern_de_genesets.manifest.json` |
+| gene sets | `modern_de_genesets`, `step_modern_de_genesets.R` + `modern_de_genesets_impl.R` | design + DE state, annotation | `fgsea_*.tsv`, `gsva_*.tsv`, `ssgsea_*.tsv`, `stages/modern_de_genesets.manifest.json`; opt-in `camera_*.tsv`, `fry_*.tsv`, `roast_*.tsv`, `kegga_*.tsv`, `goana_*.tsv` (#77) |
 | plots | `modern_de_plots`, `step_modern_de_plots.R` + `modern_de_plots_impl.R` | design + DE state (без gene-set стадии) | `plots/volcano_*`, `plots/ma_*`, `plots/log2fc_only.*`, `stages/modern_de_plots.manifest.json` |
 | comparison/manifest | `modern_de`, `step_modern_de_manifest.R` + `modern_de_manifest_impl.R` | stage-состояния/манифесты | `modern_de.manifest.json` (совместимые поля + `stages`) |
 

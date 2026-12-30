@@ -21,6 +21,7 @@ pipeline (kept in `legacy/` as a reference implementation).
 | [docs/configuration_reference.md](docs/configuration_reference.md) | users | generated reference for every `config.yaml` key from the JSON Schema (`workflow/schemas/config.schema.yaml`) |
 | [docs/methods_and_limitations.md](docs/methods_and_limitations.md) | users/reviewers | scientific methods, assumptions, limits and capability statuses |
 | [docs/de_method_registry.md](docs/de_method_registry.md) | developers | canonical DE method registry shared by Python and R consumers, and how to add a future DE method in one place (#75) |
+| [docs/correlation_aware_genesets.md](docs/correlation_aware_genesets.md) | users/reviewers | opt-in correlation-aware gene-set tests (`camera`, `fry`, `roast`) and ORA-like `kegga`/`goana` (#77) |
 | [docs/overview_and_gene_families.md](docs/overview_and_gene_families.md) | users | unified `results/index.html` overview, findings feed and external gene-family sources (`gene_families`, `overview`) |
 | [docs/gene_panels.md](docs/gene_panels.md) | users | opt-in thematic gene-panel Excel/TSV exports (`gene_panels`, `bin/rtrans-gene-panel`) |
 | [docs/advanced_steps.md](docs/advanced_steps.md) | users | opt-in advanced interpretation steps (`de_uncertainty`, `enrichment_modules`, `pathway_activity_de`, `plant_annotation`, `regulator_activity`, `contrast_meta`, `robustness`, `isoform_dtu`, `external_validation`, `reporting_checklist`) |
@@ -61,6 +62,7 @@ Every capability is explicitly labelled with one of these statuses:
 | Core legacy steps: `prepare`, `de`, heatmaps, inDetails, legacy enrichment/profiles, KEGG visualization, summaries | implemented | legacy organisms only (`legacy: false` organisms skip them with `not_applicable_for_organism`) |
 | Organism-aware annotation cache and coverage (`annotations_all`, `annotation_coverage_all`) | implemented | Ensembl/Plants/Fungi/custom GTF, OrgDb, QuickGO, KEGG, Plant Reactome, MapMan, WikiPathways; coverage report; explicit release/URL/checksum pins, full per-collection provenance and checksummed offline annotation bundles (`bin/rtrans-annotation-bundle.py`, issue #37; see [docs/annotation_reproducibility.md](docs/annotation_reproducibility.md)) |
 | Modern DE: DESeq2 + apeglm, limma-voom/trend, edgeR QL F-test (`edger_ql`, opt-in), fgsea, GSVA, ssGSEA, plots, optional two-sample descriptive log2FC (no p-values) | implemented | `modern_de_all` and restartable stages `modern_de_design_all`, `modern_de_de_all`, `modern_de_genesets_all`, `modern_de_plots_all`; method metadata centralized in [docs/de_method_registry.md](docs/de_method_registry.md) (#75) |
+| Correlation-aware gene-set tests (`camera`, `fry`, `roast`) and ORA-like `kegga`/`goana` | opt-in | explicit `modern_de.features`; one shared TMM `DGEList`; separate `camera_*`/`fry_*`/`roast_*`/`kegga_*`/`goana_*` tables; explicit size filters, design/singularity skips and organism applicability (never silent human fallback); see [docs/correlation_aware_genesets.md](docs/correlation_aware_genesets.md) |
 | Modern ORA/GSEA visualization (`enrichplot_viz`, `enrichplot_all`) | implemented | reads only manifest-declared `modern_de` inputs |
 | Experiment QC and design diagnostics (`qc_all`, `steps.qc` default true) | implemented | `results/qc/*`, `qc_report.html`, `qc.manifest.json`; advisory flags, samples are preserved; optional opt-in sex-marker (`qc.sex_check`) and sample-identity/duplicate-expression (`qc.sample_identity`) diagnostics with explicit `not_applicable` elsewhere (issue #46; [docs/qc_sex_swap.md](docs/qc_sex_swap.md)) |
 | Method comparison (`de_comparison`, `steps.de_comparison`) | implemented | issues #16/#64; compares DESeq2/limma estimates on the same effect. Agreement is not independent validation (RU: «согласие методов не является независимой валидацией»); p-values come from MLE tests; significance/overlap/UpSet/sign-disagreement thresholds use unshrunken `log2FoldChange_MLE` for DESeq2+apeglm when present (explicit fallback warning otherwise), correlations use shrunken effect LFC; columns/policy recorded in outputs/manifest |
@@ -292,8 +294,8 @@ command list; R/Rscript is required on the server/CI). CI jobs include
 - `bioc-integration` uses the pinned `workflow/envs/rtrans-bioc-ci.yaml`
   environment, the deterministic fixture `tests/fixtures/bioc/`, the reviewed
   baseline `tests/reference/bioc/baseline.json`,
-  `tests/test_bioc_integration.R`, `tests/bioc/update_baselines.R` and is
-  documented in `tests/bioc/README.md`.
+  `tests/test_bioc_integration.R`, `tests/test_correlation_genesets_bioc.R`,
+  `tests/bioc/update_baselines.R` and is documented in `tests/bioc/README.md`.
 - `e2e-fixture` uses the minimal pinned `workflow/envs/rtrans-e2e-ci.yaml`
   environment and generates an offline project with
   `python benchmarks/run_fixture.py generate --profile ci_smoke --out-dir /tmp/rtrans_e2e_ci --link-mode copy`,

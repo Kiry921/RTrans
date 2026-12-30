@@ -186,6 +186,8 @@ jobs:
         run: Rscript tests/test_modern_de.R
       - name: R modern_de stage tests
         run: Rscript tests/test_modern_de_stages.R
+      - name: R correlation-aware gene-set tests
+        run: Rscript tests/test_correlation_genesets.R
       - name: R paired/repeated-measures design tests
         run: Rscript tests/test_paired_designs.R
       - name: R enrichplot input resolution tests
@@ -252,6 +254,9 @@ jobs:
       - name: R DESeq2 apeglm shrinkage integration tests
         shell: bash -el {0}
         run: Rscript tests/test_deseq2_shrinkage.R
+      - name: R correlation-aware Bioconductor gene-set tests
+        shell: bash -el {0}
+        run: Rscript tests/test_correlation_genesets_bioc.R
       - name: Bioconductor integration and numerical regression tests
         shell: bash -el {0}
         run: |
