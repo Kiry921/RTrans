@@ -41,6 +41,12 @@ REQUIRED_FIELDS = (
     "stat_label",
     "stat_columns",
     "pvalue_column",
+    "se_column",
+    "logcpm_column",
+    "ci_supported",
+    "ci_method",
+    "ci_formula",
+    "ci_reason",
     "estimate_type",
     "estimate_display",
     "effect_estimator",
@@ -130,6 +136,29 @@ class DeMethodRegistrySchemaTests(unittest.TestCase):
         self.assertTrue(spec["descriptive"])
         self.assertFalse(spec["inferential"])
         self.assertFalse(spec["is_shrunken"])
+        self.assertFalse(spec["ci_supported"])
+        self.assertEqual(spec["ci_method"], "not_applicable")
+        self.assertIn("no inferential statistics", spec["ci_reason"])
+
+    def test_ci_metadata_describers(self):
+        apex = reg.get_method("deseq2_apeglm")
+        self.assertTrue(apex["ci_supported"])
+        self.assertEqual(apex["se_column"], "lfcSE")
+        self.assertEqual(apex["ci_method"], "wald_normal_approx")
+        self.assertIn("1.959964*lfcSE", apex["ci_formula"])
+        limma = reg.get_method("limma_voom")
+        self.assertTrue(limma["ci_supported"])
+        self.assertEqual(limma["ci_method"], "limma_moderated_t")
+        self.assertIn("n_samples_used - length(design_columns)", limma["ci_formula"])
+        edger = reg.get_method("edger_ql")
+        self.assertFalse(edger["ci_supported"])
+        self.assertEqual(edger["logcpm_column"], "logCPM")
+        self.assertEqual(edger["ci_method"], "not_available")
+        self.assertIn("no CI is invented", edger["ci_reason"])
+        for key, spec in reg.method_specs().items():
+            if spec["inferential"]:
+                self.assertIsInstance(spec["ci_supported"], bool, key)
+                self.assertTrue(spec["ci_method"], key)
 
     def test_consumer_subsets_reference_existing_methods(self):
         for consumer in ("gene_panels", "de_uncertainty"):

@@ -333,11 +333,35 @@ metadata profiles/pairing candidates are informational.
   `sample_level_embedded=false` reason when exceeded. External links are
   deterministic and marked `unavailable` when the required ID/profile is
   missing.
+- **Multi-method evidence + uncertainty (issue #78):** all active inferential
+  methods per model (including `edger_ql`) expose `pvalue`, `statistic` +
+  `statistic_label` (`F`/`t`/`stat`), `logcpm` (edgeR QL) and method-specific
+  95% CI fields (`lfc_ci_low`/`lfc_ci_high`/`ci_method`/`ci_status`).
+  Missing/skipped methods are listed with explicit statuses/reasons in
+  `de_method_status.tsv` and the card. DESeq2 CI is the approximate
+  `log2FoldChange +/- 1.959964*lfcSE` (requires `lfcSE`); limma CI is
+  `logFC +/- t(0.975, residual df)*abs(logFC/t)` only when residual df is
+  derivable from manifest `n_samples_used`/`design_columns` (otherwise exact
+  available metrics only); edgeR QL has no per-gene SE/`df.total` in the
+  committed table, so no CI is invented and exact logFC/logCPM/F/pvalue/padj
+  are shown. Descriptive two-sample models never show inferential p-values/CI.
+- **Gene panels + provenance (issue #78):** optional manifest-declared
+  `gene_panels` membership is read strictly (declared/size-validated
+  `<panel>_genes.tsv` only), written additively to
+  `gene_panel_membership.tsv` and the card/JSON; missing/invalid manifests are
+  explicit statuses, no directory scanning. Provenance records method package
+  versions/manifest metadata, source tables/manifests, consensus paths and CI
+  definitions. The offline card adds an inline escaped heatmap + SVG forest
+  plot with the evidence table as accessible alternative.
 - **Limitations:** alias/symbol matching can be ambiguous; always verify the
   candidate's `gene_id`, biotype and description. External links depend on
   organism profile/ID availability and are not fetched live. Optional family
   membership comes only from the manifest-declared `gene_families` tables and
-  is explicitly `not available` when that step is disabled or invalid.
+  is explicitly `not available` when that step is disabled or invalid; gene
+  panel membership is a thematic candidate filter, not functional proof.
+  DESeq2 CI is approximate; limma CI depends on manifest residual df; edgeR QL
+  CI is intentionally unavailable; consensus/method agreement on the same
+  samples is estimator sensitivity, not independent validation.
 
 ## External gene-family sources (`gene_families`)
 

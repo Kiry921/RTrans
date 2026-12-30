@@ -205,6 +205,76 @@ per-model counts/sources and `counts.n_gene_consensus_rows`.
 `gene_model_status.tsv` adds additive `consensus_status`/`consensus_reason`
 columns. Consensus columns/statuses/caveat: [consensus_de.md](consensus_de.md).
 
+### Multi-method evidence, 95% CI, panels and provenance (issue #78)
+
+Each gene card/model lists every active inferential DE method declared by the
+registry (including `edger_ql`), not only a primary method. `gene_de.tsv`,
+JSON `model_data.<slug>.de` and the compact chunks add `pvalue`, `statistic`,
+`statistic_label` (`F` for edgeR QL, `t` for limma, `stat` for DESeq2),
+`logcpm` (edgeR QL), `lfc_se`, `lfc_ci_low`, `lfc_ci_high`, `ci_method` and
+`ci_status` while preserving the existing columns (`log2fc`, `padj`, ...).
+`de_method_status.tsv` and model metadata also record all registry inferential
+methods per model with explicit `ok`/`missing`/`error`/`not_declared`/
+`not_active`/`not_applicable` statuses and reasons; descriptive two-sample
+models display explicit "not applicable (descriptive two-sample; no p-values)"
+labels and never expose input p-values as inferential statistics.
+
+**95% CI policy (never invented):**
+
+- **DESeq2 (apeglm/MLE, Wald):** approximate 95% CI
+  `log2FoldChange +/- 1.959964*lfcSE` when `lfcSE` is present in the active
+  table (`MLE SE` with shrunken LFC when apeglm is applied; documented as an
+  approximation). Missing `lfcSE` leaves CI as `NA` with an explicit reason.
+- **limma-voom/limma-trend (moderated t):** `logFC +/- t(0.975, residual df) *
+  abs(logFC/t)`, with `residual df = n_samples_used - length(design_columns)`
+  read only from `modern_de.manifest.json`. If those manifest fields are
+  missing/non-positive, or the moderated `t` statistic is missing/zero, CI is
+  `NA` with an explicit reason; exact available metrics remain displayed.
+- **edgeR QL F-test:** the committed `de_edger_ql.tsv` contract has `logFC`,
+  `logCPM`, `F`, `pvalue`, `padj` but no per-gene SE or `df.total`. No CI is
+  computed/invented; `lfc_ci_low`/`lfc_ci_high` stay `NA` and `ci_status`
+  states this explicitly. `logFC`, `logCPM`, `F`, `pvalue` and `padj` are shown.
+- **Descriptive two-sample:** `ci_method=not_applicable`; no p-values/CI.
+- Definitions are recorded per method in the registry (`ci_supported`,
+  `ci_method`, `ci_formula`, `ci_reason`, `se_column`, `logcpm_column`), in
+  `gene_lookup_data.json`/manifest `provenance.ci_definitions`, and rendered in
+  the gene card Provenance section.
+
+**Offline gene card:** the gene detail page renders a compact method × model
+evidence heatmap, a multi-method evidence table, and an inline SVG forest plot
+per model (CI line when available; open marker + explicit "CI not available"
+otherwise). All visuals are inline HTML/CSS/SVG generated in the browser from
+the escaped, gzip+base64 chunked payload (no CDN/external scripts); the tables
+are the accessible text alternative. Numeric values in chunks remain rounded to
+6 significant digits with the explicit truncation/rounding metadata and
+split-file mode unchanged.
+
+**Gene panels membership:** when `results/gene_panels/gene_panels.manifest.json`
+exists, `gene_lookup` reads only the manifest-declared, size-validated
+`<panel>_genes.tsv` tables (no directory scanning), adds per-gene `panels`
+membership (`panel_id`, `panel_label`, `panel_categories`, `matched_by`,
+`source_file`) to JSON/card, and writes additive
+`results/gene_lookup/gene_panel_membership.tsv`. Missing, invalid, undeclared
+or unsafe paths produce explicit `not available`/`partial`/`error` statuses and
+warnings; unknown gene IDs are counted and never synthesize genes. When
+`steps.gene_panels` is enabled it is an input/dependency of `gene_lookup`.
+
+**Provenance:** `gene_lookup_data.json` and the manifest include
+`provenance.ci_definitions`, registry `method_order`, per-model manifest
+paths/statuses, `software_versions`, `edger_ql`, `limma_normalization`,
+`deseq2_shrinkage`, residual-df source, per-method source tables/statuses/reasons,
+`de_comparison`/consensus manifest and table paths, families/panels manifests
+and source-file status/warning rows. The card Provenance section displays
+package versions/edgeR/DEseq2 metadata, method source statuses, consensus
+sources and CI definitions.
+
+**Limitations:** method agreement/consensus on the same samples measures
+estimator/model sensitivity, not independent validation; DESeq2 CI is a Wald
+normal approximation; limma CI assumes the manifest residual df and unmoderated
+SE `abs(logFC/t)`; edgeR QL CI is intentionally unavailable; panel membership is
+a thematic candidate filter (not functional proof) and depends on the declared
+gene_panels run; provenance reflects only manifest-declared files.
+
 ## Limitations and reproducibility
 
 - External resources change over time: family memberships depend on the

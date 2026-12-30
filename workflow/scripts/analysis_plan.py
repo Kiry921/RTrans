@@ -1551,10 +1551,12 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         gene_lookup_inputs.append(result_root("wgcna/wgcna.manifest.json"))
     if enabled.get("gene_families"):
         gene_lookup_inputs.append(result_root("gene_families/gene_families.manifest.json"))
+    if enabled.get("gene_panels"):
+        gene_lookup_inputs.append(result_root("gene_panels/gene_panels.manifest.json"))
     gene_lookup_inputs.append("config/config.yaml")
     gene_lookup_deps = ["modern_de"] + [
         sid for sid in ("annotation_resources", "annotation_coverage",
-                        "de_comparison", "wgcna", "gene_families")
+                        "de_comparison", "wgcna", "gene_families", "gene_panels")
         if enabled.get(sid)
     ]
     add_step(

@@ -111,6 +111,22 @@ docs/                             user/configuration/methods/developer docs, val
   `consensus_qualified` and emits deduplicated consensus-derived
   `method_disagreement` findings; `contrast_meta` adds consensus status/count
   columns. Full rule/columns/caveat: [consensus_de.md](consensus_de.md).
+- **Gene card multi-method evidence, CI and panels (issue #78).**
+  `gene_lookup.py` reads every active inferential method from the registry
+  (incl. `edger_ql`), appends `pvalue`/`statistic`/`statistic_label`/`logcpm`/
+  CI fields to `gene_de.tsv`, JSON model data and compact chunks, and lists
+  missing/skipped method statuses/reasons (descriptive models explicit
+  no-p-values). CI definitions are registry-driven and never invented (DESeq2
+  approximate Wald from `lfcSE`; limma moderated t only with manifest
+  `n_samples_used`/`design_columns` residual df; edgeR QL explicit CI
+  unavailable). The offline card renders a compact heatmap + inline SVG forest
+  plot with escaped accessible tables. Manifest-declared `gene_panels`
+  `<panel>_genes.tsv` tables are validated/read strictly into
+  `gene_panel_membership.tsv` + gene card/JSON (no scanning); provenance records
+  package versions, method tables, consensus/panel/family manifests and CI
+  definitions. Tests: `tests/test_gene_lookup_evidence.py` plus existing
+  lookup/family/redaction/i18n suites; contract docs:
+  [overview_and_gene_families.md](overview_and_gene_families.md).
 - **Canonical outputs and manifests.** Every step writes explicit outputs under
   `results/` and a manifest containing `files`/`file_sizes`, statuses and
   provenance. Reports and downstream steps read only active manifest-declared
@@ -272,6 +288,7 @@ of issues and outcomes:
 | #63, #64, #65, #69, #70 | Transactional R stage commits preserving outputs/state on failed reruns; DE comparison MLE threshold vs shrunken effect LFC columns/fallback; MSigDB species resolver/cache keys without silent human fallback; advanced-step manifest status schema; exploratory labels/caveats and isoform declared-sample/NA policy | this page, `docs/advanced_steps.md`, `docs/methods_and_limitations.md`, R/Python tests |
 | #66, #67, #68 | Shared-database `auto` mode explicit DIAMOND fallback on SHA mismatch/zero mapped rows with manifest fallback metadata/warnings (explicit `sources` and unrelated errors do not fallback); `import_orthogroups` accepts real eggNOG `#query` headers and single-species OrthoFinder wide TSV; shared DB import normalizes Orthogroups gene IDs like the collapsed proteome and rejects empty membership exports/DBs | `docs/gene_family_db.md`, `docs/overview_and_gene_families.md`, `tests/test_audit_p1_regressions.py` |
 | #76 | Four-method consensus/robust DE evidence across DESeq2/edgeR QL/limma-voom/limma-trend with configurable k/thresholds, explicit statuses/missing-method treatment, deterministic ranking, `de_consensus.tsv`/`de_consensus_summary.tsv` outputs, gene_lookup/gene_panels/overview/contrast_meta integration and consensus caveat (estimator sensitivity, not independent validation) | `docs/consensus_de.md`, `tests/test_de_comparison.R`, `tests/test_de_method_registry.*`, Python consumer tests |
+| #78 | Enriched gene card: all active DE methods/statistics/p-values/FDR/CI policy (DESeq2 approx Wald; limma moderated t with manifest df; edgeR QL explicit CI unavailable), compact heatmap + inline SVG forest plot, manifest-declared gene_panels membership, provenance/CI definitions, descriptive no-p-values and missing/skipped method reasons | `docs/overview_and_gene_families.md`, `docs/methods_and_limitations.md`, `tests/test_gene_lookup_evidence.py`, `tests/test_de_method_registry.py` |
 | #37 | Annotation release/URL/checksum pins (`rtrans_pin_error` on mismatch), per-collection provenance in `annotation.manifest.json`, checksummed offline bundle CLI/module and drift-policy docs | `docs/annotation_reproducibility.md`, `tests/test_annotation_pins.*`, `tests/test_annotation_bundle.py` |
 | #45 | Opt-in `batch_sensitivity` step: known-batch/surrogate side-by-side sensitivity summaries, confounding diagnostics, explicit guards, counts never modified | `docs/batch_effects.md`, `tests/test_batch_sensitivity.*` |
 | #80 | EdgeR/limma robustness & sensitivity extension: `edger_ql` in `de_uncertainty` (explicit NA CI, dynamic consensus), opt-in edgeR QL LOO/voom sample weights/correlated-block paired sensitivity, opt-in batch `count_model: edgeR_ql` separate outputs | `docs/advanced_steps.md`, `docs/batch_effects.md`, `docs/validation/paired_random_effects_assessment.md`, `tests/test_advanced_steps.*`, `tests/test_batch_sensitivity.*` |

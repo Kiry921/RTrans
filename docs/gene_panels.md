@@ -162,6 +162,17 @@ snakemake gene_panels_all --cores 1
 результаты покрываются `run_manifest.json` и проверяются
 `python bin/check_results.py --results results --config config/config.yaml`.
 
+## Интеграция с gene_lookup
+
+Если шаг `gene_panels` включён и создан `results/gene_panels/gene_panels.manifest.json`,
+`gene_lookup` читает только объявленные и валидированные по размеру таблицы
+`<panel>_genes.tsv` (без сканирования каталога), добавляет членство в панелях в
+JSON/карточку гена и пишет аддитивную таблицу
+`results/gene_lookup/gene_panel_membership.tsv`. Отсутствующий/невалидный
+манифест даёт явный статус `not available`/`partial`/`error`, неизвестные
+`gene_id` не создают новых записей. При включённом шаге манифест панелей
+является входом/зависимостью `gene_lookup`.
+
 ## Ограничения
 
 Панель — тематический фильтр кандидатов, а не доказательство функции.

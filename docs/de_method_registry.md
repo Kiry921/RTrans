@@ -28,7 +28,11 @@ Each entry in `methods` declares:
   (DESeq2+apeglm thresholds use unshrunken `log2FoldChange_MLE` when present
   with an explicit warning/fallback to `log2FoldChange` when absent);
 - `padj_column`, `padj_columns`, `stat_column`, `stat_label`, `stat_columns`,
-  `pvalue_column` — inference column contract;
+  `pvalue_column`, `se_column`, `logcpm_column` — inference column contract;
+- `ci_supported`, `ci_method`, `ci_formula`, `ci_reason` — documented 95% CI
+  policy consumed by `gene_lookup` gene cards (DESeq2 approximate Wald CI from
+  `lfcSE`, limma moderated-t CI from manifest residual df, edgeR QL explicit
+  CI unavailable, descriptive `not_applicable`; issue #78);
 - `estimate_type`, `estimate_display`, `effect_estimator`,
   `estimator_semantics` — estimator text used by comparison/report consumers;
 - `sheet_name` — Excel sheet name for `de_excel`;

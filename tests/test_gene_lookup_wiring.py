@@ -51,6 +51,7 @@ class GeneLookupWiringTests(unittest.TestCase):
             "--results-dir",
             "modern_de.manifest.json",
             "de_comparison.manifest.json",
+            "gene_panels.manifest.json",
             "wgcna.manifest.json",
             "ANNOTATION_COVERAGE_MANIFEST",
             "ANNOTATION_MANIFEST",
@@ -138,6 +139,16 @@ class GeneLookupWiringTests(unittest.TestCase):
         self.assertIn("wgcna", plan_w["dependencies"]["gene_lookup"])
         self.assertIn("results/wgcna/wgcna.manifest.json",
                       plan_w["steps"]["gene_lookup"]["inputs"])
+
+        # gene_panels enabled adds the declared panel manifest as input/dependency.
+        cfg_gp = copy.deepcopy(cfg)
+        cfg_gp["steps"] = {"gene_panels": True}
+        plan_gp = build_analysis_plan(cfg_gp, ROOT)
+        self.assertIn("gene_panels", plan_gp["dependencies"]["gene_lookup"])
+        self.assertIn(
+            "results/gene_panels/gene_panels.manifest.json",
+            plan_gp["steps"]["gene_lookup"]["inputs"],
+        )
 
         # Explicit disable
         p_off = build_analysis_plan({**cfg, "steps": {"gene_lookup": False}}, ROOT)
