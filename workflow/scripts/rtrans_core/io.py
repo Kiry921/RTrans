@@ -7,6 +7,7 @@ import io
 import json
 import os
 import secrets
+import shutil
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
@@ -50,6 +51,19 @@ def atomic_write_json(
         separators=separators,
     )
     return atomic_write_text(path, text + "\n")
+
+
+def clean_directory(path: Path | str) -> Path:
+    """Remove all children of ``path`` (if present) and ensure it exists."""
+    p = Path(path)
+    if p.exists():
+        for child in sorted(p.iterdir(), key=lambda item: item.name):
+            if child.is_dir():
+                shutil.rmtree(child)
+            else:
+                child.unlink()
+    p.mkdir(parents=True, exist_ok=True)
+    return p
 
 
 def read_json_strict(path: Path | str) -> Any:

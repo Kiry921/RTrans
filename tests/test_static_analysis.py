@@ -77,6 +77,13 @@ class StaticToolingPolicyTests(unittest.TestCase):
         mypy_files = cfg["tool"]["mypy"]["files"]
         self.assertIn("workflow/scripts/env_lock.py", mypy_files)
         self.assertIn("bin/check_env_lock.py", mypy_files)
+        self.assertIn("workflow/scripts/rtrans_core/cache_adapter.py", mypy_files)
+        self.assertIn("bin/rtrans.py", mypy_files)
+        self.assertIn("workflow/scripts/rtrans_cli/cache.py", mypy_files)
+        self.assertIn("workflow/scripts/compare_runs.py", mypy_files)
+        self.assertIn("workflow/scripts/publication_lib/facts.py", mypy_files)
+        self.assertIn("workflow/scripts/de_excel_lib/workbook.py", mypy_files)
+        self.assertIn("workflow/scripts/power_analysis_lib/stats.py", mypy_files)
         self.assertTrue(cfg["tool"]["mypy"]["ignore_missing_imports"])
         self.assertTrue(cfg["tool"]["mypy"]["warn_unused_ignores"])
         self.assertIn("branch", cfg["tool"]["coverage"]["run"])
@@ -98,6 +105,16 @@ class StaticToolingPolicyTests(unittest.TestCase):
         self.assertIn("coverage run", python_runs)
         self.assertIn("coverage report", python_runs)
         self.assertIn("--fail-under=", python_runs)
+        for module_glob in (
+            "rtrans_core/*.py",
+            "rtrans_cli/*.py",
+            "compare_runs_lib/*.py",
+            "publication_lib/*.py",
+            "de_excel_lib/*.py",
+            "power_analysis_lib/*.py",
+            "bin/rtrans.py",
+        ):
+            self.assertIn(module_glob, python_runs)
 
     def test_ruff_lint_passes_when_ruff_is_available(self):
         if importlib.util.find_spec("ruff") is None:
@@ -141,6 +158,53 @@ class StaticToolingPolicyTests(unittest.TestCase):
             "tests/test_core_refactor.py",
             "tests/test_env_lock.py",
             "tests/test_static_analysis.py",
+            "bin/rtrans.py",
+            "tests/test_cache_parity.py",
+            "workflow/scripts/compare_runs_lib/__init__.py",
+            "workflow/scripts/compare_runs_lib/cli.py",
+            "workflow/scripts/compare_runs_lib/constants.py",
+            "workflow/scripts/compare_runs_lib/diff.py",
+            "workflow/scripts/compare_runs_lib/errors.py",
+            "workflow/scripts/compare_runs_lib/exports.py",
+            "workflow/scripts/compare_runs_lib/html.py",
+            "workflow/scripts/compare_runs_lib/serialization.py",
+            "workflow/scripts/compare_runs_lib/stats.py",
+            "workflow/scripts/de_excel.py",
+            "workflow/scripts/de_excel_lib/__init__.py",
+            "workflow/scripts/de_excel_lib/analysis.py",
+            "workflow/scripts/de_excel_lib/cli.py",
+            "workflow/scripts/de_excel_lib/configuration.py",
+            "workflow/scripts/de_excel_lib/constants.py",
+            "workflow/scripts/de_excel_lib/helpers.py",
+            "workflow/scripts/de_excel_lib/tables.py",
+            "workflow/scripts/de_excel_lib/workbook.py",
+            "workflow/scripts/power_analysis.py",
+            "workflow/scripts/power_analysis_lib/__init__.py",
+            "workflow/scripts/power_analysis_lib/cli.py",
+            "workflow/scripts/power_analysis_lib/constants.py",
+            "workflow/scripts/power_analysis_lib/models.py",
+            "workflow/scripts/power_analysis_lib/params.py",
+            "workflow/scripts/power_analysis_lib/report.py",
+            "workflow/scripts/power_analysis_lib/stats.py",
+            "workflow/scripts/publication.py",
+            "workflow/scripts/publication_lib/__init__.py",
+            "workflow/scripts/publication_lib/citations.py",
+            "workflow/scripts/publication_lib/cli.py",
+            "workflow/scripts/publication_lib/constants.py",
+            "workflow/scripts/publication_lib/facts.py",
+            "workflow/scripts/publication_lib/helpers.py",
+            "workflow/scripts/publication_lib/software.py",
+            "workflow/scripts/publication_lib/tables.py",
+            "workflow/scripts/rtrans_cli/__init__.py",
+            "workflow/scripts/rtrans_cli/cache.py",
+            "workflow/scripts/rtrans_cli/common.py",
+            "workflow/scripts/rtrans_cli/dispatch.py",
+            "workflow/scripts/rtrans_cli/plan.py",
+            "workflow/scripts/rtrans_cli/report.py",
+            "workflow/scripts/rtrans_cli/run.py",
+            "workflow/scripts/rtrans_cli/status.py",
+            "workflow/scripts/rtrans_cli/validate.py",
+            "workflow/scripts/rtrans_core/cache_adapter.py",
         ]
         proc = subprocess.run(
             [sys.executable, "-m", "ruff", "format", "--check", *guarded],

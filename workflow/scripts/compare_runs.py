@@ -44,19 +44,17 @@ writing the incompatible report.
 """
 from __future__ import annotations
 
-import argparse
 import copy
 import csv
-import html
 import io
 import json
 import math
-import os
 import re
 import sys
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 _SCRIPT_DIR = Path(__file__).resolve().parent
 if str(_SCRIPT_DIR) not in sys.path:
@@ -66,319 +64,83 @@ from run_manifest import (  # noqa: E402
     RUNS_DIRNAME,
     RUN_MANIFEST_FILENAME,
     canonical_json,
-    sha256_file,
     sha256_text,
     validate_run_manifest,
     verify_manifest_integrity,
 )
-from rtrans_core.io import (  # noqa: E402
-    atomic_write_json as _atomic_write_json_core,
-    atomic_write_text as _atomic_write_text_core,
-    write_tsv as _core_write_tsv,
+
+# Backward-compatible re-exports from cohesive compare_runs_lib submodules (#57).
+from compare_runs_lib.cli import (  # noqa: E402,F401
+    _ArgumentParser,
+    _safe_name,
+    add_compare_arguments,
+    build_compare_parser,
+    compare_command_main,
+    main,
 )
-from rtrans_core.paths import safe_relative_path  # noqa: E402
-from rtrans_core.text import first_scalar_string  # noqa: E402
-from rtrans_core.time import utc_now_iso  # noqa: E402
-
-COMPARE_REPORT_SCHEMA_VERSION = 1
-COMPARE_REPORT_KIND = "rtrans_run_comparison"
-COMPARE_EXPORT_MANIFEST_KIND = "rtrans_run_comparison_export"
-
-DEFAULT_PADJ_CUTOFF = 0.05
-DEFAULT_LFC_CUTOFF = 1.0
-MIN_CORRELATION_GENES = 3
-ESTIMATE_TOLERANCE = 1e-12
-DEFAULT_HTML_MAX_ROWS = 200
-DEFAULT_HTML_GENE_LIST_ROWS = 100
-DEFAULT_HTML_PROBLEM_ROWS = 50
-
-METHOD_SPECS = {
-    "deseq2_apeglm": {
-        "family": "deseq2",
-        "label": "DESeq2 + apeglm",
-        "estimate_type": "apeglm-shrunken log2FC",
-        "is_shrunken": True,
-        "lfc_column": "log2FoldChange",
-        "padj_column": "padj",
-        "inferential": True,
-        "descriptive": False,
-        "table_file": "de_deseq2_apeglm.tsv",
-    },
-    "deseq2_mle": {
-        "family": "deseq2",
-        "label": "DESeq2 (MLE log2FC; unshrunken)",
-        "estimate_type": "MLE log2FC (unshrunken)",
-        "is_shrunken": False,
-        "lfc_column": "log2FoldChange",
-        "padj_column": "padj",
-        "inferential": True,
-        "descriptive": False,
-        "table_file": "de_deseq2_mle.tsv",
-    },
-    "limma_voom": {
-        "family": "limma",
-        "label": "limma-voom",
-        "estimate_type": "limma-voom logFC (unshrunken)",
-        "is_shrunken": False,
-        "lfc_column": "logFC",
-        "padj_column": "padj",
-        "inferential": True,
-        "descriptive": False,
-        "table_file": "de_limma_voom.tsv",
-    },
-    "limma_trend": {
-        "family": "limma",
-        "label": "limma-trend",
-        "estimate_type": "limma-trend logFC (unshrunken)",
-        "is_shrunken": False,
-        "lfc_column": "logFC",
-        "padj_column": "padj",
-        "inferential": True,
-        "descriptive": False,
-        "table_file": "de_limma_trend.tsv",
-    },
-    "two_sample_log2fc_only": {
-        "family": "descriptive",
-        "label": "descriptive two-sample log2FC",
-        "estimate_type": "descriptive log2FC (no p-values)",
-        "is_shrunken": False,
-        "lfc_column": "log2FoldChange",
-        "padj_column": None,
-        "inferential": False,
-        "descriptive": True,
-        "table_file": "de_log2fc_only.tsv",
-    },
-}
-
-MODEL_FIELDS = [
-    "model", "slug", "organism", "organism_name", "method",
-    "design_formula", "design_formula_used", "design_columns", "formula_source",
-    "predictors", "predictor_map", "reference_levels", "coefficient",
-    "limma_effect", "deseq2_coefficient", "deseq2_contrast", "contrast",
-    "effect_description", "features", "gene_sets", "n_samples_used",
-    "samples_used", "two_sample_groups", "deseq2_output_file",
-    "deseq2_shrinkage", "counts_validation", "counts_cache",
-    "legacy_cpm_alignment", "n_genes_input", "n_genes_tested", "files",
-]
-
-LEGACY_COMPARE_NOTE = (
-    "legacy models/<slug>/de/de.manifest.json results are detected but not "
-    "included in matched-effect comparisons (issue #20 compares the modern_de "
-    "method tables); they are listed explicitly instead of being ignored"
+from compare_runs_lib.constants import (  # noqa: E402,F401
+    COMPARE_EXPORT_MANIFEST_KIND,
+    COMPARE_REPORT_KIND,
+    COMPARE_REPORT_SCHEMA_VERSION,
+    DEFAULT_HTML_GENE_LIST_ROWS,
+    DEFAULT_HTML_MAX_ROWS,
+    DEFAULT_HTML_PROBLEM_ROWS,
+    DEFAULT_LFC_CUTOFF,
+    DEFAULT_PADJ_CUTOFF,
+    ESTIMATE_TOLERANCE,
+    LEGACY_COMPARE_NOTE,
+    METHOD_SPECS,
+    MIN_CORRELATION_GENES,
+    MODEL_FIELDS,
+)
+from compare_runs_lib.diff import (  # noqa: E402,F401
+    _LIST_ID_KEYS,
+    _identity_key,
+    deep_diff,
+)
+from compare_runs_lib.errors import CompareError, TableError  # noqa: E402,F401
+from compare_runs_lib.exports import (  # noqa: E402,F401
+    EFFECT_COLUMNS,
+    GENE_COLUMNS,
+    METADATA_COLUMNS,
+    _build_effect_rows,
+    _build_gene_rows,
+    _build_metadata_rows,
+    write_comparison_outputs,
+)
+from compare_runs_lib.html import (  # noqa: E402,F401
+    _diff_records_to_rows,
+    _diff_table_html,
+    _e,
+    _h,
+    _kv_table_html,
+    _render_effect_details,
+    render_html,
+)
+from compare_runs_lib.serialization import (  # noqa: E402,F401
+    _as_number,
+    _json_equal,
+    _now_iso,
+    _read_json_file,
+    _safe_rel,
+    _scalar,
+    _tsv_value,
+    _write_json_atomic,
+    _write_json_stream_atomic,
+    _write_text_atomic,
+    _write_tsv,
+    _write_tsv_stream_atomic,
+)
+from compare_runs_lib.stats import (  # noqa: E402,F401
+    _average_ranks,
+    _finite,
+    _pearson,
+    _sign,
+    _spearman,
+    _values_equal_tol,
 )
 
 
-class CompareError(Exception):
-    """User-facing comparison/IO/validation error (CLI exit code 1)."""
-
-
-class TableError(Exception):
-    """A DE table or artifact could not be read/parsed for comparison."""
-
-    def __init__(self, message: str, *, kind: str = "format", code: str | None = None):
-        super().__init__(message)
-        self.kind = kind
-        self.code = code or ("table_format_error" if kind == "format" else "table_unavailable")
-
-
-def _now_iso() -> str:
-    return utc_now_iso()
-
-
-def _write_text_atomic(path, text: str) -> Path:
-    return _atomic_write_text_core(path, text)
-
-
-def _write_json_atomic(path, payload) -> Path:
-    return _atomic_write_json_core(path, payload, indent=2, default=str)
-
-
-def _write_json_stream_atomic(path, payload, *, indent: int | None = 2) -> Path:
-    """Stream JSON to a temp file and atomically replace (no giant string copy)."""
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}")
-    try:
-        with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
-            json.dump(payload, fh, ensure_ascii=False, indent=indent, default=str)
-            fh.write("\n")
-        os.replace(tmp, path)
-    finally:
-        if tmp.exists():
-            try:
-                tmp.unlink()
-            except OSError:
-                pass
-    return path
-
-
-def _write_tsv_stream_atomic(path, header: list, rows) -> Path:
-    """Stream TSV rows (mapping or sequence) to an atomic output file."""
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}")
-    try:
-        with open(tmp, "w", encoding="utf-8", newline="") as fh:
-            writer = csv.writer(fh, delimiter="\t", lineterminator="\n")
-            writer.writerow([str(h) for h in header])
-            for row in rows:
-                if isinstance(row, dict):
-                    values = [row.get(h) for h in header]
-                else:
-                    seq = list(row)
-                    values = seq[:len(header)] + [None] * max(0, len(header) - len(seq))
-                writer.writerow([_tsv_value(v) for v in values])
-        os.replace(tmp, path)
-    finally:
-        if tmp.exists():
-            try:
-                tmp.unlink()
-            except OSError:
-                pass
-    return path
-
-
-def _read_json_file(path: Path, what: str):
-    try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        raise CompareError(f"{what} not found: {path}")
-    except json.JSONDecodeError as exc:
-        raise CompareError(f"{what} is not valid JSON ({path}): {exc}")
-    except OSError as exc:
-        raise CompareError(f"cannot read {what} ({path}): {exc}")
-
-
-def _scalar(value):
-    """Return the first non-empty scalar string, treating NA/NULL/NONE as absent."""
-    return first_scalar_string(value, treat_na_as_none=True)
-
-
-def _as_number(value):
-    if isinstance(value, bool) or value is None:
-        return None
-    if isinstance(value, (int, float)):
-        v = float(value)
-        return v if math.isfinite(v) else None
-    text = _scalar(value)
-    if text is None:
-        return None
-    try:
-        v = float(text)
-    except ValueError:
-        return None
-    return v if math.isfinite(v) else None
-
-
-def _json_equal(a, b) -> bool:
-    if a is None or b is None:
-        return a is None and b is None
-    if isinstance(a, bool) or isinstance(b, bool):
-        return isinstance(a, bool) and isinstance(b, bool) and a == b
-    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
-        af, bf = float(a), float(b)
-        if math.isnan(af) and math.isnan(bf):
-            return True
-        return af == bf
-    if type(a) is not type(b):
-        return False
-    return a == b
-
-
-def _safe_rel(rel: str) -> str:
-    try:
-        return safe_relative_path(
-            rel, strip_leading_dot=True, reject_dot_parts=False
-        ) or ""
-    except ValueError:
-        raise CompareError(f"unsafe relative path: {rel!r}")
-
-
-# ---------------------------------------------------------------------------
-# Generic deep diff
-# ---------------------------------------------------------------------------
-_LIST_ID_KEYS = ("slug", "name", "id", "key", "path", "rule", "code", "label")
-
-
-def _identity_key(items):
-    if not items or not all(isinstance(x, dict) for x in items):
-        return None
-    for key in _LIST_ID_KEYS:
-        if all(key in x for x in items):
-            vals = [canonical_json(x.get(key)) for x in items]
-            if len(set(vals)) == len(vals):
-                return key
-    return None
-
-
-def deep_diff(a, b, path: str = "") -> list:
-    """Return explicit added/removed/changed records for nested JSON values."""
-    if isinstance(a, dict) and isinstance(b, dict):
-        out = []
-        for key in sorted(set(a) | set(b), key=str):
-            sub = f"{path}.{key}" if path else str(key)
-            if key not in a:
-                out.append({"path": sub, "change": "added", "a": None, "b": copy.deepcopy(b[key])})
-            elif key not in b:
-                out.append({"path": sub, "change": "removed", "a": copy.deepcopy(a[key]), "b": None})
-            else:
-                out.extend(deep_diff(a[key], b[key], sub))
-        return out
-    if isinstance(a, list) and isinstance(b, list):
-        if len(a) == len(b) and all(_json_equal(x, y) for x, y in zip(a, b)):
-            return []
-        if not a and not b:
-            return []
-        id_key = _identity_key(a) if _identity_key(a) == _identity_key(b) else None
-        if id_key:
-            map_a = {canonical_json(x.get(id_key)): x for x in a}
-            map_b = {canonical_json(x.get(id_key)): x for x in b}
-            out = []
-            for key in sorted(set(map_a) | set(map_b)):
-                ident = json.loads(key) if key.startswith('"') else key
-                sub = f"{path}[{id_key}={ident}]"
-                if key not in map_a:
-                    out.append({"path": sub, "change": "added", "a": None, "b": copy.deepcopy(map_b[key])})
-                elif key not in map_b:
-                    out.append({"path": sub, "change": "removed", "a": copy.deepcopy(map_a[key]), "b": None})
-                else:
-                    out.extend(deep_diff(map_a[key], map_b[key], sub))
-            return out
-        if all(not isinstance(x, (dict, list)) for x in a) and all(not isinstance(x, (dict, list)) for x in b):
-            # Scalar lists are compared as multisets: ordering of e.g. features does not matter.
-            counts_a = Counter(canonical_json(x) for x in a)
-            counts_b = Counter(canonical_json(x) for x in b)
-            out = []
-            for key in sorted(set(counts_a) | set(counts_b)):
-                ca, cb = counts_a.get(key, 0), counts_b.get(key, 0)
-                if ca == cb:
-                    continue
-                ident = json.loads(key) if key[:1] in ('"', '[', '{') else key
-                if cb > ca:
-                    out.append({"path": f"{path}[+{ident}]", "change": "added", "a": None,
-                                "b": ident, "count": cb - ca})
-                if ca > cb:
-                    out.append({"path": f"{path}[+{ident}]", "change": "removed", "a": ident,
-                                "b": None, "count": ca - cb})
-            return out
-        out = []
-        common = min(len(a), len(b))
-        for i in range(common):
-            out.extend(deep_diff(a[i], b[i], f"{path}[{i}]"))
-        for i in range(common, len(a)):
-            out.append({"path": f"{path}[{i}]", "change": "removed", "a": copy.deepcopy(a[i]), "b": None})
-        for i in range(common, len(b)):
-            out.append({"path": f"{path}[{i}]", "change": "added", "a": None, "b": copy.deepcopy(b[i])})
-        return out
-    if _json_equal(a, b):
-        return []
-    return [{"path": path or "<root>", "change": "changed",
-             "a": copy.deepcopy(a), "b": copy.deepcopy(b)}]
-
-
-# ---------------------------------------------------------------------------
-# Run resolution and artifact verification
-# ---------------------------------------------------------------------------
 def _infer_project_root(results_root: Path | None, manifest: dict):
     if results_root is None:
         return None
@@ -386,7 +148,8 @@ def _infer_project_root(results_root: Path | None, manifest: dict):
     for marker in ("Snakefile", "workflow", "config"):
         if (candidate / marker).exists():
             return candidate
-    cfg = manifest.get("resolved_config") if isinstance(manifest.get("resolved_config"), dict) else {}
+    cfg_raw = manifest.get("resolved_config")
+    cfg: dict[str, Any] = cfg_raw if isinstance(cfg_raw, dict) else {}
     for key in ("samples", "annotations", "parameters_file", "analyses_groups"):
         value = cfg.get(key)
         if isinstance(value, str) and value.strip() and not Path(value).is_absolute():
@@ -645,7 +408,7 @@ def compare_inputs(side_a: dict, side_b: dict) -> dict:
 
 
 def _read_sample_table(path: Path) -> dict:
-    result = {
+    result: dict[str, Any] = {
         "status": "ok", "reason": None, "path": str(path),
         "header": [], "rows": {}, "row_count": 0, "column_count": 0,
         "sample_id_column": None, "duplicate_ids": [],
@@ -744,7 +507,7 @@ def compare_samples(side_a: dict, side_b: dict) -> dict:
     entries_a = [e for e in _input_entries(side_a["manifest"]) if e.get("role") == "samples"]
     entries_b = [e for e in _input_entries(side_b["manifest"]) if e.get("role") == "samples"]
     input_diff = _diff_input_entries(entries_a, entries_b)
-    content = {
+    content: dict[str, Any] = {
         "compared": False, "identical": None, "reason": None,
         "source_a": None, "source_b": None,
         "status_a": "unavailable", "reason_a": None,
@@ -1052,7 +815,7 @@ def _load_model_info(side: dict, slug: str) -> dict:
     if slug in cache:
         return cache[slug]
     rel = _model_manifest_rel(side["manifest"], slug)
-    info = {
+    info: dict[str, Any] = {
         "slug": slug,
         "manifest_path": rel,
         "manifest_status": "missing",
@@ -1140,7 +903,7 @@ def compare_design(side_a: dict, side_b: dict) -> dict:
     plan_b = side_b["manifest"].get("analysis_plan") or {}
     steps_a = list(plan_a.get("enabled_steps") or [])
     steps_b = list(plan_b.get("enabled_steps") or [])
-    plan_out = {
+    plan_out: dict[str, Any] = {
         "a": {k: copy.deepcopy(plan_a.get(k)) for k in (
             "sha256", "schema_version", "snapshot_path", "enabled_steps",
             "skip_reasons", "model_manifests", "top_manifests", "reports")},
@@ -1273,79 +1036,6 @@ def _load_de_table(side: dict, rel_path: str, method_key: str) -> dict:
     }
 
 
-def _finite(x) -> bool:
-    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(float(x))
-
-
-def _pearson(xs, ys):
-    n = len(xs)
-    if n < MIN_CORRELATION_GENES:
-        return None, "insufficient_shared_finite_genes", (
-            f"need at least {MIN_CORRELATION_GENES} shared finite log2FC values, got {n}"
-        )
-    mx = sum(xs) / n
-    my = sum(ys) / n
-    sxx = sum((x - mx) ** 2 for x in xs)
-    syy = sum((y - my) ** 2 for y in ys)
-    if sxx <= 0 or syy <= 0:
-        return None, "zero_variance", "one or both log2FC vectors have zero variance"
-    sxy = sum((x - mx) * (y - my) for x, y in zip(xs, ys))
-    value = sxy / math.sqrt(sxx * syy)
-    value = max(-1.0, min(1.0, value))
-    if abs(value - 1.0) <= 1e-12:
-        value = 1.0
-    elif abs(value + 1.0) <= 1e-12:
-        value = -1.0
-    return float(round(value, 12)), "ok", None
-
-
-def _average_ranks(values):
-    order = sorted(range(len(values)), key=lambda i: values[i])
-    ranks = [0.0] * len(values)
-    i = 0
-    while i < len(order):
-        j = i
-        while j + 1 < len(order) and values[order[j + 1]] == values[order[i]]:
-            j += 1
-        avg = (i + j) / 2.0 + 1.0
-        for k in range(i, j + 1):
-            ranks[order[k]] = avg
-        i = j + 1
-    return ranks
-
-
-def _spearman(xs, ys):
-    n = len(xs)
-    if n < MIN_CORRELATION_GENES:
-        return None, "insufficient_shared_finite_genes", (
-            f"need at least {MIN_CORRELATION_GENES} shared finite log2FC values, got {n}"
-        )
-    rx = _average_ranks(xs)
-    ry = _average_ranks(ys)
-    value, status, reason = _pearson(rx, ry)
-    if status == "zero_variance":
-        return None, "zero_rank_variance", "one or both rank vectors have zero variance"
-    return value, status, reason
-
-
-def _values_equal_tol(a, b, tol=ESTIMATE_TOLERANCE):
-    if a is None or b is None:
-        return a is None and b is None
-    if not _finite(a) or not _finite(b):
-        return _json_equal(a, b)
-    return abs(float(a) - float(b)) <= tol
-
-
-def _sign(v):
-    if v is None or not _finite(v):
-        return None
-    if v > 0:
-        return 1
-    if v < 0:
-        return -1
-    return 0
-
-
 def _compare_tables(table_a: dict, table_b: dict, shared_genes: list,
                     only_a: list, only_b: list, method_key: str, thresholds: dict) -> dict:
     spec = METHOD_SPECS[method_key]
@@ -1362,7 +1052,7 @@ def _compare_tables(table_a: dict, table_b: dict, shared_genes: list,
     sign_disagreement_thresholded = 0
     sign_disagreement_genes = []
     n_lfc_changed = 0
-    n_padj_changed = 0 if inferential else None
+    n_padj_changed: int | None = 0 if inferential else None
     abs_diffs = []
     abs_padj_diffs = []
     gained, lost, both_sig, both_sig_opposite = [], [], [], []
@@ -1372,6 +1062,8 @@ def _compare_tables(table_a: dict, table_b: dict, shared_genes: list,
     for gene in shared_genes:
         ra, rb = rows_a[gene], rows_b[gene]
         la, lb = ra["lfc"], rb["lfc"]
+        sig_a: bool | None = None
+        sig_b: bool | None = None
         pa, pb = ra["padj"], rb["padj"]
         a_fin, b_fin = _finite(la), _finite(lb)
         both_fin = a_fin and b_fin
@@ -1401,7 +1093,7 @@ def _compare_tables(table_a: dict, table_b: dict, shared_genes: list,
                 n_lfc_changed += 1
         if inferential:
             if not _values_equal_tol(pa, pb):
-                n_padj_changed += 1
+                n_padj_changed = (n_padj_changed or 0) + 1
             if both_fin and _finite(pa) and _finite(pb):
                 abs_padj_diffs.append(abs(float(pb) - float(pa)))
             sig_a = bool(_finite(la) and _finite(pa) and pa < padj_cutoff and abs(la) >= lfc_cutoff)
@@ -1439,7 +1131,8 @@ def _compare_tables(table_a: dict, table_b: dict, shared_genes: list,
             threshold_hit_a = bool(_finite(la) and abs(la) >= lfc_cutoff)
             threshold_hit_b = bool(_finite(lb) and abs(lb) >= lfc_cutoff)
         else:
-            sig_a = sig_b = None
+            sig_a = None
+            sig_b = None
             threshold_hit_a = bool(_finite(la) and abs(la) >= lfc_cutoff)
             threshold_hit_b = bool(_finite(lb) and abs(lb) >= lfc_cutoff)
             if threshold_hit_a and threshold_hit_b:
@@ -2160,6 +1853,7 @@ def compare_effects(side_a: dict, side_b: dict, design: dict, thresholds: dict) 
                 "comparison_id": f"{slug}::model",
             })
             continue
+        assert info_a is not None and info_b is not None
         if info_a["manifest"] is None or info_b["manifest"] is None:
             reasons = []
             if info_a["manifest"] is None:
@@ -2523,7 +2217,7 @@ def compare_software(side_a: dict, side_b: dict) -> dict:
     comp_a = ma.get("fingerprint_components")
     comp_b = mb.get("fingerprint_components")
     comp_diff = deep_diff(comp_a, comp_b, "fingerprint_components")
-    consistency_issues = []
+    consistency_issues: list[str] = []
     for label, fp, components in (("a", fp_a, comp_a), ("b", fp_b, comp_b)):
         if isinstance(components, dict) and isinstance(fp, str):
             computed = sha256_text(canonical_json(components))
@@ -2574,8 +2268,8 @@ def _load_plan_snapshot(side: dict) -> dict:
     rid = manifest.get("run_id")
     if rid:
         candidates.append(("archive", f"{RUNS_DIRNAME}/{rid}/analysis_plan.json"))
-    out = {"status": "missing", "path": None, "sha256_matches": None, "reason": None,
-           "plan": None, "resources": None}
+    out: dict[str, Any] = {"status": "missing", "path": None, "sha256_matches": None,
+                           "reason": None, "plan": None, "resources": None}
     for source, rel in candidates:
         if source == "run_dir":
             path = Path(side["run_dir"]) / rel
@@ -2753,10 +2447,14 @@ def compare_timings(side_a: dict, side_b: dict) -> dict:
     mg_b = tb.get("manifest_generation_seconds")
     manifest_gen = _timing_delta(mg_a, mg_b)
 
-    sm_a = ta.get("snakemake") if isinstance(ta.get("snakemake"), dict) else {}
-    sm_b = tb.get("snakemake") if isinstance(tb.get("snakemake"), dict) else {}
-    rules_a = sm_a.get("rules") if isinstance(sm_a.get("rules"), dict) else {}
-    rules_b = sm_b.get("rules") if isinstance(sm_b.get("rules"), dict) else {}
+    sm_a_raw = ta.get("snakemake")
+    sm_b_raw = tb.get("snakemake")
+    sm_a: dict[str, Any] = sm_a_raw if isinstance(sm_a_raw, dict) else {}
+    sm_b: dict[str, Any] = sm_b_raw if isinstance(sm_b_raw, dict) else {}
+    rules_a_raw = sm_a.get("rules")
+    rules_b_raw = sm_b.get("rules")
+    rules_a: dict[str, Any] = rules_a_raw if isinstance(rules_a_raw, dict) else {}
+    rules_b: dict[str, Any] = rules_b_raw if isinstance(rules_b_raw, dict) else {}
 
     def total_rule_seconds(rules):
         if not rules:
@@ -2771,7 +2469,7 @@ def compare_timings(side_a: dict, side_b: dict) -> dict:
 
     total_a, total_b = total_rule_seconds(rules_a), total_rule_seconds(rules_b)
     totals = _timing_delta(total_a, total_b)
-    rules_out = {}
+    rules_out: dict[str, Any] = {}
     for rule in sorted(set(rules_a) | set(rules_b)):
         ra = rules_a.get(rule) if isinstance(rules_a.get(rule), dict) else None
         rb = rules_b.get(rule) if isinstance(rules_b.get(rule), dict) else None
@@ -3081,7 +2779,7 @@ def run_comparison(run_a: str, run_b: str, *, results=None, results_a=None,
     timings = compare_timings(side_a, side_b)
     effects = compare_effects(side_a, side_b, design, thresholds)
 
-    consistency_issues = []
+    consistency_issues: list[str] = []
     consistency_issues.extend(f"config: {x}" for x in config.get("consistency_issues") or [])
     consistency_issues.extend(f"software: {x}" for x in software.get("consistency_issues") or [])
     # declared config sha mismatch is an explicit manifest consistency issue
@@ -3254,1304 +2952,6 @@ def run_comparison(run_a: str, run_b: str, *, results=None, results_a=None,
 def compare_runs(*args, **kwargs) -> dict:
     """Convenience wrapper returning only the JSON report dict."""
     return run_comparison(*args, **kwargs)["report"]
-
-
-# ---------------------------------------------------------------------------
-# TSV builders and export
-# ---------------------------------------------------------------------------
-def _tsv_value(value):
-    if value is None:
-        return "NA"
-    if isinstance(value, bool):
-        return "TRUE" if value else "FALSE"
-    if isinstance(value, (dict, list)):
-        return json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
-    return str(value)
-
-
-def _write_tsv(path: Path, header: list, rows: list) -> None:
-    _core_write_tsv(path, header, rows, cell=_tsv_value, atomic=True)
-
-
-METADATA_COLUMNS = ["section", "path", "change", "value_a", "value_b", "note"]
-
-
-def _build_metadata_rows(report: dict) -> list:
-    rows = []
-
-    def add(section, path, change, a=None, b=None, note=""):
-        rows.append({"section": section, "path": str(path), "change": change,
-                     "value_a": a, "value_b": b, "note": note})
-
-    diffs = report["differences"]
-    cfg = diffs["config"]
-    for d in cfg["resolved_config_diff"]:
-        add("config", d["path"], d["change"], d.get("a"), d.get("b"))
-    if not cfg["resolved_config_sha256"]["equal"]:
-        add("config", "resolved_config_sha256", "changed",
-            cfg["resolved_config_sha256"]["a"], cfg["resolved_config_sha256"]["b"])
-    if not cfg["resolved_config_content_sha256"]["equal"]:
-        add("config", "resolved_config_content_sha256", "changed",
-            cfg["resolved_config_content_sha256"]["a"], cfg["resolved_config_content_sha256"]["b"])
-    for entry in cfg["config_sources"]["added"]:
-        add("config", f"config_sources[{entry.get('path')}]", "added", None, entry)
-    for entry in cfg["config_sources"]["removed"]:
-        add("config", f"config_sources[{entry.get('path')}]", "removed", entry, None)
-    for item in cfg["config_sources"]["changed_entries"]:
-        add("config", f"config_sources[{item['path']}]", "changed", item["a"], item["b"])
-
-    def add_input_rows(section, diff):
-        for entry in diff.get("added", []):
-            add(section, f"{entry.get('role')}:{entry.get('path')}", "added", None, entry)
-        for entry in diff.get("removed", []):
-            add(section, f"{entry.get('role')}:{entry.get('path')}", "removed", entry, None)
-        for item in diff.get("changed", []):
-            base = f"{item.get('role')}:{item.get('path')}"
-            for cf in item.get("changed_fields", []):
-                add(section, f"{base}.{cf['field']}", "changed", cf.get("a"), cf.get("b"))
-
-    samples = diffs["samples"]
-    add_input_rows("samples", samples["input"])
-    content = samples["content"]
-    if content["compared"]:
-        for col in content["columns"]["added_in_b"]:
-            add("samples", f"columns[{col}]", "added", None, col)
-        for col in content["columns"]["removed_from_a"]:
-            add("samples", f"columns[{col}]", "removed", col, None)
-        for sid in content["rows"]["added_in_b"]:
-            add("samples", f"rows[{sid}]", "added", None, sid)
-        for sid in content["rows"]["removed_from_a"]:
-            add("samples", f"rows[{sid}]", "removed", sid, None)
-        for cell in content["changed_cells"]["cells"]:
-            add("samples", f"cells[{cell['sample_id']}.{cell['column']}]", "changed",
-                cell.get("a"), cell.get("b"))
-    else:
-        add("samples", "content", "unavailable", content.get("status_a"), content.get("status_b"),
-            content.get("reason") or "")
-
-    add_input_rows("inputs", diffs["inputs"])
-
-    design = diffs["design"]
-    for slug, model in sorted(design["models"].items()):
-        if not model["present_a"]:
-            add("design", f"models[{slug}]", "added", None, slug)
-            continue
-        if not model["present_b"]:
-            add("design", f"models[{slug}]", "removed", slug, None)
-            continue
-        if not _json_equal(model["manifest_status_a"], model["manifest_status_b"]):
-            add("design", f"models[{slug}].manifest_status", "changed",
-                model["manifest_status_a"], model["manifest_status_b"],
-                f"A: {model.get('manifest_reason_a')}; B: {model.get('manifest_reason_b')}")
-        for d in model["changed_fields"]:
-            add("design", f"models[{slug}].{d['path']}", d["change"], d.get("a"), d.get("b"))
-        for key in model["methods_only_a"]:
-            add("design", f"models[{slug}].methods[{key}]", "removed", key, None)
-        for key in model["methods_only_b"]:
-            add("design", f"models[{slug}].methods[{key}]", "added", None, key)
-        for side_key in ("a", "b"):
-            legacy = model.get(f"legacy_de_{side_key}")
-            if legacy and legacy.get("present"):
-                add("design", f"models[{slug}].legacy_de_{side_key}.present", "info",
-                    legacy.get("compared"), legacy.get("on_disk_status"), legacy.get("reason", ""))
-    plan = design["analysis_plan"]
-    if not plan["sha256"]["equal"]:
-        add("design", "analysis_plan.sha256", "changed", plan["sha256"]["a"], plan["sha256"]["b"])
-    if not plan["schema_version"]["equal"]:
-        add("design", "analysis_plan.schema_version", "changed",
-            plan["schema_version"]["a"], plan["schema_version"]["b"])
-    for step in plan["enabled_steps"]["added_in_b"]:
-        add("design", f"analysis_plan.enabled_steps[{step}]", "added", None, step)
-    for step in plan["enabled_steps"]["removed_from_a"]:
-        add("design", f"analysis_plan.enabled_steps[{step}]", "removed", step, None)
-    for d in plan["skip_reasons_diff"] + plan["model_manifests_diff"] + plan["top_manifests_diff"] + plan["reports_diff"]:
-        add("design", d["path"], d["change"], d.get("a"), d.get("b"))
-
-    software = diffs["software"]
-    for d in software["git"]["diff"]:
-        add("software", d["path"], d["change"], d.get("a"), d.get("b"))
-    for d in software["environment"]["lock"]["diff"]:
-        add("software", d["path"], d["change"], d.get("a"), d.get("b"))
-    for d in software["environment"]["runtime"]["diff"]:
-        add("software", d["path"], d["change"], d.get("a"), d.get("b"))
-    for d in software["environment"]["packages"]["diff"]:
-        add("software", d["path"], d["change"], d.get("a"), d.get("b"))
-    for entry in software["workflow"]["files"]["added_in_b"]:
-        add("software", f"workflow.files[{entry.get('path')}]", "added", None, entry)
-    for entry in software["workflow"]["files"]["removed_from_a"]:
-        add("software", f"workflow.files[{entry.get('path')}]", "removed", entry, None)
-    for item in software["workflow"]["files"]["changed"]:
-        add("software", f"workflow.files[{item['path']}]", "changed", item["a"], item["b"])
-    if not software["workflow"]["sha256"]["equal"]:
-        add("software", "workflow.sha256", "changed",
-            software["workflow"]["sha256"]["a"], software["workflow"]["sha256"]["b"])
-    for d in software["annotation_versions"]["diff"]:
-        add("software", d["path"], d["change"], d.get("a"), d.get("b"))
-    if not software["experiment_fingerprint"]["equal"]:
-        add("software", "experiment_fingerprint", "changed",
-            software["experiment_fingerprint"]["a"], software["experiment_fingerprint"]["b"])
-    for d in software["experiment_fingerprint"]["components_diff"]:
-        add("software", d["path"], d["change"], d.get("a"), d.get("b"))
-
-    res = diffs["resources"]
-    for d in res["config_resources"]["diff"]:
-        add("resources", d["path"], d["change"], d.get("a"), d.get("b"))
-    for d in res["system_parameters"]["diff"]:
-        add("resources", d["path"], d["change"], d.get("a"), d.get("b"))
-    for d in res["plan_resources"]["diff"]:
-        add("resources", d["path"], d["change"], d.get("a"), d.get("b"))
-    if res["plan_resources"]["comparison_status"] != "compared":
-        add("resources", "plan_resources", "unavailable",
-            res["plan_snapshot"]["a"]["status"], res["plan_snapshot"]["b"]["status"],
-            res["plan_resources"].get("reason") or "")
-    for d in res["wikipathways"]["diff"]:
-        add("resources", d["path"], d["change"], d.get("a"), d.get("b"))
-    for d in res["profile_sources"]["diff"]:
-        add("resources", d["path"], d["change"], d.get("a"), d.get("b"))
-
-    art = diffs["artifacts"]
-    for entry in art["recorded"]["added_in_b"]:
-        add("artifacts", entry["path"], "added", None, entry)
-    for entry in art["recorded"]["removed_from_a"]:
-        add("artifacts", entry["path"], "removed", entry, None)
-    for item in art["recorded"]["changed"]:
-        add("artifacts", item["path"], "changed", item["a"], item["b"], item["change_kind"])
-    for side_key in ("a", "b"):
-        disk = art["on_disk"][side_key]
-        if not disk["ok"]:
-            for item in disk["unverified_paths"]:
-                add("artifacts", f"on_disk.{side_key.upper()}:{item['path']}", "integrity_" + str(item["status"]),
-                    item.get("recorded_size"), item.get("actual_size"),
-                    f"recorded_sha256={item.get('recorded_sha256')}")
-
-    warn = diffs["warnings"]
-    for item in warn["warnings"]["added"]:
-        entry = item["entry"]
-        add("warnings", f"warnings[{entry.get('code')}]", "added", None, entry,
-            f"count={item['count']}")
-    for item in warn["warnings"]["removed"]:
-        entry = item["entry"]
-        add("warnings", f"warnings[{entry.get('code')}]", "removed", entry, None,
-            f"count={item['count']}")
-    for item in warn["warnings_by_code"]["diff"]:
-        add("warnings", f"warnings_by_code[{item['key']}]", "changed", item.get("a"), item.get("b"))
-    for item in warn["fallbacks"]["added"]:
-        entry = item["entry"]
-        add("warnings", f"fallbacks[{entry.get('code')}]", "added", None, entry,
-            f"count={item['count']}")
-    for item in warn["fallbacks"]["removed"]:
-        entry = item["entry"]
-        add("warnings", f"fallbacks[{entry.get('code')}]", "removed", entry, None,
-            f"count={item['count']}")
-    for d in warn["skip_reasons"]["diff"] + warn["validation"]["diff"]:
-        add("warnings", d["path"], d["change"], d.get("a"), d.get("b"))
-
-    tim = diffs["timings"]
-    ts = tim["timestamps"]
-    add("timings", "timestamps.started_at", "changed" if ts["a"]["started_at"] != ts["b"]["started_at"] else "same",
-        ts["a"]["started_at"], ts["b"]["started_at"], tim["note"])
-    add("timings", "timestamps.completed_at", "changed" if ts["a"]["completed_at"] != ts["b"]["completed_at"] else "same",
-        ts["a"]["completed_at"], ts["b"]["completed_at"], "")
-    el = ts["elapsed"]
-    add("timings", "timestamps.elapsed_seconds",
-        "changed" if el.get("delta_seconds") not in (0, 0.0, None) else "same",
-        el.get("a"), el.get("b"),
-        f"delta_seconds={el.get('delta_seconds')}; faster={el.get('faster')}; ratio_b_over_a={el.get('ratio_b_over_a')}")
-    mg = tim["manifest_generation"]
-    add("timings", "manifest_generation_seconds",
-        "changed" if mg.get("delta_seconds") not in (0, 0.0, None) else "same",
-        mg.get("a"), mg.get("b"),
-        f"delta_seconds={mg.get('delta_seconds')}; faster={mg.get('faster')}")
-    sm = tim["snakemake"]
-    for rule in sm["rules_added_in_b"]:
-        add("timings", f"snakemake.rules[{rule}]", "added", None, sm["rules"][rule])
-    for rule in sm["rules_removed_from_a"]:
-        add("timings", f"snakemake.rules[{rule}]", "removed", sm["rules"][rule], None)
-    for rule in sm["rules_changed"]:
-        e = sm["rules"][rule]
-        add("timings", f"snakemake.rules[{rule}]", "changed", e.get("total_seconds_a"),
-            e.get("total_seconds_b"),
-            f"direction={e.get('direction')}; delta_seconds={e.get('delta_seconds')}; "
-            f"job_count_delta={e.get('job_count_delta')}")
-    return rows
-
-
-EFFECT_COLUMNS = [
-    "comparison_id", "scope", "model_slug", "method_key_a", "method_key_b",
-    "status", "compatible", "incompatibility_reasons", "unavailable_reasons",
-    "warnings", "n_genes_a", "n_genes_b", "n_shared_genes", "n_genes_only_a",
-    "n_genes_only_b", "n_shared_finite_log2fc", "pearson", "pearson_status",
-    "spearman", "spearman_status", "sign_agreement", "sign_disagreement",
-    "sign_disagreement_thresholded", "n_lfc_changed", "n_padj_changed",
-    "estimates_identical", "significance_available", "n_significant_a",
-    "n_significant_b", "n_gained_significant", "n_lost_significant",
-    "descriptive_n_above_lfc_a", "descriptive_n_above_lfc_b",
-    "descriptive_n_gained_above_lfc", "descriptive_n_lost_above_lfc", "detail",
-]
-
-
-def _build_effect_rows(report: dict) -> list:
-    rows = []
-    for c in report["effects"]["comparisons"]:
-        tables = c.get("tables") or {}
-        corr = tables.get("correlations") or {}
-        sign = tables.get("sign") or {}
-        est = tables.get("estimate_changes") or {}
-        sig = tables.get("significance") or {}
-        desc = sig.get("descriptive_threshold_only") or {}
-        rows.append({
-            "comparison_id": c["comparison_id"],
-            "scope": c["scope"],
-            "model_slug": c["model_slug"],
-            "method_key_a": c.get("method_key_a"),
-            "method_key_b": c.get("method_key_b"),
-            "status": c["status"],
-            "compatible": c.get("compatible"),
-            "incompatibility_reasons": ";".join(c.get("incompatibility_reasons") or []),
-            "unavailable_reasons": ";".join(c.get("unavailable_reasons") or []),
-            "warnings": ";".join(w.get("code") or "" for w in (c.get("warnings") or [])),
-            "n_genes_a": tables.get("n_genes_a"), "n_genes_b": tables.get("n_genes_b"),
-            "n_shared_genes": tables.get("n_shared_genes"),
-            "n_genes_only_a": tables.get("n_genes_only_a"),
-            "n_genes_only_b": tables.get("n_genes_only_b"),
-            "n_shared_finite_log2fc": tables.get("n_shared_finite_log2fc"),
-            "pearson": corr.get("pearson"), "pearson_status": corr.get("pearson_status"),
-            "spearman": corr.get("spearman"), "spearman_status": corr.get("spearman_status"),
-            "sign_agreement": sign.get("agreement"),
-            "sign_disagreement": sign.get("disagreement"),
-            "sign_disagreement_thresholded": sign.get("disagreement_thresholded"),
-            "n_lfc_changed": est.get("n_lfc_changed"),
-            "n_padj_changed": est.get("n_padj_changed"),
-            "estimates_identical": est.get("estimates_identical"),
-            "significance_available": sig.get("available"),
-            "n_significant_a": sig.get("n_significant_a"),
-            "n_significant_b": sig.get("n_significant_b"),
-            "n_gained_significant": sig.get("n_gained_significant"),
-            "n_lost_significant": sig.get("n_lost_significant"),
-            "descriptive_n_above_lfc_a": desc.get("n_above_lfc_a"),
-            "descriptive_n_above_lfc_b": desc.get("n_above_lfc_b"),
-            "descriptive_n_gained_above_lfc": desc.get("n_gained_above_lfc"),
-            "descriptive_n_lost_above_lfc": desc.get("n_lost_above_lfc"),
-            "detail": c.get("detail"),
-        })
-    return rows
-
-
-GENE_COLUMNS = [
-    "comparison_id", "model_slug", "method_key_a", "method_key_b", "gene_id",
-    "presence", "category", "lfc_a", "lfc_b", "lfc_diff", "padj_a", "padj_b",
-    "sig_a", "sig_b", "threshold_hit_a", "threshold_hit_b", "opposite_sign",
-]
-
-
-def _build_gene_rows(meta_rows: list) -> list:
-    return [{col: row.get(col) for col in GENE_COLUMNS} for row in meta_rows]
-
-
-# ---------------------------------------------------------------------------
-# HTML rendering (standalone offline, no external URLs/CDN/scripts)
-# ---------------------------------------------------------------------------
-def _h(value) -> str:
-    if value is None:
-        return "NA"
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    if isinstance(value, (dict, list)):
-        return json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
-    return str(value)
-
-
-def _e(value) -> str:
-    return html.escape(_h(value), quote=True)
-
-
-def _diff_table_html(rows: list, *, total_count: int | None = None, full_file: str = "",
-                     max_rows: int = DEFAULT_HTML_MAX_ROWS,
-                     headers=("path", "change", "a", "b", "note"),
-                     truncation_log: list | None = None,
-                     table_label: str | None = None) -> str:
-    if not rows:
-        return '<p class="muted">No differences.</p>'
-    shown = rows[:max_rows]
-    parts = ['<table><thead><tr>']
-    for h in headers:
-        parts.append(f"<th>{html.escape(h)}</th>")
-    parts.append("</tr></thead><tbody>")
-    for row in shown:
-        change = str(row.get("change") or row.get("status") or "")
-        cls = "diff-changed"
-        if "added" in change:
-            cls = "diff-added"
-        elif "removed" in change or "missing" in change or "integrity" in change:
-            cls = "diff-removed"
-        elif "same" == change or change == "unchanged":
-            cls = "diff-same"
-        parts.append(f'<tr class="{cls}"><td>{_e(row.get("path"))}</td>'
-                     f'<td>{_e(change)}</td><td>{_e(row.get("a"))}</td>'
-                     f'<td>{_e(row.get("b"))}</td><td>{_e(row.get("note", ""))}</td></tr>')
-    parts.append("</tbody></table>")
-    total = total_count if total_count is not None else len(rows)
-    if total > len(shown):
-        if truncation_log is not None:
-            truncation_log.append({
-                "kind": "html_table",
-                "table": table_label or full_file or "table",
-                "total_rows": int(total),
-                "shown_rows": len(shown),
-                "omitted_rows": int(total) - len(shown),
-                "max_rows": int(max_rows),
-                "full_file": full_file or None,
-            })
-        parts.append(
-            f'<p class="note">Showing first {len(shown)} of {total} row(s); full data in '
-            f'<code>{html.escape(full_file or "compare_report.json")}</code>.</p>'
-        )
-    return "".join(parts)
-
-
-def _kv_table_html(rows: list, headers=("field", "run A", "run B")) -> str:
-    parts = ['<table><thead><tr>' + "".join(f"<th>{html.escape(h)}</th>" for h in headers) + "</tr></thead><tbody>"]
-    for row in rows:
-        parts.append("<tr>" + "".join(f"<td>{_e(v)}</td>" for v in row) + "</tr>")
-    parts.append("</tbody></table>")
-    return "".join(parts)
-
-
-def _diff_records_to_rows(records: list, path_prefix: str = "") -> list:
-    rows = []
-    for d in records:
-        path = d.get("path", "")
-        if path_prefix:
-            path = f"{path_prefix}.{path}" if not path.startswith(path_prefix) else path
-        rows.append({"path": path, "change": d.get("change"),
-                     "a": d.get("a"), "b": d.get("b"), "note": ""})
-    return rows
-
-
-def _render_effect_details(c: dict, *, truncation_log: list | None = None,
-                           max_gene_list: int = DEFAULT_HTML_GENE_LIST_ROWS) -> str:
-    tables = c.get("tables") or {}
-    if c["status"] != "compared" or not tables:
-        return ""
-    corr = tables.get("correlations") or {}
-    sign = tables.get("sign") or {}
-    est = tables.get("estimate_changes") or {}
-    sig = tables.get("significance") or {}
-    rows = [
-        ("status", c["status"], "compatible", c.get("compatible")),
-        ("n_genes_a", tables.get("n_genes_a"), "n_genes_b", tables.get("n_genes_b")),
-        ("n_shared_genes", tables.get("n_shared_genes"), "n_genes_only_a", tables.get("n_genes_only_a")),
-        ("n_genes_only_b", tables.get("n_genes_only_b"), "n_shared_finite_log2fc", tables.get("n_shared_finite_log2fc")),
-        ("pearson", corr.get("pearson"), "pearson_status", corr.get("pearson_status")),
-        ("pearson_reason", corr.get("pearson_reason"), "spearman", corr.get("spearman")),
-        ("spearman_status", corr.get("spearman_status"), "spearman_reason", corr.get("spearman_reason")),
-        ("sign_agreement", sign.get("agreement"), "sign_disagreement", sign.get("disagreement")),
-        ("sign_zero", sign.get("zero"), "sign_disagreement_thresholded", sign.get("disagreement_thresholded")),
-        ("n_lfc_changed", est.get("n_lfc_changed"), "n_padj_changed", est.get("n_padj_changed")),
-        ("max_abs_lfc_diff", est.get("max_abs_lfc_diff"), "max_abs_padj_diff", est.get("max_abs_padj_diff")),
-        ("estimates_identical", est.get("estimates_identical"), "inferential", tables.get("inferential")),
-        ("significance_available", sig.get("available"), "significance_reason", sig.get("reason")),
-        ("n_significant_a", sig.get("n_significant_a"), "n_significant_b", sig.get("n_significant_b")),
-        ("n_gained_significant", sig.get("n_gained_significant"), "n_lost_significant", sig.get("n_lost_significant")),
-    ]
-    parts = ['<details><summary>Matched-effect details</summary>']
-    parts.append('<table><thead><tr><th>metric</th><th>value</th><th>metric</th><th>value</th></tr></thead><tbody>')
-    for a, b, c2, d in rows:
-        parts.append(f"<tr><td>{_e(a)}</td><td>{_e(b)}</td><td>{_e(c2)}</td><td>{_e(d)}</td></tr>")
-    parts.append("</tbody></table>")
-    desc = sig.get("descriptive_threshold_only")
-    if isinstance(desc, dict):
-        parts.append("<h4>Descriptive two-sample threshold-only counts (not statistical significance)</h4>")
-        parts.append(_kv_table_html([
-            ("definition", desc.get("definition"), ""),
-            ("n_above_lfc_a", desc.get("n_above_lfc_a"), ""),
-            ("n_above_lfc_b", desc.get("n_above_lfc_b"), ""),
-            ("n_gained_above_lfc", desc.get("n_gained_above_lfc"), ""),
-            ("n_lost_above_lfc", desc.get("n_lost_above_lfc"), ""),
-        ]))
-    if sig.get("available"):
-        for label, key in (("Gained significant genes", "gained_significant_genes"),
-                           ("Lost significant genes", "lost_significant_genes"),
-                           ("Both significant opposite direction", "both_significant_opposite_direction_genes")):
-            genes = sig.get(key) or []
-            if genes:
-                shown = genes[:max_gene_list]
-                extra = (f" (showing first {len(shown)} of {len(genes)}; full list in compare_report.json)"
-                         if len(genes) > len(shown) else "")
-                if len(genes) > len(shown) and truncation_log is not None:
-                    truncation_log.append({
-                        "kind": "html_gene_list",
-                        "table": f"Matched effects: {c.get('comparison_id')} · {label}",
-                        "total_rows": len(genes),
-                        "shown_rows": len(shown),
-                        "omitted_rows": len(genes) - len(shown),
-                        "max_rows": int(max_gene_list),
-                        "full_file": "compare_report.json",
-                    })
-                parts.append(f"<p><strong>{html.escape(label)}:</strong> "
-                             + ", ".join(html.escape(g) for g in shown)
-                             + html.escape(extra) + "</p>")
-    if tables.get("notes"):
-        parts.append("<ul>" + "".join(f"<li>{html.escape(str(n))}</li>" for n in tables["notes"]) + "</ul>")
-    parts.append("</details>")
-    return "".join(parts)
-
-
-def render_html(report: dict, *, max_rows: int = DEFAULT_HTML_MAX_ROWS,
-                max_gene_list: int = DEFAULT_HTML_GENE_LIST_ROWS,
-                max_problem_rows: int = DEFAULT_HTML_PROBLEM_ROWS,
-                truncation_log: list | None = None) -> str:
-    r = report
-    truncations = truncation_log if truncation_log is not None else []
-
-    def diff_table(rows, **kwargs):
-        kwargs.setdefault("max_rows", max_rows)
-        kwargs.setdefault("truncation_log", truncations)
-        return _diff_table_html(rows, **kwargs)
-
-    run_a, run_b = r["runs"]["a"], r["runs"]["b"]
-    status = r["status"]
-    status_cls = {"identical": "badge-identical", "changed": "badge-changed",
-                  "incompatible": "badge-incompatible"}.get(status, "badge-incompatible")
-    diffs = r["differences"]
-    effects = r["effects"]
-    parts = []
-    parts.append("""<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>RTrans run comparison</title>
-<style>
-body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; margin: 24px; color: #1f2328; background: #ffffff; line-height: 1.45; }
-h1 { font-size: 1.6rem; margin: 0 0 8px; }
-h2 { font-size: 1.25rem; margin-top: 28px; border-bottom: 1px solid #d0d7de; padding-bottom: 4px; }
-h3 { font-size: 1.05rem; margin-top: 18px; }
-h4 { font-size: 0.95rem; margin: 12px 0 4px; }
-code { background: #f6f8fa; padding: 1px 4px; border-radius: 4px; }
-table { border-collapse: collapse; width: 100%; margin: 8px 0 12px; font-size: 0.86rem; }
-th, td { border: 1px solid #d0d7de; padding: 4px 6px; text-align: left; vertical-align: top; word-break: break-word; }
-th { background: #f6f8fa; }
-tr.diff-added td:first-child { border-left: 4px solid #1a7f37; }
-tr.diff-removed td:first-child { border-left: 4px solid #cf222e; }
-tr.diff-changed td:first-child { border-left: 4px solid #bf8700; }
-tr.diff-same { color: #57606a; }
-.badge { display: inline-block; padding: 2px 10px; border-radius: 12px; font-weight: 600; color: #fff; }
-.badge-identical { background: #1a7f37; }
-.badge-changed { background: #9a6700; }
-.badge-incompatible { background: #cf222e; }
-.muted { color: #57606a; }
-.note { color: #57606a; font-size: 0.85rem; }
-.cards { display: flex; gap: 12px; flex-wrap: wrap; margin: 12px 0; }
-.card { border: 1px solid #d0d7de; border-radius: 8px; padding: 10px 14px; min-width: 160px; }
-.card .label { font-size: 0.78rem; color: #57606a; text-transform: uppercase; }
-.card .value { font-size: 1.15rem; font-weight: 600; }
-.incompat { border-left: 4px solid #cf222e; padding-left: 10px; }
-details { margin: 4px 0 10px; }
-summary { cursor: pointer; font-weight: 600; }
-ul { margin: 4px 0 10px 20px; }
-</style>
-</head>
-<body>
-<main>
-""")
-    parts.append("<h1>RTrans run comparison</h1>")
-    parts.append(
-        f'<p>Status: <span class="badge {status_cls}">{html.escape(status)}</span> '
-        f'&middot; generated {html.escape(str(r.get("generated_at")))} '
-        f'&middot; schema {html.escape(str(r.get("schema_version")))}</p>'
-    )
-    parts.append('<div class="cards">')
-    summary = r["summary"]
-    for label, value in (
-        ("Status", status),
-        ("Compared effects", summary["effect_comparisons"]["compared"]),
-        ("Incompatible comparisons", summary["effect_comparisons"]["incompatible"]),
-        ("Unavailable/error comparisons", summary["effect_comparisons"]["unavailable_or_error"]),
-        ("Gained significant (inferential)", summary["gained_significant_total"]),
-        ("Lost significant (inferential)", summary["lost_significant_total"]),
-        ("Timing changed", summary["timing_changed"]),
-    ):
-        parts.append(f'<div class="card"><div class="label">{html.escape(label)}</div>'
-                     f'<div class="value">{_e(value)}</div></div>')
-    parts.append("</div>")
-
-    parts.append("<h2 id=\"summary\">Summary and runs</h2>")
-    parts.append(_kv_table_html([
-        ("run_id", run_a.get("run_id"), run_b.get("run_id")),
-        ("manifest_path", run_a.get("manifest_path"), run_b.get("manifest_path")),
-        ("results_root (artifacts)", run_a.get("results_root"), run_b.get("results_root")),
-        ("project_root (samples)", run_a.get("project_root"), run_b.get("project_root")),
-        ("status", run_a.get("status"), run_b.get("status")),
-        ("mode", run_a.get("mode"), run_b.get("mode")),
-        ("created_at", run_a.get("created_at"), run_b.get("created_at")),
-        ("completed_at", run_a.get("completed_at"), run_b.get("completed_at")),
-        ("experiment_fingerprint", run_a.get("experiment_fingerprint"), run_b.get("experiment_fingerprint")),
-        ("git sha", run_a.get("git_sha"), run_b.get("git_sha")),
-        ("git branch", run_a.get("git_branch"), run_b.get("git_branch")),
-        ("git dirty", run_a.get("git_dirty"), run_b.get("git_dirty")),
-        ("artifact_integrity_ok", run_a.get("artifact_integrity_ok"), run_b.get("artifact_integrity_ok")),
-    ]))
-    parts.append("<p class=\"note\">Timing differences are observational and do not by themselves "
-                 "change the identical/changed status. Status <code>incompatible</code> also covers "
-                 "unavailable/error matched-effect comparisons, on-disk artifact integrity failures "
-                 "and manifest consistency failures.</p>")
-
-    parts.append("<h2 id=\"incompatibilities\">Incompatibilities, unavailable comparisons and blocking issues</h2>")
-    if r["incompatibilities"]:
-        parts.append('<div class="incompat"><h3>Incompatible comparisons</h3><ul>')
-        for item in r["incompatibilities"]:
-            parts.append(
-                f"<li><code>{_e(item['comparison_id'])}</code>: "
-                f"{_e(', '.join(item['reasons']))} &mdash; {_e(item.get('detail'))}</li>"
-            )
-        parts.append("</ul></div>")
-    else:
-        parts.append('<p class="muted">No incompatible matched-effect comparisons.</p>')
-    if r["unavailable_comparisons"]:
-        parts.append("<h3>Unavailable/error comparisons</h3><ul>")
-        for item in r["unavailable_comparisons"]:
-            parts.append(
-                f"<li><code>{_e(item['comparison_id'])}</code> ({_e(item['status'])}): "
-                f"{_e(', '.join(item['reasons']))} &mdash; {_e(item.get('detail'))}</li>"
-            )
-        parts.append("</ul>")
-    else:
-        parts.append('<p class="muted">No unavailable/error matched-effect comparisons.</p>')
-    for side_key in ("a", "b"):
-        disk = diffs["artifacts"]["on_disk"][side_key]
-        if not disk["ok"]:
-            parts.append(
-                f"<h3>Artifact integrity problems in run {side_key.upper()}</h3>"
-                f"<p>{disk['checked'] - disk['unchanged']} of {disk['checked']} recorded artifact(s) "
-                f"failed on-disk verification (results root: <code>{_e(disk['results_root'])}</code>). "
-                "Only artifacts listed in the run manifest and matching recorded size/SHA-256 are used.</p>"
-            )
-            rows = [{"path": item["path"], "change": "integrity_" + str(item["status"]),
-                     "a": item.get("recorded_size"), "b": item.get("actual_size"),
-                     "note": f"recorded_sha256={item.get('recorded_sha256')}"}
-                    for item in disk["unverified_paths"]]
-            parts.append(diff_table(rows, full_file="metadata_diff.tsv"))
-    if r.get("manifest_consistency_issues"):
-        parts.append("<h3>Manifest consistency issues</h3><ul>")
-        for issue in r["manifest_consistency_issues"]:
-            parts.append(f"<li>{_e(issue)}</li>")
-        parts.append("</ul>")
-
-    thresholds = r["thresholds"]
-    parts.append("<h2 id=\"thresholds\">Explicit thresholds and definitions</h2>")
-    parts.append(_kv_table_html([
-        ("padj_cutoff", thresholds.get("padj_cutoff"), f"source={thresholds.get('padj_cutoff_source')}"),
-        ("lfc_cutoff", thresholds.get("lfc_cutoff"), f"source={thresholds.get('lfc_cutoff_source')}"),
-        ("significant_definition", thresholds.get("significant_definition"), ""),
-        ("descriptive_threshold_only_definition",
-         thresholds.get("descriptive_threshold_only_definition"), ""),
-        ("min_shared_finite_genes_for_correlation",
-         thresholds.get("min_shared_finite_genes_for_correlation"), ""),
-        ("correlation_methods", ", ".join(thresholds.get("correlation_methods") or []), ""),
-    ], headers=("field", "value", "note")))
-    if thresholds.get("notes"):
-        parts.append("<ul>" + "".join(f"<li>{html.escape(str(n))}</li>" for n in thresholds["notes"]) + "</ul>")
-
-    # Config
-    cfg = diffs["config"]
-    parts.append("<h2 id=\"config\">Config</h2>")
-    parts.append(_kv_table_html([
-        ("resolved_config_sha256", cfg["resolved_config_sha256"]["a"], cfg["resolved_config_sha256"]["b"]),
-        ("resolved_config_content_sha256", cfg["resolved_config_content_sha256"]["a"],
-         cfg["resolved_config_content_sha256"]["b"]),
-    ]))
-    parts.append("<h3>resolved_config differences</h3>")
-    parts.append(diff_table(_diff_records_to_rows(cfg["resolved_config_diff"]),
-                                  full_file="metadata_diff.tsv"))
-    parts.append("<h3>config_sources differences</h3>")
-    src_rows = [{"path": e.get("path"), "change": "added", "a": None, "b": e, "note": ""}
-                for e in cfg["config_sources"]["added"]]
-    src_rows += [{"path": e.get("path"), "change": "removed", "a": e, "b": None, "note": ""}
-                 for e in cfg["config_sources"]["removed"]]
-    for item in cfg["config_sources"]["changed_entries"]:
-        for d in item["diff"]:
-            src_rows.append({"path": f"{item['path']}.{d['path']}", "change": d["change"],
-                             "a": d.get("a"), "b": d.get("b"), "note": ""})
-    parts.append(diff_table(src_rows, full_file="metadata_diff.tsv"))
-
-    # Samples
-    smp = diffs["samples"]
-    parts.append("<h2 id=\"samples\">Samples</h2>")
-    input_rows = []
-    for entry in smp["input"]["added"]:
-        input_rows.append({"path": f"{entry.get('role')}:{entry.get('path')}", "change": "added",
-                           "a": None, "b": entry, "note": ""})
-    for entry in smp["input"]["removed"]:
-        input_rows.append({"path": f"{entry.get('role')}:{entry.get('path')}", "change": "removed",
-                           "a": entry, "b": None, "note": ""})
-    for item in smp["input"]["changed"]:
-        for cf in item["changed_fields"]:
-            input_rows.append({"path": f"{item['role']}:{item['path']}.{cf['field']}",
-                               "change": "changed", "a": cf.get("a"), "b": cf.get("b"), "note": ""})
-    parts.append("<h3>Sample input snapshot differences</h3>")
-    parts.append(diff_table(input_rows, full_file="metadata_diff.tsv"))
-    content = smp["content"]
-    parts.append("<h3>Sample table composition</h3>")
-    parts.append(_kv_table_html([
-        ("source", content.get("source_a"), content.get("source_b")),
-        ("status", content.get("status_a"), content.get("status_b")),
-        ("rows (samples)", content.get("row_count_a"), content.get("row_count_b")),
-        ("columns (excl. sample id)", content.get("column_count_a"), content.get("column_count_b")),
-        ("sample_id_column", content.get("sample_id_column_a"), content.get("sample_id_column_b")),
-    ]))
-    if content["compared"]:
-        parts.append(_kv_table_html([
-            ("columns added in B", ", ".join(content["columns"]["added_in_b"]) or "none", ""),
-            ("columns removed from A", ", ".join(content["columns"]["removed_from_a"]) or "none", ""),
-            ("sample rows added in B", ", ".join(content["rows"]["added_in_b"]) or "none", ""),
-            ("sample rows removed from A", ", ".join(content["rows"]["removed_from_a"]) or "none", ""),
-            ("common sample rows", content["rows"]["common_count"], ""),
-            ("changed cells", content["changed_cells"]["count"], ""),
-        ], headers=("item", "value", "")))
-        cell_rows = [{"path": f"{c['sample_id']}.{c['column']}", "change": "changed",
-                      "a": c.get("a"), "b": c.get("b"), "note": ""}
-                     for c in content["changed_cells"]["cells"]]
-        parts.append(diff_table(cell_rows, total_count=content["changed_cells"]["count"],
-                                      full_file="metadata_diff.tsv"))
-    else:
-        parts.append(f'<p class="muted">Sample table content not compared: {_e(content.get("reason"))}</p>')
-
-    # Inputs
-    inp = diffs["inputs"]
-    parts.append("<h2 id=\"inputs\">Input files</h2>")
-    input_rows = []
-    for entry in inp["added"]:
-        input_rows.append({"path": f"{entry.get('role')}:{entry.get('path')}", "change": "added",
-                           "a": None, "b": entry, "note": ""})
-    for entry in inp["removed"]:
-        input_rows.append({"path": f"{entry.get('role')}:{entry.get('path')}", "change": "removed",
-                           "a": entry, "b": None, "note": ""})
-    for item in inp["changed"]:
-        for cf in item["changed_fields"]:
-            input_rows.append({"path": f"{item['role']}:{item['path']}.{cf['field']}",
-                               "change": "changed", "a": cf.get("a"), "b": cf.get("b"), "note": ""})
-    parts.append(diff_table(input_rows, full_file="metadata_diff.tsv"))
-    if inp.get("missing_a") or inp.get("missing_b"):
-        parts.append(_kv_table_html([
-            ("missing inputs A", inp.get("missing_a"), ""),
-            ("missing inputs B", inp.get("missing_b"), ""),
-        ]))
-
-    # Design
-    dsg = diffs["design"]
-    parts.append("<h2 id=\"design\">Design</h2>")
-    if dsg["models_only_a"] or dsg["models_only_b"]:
-        parts.append(_kv_table_html([
-            ("models only in A", ", ".join(dsg["models_only_a"]) or "none", ""),
-            ("models only in B", ", ".join(dsg["models_only_b"]) or "none", ""),
-        ]))
-    model_rows = []
-    for slug, m in sorted(dsg["models"].items()):
-        changed_count = len(m["changed_fields"])
-        status = ("only A" if not m["present_b"] else "only B" if not m["present_a"]
-                  else "identical" if m["identical"] else "changed")
-        model_rows.append({
-            "path": slug, "change": status,
-            "a": f"pool={m['manifest_status_a']}; methods={','.join(m['available_methods_a']) or '-'}",
-            "b": f"pool={m['manifest_status_b']}; methods={','.join(m['available_methods_b']) or '-'}",
-            "note": (f"{changed_count} changed field(s); methods only A={m['methods_only_a']}; "
-                     f"methods only B={m['methods_only_b']}"),
-        })
-    parts.append("<h3>Model manifests</h3>")
-    if model_rows:
-        parts.append(diff_table(model_rows, full_file="metadata_diff.tsv"))
-    else:
-        parts.append('<p class="muted">No models resolved.</p>')
-    all_model_rows = []
-    for slug, m in sorted(dsg["models"].items()):
-        for d in m["changed_fields"]:
-            all_model_rows.append({"path": f"{slug}.{d['path']}", "change": d["change"],
-                                   "a": d.get("a"), "b": d.get("b"), "note": ""})
-    parts.append("<h3>Changed model manifest fields</h3>")
-    parts.append(diff_table(all_model_rows, full_file="metadata_diff.tsv"))
-    plan = dsg["analysis_plan"]
-    parts.append("<h3>Analysis plan</h3>")
-    plan_rows = [
-        {"path": "analysis_plan.sha256",
-         "change": "same" if plan["sha256"]["equal"] else "changed",
-         "a": plan["sha256"]["a"], "b": plan["sha256"]["b"], "note": ""},
-        {"path": "analysis_plan.schema_version",
-         "change": "same" if plan["schema_version"]["equal"] else "changed",
-         "a": plan["schema_version"]["a"], "b": plan["schema_version"]["b"], "note": ""},
-    ]
-    for step in plan["enabled_steps"]["added_in_b"]:
-        plan_rows.append({"path": f"enabled_steps[{step}]", "change": "added",
-                          "a": None, "b": step, "note": ""})
-    for step in plan["enabled_steps"]["removed_from_a"]:
-        plan_rows.append({"path": f"enabled_steps[{step}]", "change": "removed",
-                          "a": step, "b": None, "note": ""})
-    for d in plan["skip_reasons_diff"] + plan["model_manifests_diff"] + plan["top_manifests_diff"] + plan["reports_diff"]:
-        plan_rows.append({"path": d["path"], "change": d["change"], "a": d.get("a"),
-                          "b": d.get("b"), "note": ""})
-    parts.append(diff_table(plan_rows, full_file="metadata_diff.tsv"))
-    legacy = effects.get("legacy_not_compared") or []
-    if legacy:
-        parts.append("<h3>Legacy de/ manifests (explicitly not compared)</h3>")
-        parts.append(diff_table([
-            {"path": f"{item.get('model_slug')} ({item.get('run', '').upper()})",
-             "change": "info", "a": item.get("on_disk_status"),
-             "b": item.get("recorded_in_run_manifest"),
-             "note": item.get("reason")}
-            for item in legacy
-        ], full_file="compare_report.json"))
-
-    # Software
-    sw = diffs["software"]
-    parts.append("<h2 id=\"software\">Software and environment</h2>")
-    parts.append("<h3>Git</h3>")
-    parts.append(diff_table(_diff_records_to_rows(sw["git"]["diff"]), full_file="metadata_diff.tsv"))
-    parts.append("<h3>Environment lock</h3>")
-    parts.append(diff_table(_diff_records_to_rows(sw["environment"]["lock"]["diff"]),
-                                  full_file="metadata_diff.tsv"))
-    parts.append("<h3>Runtime</h3>")
-    parts.append(diff_table(_diff_records_to_rows(sw["environment"]["runtime"]["diff"]),
-                                  full_file="metadata_diff.tsv"))
-    parts.append("<h3>Package versions</h3>")
-    parts.append(diff_table(_diff_records_to_rows(sw["environment"]["packages"]["diff"]),
-                                  full_file="metadata_diff.tsv"))
-    parts.append("<h3>Workflow code</h3>")
-    wf_rows = [{"path": "workflow_code_sha256", "change": "same" if sw["workflow"]["sha256"]["equal"] else "changed",
-                "a": sw["workflow"]["sha256"]["a"], "b": sw["workflow"]["sha256"]["b"], "note": ""}]
-    for entry in sw["workflow"]["files"]["added_in_b"]:
-        wf_rows.append({"path": entry.get("path"), "change": "added", "a": None,
-                        "b": entry, "note": ""})
-    for entry in sw["workflow"]["files"]["removed_from_a"]:
-        wf_rows.append({"path": entry.get("path"), "change": "removed", "a": entry,
-                        "b": None, "note": ""})
-    for item in sw["workflow"]["files"]["changed"]:
-        wf_rows.append({"path": item["path"], "change": "changed", "a": item["a"],
-                        "b": item["b"], "note": ""})
-    parts.append(diff_table(wf_rows, full_file="metadata_diff.tsv"))
-    parts.append("<h3>Annotation and resource versions</h3>")
-    parts.append(diff_table(_diff_records_to_rows(sw["annotation_versions"]["diff"]),
-                                  full_file="metadata_diff.tsv"))
-    parts.append("<h3>Experiment fingerprint</h3>")
-    fp_rows = [{"path": "experiment_fingerprint",
-                "change": "same" if sw["experiment_fingerprint"]["equal"] else "changed",
-                "a": sw["experiment_fingerprint"]["a"], "b": sw["experiment_fingerprint"]["b"],
-                "note": ""}]
-    fp_rows += _diff_records_to_rows(sw["experiment_fingerprint"]["components_diff"])
-    parts.append(diff_table(fp_rows, full_file="metadata_diff.tsv"))
-
-    # Resources
-    res = diffs["resources"]
-    parts.append("<h2 id=\"resources\">Resources and system parameters</h2>")
-    parts.append("<h3>Config resources</h3>")
-    parts.append(diff_table(_diff_records_to_rows(res["config_resources"]["diff"]),
-                                  full_file="metadata_diff.tsv"))
-    parts.append("<h3>System parameters</h3>")
-    parts.append(diff_table(_diff_records_to_rows(res["system_parameters"]["diff"]),
-                                  full_file="metadata_diff.tsv"))
-    parts.append("<h3>Analysis plan resources snapshot</h3>")
-    snap_rows = [
-        ("status", res["plan_snapshot"]["a"]["status"], res["plan_snapshot"]["b"]["status"]),
-        ("path", res["plan_snapshot"]["a"]["path"], res["plan_snapshot"]["b"]["path"]),
-        ("sha256_matches_manifest", res["plan_snapshot"]["a"]["sha256_matches"],
-         res["plan_snapshot"]["b"]["sha256_matches"]),
-        ("reason", res["plan_snapshot"]["a"]["reason"], res["plan_snapshot"]["b"]["reason"]),
-    ]
-    parts.append(_kv_table_html([(a, b, c) for a, b, c in snap_rows]))
-    if res["plan_resources"]["comparison_status"] != "compared":
-        parts.append(f'<p class="muted">Plan resources not compared: '
-                     f'{_e(res["plan_resources"].get("reason"))}</p>')
-    parts.append(diff_table(_diff_records_to_rows(res["plan_resources"]["diff"]),
-                                  full_file="metadata_diff.tsv"))
-    parts.append("<h3>WikiPathways and profile sources</h3>")
-    parts.append(diff_table(_diff_records_to_rows(res["wikipathways"]["diff"])
-                                  + _diff_records_to_rows(res["profile_sources"]["diff"]),
-                                  full_file="metadata_diff.tsv"))
-
-    # Timings
-    tim = diffs["timings"]
-    parts.append("<h2 id=\"timings\">Timings</h2>")
-    ts = tim["timestamps"]
-    el = ts["elapsed"]
-    parts.append(_kv_table_html([
-        ("started_at", ts["a"]["started_at"], ts["b"]["started_at"]),
-        ("completed_at", ts["a"]["completed_at"], ts["b"]["completed_at"]),
-        ("elapsed_seconds", el.get("a"), el.get("b")),
-        ("elapsed delta_seconds (B-A)", el.get("delta_seconds"), ""),
-        ("elapsed faster", el.get("faster"), ""),
-        ("elapsed ratio_b_over_a", el.get("ratio_b_over_a"), ""),
-        ("manifest_generation_seconds", tim["manifest_generation"].get("a"),
-         tim["manifest_generation"].get("b")),
-        ("manifest_generation delta_seconds", tim["manifest_generation"].get("delta_seconds"), ""),
-        ("snakemake available", tim["snakemake"]["available_a"], tim["snakemake"]["available_b"]),
-        ("snakemake reason", tim["snakemake"]["reason_a"], tim["snakemake"]["reason_b"]),
-        ("snakemake rule total_seconds", tim["snakemake"]["total_seconds"].get("a"),
-         tim["snakemake"]["total_seconds"].get("b")),
-    ]))
-    rule_rows = []
-    for rule, entry in sorted(tim["snakemake"]["rules"].items()):
-        rule_rows.append({
-            "path": rule, "change": entry.get("direction"),
-            "a": f"{entry.get('total_seconds_a')} s; jobs={entry.get('job_count_a')}",
-            "b": f"{entry.get('total_seconds_b')} s; jobs={entry.get('job_count_b')}",
-            "note": f"delta={entry.get('delta_seconds')} s; ratio_b_over_a={entry.get('ratio_b_over_a')}",
-        })
-    parts.append("<h3>Snakemake per-rule timings</h3>")
-    if rule_rows:
-        parts.append(diff_table(rule_rows, full_file="metadata_diff.tsv"))
-    else:
-        parts.append('<p class="muted">No Snakemake rule timings recorded on either side.</p>')
-    parts.append(f'<p class="note">{html.escape(tim.get("note", ""))}</p>')
-
-    # Artifacts
-    art = diffs["artifacts"]
-    parts.append("<h2 id=\"artifacts\">Artifacts and integrity</h2>")
-    disk_rows = []
-    for side_key in ("a", "b"):
-        d = art["on_disk"][side_key]
-        disk_rows.append({
-            "path": f"run {side_key.upper()} on-disk integrity",
-            "change": "ok" if d["ok"] else "failed",
-            "a": f"checked={d['checked']}; unchanged={d['unchanged']}",
-            "b": f"missing={d['missing_count']}; size_changed={d['size_changed_count']}; "
-                 f"same_size_modified={d['same_size_modified_count']}",
-            "note": f"results_root={d['results_root']}",
-        })
-    parts.append(diff_table(disk_rows, full_file="metadata_diff.tsv"))
-    for side_key in ("a", "b"):
-        d = art["on_disk"][side_key]
-        if d["problems"]:
-            shown_problems = d["problems"][:max_problem_rows]
-            if len(d["problems"]) > len(shown_problems):
-                truncations.append({
-                    "kind": "html_problem_list",
-                    "table": f"Run {side_key.upper()} integrity problems",
-                    "total_rows": len(d["problems"]),
-                    "shown_rows": len(shown_problems),
-                    "omitted_rows": len(d["problems"]) - len(shown_problems),
-                    "max_rows": int(max_problem_rows),
-                    "full_file": "compare_report.json",
-                })
-            parts.append(f"<p class=\"note\">Run {side_key.upper()} integrity problems:</p><ul>"
-                         + "".join(f"<li>{html.escape(str(p))}</li>" for p in shown_problems)
-                         + ("<li>... (truncated; full list in compare_report.json)</li>"
-                            if len(d["problems"]) > len(shown_problems) else "") + "</ul>")
-    rec_rows = []
-    for entry in art["recorded"]["added_in_b"]:
-        rec_rows.append({"path": entry["path"], "change": "added", "a": None,
-                         "b": f"size={entry.get('size')} sha256={entry.get('sha256')}", "note": ""})
-    for entry in art["recorded"]["removed_from_a"]:
-        rec_rows.append({"path": entry["path"], "change": "removed",
-                         "a": f"size={entry.get('size')} sha256={entry.get('sha256')}",
-                         "b": None, "note": ""})
-    for item in art["recorded"]["changed"]:
-        rec_rows.append({"path": item["path"], "change": "changed",
-                         "a": item["a"], "b": item["b"], "note": item["change_kind"]})
-    parts.append("<h3>Recorded artifact differences</h3>")
-    parts.append(diff_table(rec_rows, full_file="metadata_diff.tsv"))
-
-    # Warnings
-    wn = diffs["warnings"]
-    parts.append("<h2 id=\"warnings\">Warnings, fallbacks, skipped steps and validation</h2>")
-    w_rows = []
-    for item in wn["warnings"]["added"]:
-        w_rows.append({"path": f"warning:{item['entry'].get('code')}", "change": "added",
-                       "a": None, "b": item["entry"], "note": f"count={item['count']}"})
-    for item in wn["warnings"]["removed"]:
-        w_rows.append({"path": f"warning:{item['entry'].get('code')}", "change": "removed",
-                       "a": item["entry"], "b": None, "note": f"count={item['count']}"})
-    for item in wn["warnings_by_code"]["diff"]:
-        w_rows.append({"path": f"warnings_by_code[{item['key']}]", "change": "changed",
-                       "a": item.get("a"), "b": item.get("b"), "note": ""})
-    for item in wn["fallbacks"]["added"]:
-        w_rows.append({"path": f"fallback:{item['entry'].get('code')}", "change": "added",
-                       "a": None, "b": item["entry"], "note": f"count={item['count']}"})
-    for item in wn["fallbacks"]["removed"]:
-        w_rows.append({"path": f"fallback:{item['entry'].get('code')}", "change": "removed",
-                       "a": item["entry"], "b": None, "note": f"count={item['count']}"})
-    w_rows += _diff_records_to_rows(wn["skip_reasons"]["diff"])
-    w_rows += _diff_records_to_rows(wn["validation"]["diff"])
-    parts.append(diff_table(w_rows, full_file="metadata_diff.tsv"))
-
-    # Effects
-    parts.append("<h2 id=\"effects\">Matched effects</h2>")
-    if effects["comparisons"]:
-        eff_rows = []
-        for c in effects["comparisons"]:
-            tables = c.get("tables") or {}
-            corr = tables.get("correlations") or {}
-            sig = tables.get("significance") or {}
-            eff_rows.append({
-                "path": c["comparison_id"], "change": c["status"],
-                "a": f"{c.get('method_key_a')} / {c.get('table_a')}",
-                "b": f"{c.get('method_key_b')} / {c.get('table_b')}",
-                "note": (
-                    f"compatible={_h(c.get('compatible'))}; "
-                    f"shared={_h(tables.get('n_shared_genes'))}; "
-                    f"pearson={_h(corr.get('pearson'))}; spearman={_h(corr.get('spearman'))}; "
-                    f"gained_sig={_h(sig.get('n_gained_significant'))}; "
-                    f"lost_sig={_h(sig.get('n_lost_significant'))}; "
-                    f"reasons={','.join(c.get('incompatibility_reasons') or c.get('unavailable_reasons') or []) or '-'}; "
-                    f"{c.get('detail') or ''}"
-                ),
-            })
-        parts.append(diff_table(
-            eff_rows, full_file="effect_comparisons.tsv",
-            headers=("comparison", "status", "run A", "run B", "summary"),
-        ))
-        parts.append("<h3>Per-comparison details</h3>")
-        for c in effects["comparisons"]:
-            parts.append(
-                f"<h4>{_e(c['comparison_id'])} — {_e(c['status'])}</h4>"
-                f"<p>{_e(c.get('detail'))}</p>"
-            )
-            compat = c.get("effect_compatibility") or {}
-            if compat.get("checks"):
-                parts.append("<p><strong>Compatibility checks:</strong></p>")
-                parts.append(diff_table([
-                    {"path": chk["field"],
-                     "change": "equal" if chk["equal"] else ("incompatible" if chk["blocking"] else "warning"),
-                     "a": chk.get("a"), "b": chk.get("b"),
-                     "note": chk.get("detail") or chk.get("reason_code")}
-                    for chk in compat["checks"]
-                ], headers=("field", "result", "run A", "run B", "note")))
-            if c.get("warnings"):
-                parts.append("<ul>" + "".join(
-                    f"<li><strong>{_e(w.get('code'))}:</strong> {_e(w.get('detail'))}</li>"
-                    for w in c["warnings"]) + "</ul>")
-            details = _render_effect_details(
-                c, truncation_log=truncations, max_gene_list=max_gene_list
-            )
-            if details:
-                parts.append(details)
-    else:
-        parts.append("<p class=\"muted\">No matched-effect comparisons were possible "
-                     "(no shared models/methods).</p>")
-    if effects.get("legacy_not_compared"):
-        parts.append(f'<p class="note">{html.escape(LEGACY_COMPARE_NOTE)}</p>')
-
-    # Explicit HTML display limits / truncation (visible, not silent).
-    parts.append("<h2 id=\"html-limits\">HTML display limits and truncation</h2>")
-    parts.append(
-        f'<p class="note" id="html-limits-note">HTML tables are limited to the first '
-        f'{int(max_rows)} row(s) per table; significant-gene lists to the first '
-        f'{int(max_gene_list)} gene(s); integrity problem lists to the first '
-        f'{int(max_problem_rows)} item(s). Full data remain in compare_report.json '
-        f'and the TSV exports.</p>'
-    )
-    if truncations:
-        parts.append('<ul id="html-truncation-list">')
-        for item in truncations:
-            parts.append(
-                f'<li><strong>{_e(item.get("table"))}</strong>: shown '
-                f'{_e(item.get("shown_rows"))} of {_e(item.get("total_rows"))} '
-                f'(omitted {_e(item.get("omitted_rows"))}, limit '
-                f'{_e(item.get("max_rows"))}; full: '
-                f'<code>{_e(item.get("full_file") or "compare_report.json")}</code>)</li>'
-            )
-        parts.append("</ul>")
-    else:
-        parts.append('<p class="muted" id="html-truncation-none">No HTML tables/lists were truncated.</p>')
-
-    # Notes / files
-    parts.append("<h2 id=\"notes\">Limitations and notes</h2><ul>")
-    for note in r.get("limitations", []) + effects.get("notes", []):
-        parts.append(f"<li>{html.escape(str(note))}</li>")
-    parts.append("</ul>")
-    parts.append("<h2 id=\"files\">Output files</h2><ul>")
-    for name in r.get("files", []):
-        parts.append(f"<li><code>{html.escape(str(name))}</code></li>")
-    parts.append("</ul>")
-    parts.append("</main></body></html>\n")
-    return "".join(parts)
-
-
-def write_comparison_outputs(result: dict, out_dir, *, overwrite: bool = False,
-                             html_max_rows: int = DEFAULT_HTML_MAX_ROWS,
-                             html_max_gene_list: int = DEFAULT_HTML_GENE_LIST_ROWS,
-                             html_max_problem_rows: int = DEFAULT_HTML_PROBLEM_ROWS,
-                             max_gene_rows: int | None = None) -> dict:
-    """Write JSON/TSV/HTML/manifest exports to out_dir and return file info.
-
-    TSV rows and JSON are streamed/copied shallowly to avoid duplicating huge
-    tables in memory.  ``max_gene_rows`` optionally caps
-    ``effect_gene_changes.tsv``; every cap/truncation is recorded explicitly in
-    the manifest, report limits and visible HTML notes.
-    """
-    report = result["report"]
-    out = Path(out_dir).expanduser()
-    if not out.is_absolute():
-        out = Path.cwd() / out
-    if out.exists():
-        if not out.is_dir():
-            raise CompareError(f"output path exists and is not a directory: {out}")
-        if any(out.iterdir()) and not overwrite:
-            raise CompareError(
-                f"output directory {out} is not empty; pass --overwrite to overwrite comparison files"
-            )
-    out.mkdir(parents=True, exist_ok=True)
-    if max_gene_rows is not None and int(max_gene_rows) < 0:
-        raise CompareError("max_gene_rows must be >= 0 or None")
-
-    metadata_rows = result["metadata_rows"]
-    effect_rows = result["effect_rows"]
-    gene_rows_source = result.get("gene_rows") or []
-    gene_total = len(gene_rows_source)
-    gene_limit = None if max_gene_rows is None else int(max_gene_rows)
-    gene_written = gene_total if gene_limit is None else min(gene_total, gene_limit)
-    gene_truncated = gene_written < gene_total
-
-    def _gene_iter():
-        if gene_limit is None:
-            yield from gene_rows_source
-        else:
-            for idx in range(gene_written):
-                yield gene_rows_source[idx]
-
-    _write_tsv_stream_atomic(out / "metadata_diff.tsv", METADATA_COLUMNS, metadata_rows)
-    _write_tsv_stream_atomic(out / "effect_comparisons.tsv", EFFECT_COLUMNS, effect_rows)
-    _write_tsv_stream_atomic(out / "effect_gene_changes.tsv", GENE_COLUMNS, _gene_iter())
-
-    export_report = dict(report)
-    export_limits = dict(report.get("limits") or {})
-    export_limits.update({
-        "html_diff_table_max_rows": int(html_max_rows),
-        "html_gene_list_max_rows": int(html_max_gene_list),
-        "html_problem_rows": int(html_max_problem_rows),
-        "effect_gene_rows_total": int(gene_total),
-        "effect_gene_rows_written": int(gene_written),
-        "effect_gene_rows_limit": gene_limit,
-        "effect_gene_rows_truncated": bool(gene_truncated),
-        "report_json": "full",
-        "tsv_export": "streamed_rows",
-    })
-    export_report["limits"] = export_limits
-    export_report["export"] = {
-        "directory": str(out),
-        "format": "rtrans-compare-v1",
-        "notes": "Full machine-readable report; TSV tables contain flat metadata/effect/gene rows "
-                 "(effect_gene_changes.tsv is row-capped only when explicitly requested).",
-    }
-    html_truncations = []
-    if gene_truncated:
-        html_truncations.append({
-            "kind": "tsv_row_cap",
-            "table": "effect_gene_changes.tsv",
-            "total_rows": int(gene_total),
-            "shown_rows": int(gene_written),
-            "omitted_rows": int(gene_total - gene_written),
-            "max_rows": int(gene_limit),
-            "full_file": "source DE tables",
-        })
-    html_text = render_html(
-        export_report, max_rows=html_max_rows, max_gene_list=html_max_gene_list,
-        max_problem_rows=html_max_problem_rows, truncation_log=html_truncations,
-    )
-    _write_json_stream_atomic(out / "compare_report.json", export_report)
-    _write_text_atomic(out / "compare_report.html", html_text)
-
-    listed = ["compare_report.json", "metadata_diff.tsv", "effect_comparisons.tsv",
-              "effect_gene_changes.tsv", "compare_report.html"]
-    file_sizes = {}
-    file_sha = {}
-    for name in listed:
-        path = out / name
-        file_sizes[name] = path.stat().st_size
-        file_sha[name] = sha256_file(path)
-    gene_truncation = {
-        "file": "effect_gene_changes.tsv",
-        "total_rows": int(gene_total),
-        "rows_written": int(gene_written),
-        "omitted_rows": int(gene_total - gene_written),
-        "max_rows": gene_limit,
-        "truncated": bool(gene_truncated),
-    }
-    manifest = {
-        "schema_version": 1,
-        "kind": COMPARE_EXPORT_MANIFEST_KIND,
-        "generated_at": report.get("generated_at"),
-        "status": report.get("status"),
-        "runs": {
-            "a": {"run_id": report["runs"]["a"].get("run_id"),
-                  "manifest_path": report["runs"]["a"].get("manifest_path"),
-                  "experiment_fingerprint": report["runs"]["a"].get("experiment_fingerprint")},
-            "b": {"run_id": report["runs"]["b"].get("run_id"),
-                  "manifest_path": report["runs"]["b"].get("manifest_path"),
-                  "experiment_fingerprint": report["runs"]["b"].get("experiment_fingerprint")},
-        },
-        "thresholds": report.get("thresholds"),
-        "summary": report.get("summary"),
-        "files": listed,
-        "file_sizes": file_sizes,
-        "file_sha256": file_sha,
-        "limits": {
-            "html_diff_table_max_rows": int(html_max_rows),
-            "html_gene_list_max_rows": int(html_max_gene_list),
-            "html_problem_rows": int(html_max_problem_rows),
-            "effect_gene_rows_total": int(gene_total),
-            "effect_gene_rows_written": int(gene_written),
-            "effect_gene_rows_limit": gene_limit,
-            "report_json": "full",
-            "tsv_export": "streamed_rows",
-        },
-        "truncation": {
-            "effect_gene_changes": gene_truncation,
-            "html": html_truncations,
-            "any_truncated": bool(gene_truncated or html_truncations),
-        },
-        "manifest_generator": "workflow/scripts/compare_runs.py",
-    }
-    _write_json_stream_atomic(out / "compare_manifest.json", manifest)
-    return {
-        "out_dir": str(out),
-        "files": {**file_sizes, "compare_manifest.json": (out / "compare_manifest.json").stat().st_size},
-        "manifest": manifest,
-        "report": export_report,
-    }
-
-
-# ---------------------------------------------------------------------------
-# CLI
-# ---------------------------------------------------------------------------
-class _ArgumentParser(argparse.ArgumentParser):
-    def error(self, message):
-        self.print_usage(sys.stderr)
-        self.exit(1, f"{self.prog}: error: {message}\n")
-
-
-def _safe_name(text: str) -> str:
-    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", str(text)).strip("._-")
-    return cleaned or "run"
-
-
-def add_compare_arguments(ap: argparse.ArgumentParser) -> argparse.ArgumentParser:
-    ap.add_argument("run_a", metavar="RUN_A",
-                    help="Run A: archived run directory (results/runs/<id>), results directory with "
-                         "run_manifest.json, run_manifest.json path, or run_id under --results-a/--results")
-    ap.add_argument("run_b", metavar="RUN_B",
-                    help="Run B (same forms as RUN_A)")
-    ap.add_argument("--results", default=None,
-                    help="Shared results root for resolving run_id arguments and reading artifacts")
-    ap.add_argument("--results-a", default=None,
-                    help="Results root (artifact snapshot) for run A; overrides inference/--results")
-    ap.add_argument("--results-b", default=None,
-                    help="Results root (artifact snapshot) for run B; overrides inference/--results")
-    ap.add_argument("--project-root", default=None,
-                    help="Shared project root for reading relative sample tables from archived runs")
-    ap.add_argument("--project-root-a", default=None, help="Project root for run A")
-    ap.add_argument("--project-root-b", default=None, help="Project root for run B")
-    ap.add_argument("--out-dir", default=None,
-                    help="Output directory for compare_report.{json,html}, TSV tables and compare_manifest.json")
-    ap.add_argument("--overwrite", action="store_true",
-                    help="Allow writing into a non-empty --out-dir")
-    ap.add_argument("--padj-cutoff", type=float, default=None,
-                    help="Explicit padj cutoff (<) for significance; default 0.05 or shared config de_comparison value")
-    ap.add_argument("--lfc-cutoff", type=float, default=None,
-                    help="Explicit |log2FC| cutoff (>=) for significance; default 1.0 or shared config value")
-    ap.add_argument("--allow-incompatible", action="store_true",
-                    help="Return exit code 0 even when status is incompatible (report is still marked incompatible)")
-    ap.add_argument("--json", action="store_true", help="Print machine-readable summary JSON to stdout")
-    ap.add_argument("--max-gene-rows", type=int, default=None,
-                    help="Optional cap on rows written to effect_gene_changes.tsv "
-                         "(default: unlimited; cap is recorded in compare_manifest.json)")
-    ap.add_argument("--html-max-rows", type=int, default=DEFAULT_HTML_MAX_ROWS,
-                    help=f"Maximum rows per table in compare_report.html (default: {DEFAULT_HTML_MAX_ROWS})")
-    return ap
-
-
-def build_compare_parser(prog: str = "rtrans compare") -> argparse.ArgumentParser:
-    ap = _ArgumentParser(
-        prog=prog,
-        description=(
-            "Compare two RTrans runs: metadata/config/samples/design/software/resources/timing "
-            "differences, matched-effect correlations, gained/lost results, incompatibilities, "
-            "machine-readable JSON/TSV and standalone offline HTML."
-        ),
-    )
-    return add_compare_arguments(ap)
-
-
-def compare_command_main(argv=None, *, prog: str = "rtrans compare") -> int:
-    ap = build_compare_parser(prog)
-    args = ap.parse_args(argv)
-    try:
-        result = run_comparison(
-            args.run_a, args.run_b,
-            results=args.results, results_a=args.results_a, results_b=args.results_b,
-            project_root=args.project_root, project_root_a=args.project_root_a,
-            project_root_b=args.project_root_b,
-            padj_cutoff=args.padj_cutoff, lfc_cutoff=args.lfc_cutoff,
-        )
-        report = result["report"]
-        if args.out_dir is not None:
-            out_dir = Path(args.out_dir)
-        else:
-            out_dir = Path.cwd() / (
-                f"compare_{_safe_name(report['runs']['a']['run_id'])}"
-                f"_vs_{_safe_name(report['runs']['b']['run_id'])}"
-            )
-        exported = write_comparison_outputs(
-            result, out_dir, overwrite=args.overwrite,
-            html_max_rows=args.html_max_rows, max_gene_rows=args.max_gene_rows,
-        )
-        status = report["status"]
-        exit_code = 2 if status == "incompatible" and not args.allow_incompatible else 0
-    except CompareError as exc:
-        if getattr(args, "json", False):
-            print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False, indent=2))
-        else:
-            print(f"error: {exc}", file=sys.stderr)
-        return 1
-    except Exception as exc:  # pragma: no cover - defensive
-        if getattr(args, "json", False):
-            print(json.dumps({"ok": False, "error": f"unexpected error: {exc}"}, ensure_ascii=False, indent=2))
-        else:
-            print(f"error: unexpected failure: {exc}", file=sys.stderr)
-        return 1
-
-    if args.json:
-        print(json.dumps({
-            "ok": exit_code == 0,
-            "status": status,
-            "run_a": report["runs"]["a"]["run_id"],
-            "run_b": report["runs"]["b"]["run_id"],
-            "out_dir": exported["out_dir"],
-            "files": exported["files"],
-            "summary": report["summary"],
-            "incompatibilities": report["incompatibilities"],
-            "unavailable_comparisons": report["unavailable_comparisons"],
-            "manifest_consistency_issues": report["manifest_consistency_issues"],
-        }, ensure_ascii=False, indent=2, default=str))
-    else:
-        print(f"Run A: {report['runs']['a']['run_id']} ({report['runs']['a']['manifest_path']})")
-        print(f"Run B: {report['runs']['b']['run_id']} ({report['runs']['b']['manifest_path']})")
-        print(f"Status: {status}")
-        counts = report["effects"]["counts"]
-        print(
-            f"Effect comparisons: {counts['compared']} compared, {counts['incompatible']} incompatible, "
-            f"{counts['unavailable_or_error']} unavailable/error, {counts['only_in_one_side']} only-in-one-side"
-        )
-        changed_sections = [k for k, v in report["summary"]["semantic_sections_changed"].items() if v]
-        print("Changed metadata/result sections: " + (", ".join(changed_sections) if changed_sections else "none"))
-        print(f"Timing changed: {'yes' if report['summary']['timing_changed'] else 'no'}")
-        if report["incompatibilities"]:
-            print(f"Incompatible comparisons: {len(report['incompatibilities'])}")
-            for item in report["incompatibilities"][:10]:
-                print(f"  - {item['comparison_id']}: {', '.join(item['reasons'])}")
-        if report["unavailable_comparisons"]:
-            print(f"Unavailable/error comparisons: {len(report['unavailable_comparisons'])}")
-        if report["manifest_consistency_issues"]:
-            print("Manifest consistency issues: " + "; ".join(report["manifest_consistency_issues"]))
-        print(f"Output: {exported['out_dir']}")
-        print("  - compare_report.json / compare_report.html / compare_manifest.json")
-        print("  - metadata_diff.tsv / effect_comparisons.tsv / effect_gene_changes.tsv")
-    return exit_code
-
-
-def main(argv=None) -> int:
-    raw = list(sys.argv[1:] if argv is None else argv)
-    if raw and raw[0] == "compare":
-        raw = raw[1:]
-    return compare_command_main(raw, prog="compare_runs.py compare")
 
 
 if __name__ == "__main__":

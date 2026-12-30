@@ -27,10 +27,13 @@ sys.path.insert(0, str(ROOT / "workflow" / "scripts"))
 from rtrans_core.cache import (  # noqa: E402
     DEFAULT_LOCK_STALE_SECONDS,
     DEFAULT_MIN_AGE_SECONDS,
-    default_cache_root,
     inspect_cache_entry,
     prune_cache,
     scan_cache,
+)
+from rtrans_core.cache_adapter import (  # noqa: E402
+    max_bytes_from_mb,
+    resolve_counts_cache_dir,
 )
 
 
@@ -41,9 +44,7 @@ def _resolve_root(value) -> Path:
 
 
 def _cache_root(args) -> Path:
-    if args.cache_dir:
-        return Path(args.cache_dir)
-    return default_cache_root(_resolve_root(args.root))
+    return resolve_counts_cache_dir(_resolve_root(args.root), args.cache_dir, env={})
 
 
 def _human_bytes(value) -> str:
@@ -117,7 +118,7 @@ def cmd_info(args) -> int:
 def cmd_prune(args) -> int:
     max_bytes = args.max_bytes
     if args.max_mb is not None:
-        max_bytes = int(args.max_mb) * 1024 * 1024
+        max_bytes = max_bytes_from_mb(args.max_mb)
     cache_root = _cache_root(args)
     dry_run = not args.apply
     try:

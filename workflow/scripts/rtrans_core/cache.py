@@ -10,7 +10,8 @@ marker and deletes selected entries atomically by renaming them to a hidden
 
 This module is pure Python/stdlib so listing, inspection, pruning and cache
 footprint/hit-miss summaries work without R and can be shared by the CLI
-(``bin/rtrans-cache.py``), ``run_manifest.py`` and tests.
+(``bin/rtrans-cache.py``), ``rtrans_cli/cache.py`` (through
+``cache_adapter.py``), ``run_manifest.py`` and tests.
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .hashing import sha256_file
+from .hashing import hash_file
 
 HIDDEN_PREFIXES = (".tmp-", ".invalid-", ".prune-")
 LOCK_PREFIX = ".in-use-"
@@ -155,6 +156,11 @@ def _scan_entry(entry: Path, now_ts: float, lock_stale_seconds: int) -> dict:
         "cache_bytes_reported": None,
         "hash_algorithm": None,
         "fractional_policy": None,
+        "schema_version": None,
+        "reader_version": None,
+        "matrix_sha256": None,
+        "samples": None,
+        "counts_config": None,
         "manifest_error": None,
     }
     if not manifest_path.is_file() or not matrix_path.is_file():
@@ -184,6 +190,15 @@ def _scan_entry(entry: Path, now_ts: float, lock_stale_seconds: int) -> dict:
     info["cache_bytes_reported"] = manifest.get("cache_bytes")
     info["hash_algorithm"] = manifest.get("hash_algorithm")
     info["fractional_policy"] = manifest.get("fractional_policy")
+    info["schema_version"] = manifest.get("schema_version")
+    info["reader_version"] = manifest.get("reader_version")
+    info["matrix_sha256"] = manifest.get("matrix_sha256")
+    samples = manifest.get("samples")
+    if isinstance(samples, list):
+        info["samples"] = [str(s) for s in samples]
+    fingerprint = manifest.get("fingerprint")
+    if isinstance(fingerprint, dict) and isinstance(fingerprint.get("counts_config"), dict):
+        info["counts_config"] = fingerprint["counts_config"]
     if manifest.get("kind") != "rtrans_counts_cache":
         info["status"] = "invalid"
         info["manifest_error"] = "manifest kind is not rtrans_counts_cache"
@@ -191,6 +206,10 @@ def _scan_entry(entry: Path, now_ts: float, lock_stale_seconds: int) -> dict:
     if str(manifest.get("cache_key")) != key:
         info["status"] = "invalid"
         info["manifest_error"] = "manifest cache_key does not match directory name"
+        return info
+    if manifest.get("schema_version") not in (None, 1):
+        info["status"] = "invalid"
+        info["manifest_error"] = "unsupported schema_version"
         return info
     if manifest.get("matrix_file", "matrix.rds") != "matrix.rds":
         info["status"] = "invalid"
@@ -269,8 +288,39 @@ def scan_cache(
     return result
 
 
+def verify_matrix_checksum(entry_path, manifest: dict, *, algorithm: str | None = None) -> dict:
+    """Verify ``matrix.rds`` against the manifest checksum.
+
+    Supports manifest ``hash_algorithm`` sha256 (default when omitted) and md5.
+    Returns explicit ``matches``/``error`` fields; never raises on IO errors.
+    """
+    entry_path = Path(entry_path)
+    algo = algorithm if algorithm is not None else manifest.get("hash_algorithm")
+    if algo is None:
+        algo = "sha256"
+    expected = manifest.get("matrix_sha256")
+    out: dict[str, Any] = {
+        "algorithm": algo,
+        "expected": expected,
+        "actual": None,
+        "matches": False,
+        "error": None,
+    }
+    if algo not in ("sha256", "md5"):
+        out["error"] = f"unsupported hash_algorithm: {algo!r}"
+        return out
+    try:
+        actual = hash_file(entry_path / "matrix.rds", algo)
+    except Exception as exc:
+        out["error"] = str(exc)
+        return out
+    out["actual"] = actual
+    out["matches"] = bool(expected) and actual == expected
+    return out
+
+
 def inspect_cache_entry(cache_root, key: str, *, verify: bool = True) -> dict | None:
-    """Return entry metadata for one key, optionally verifying matrix SHA-256."""
+    """Return entry metadata for one key, optionally verifying matrix checksum."""
     root = Path(cache_root)
     key = str(key)
     entry_path = root / key
@@ -285,18 +335,16 @@ def inspect_cache_entry(cache_root, key: str, *, verify: bool = True) -> dict | 
         except Exception:
             manifest = None
     entry["manifest"] = manifest
+    entry["checksum_ok"] = None
     if verify and entry.get("valid") and manifest:
-        expected = manifest.get("matrix_sha256")
-        try:
-            actual = sha256_file(entry_path / "matrix.rds")
-        except Exception as exc:
-            entry["checksum_ok"] = False
-            entry["checksum_error"] = str(exc)
-        else:
-            entry["checksum_ok"] = bool(expected) and actual == expected
-            entry["checksum_sha256"] = actual
-    else:
-        entry["checksum_ok"] = None
+        check = verify_matrix_checksum(entry_path, manifest)
+        entry["checksum_algorithm"] = check["algorithm"]
+        entry["checksum_actual"] = check["actual"]
+        if check["algorithm"] == "sha256" and check["actual"] is not None:
+            entry["checksum_sha256"] = check["actual"]
+        entry["checksum_ok"] = bool(check["matches"]) if check["error"] is None else False
+        if check["error"]:
+            entry["checksum_error"] = check["error"]
     return entry
 
 

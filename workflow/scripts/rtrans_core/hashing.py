@@ -6,16 +6,24 @@ import hashlib
 from pathlib import Path
 
 
-def sha256_bytes(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
+def hash_bytes(data: bytes, algorithm: str = "sha256") -> str:
+    return hashlib.new(algorithm, data).hexdigest()
 
 
-def sha256_file(path: Path | str) -> str:
-    h = hashlib.sha256()
+def hash_file(path: Path | str, algorithm: str = "sha256") -> str:
+    h = hashlib.new(algorithm)
     with open(path, "rb") as fh:
         for chunk in iter(lambda: fh.read(1024 * 1024), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hash_bytes(data, "sha256")
+
+
+def sha256_file(path: Path | str) -> str:
+    return hash_file(path, "sha256")
 
 
 def normalized_sha256(data: str | bytes) -> str:

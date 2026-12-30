@@ -1,0 +1,77 @@
+"""Top-level ``rtrans`` CLI parser and command dispatch."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+
+from compare_runs import compare_command_main
+
+from .cache import cmd_cache
+from .common import CLI_VERSION, EXIT_ERROR, EXIT_OK, _ArgumentParser
+from .plan import cmd_plan
+from .report import cmd_report
+from .run import cmd_run
+from .status import cmd_status
+from .validate import cmd_validate
+
+
+def _top_parser() -> _ArgumentParser:
+    ap = _ArgumentParser(
+        prog="rtrans",
+        description=(
+            "RTrans command line utilities.\n\n"
+            "Commands:\n"
+            "  validate    Validate config.yaml (schema/models/samples/consistency) "
+            "[bin/check_config.py].\n"
+            "  plan        Build/write analysis_plan.json "
+            "[workflow/scripts/analysis_plan.py].\n"
+            "  run         Run Snakemake with safe pass-through options "
+            "(--cores/--dry-run/--configfile/--profile/-- ...).\n"
+            "  status      Read-only summary: analysis_plan.json, counts/cache, "
+            "run_manifest.json, active/archived runs.\n"
+            "  report      Verify results/run integrity "
+            "[bin/check_results.py, bin/check_run.py].\n"
+            "  cache       Read-only counts cache inspection: list, info "
+            "(prune is issue #35).\n"
+            "  compare     Compare two runs and explain changes in results (issue #20).\n\n"
+            "Run 'rtrans COMMAND --help' for command options.\n"
+            "Direct scripts (bin/check_config.py, bin/check_results.py, bin/check_run.py, "
+            "workflow/scripts/analysis_plan.py, snakemake) remain unchanged and usable."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    ap.add_argument("--version", action="store_true", help="Print rtrans CLI version")
+    return ap
+
+
+_COMMANDS = {
+    "validate": cmd_validate,
+    "plan": cmd_plan,
+    "run": cmd_run,
+    "status": cmd_status,
+    "report": cmd_report,
+    "cache": cmd_cache,
+}
+
+
+def main(argv=None) -> int:
+    raw = list(sys.argv[1:] if argv is None else argv)
+    if not raw:
+        _top_parser().print_help(sys.stderr)
+        return EXIT_ERROR
+    if raw[0] in ("-h", "--help"):
+        _top_parser().print_help(sys.stdout)
+        return EXIT_OK
+    if raw[0] == "--version":
+        print(CLI_VERSION)
+        return EXIT_OK
+    if raw[0] == "compare":
+        return compare_command_main(raw[1:], prog="rtrans compare")
+    handler = _COMMANDS.get(raw[0])
+    if handler is not None:
+        return handler(raw[1:])
+    expected = ", ".join(sorted([*_COMMANDS, "compare"]))
+    sys.stderr.write(f"rtrans: error: unknown command {raw[0]!r}; expected one of: {expected}\n")
+    _top_parser().print_help(sys.stderr)
+    return EXIT_ERROR

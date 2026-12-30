@@ -20,7 +20,7 @@ jobs:
         run: |
           coverage run -m unittest discover -s tests -p "test_*.py" -v
           coverage report \
-            --include="workflow/scripts/env_lock.py,workflow/scripts/analysis_plan.py,workflow/scripts/config_validation.py,workflow/scripts/run_manifest.py,workflow/scripts/dashboard.py,workflow/scripts/gene_lookup.py,workflow/scripts/step_registry.py,workflow/scripts/rtrans_core/*.py" \
+            --include="workflow/scripts/env_lock.py,workflow/scripts/analysis_plan.py,workflow/scripts/config_validation.py,workflow/scripts/run_manifest.py,workflow/scripts/dashboard.py,workflow/scripts/gene_lookup.py,workflow/scripts/step_registry.py,workflow/scripts/rtrans_core/*.py,workflow/scripts/rtrans_cli/*.py,workflow/scripts/compare_runs_lib/*.py,workflow/scripts/publication_lib/*.py,workflow/scripts/de_excel_lib/*.py,workflow/scripts/power_analysis_lib/*.py,bin/rtrans.py" \
             --fail-under=70
 
   static-analysis:
@@ -73,6 +73,53 @@ jobs:
           tests/test_gene_lookup_families.py
           tests/test_overview.py
           tests/test_static_analysis.py
+          bin/rtrans.py
+          tests/test_cache_parity.py
+          workflow/scripts/compare_runs_lib/__init__.py
+          workflow/scripts/compare_runs_lib/cli.py
+          workflow/scripts/compare_runs_lib/constants.py
+          workflow/scripts/compare_runs_lib/diff.py
+          workflow/scripts/compare_runs_lib/errors.py
+          workflow/scripts/compare_runs_lib/exports.py
+          workflow/scripts/compare_runs_lib/html.py
+          workflow/scripts/compare_runs_lib/serialization.py
+          workflow/scripts/compare_runs_lib/stats.py
+          workflow/scripts/de_excel.py
+          workflow/scripts/de_excel_lib/__init__.py
+          workflow/scripts/de_excel_lib/analysis.py
+          workflow/scripts/de_excel_lib/cli.py
+          workflow/scripts/de_excel_lib/configuration.py
+          workflow/scripts/de_excel_lib/constants.py
+          workflow/scripts/de_excel_lib/helpers.py
+          workflow/scripts/de_excel_lib/tables.py
+          workflow/scripts/de_excel_lib/workbook.py
+          workflow/scripts/power_analysis.py
+          workflow/scripts/power_analysis_lib/__init__.py
+          workflow/scripts/power_analysis_lib/cli.py
+          workflow/scripts/power_analysis_lib/constants.py
+          workflow/scripts/power_analysis_lib/models.py
+          workflow/scripts/power_analysis_lib/params.py
+          workflow/scripts/power_analysis_lib/report.py
+          workflow/scripts/power_analysis_lib/stats.py
+          workflow/scripts/publication.py
+          workflow/scripts/publication_lib/__init__.py
+          workflow/scripts/publication_lib/citations.py
+          workflow/scripts/publication_lib/cli.py
+          workflow/scripts/publication_lib/constants.py
+          workflow/scripts/publication_lib/facts.py
+          workflow/scripts/publication_lib/helpers.py
+          workflow/scripts/publication_lib/software.py
+          workflow/scripts/publication_lib/tables.py
+          workflow/scripts/rtrans_cli/__init__.py
+          workflow/scripts/rtrans_cli/cache.py
+          workflow/scripts/rtrans_cli/common.py
+          workflow/scripts/rtrans_cli/dispatch.py
+          workflow/scripts/rtrans_cli/plan.py
+          workflow/scripts/rtrans_cli/report.py
+          workflow/scripts/rtrans_cli/run.py
+          workflow/scripts/rtrans_cli/status.py
+          workflow/scripts/rtrans_cli/validate.py
+          workflow/scripts/rtrans_core/cache_adapter.py
       - name: MyPy incremental type-check allowlist
         run: python -m mypy
       - name: YAML duplicate-key and JSON-schema validation

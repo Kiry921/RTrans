@@ -12,6 +12,7 @@ from __future__ import annotations
 __all__ = [
     "annotation_bundle",
     "cache",
+    "cache_adapter",
     "env_lock",
     "hashing",
     "io",
