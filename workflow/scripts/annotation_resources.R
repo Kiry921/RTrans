@@ -638,8 +638,9 @@ parse_gene_attributes <- function(lines, lenient = FALSE, strip_version = TRUE) 
                       stringsAsFactors = FALSE))
   }
   grab <- function(pattern) {
-    m <- stringr::str_match(lines, pattern)
-    m[, 2]
+    res <- regmatches(lines, regexec(pattern, lines, perl = TRUE))
+    vapply(res, function(x) if (length(x) >= 2L) x[[2L]] else NA_character_,
+           character(1))
   }
   parse_kv <- function(key) {
     # GTF: key "value"; GFF3: key=value (optionally gene:value)

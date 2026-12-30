@@ -75,8 +75,9 @@ parse_gtf_gene_attributes <- function(gtf_file) {
                              showProgress = FALSE, data.table = FALSE)[[1]]
   if (!length(lines)) return(data.frame())
   grab <- function(pattern) {
-    m <- stringr::str_match(lines, pattern)
-    m[, 2]
+    res <- regmatches(lines, regexec(pattern, lines, perl = TRUE))
+    vapply(res, function(x) if (length(x) >= 2L) x[[2L]] else NA_character_,
+           character(1))
   }
   data.frame(
     ensembl_gene_id = sub("\\.[0-9]+$", "", grab('gene_id "([^"]+)"')),
