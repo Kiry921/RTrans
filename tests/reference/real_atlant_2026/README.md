@@ -73,12 +73,16 @@ keep the raw-data note. Structural checks live in
 `tests/test_real_reference_run.py`.
 
 The current baseline was refreshed on the integrated workflow code
-(`fad2c668`, recorded as `e319829` after formatting/network-timeout/CI-only
-follow-up; 2026-12-30; 145/145 steps, 16m04s on `eimb2-internal`). Previous
-server outputs were archived as `results_issue42_archive/` and
-`logs_issue42_archive/`. The detailed comparison with the previous baseline
-(dataset/DE counts unchanged; new `gene_families`/`overview` outputs and
-metadata additions) is in
+(`5073be5`, run started at `733b701` and reports re-rendered after the
+Quarto registry-path fix; no analytical changes; 2026-12-30; 145/145 steps
+total, resumed after the report fix: 64/64 remaining steps in 9m56s on
+`eimb2-internal`; R 4.5.3, edgeR 4.10.7/limma 3.68.5, lockfile SHA-256
+`3c76a517...`). Previous server outputs were archived as
+`results_issue79_archive/` and `logs_issue79_archive/` (earlier archives
+remain as `results_issue42_archive/` and `logs_issue42_archive/`). The
+detailed comparison with the previous baseline (dataset/design/DE counts
+unchanged; new consensus outputs and provenance metadata; same 117 manifest
+paths) is in
 [`docs/validation/real_atlant_baseline_refresh.md`](../../../docs/validation/real_atlant_baseline_refresh.md).
 
 ## Refresh policy and pre-release check
