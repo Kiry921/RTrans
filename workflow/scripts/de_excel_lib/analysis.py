@@ -12,6 +12,12 @@ from .configuration import (
     validate_modern_manifest,
 )
 from .constants import DESCRIPTIVE_NOTE
+from de_method_registry import (  # noqa: E402
+    descriptive_keys as _descriptive_keys,
+    get_method as _get_de_method,
+    inferential_keys as _inferential_keys,
+    method_specs as _method_specs,
+)
 from .helpers import _scalar, _string_list, read_json_file
 from .tables import (
     _log2cpm_value,
@@ -24,6 +30,10 @@ from .tables import (
 )
 
 
+def _deseq2_files():
+    return [s["output_file"] for s in _method_specs().values() if s.get("family") == "deseq2"]
+
+
 def _resolve_deseq2_file(manifest, features):
     declared = declared_files(manifest)
     named = _scalar(manifest.get("deseq2_output_file"))
@@ -33,16 +43,19 @@ def _resolve_deseq2_file(manifest, features):
             named = _scalar(shrink.get("output_file"))
     if named:
         return named, "manifest"
-    candidates = [f for f in ("de_deseq2_apeglm.tsv", "de_deseq2_mle.tsv") if f in declared]
+    files = _deseq2_files()
+    ape_file = files[0] if files else "de_deseq2_apeglm.tsv"
+    mle_file = files[1] if len(files) > 1 else "de_deseq2_mle.tsv"
+    candidates = [f for f in files if f in declared]
     if len(candidates) == 1:
         return candidates[0], "declared"
     if len(candidates) == 2:
         shrink = manifest.get("deseq2_shrinkage")
         if isinstance(shrink, dict) and shrink.get("fallback") is True:
-            return "de_deseq2_mle.tsv", "declared_fallback"
+            return mle_file, "declared_fallback"
         if isinstance(shrink, dict) and shrink.get("applied") is True:
-            return "de_deseq2_apeglm.tsv", "declared_applied"
-        return "de_deseq2_apeglm.tsv", "declared_default"
+            return ape_file, "declared_applied"
+        return ape_file, "declared_default"
     return None, None
 
 
@@ -587,21 +600,25 @@ def analyze_model(
         analysis["methods"].append(rec)
         return rec
 
-    if method == "two_sample_log2fc_only":
+    descriptive_key = _descriptive_keys()[0] if _descriptive_keys() else "two_sample_log2fc_only"
+    if method == descriptive_key:
         analysis["model_class"] = "descriptive"
         analysis["status_detail"] = DESCRIPTIVE_NOTE
+        dspec = _get_de_method(descriptive_key)
         rec = _method_record(
-            "two_sample_log2fc_only",
-            "descriptive two-sample log2FC (no p-values)",
-            file="de_log2fc_only.tsv",
+            descriptive_key,
+            dspec["label"],
+            file=dspec["output_file"],
             descriptive=True,
         )
         load_method(rec)
-        for key, label in (
-            ("deseq2", "DESeq2"),
-            ("limma_voom", "limma-voom"),
-            ("limma_trend", "limma-trend"),
-        ):
+        not_applicable = [("deseq2", "DESeq2")]
+        for key in _inferential_keys():
+            spec = _get_de_method(key)
+            if spec.get("family") == "deseq2":
+                continue
+            not_applicable.append((key, spec["label"]))
+        for key, label in not_applicable:
             analysis["methods"].append(
                 _method_record(
                     key,
@@ -615,12 +632,17 @@ def analyze_model(
         analysis["method_label"] = rec["method_label"]
     elif method == "deseq2/limma":
         analysis["model_class"] = "inferential"
+        deseq_files = _deseq2_files()
+        ape_file = deseq_files[0] if deseq_files else "de_deseq2_apeglm.tsv"
+        mle_file = deseq_files[1] if len(deseq_files) > 1 else "de_deseq2_mle.tsv"
+        ape_label = _get_de_method("deseq2_apeglm")["label"]
+        mle_label = _get_de_method("deseq2_mle")["label"]
         # DESeq2 active output file
         dfile, dsrc = _resolve_deseq2_file(manifest, analysis["features"])
         shrink = (
             analysis["deseq2_shrinkage"] if isinstance(analysis["deseq2_shrinkage"], dict) else None
         )
-        if dfile is not None and dfile not in ("de_deseq2_apeglm.tsv", "de_deseq2_mle.tsv"):
+        if dfile is not None and dfile not in deseq_files:
             analysis["methods"].append(
                 _method_record(
                     "deseq2",
@@ -631,14 +653,14 @@ def analyze_model(
                 )
             )
         elif dfile is not None:
-            is_mle = dfile == "de_deseq2_mle.tsv"
+            is_mle = dfile == mle_file
             fallback = bool(is_mle or (isinstance(shrink, dict) and shrink.get("fallback") is True))
             if isinstance(shrink, dict) and _scalar(shrink.get("method_label")):
                 label = _scalar(shrink.get("method_label"))
             elif is_mle:
-                label = "DESeq2 (MLE log2FC; unshrunken)"
+                label = mle_label
             else:
-                label = "DESeq2 + apeglm"
+                label = ape_label
             rec = _method_record(
                 "deseq2_mle" if is_mle else "deseq2_apeglm",
                 label,
@@ -682,7 +704,7 @@ def analyze_model(
                     file=None,
                     status=status,
                     reason=reason,
-                    expected_files=["de_deseq2_apeglm.tsv", "de_deseq2_mle.tsv"],
+                    expected_files=[ape_file, mle_file],
                 )
             )
             if status == "missing":
@@ -702,10 +724,13 @@ def analyze_model(
                     }
                 )
         declared = declared_files(manifest)
-        for key, label, fname, feature in (
-            ("limma_voom", "limma-voom", "de_limma_voom.tsv", "limma_voom"),
-            ("limma_trend", "limma-trend", "de_limma_trend.tsv", "limma_trend"),
-        ):
+        for key in _inferential_keys():
+            spec = _get_de_method(key)
+            if spec.get("family") == "deseq2":
+                continue
+            label = spec["label"]
+            fname = spec["output_file"]
+            feature = spec["feature"]
             if fname in declared:
                 load_method(_method_record(key, label, file=fname))
             else:

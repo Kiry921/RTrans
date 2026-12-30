@@ -151,10 +151,11 @@ m_apeglm <- list(
                           method_label = "DESeq2 + apeglm")
 )
 resolved <- dc_resolve_methods(m_apeglm, modern_dir)
-assert_true(length(resolved) == 3L, "three candidate methods resolved")
+assert_true(length(resolved) == 4L, "four registry candidate methods resolved")
 r_deseq <- resolved[[1L]]
 r_voom <- resolved[[2L]]
 r_trend <- resolved[[3L]]
+r_edger <- resolved[[4L]]
 assert_true(identical(r_deseq$key, "deseq2_apeglm"), "apeglm method key")
 assert_true(isTRUE(r_deseq$is_shrunken), "apeglm marked shrunken")
 assert_true(identical(r_deseq$status, "ok"), "apeglm table resolved ok")
@@ -164,6 +165,8 @@ assert_true(identical(r_trend$key, "limma_trend") && identical(r_trend$status, "
             "undeclared limma-trend is missing")
 assert_true(grepl("not declared", r_trend$status_reason),
             "stale undeclared limma-trend is not used and reason is explicit")
+assert_true(identical(r_edger$key, "edger_ql") && identical(r_edger$status, "missing"),
+            "registry edgeR QL method missing is explicit when undeclared")
 
 m_mle <- m_apeglm
 m_mle$files <- list("de_deseq2_mle.tsv", "de_limma_voom.tsv")
@@ -348,7 +351,7 @@ built <- dc_build_comparison(manifest_ok, ok_dir, th)
 assert_true(identical(built$status, "ok") && isTRUE(built$comparison_performed),
             "comparison performed when direction ok and 2 methods usable")
 assert_true(nrow(built$pairs) == 1L, "one pair for two usable methods")
-assert_true(nrow(built$overview) == 3L, "overview includes missing limma-trend")
+assert_true(nrow(built$overview) == 4L, "overview includes missing limma-trend and edger_ql")
 ov_trend <- built$overview[built$overview$method_key == "limma_trend", , drop = FALSE]
 assert_true(identical(ov_trend$status, "missing"), "missing method status explicit")
 assert_na(ov_trend$n_significant, "missing method count is NA (not 0)")
@@ -363,7 +366,7 @@ assert_true(identical(built_single$status, "insufficient_methods"),
             "single usable method status")
 assert_true(!isTRUE(built_single$comparison_performed), "no comparison with 1 method")
 assert_true(nrow(built_single$pairs) == 0L, "empty pairs with 1 method")
-assert_true(nrow(built_single$overview) == 3L, "overview still lists all candidates")
+assert_true(nrow(built_single$overview) == 4L, "overview still lists all candidates")
 assert_true(identical(built_single$usable_keys, "deseq2_apeglm"),
             "single usable key recorded")
 
@@ -536,7 +539,7 @@ assert_true(file.exists(file.path(dc_out, "de_comparison.manifest.json")),
 assert_true(is.list(man$lfc_column_policy) &&
               grepl("threshold_lfc_column", man$lfc_column_policy$threshold_lfc_column_rule, fixed = TRUE),
             "step manifest records lfc_column_policy")
-assert_true(length(man$lfc_columns) == 3L,
+assert_true(length(man$lfc_columns) == 4L,
             "step manifest records lfc_columns for all candidate methods")
 # The legacy fixture has no log2FoldChange_MLE column -> explicit fallback.
 ap_man <- Filter(function(x) identical(x$method_key, "deseq2_apeglm"), man$lfc_columns)[[1L]]

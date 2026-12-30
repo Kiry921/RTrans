@@ -7,6 +7,12 @@ import re
 from pathlib import Path
 
 from analysis_plan import build_analysis_plan, validate_analysis_plan
+from de_method_registry import (
+    descriptive_keys as _descriptive_de_keys,
+    get_method as _get_de_method,
+    inferential_keys as _inferential_de_keys,
+    method_specs as _de_method_specs,
+)
 from rtrans_core.io import read_json_or_none as _read_json
 
 from .citations import CITATIONS, METHOD_CITATIONS, METHOD_PACKAGES
@@ -23,6 +29,53 @@ from .helpers import (
     _status_is_skipped,
 )
 from .software import _build_bibtex, _build_software_rows
+
+
+def _manifest_de_method_presence(manifest):
+    """Resolve declared DE methods from a modern_de manifest via the registry."""
+    method_field = _first_str(manifest.get("method")).lower()
+    files = _manifest_files(manifest)
+    files_lower = [f.replace("\\", "/").lower() for f in files]
+    descriptive_keys = _descriptive_de_keys()
+    descriptive_key = descriptive_keys[0] if descriptive_keys else "two_sample_log2fc_only"
+    descriptive_file = _get_de_method(descriptive_key)["output_file"]
+    descriptive = method_field == descriptive_key.lower() or any(
+        f.endswith(descriptive_file.lower()) for f in files_lower
+    )
+    de_methods_run = {x.lower() for x in _as_list(manifest.get("de_methods_run"))}
+    deseq_specs = [s for s in _de_method_specs().values() if s.get("family") == "deseq2"]
+    deseq_files = [s["output_file"].lower() for s in deseq_specs]
+    has_deseq = (
+        "deseq2" in de_methods_run
+        or any(f.endswith(name) for name in deseq_files for f in files_lower)
+        or any(f.endswith("de_deseq2.tsv") for f in files_lower)
+        or isinstance(manifest.get("deseq2_shrinkage"), dict)
+    )
+    method_presence = {}
+    for key in _inferential_de_keys():
+        spec = _get_de_method(key)
+        if spec.get("family") == "deseq2":
+            continue
+        token = str(spec.get("run_token") or spec.get("feature") or key).lower()
+        fname = spec["output_file"].lower()
+        method_presence[key] = bool(
+            token in de_methods_run or any(f.endswith(fname) for f in files_lower)
+        )
+    if descriptive:
+        has_deseq = False
+        method_presence = {k: False for k in method_presence}
+    return {
+        "method_field": method_field,
+        "files": files,
+        "files_lower": files_lower,
+        "descriptive_key": descriptive_key,
+        "descriptive_file": descriptive_file,
+        "descriptive": descriptive,
+        "de_methods_run": de_methods_run,
+        "deseq_files": deseq_files,
+        "has_deseq": has_deseq,
+        "method_presence": method_presence,
+    }
 
 
 def _model_predictors(model):
@@ -673,30 +726,18 @@ def collect_facts(root, config, results_dir=None, plan=None):
                 model_info["coefficient"] = _first_str(manifest.get("coefficient"))
                 model_info["contrast"] = manifest.get("contrast")
                 model_info["reference_levels"] = manifest.get("reference_levels")
-                method_field = _first_str(manifest.get("method")).lower()
-                files = _manifest_files(manifest)
-                files_lower = [f.replace("\\", "/").lower() for f in files]
-                descriptive = method_field == "two_sample_log2fc_only" or any(
-                    f.endswith("de_log2fc_only.tsv") for f in files_lower
-                )
-                # Inferential method runs are only credited if actually listed
-                # in the manifest files/de_methods_run (never just configured).
-                de_methods_run = {x.lower() for x in _as_list(manifest.get("de_methods_run"))}
-                has_deseq = (
-                    "deseq2" in de_methods_run
-                    or any(re.match(r"de_deseq2_(apeglm|mle)\.tsv$", f) for f in files_lower)
-                    or any(f.endswith("de_deseq2.tsv") for f in files_lower)
-                    or isinstance(manifest.get("deseq2_shrinkage"), dict)
-                )
-                has_voom = "limma_voom" in de_methods_run or any(
-                    f.endswith("de_limma_voom.tsv") for f in files_lower
-                )
-                has_trend = "limma_trend" in de_methods_run or any(
-                    f.endswith("de_limma_trend.tsv") for f in files_lower
-                )
+                presence = _manifest_de_method_presence(manifest)
+                files = presence["files"]
+                files_lower = presence["files_lower"]
+                descriptive_file = presence["descriptive_file"]
+                descriptive = presence["descriptive"]
+                has_deseq = presence["has_deseq"]
+                method_presence = presence["method_presence"]
+                deseq_files = presence["deseq_files"]
+                # Presence is only credited if actually listed in the manifest
+                # files/de_methods_run (never just configured).
                 if descriptive:
                     # Never credit inferential methods in two-sample mode.
-                    has_deseq = has_voom = has_trend = False
                     model_info["descriptive"] = True
                     groups = manifest.get("two_sample_groups")
                     if isinstance(groups, dict):
@@ -714,9 +755,9 @@ def collect_facts(root, config, results_dir=None, plan=None):
                             (
                                 f
                                 for f in files
-                                if f.replace("\\", "/").lower().endswith("de_log2fc_only.tsv")
+                                if f.replace("\\", "/").lower().endswith(descriptive_file.lower())
                             ),
-                            "de_log2fc_only.tsv",
+                            descriptive_file,
                         ),
                         "collections": _collections_from_manifest(manifest),
                     }
@@ -758,7 +799,7 @@ def collect_facts(root, config, results_dir=None, plan=None):
                     shrink = manifest.get("deseq2_shrinkage")
                     output_file = _first_str(manifest.get("deseq2_output_file"))
                     if not output_file:
-                        for cand in ("de_deseq2_apeglm.tsv", "de_deseq2_mle.tsv"):
+                        for cand in deseq_files:
                             if any(f.lower().endswith(cand) for f in files_lower):
                                 output_file = cand
                                 break
@@ -780,20 +821,19 @@ def collect_facts(root, config, results_dir=None, plan=None):
                         )
                         is_fallback = fallback_flag or (not applied)
                         shrink_label = method_label
-                    elif any(f.endswith("de_deseq2_apeglm.tsv") for f in files_lower):
+                    elif deseq_files and any(f.endswith(deseq_files[0]) for f in files_lower):
                         applied_apeglm = True
                         actual = "apeglm"
-                    elif any(f.endswith("de_deseq2_mle.tsv") for f in files_lower):
+                    elif len(deseq_files) > 1 and any(
+                        f.endswith(deseq_files[1]) for f in files_lower
+                    ):
                         is_fallback = True
                         actual = "MLE"
                     method_key = "deseq2_apeglm" if applied_apeglm else "deseq2_mle"
                     label = (
-                        "DESeq2 + apeglm"
+                        _get_de_method("deseq2_apeglm")["label"]
                         if applied_apeglm
-                        else (
-                            shrink_label
-                            or "DESeq2 (MLE log2FoldChange; apeglm shrinkage not applied)"
-                        )
+                        else (shrink_label or _get_de_method("deseq2_mle")["label"])
                     )
                     entry = {
                         "model": model["name"],
@@ -824,40 +864,26 @@ def collect_facts(root, config, results_dir=None, plan=None):
                             model=slug,
                             source=rel,
                         )
-                if has_voom:
+                for method_key, present in method_presence.items():
+                    if not present:
+                        continue
+                    spec = _get_de_method(method_key)
                     entry = {
                         "model": model["name"],
                         "slug": slug,
-                        "method_key": "limma_voom",
-                        "method_label": "limma-voom",
+                        "method_key": method_key,
+                        "method_label": spec["label"],
                         "role": "inferential",
                         "status": "ok",
-                        "shrinkage_applied": "false",
+                        "shrinkage_applied": "true" if spec.get("is_shrunken") else "false",
                         "fallback": "false",
-                        "output_file": "de_limma_voom.tsv",
+                        "output_file": spec["output_file"],
                         "detail": "",
                         "effect_description": model_info["effect_description"],
                     }
                     model_info["de_methods"].append(entry)
                     facts["methods"].append(entry)
-                    credit_method("limma")
-                if has_trend:
-                    entry = {
-                        "model": model["name"],
-                        "slug": slug,
-                        "method_key": "limma_trend",
-                        "method_label": "limma-trend",
-                        "role": "inferential",
-                        "status": "ok",
-                        "shrinkage_applied": "false",
-                        "fallback": "false",
-                        "output_file": "de_limma_trend.tsv",
-                        "detail": "",
-                        "effect_description": model_info["effect_description"],
-                    }
-                    model_info["de_methods"].append(entry)
-                    facts["methods"].append(entry)
-                    credit_method("limma")
+                    credit_method(str(spec.get("family") or method_key))
 
                 # Gene-set outputs (only actually present files/statuses)
                 collections = _collections_from_manifest(manifest)
@@ -1012,7 +1038,8 @@ def collect_facts(root, config, results_dir=None, plan=None):
                 )
                 # Gene-set collection statuses for skipped collections
                 # were added above from manifest collections.
-                if not descriptive and not has_deseq and not has_voom and not has_trend:
+                has_any_inferential = bool(has_deseq or any(method_presence.values()))
+                if not descriptive and not has_any_inferential:
                     if _first_str(manifest.get("features")) or manifest.get("features"):
                         add_skip(
                             "no_de_method_outputs",
@@ -1023,9 +1050,7 @@ def collect_facts(root, config, results_dir=None, plan=None):
                             category="unavailable",
                             status="no_outputs",
                         )
-                model_info["performed"] = bool(
-                    not descriptive and (has_deseq or has_voom or has_trend)
-                )
+                model_info["performed"] = bool(not descriptive and has_any_inferential)
         else:
             reason = (plan.get("skip_reasons") or {}).get("modern_de") or {}
             model_info["modern_status"] = "skipped"

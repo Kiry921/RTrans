@@ -3,6 +3,7 @@
 Related documents: [README](../README.md) · [User guide](user_guide.md) ·
 [Configuration reference](configuration_reference.md) ·
 [Methods and limitations](methods_and_limitations.md) ·
+[DE method registry](de_method_registry.md) —
 [Detailed Russian migration journal](architecture.md) ·
 [Feasibility notes](feasibility/README.md)
 · Русский: [полное руководство](ru/user_guide.md),
@@ -34,6 +35,11 @@ workflow/scripts/*_lib/           decomposed library packages for compare_runs/p
                                   de_excel/power_analysis with compatibility shims (#57)
 workflow/scripts/step_registry.py single source of truth for steps, flags, defaults,
                                   expected manifests/reports/publication outputs (#30)
+workflow/scripts/de_method_registry.json  canonical DE method metadata (keys, files,
+                                  labels, columns, priority, estimator/shrinkage
+                                  semantics, provenance; issue #75) read by
+                                  de_method_registry.py (Python) and
+                                  de_method_registry.R (R); see docs/de_method_registry.md
 workflow/scripts/design_spec.R    canonical R design/formula/contrast/estimability (#30)
 workflow/scripts/i18n.py, i18n.R, locales/{en,ru}.json  locale catalogs + safe formatting (#50)
 workflow/scripts/report_redaction.py, report_redaction.R  opt-in shareable-report redaction (#52)
@@ -74,6 +80,18 @@ docs/                             user/configuration/methods/developer docs, val
   specs/defaults, per-model/top-level manifest templates, expected reports and
   publication outputs; `analysis_plan.py`, `common.smk`, `publication.py` and
   consistency tests consume it.
+- **DE method registry (issue #75).** `workflow/scripts/de_method_registry.json`
+  is the single source for DE method keys, output files, labels, priority /
+  primary-method policy, effect/threshold/padj/stat columns, estimator and
+  shrinkage semantics, Excel sheet names and provenance. Python
+  (`de_method_registry.py`) and R (`de_method_registry.R`) accessors read the
+  same JSON; comparison, cross-model, enrichplot, gene lookup/panels, overview,
+  advanced steps, de_excel, dashboard, publication, compare_runs, step_registry
+  `MODERN_FEATURES` and Quarto reports derive their method lists/columns from
+  it. The `edger_ql` entry is prepared for issue #73 (`implemented: false` until
+  the edgeR QL stage producer lands); add future methods in one place per
+  [docs/de_method_registry.md](de_method_registry.md) and keep drift tests
+  `tests/test_de_method_registry.py` / `.R` passing.
 - **Canonical outputs and manifests.** Every step writes explicit outputs under
   `results/` and a manifest containing `files`/`file_sizes`, statuses and
   provenance. Reports and downstream steps read only active manifest-declared
@@ -291,6 +309,7 @@ Rscript tests/test_annotation_pins.R
 Rscript tests/test_qc.R
 Rscript tests/test_qc_sex_swap.R
 Rscript tests/test_de_comparison.R
+Rscript tests/test_de_method_registry.R
 Rscript tests/test_localization.R
 Rscript tests/test_report_redaction.R
 Rscript tests/test_advanced_steps.R

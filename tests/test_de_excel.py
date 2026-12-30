@@ -240,7 +240,12 @@ class PerModelWorkbookTests(unittest.TestCase):
             self.assertIn("cpm_matrix.tsv", manifest["expression"]["source"])
             self.assertEqual(
                 {m["method_key"]: m["status"] for m in manifest["methods"]},
-                {"deseq2_apeglm": "ok", "limma_voom": "ok", "limma_trend": "ok"},
+                {
+                    "deseq2_apeglm": "ok",
+                    "limma_voom": "ok",
+                    "limma_trend": "ok",
+                    "edger_ql": "not_requested",
+                },
             )
             self.assertIn("disabled_by_config",
                           {s["code"] for s in manifest["skipped_steps"]})
@@ -315,7 +320,12 @@ class PerModelWorkbookTests(unittest.TestCase):
             methods = row_dicts(wb["Methods"])
             self.assertEqual(
                 {m["method_key"]: m["status"] for m in methods},
-                {"deseq2_apeglm": "ok", "limma_voom": "ok", "limma_trend": "ok"},
+                {
+                    "deseq2_apeglm": "ok",
+                    "limma_voom": "ok",
+                    "limma_trend": "ok",
+                    "edger_ql": "not_requested",
+                },
             )
             self.assertGreater(max(ws.column_dimensions["A"].width or 0, 1), 5)
 

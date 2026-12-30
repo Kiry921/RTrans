@@ -9,7 +9,15 @@ between schema, validation, plan builder and Snakemake helpers.
 
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass
+from pathlib import Path
+
+_SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(_SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS_DIR))
+
+from de_method_registry import method_specs as _de_method_specs  # noqa: E402
 
 __all__ = [
     "ENRICHMENT_DBS",
@@ -58,15 +66,22 @@ ENRICHMENT_DBS = (
 )
 ENRICHMENT_KINDS = ("classic", "trends")
 PROFILE_DBS = ("go", "kegg", "reactome", "topgo", "topgo_enriched")
-MODERN_FEATURES = (
-    "deseq2",
-    "limma_voom",
-    "limma_trend",
-    "fgsea",
-    "gsva",
-    "ssgsea",
-    "plots",
-)
+_NON_DE_MODERN_FEATURES = ("fgsea", "gsva", "ssgsea", "plots")
+
+
+def _registry_de_features() -> tuple[str, ...]:
+    """Implemented inferential DE feature keys in registry priority order."""
+    out: list[str] = []
+    for spec in _de_method_specs().values():
+        if not spec.get("implemented") or not spec.get("inferential"):
+            continue
+        feature = spec.get("feature")
+        if feature and feature not in out:
+            out.append(str(feature))
+    return tuple(out)
+
+
+MODERN_FEATURES = _registry_de_features() + _NON_DE_MODERN_FEATURES
 MODERN_DE_STAGE_IDS = (
     "modern_de_design",
     "modern_de_de",

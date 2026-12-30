@@ -6,36 +6,38 @@
 # Inputs are read exclusively from the active modern_de.manifest.json and it
 # must belong to the current model/slug/organism.
 #
-# Supported modern DE methods:
-#   * deseq2_apeglm <- de_deseq2_apeglm.tsv (log2FoldChange/stat)
-#   * deseq2_mle    <- de_deseq2_mle.tsv    (log2FoldChange/stat; explicit
-#     fallback when no equivalent apeglm coefficient exists)
-#   * limma_voom    <- de_limma_voom.tsv    (logFC/t)
-#   * limma_trend   <- de_limma_trend.tsv   (logFC/t)
-#   * descriptive two-sample comparison (manifest method =
-#     two_sample_log2fc_only, de_log2fc_only.tsv) has no inferential p-values
-#     and is reported as an explicit skip.
+# Supported modern DE methods are read from the canonical shared registry
+# (workflow/scripts/de_method_registry.json, issue #75): keys, output files,
+# labels and effect/stat columns are not duplicated here.
+if (!exists("de_registry_load", mode = "function")) {
+  .de_registry_helper <- if (exists("root", inherits = TRUE)) {
+    file.path(get("root", inherits = TRUE), "workflow", "scripts", "de_method_registry.R")
+  } else {
+    file.path("workflow", "scripts", "de_method_registry.R")
+  }
+  if (!file.exists(.de_registry_helper)) {
+    stop("DE method registry helper not found: ", .de_registry_helper, call. = FALSE)
+  }
+  source(.de_registry_helper, local = FALSE)
+  rm(.de_registry_helper)
+}
 
-ENRICHPLOT_DE_METHODS <- list(
-  deseq2_apeglm = list(
-    file = "de_deseq2_apeglm.tsv",
-    label = "DESeq2 + apeglm",
-    lfc_col = "log2FoldChange",
-    stat_col = "stat"
-  ),
-  limma_voom = list(
-    file = "de_limma_voom.tsv",
-    label = "limma-voom",
-    lfc_col = "logFC",
-    stat_col = "t"
-  ),
-  limma_trend = list(
-    file = "de_limma_trend.tsv",
-    label = "limma-trend",
-    lfc_col = "logFC",
-    stat_col = "t"
-  )
-)
+enrichplot_registry_methods <- function(root = NULL) {
+  keys <- de_registry_inferential_keys(root = root)
+  out <- list()
+  for (key in keys) {
+    spec <- de_registry_spec(key, root = root)
+    out[[key]] <- list(
+      file = spec$file,
+      label = spec$label,
+      lfc_col = spec$effect_col,
+      stat_col = spec$stat_col
+    )
+  }
+  out
+}
+
+ENRICHPLOT_DE_METHODS <- enrichplot_registry_methods()
 
 enrichplot_scalar <- function(x) {
   if (is.null(x) || !length(x)) return(NULL)
@@ -53,18 +55,22 @@ enrichplot_deseq2_info <- function(manifest) {
   if (is.null(named) && !is.null(shrink)) named <- enrichplot_scalar(shrink$output_file)
   actual <- if (!is.null(shrink)) enrichplot_scalar(shrink$actual) else NULL
   applied <- if (!is.null(shrink) && !is.null(shrink$applied)) isTRUE(shrink$applied) else NULL
-  is_mle <- identical(named, "de_deseq2_mle.tsv") ||
+  mle_file <- de_registry_output_file("deseq2_mle")
+  apeglm_file <- de_registry_output_file("deseq2_apeglm")
+  deseq_files <- c(de_registry_output_file("deseq2_apeglm"),
+                   de_registry_output_file("deseq2_mle"))
+  is_mle <- identical(named, mle_file) ||
     (!is.null(actual) && identical(toupper(actual), "MLE")) ||
     identical(applied, FALSE)
   file <- if (!is.null(named) && nzchar(named)) named else {
-    if (is_mle) "de_deseq2_mle.tsv" else "de_deseq2_apeglm.tsv"
+    if (is_mle) mle_file else apeglm_file
   }
-  if (!(file %in% c("de_deseq2_apeglm.tsv", "de_deseq2_mle.tsv"))) {
+  if (!(file %in% deseq_files)) {
     stop(sprintf("Unsupported DESeq2 output file declared in manifest: %s", file), call. = FALSE)
   }
   label <- if (!is.null(shrink)) enrichplot_scalar(shrink$method_label) else NULL
   if (is.null(label) || !nzchar(label)) {
-    label <- if (is_mle) "DESeq2 (MLE log2FC; unshrunken)" else "DESeq2 + apeglm"
+    label <- if (is_mle) de_registry_label("deseq2_mle") else de_registry_label("deseq2_apeglm")
   }
   list(file = file, label = label, is_mle = is_mle,
        shrinkage = if (!is.null(shrink)) shrink else NULL)
@@ -182,13 +188,21 @@ enrichplot_resolve_inputs <- function(modern_dir, model, slug, organism = NULL,
   # (de_deseq2_mle.tsv); the manifest records the actual output and label.
   deseq_info <- enrichplot_deseq2_info(manifest)
   deseq_key <- if (isTRUE(deseq_info$is_mle)) "deseq2_mle" else "deseq2_apeglm"
-  dynamic_methods <- c(
-    stats::setNames(list(list(
-      file = deseq_info$file, label = deseq_info$label,
-      lfc_col = "log2FoldChange", stat_col = "stat"
-    )), deseq_key),
-    ENRICHPLOT_DE_METHODS[c("limma_voom", "limma_trend")]
-  )
+  deseq_spec <- de_registry_spec(deseq_key)
+  dynamic_methods <- list()
+  for (key in de_registry_inferential_keys()) {
+    spec <- de_registry_spec(key)
+    if (identical(spec$family, "deseq2")) {
+      if (identical(key, deseq_key)) {
+        dynamic_methods[[key]] <- list(
+          file = deseq_info$file, label = deseq_info$label,
+          lfc_col = deseq_spec$effect_col, stat_col = deseq_spec$stat_col
+        )
+      }
+    } else {
+      dynamic_methods[[key]] <- ENRICHPLOT_DE_METHODS[[key]]
+    }
+  }
   if (!is.null(requested)) {
     if (identical(requested, "deseq2_apeglm") && !("deseq2_apeglm" %in% names(dynamic_methods)) &&
         ("deseq2_mle" %in% names(dynamic_methods))) {
@@ -236,34 +250,36 @@ enrichplot_resolve_inputs <- function(modern_dir, model, slug, organism = NULL,
     fgsea_changed = fgsea_changed
   )
 
-  if (identical(m_method, "two_sample_log2fc_only")) {
-    if (!("de_log2fc_only.tsv" %in% declared)) {
+  desc_key <- de_registry_descriptive_key()
+  if (identical(m_method, desc_key)) {
+    desc_spec <- de_registry_spec(desc_key)
+    if (!(desc_spec$file %in% declared)) {
       stop(sprintf(paste0(
-        "Active modern DE manifest %s records method 'two_sample_log2fc_only' but does not declare ",
-        "'de_log2fc_only.tsv'"), info$path), call. = FALSE)
+        "Active modern DE manifest %s records method '%s' but does not declare ",
+        "'%s'"), info$path, desc_key, desc_spec$file), call. = FALSE)
     }
-    fp <- enrichplot_check_declared_file(manifest, modern_dir, "de_log2fc_only.tsv",
+    fp <- enrichplot_check_declared_file(manifest, modern_dir, desc_spec$file,
                                          "descriptive log2FC table")
     return(c(base_res, list(
       status = "skipped",
-      method_key = "two_sample_log2fc_only",
-      method_label = "descriptive two-sample log2FC",
+      method_key = desc_key,
+      method_label = desc_spec$label,
       reason = paste0(
         "descriptive comparison (two-sample log2FC only; no inferential p-values); ",
         "ORA and GSEA are not applicable"),
       de_file = fp,
-      de_rel = "de_log2fc_only.tsv",
-      lfc_col = "log2FoldChange",
+      de_rel = desc_spec$file,
+      lfc_col = desc_spec$effect_col,
       stat_col = NA_character_,
       candidates = character(),
-      selection_rule = "manifest method = two_sample_log2fc_only"
+      selection_rule = paste0("manifest method = ", desc_key)
     )))
   }
 
   if (!identical(m_method, "deseq2/limma")) {
     stop(sprintf(paste0(
       "Unsupported method '%s' in active modern DE manifest %s. Supported methods: ",
-      "'deseq2/limma' and 'two_sample_log2fc_only'."), m_method, info$path), call. = FALSE)
+      "'deseq2/limma' and '%s'."), m_method, info$path, desc_key), call. = FALSE)
   }
 
   candidates <- names(dynamic_methods)[vapply(
@@ -274,10 +290,11 @@ enrichplot_resolve_inputs <- function(modern_dir, model, slug, organism = NULL,
     stop(sprintf(paste0(
       "Active modern DE manifest %s (method='deseq2/limma') declares no supported inferential ",
       "DE table (%s). Declared files: %s. Configure modern_de.features to include ",
-      "deseq2/limma_voom/limma_trend and rerun modern_de."),
+      "one of the registry inferential DE methods (%s) and rerun modern_de."),
       info$path,
       paste(vapply(dynamic_methods, function(x) x$file, character(1)), collapse = ", "),
-      paste(declared, collapse = ", ")), call. = FALSE)
+      paste(declared, collapse = ", "),
+      paste(names(dynamic_methods), collapse = ", ")), call. = FALSE)
   }
 
   if (!is.null(requested)) {

@@ -6,7 +6,12 @@ import csv
 import math
 from pathlib import Path
 
-from .constants import SHEET_NAMES, TEXT_COLUMNS
+from .constants import TEXT_COLUMNS
+
+from de_method_registry import (  # noqa: E402
+    maybe_get_method as _maybe_get_method,
+    sheet_name_for as _sheet_name_for,
+)
 from .helpers import _is_missing_token, parse_number, read_tsv
 
 
@@ -37,20 +42,36 @@ def load_de_table(path, method_key, *, descriptive=False):
         raise TableError(f"DE table is empty: {path}")
     if "gene_id" not in header:
         raise TableError(f"DE table has no gene_id column: {path.name}")
-    if descriptive or method_key == "two_sample_log2fc_only":
-        effect_candidates = ["log2FoldChange", "logFC"]
-    elif method_key.startswith("deseq2"):
-        effect_candidates = ["log2FoldChange", "logFC"]
-    else:
-        effect_candidates = ["logFC", "log2FoldChange"]
+    reg = _maybe_get_method(method_key) or {}
+    effect_candidates = list(reg.get("effect_columns") or [])
+    if not effect_candidates:
+        if descriptive:
+            effect_candidates = ["log2FoldChange", "logFC"]
+        elif str(method_key).startswith("deseq2"):
+            effect_candidates = ["log2FoldChange", "logFC"]
+        else:
+            effect_candidates = ["logFC", "log2FoldChange"]
     effect_col = next((c for c in effect_candidates if c in header), None)
     if effect_col is None:
         raise TableError(
             f"DE table {path.name} has no log2FC column "
             f"(expected one of {effect_candidates}; got {header})"
         )
-    pvalue_col = next((c for c in ("pvalue", "p_value", "PValue", "p") if c in header), None)
-    padj_col = next((c for c in ("padj", "FDR", "fdr", "qvalue") if c in header), None)
+    pvalue_candidates = list(
+        dict.fromkeys(
+            ([reg.get("pvalue_column")] if reg.get("pvalue_column") else [])
+            + ["pvalue", "p_value", "PValue", "p"]
+        )
+    )
+    pvalue_col = next((c for c in pvalue_candidates if c in header), None)
+    padj_candidates = list(
+        dict.fromkeys(
+            ([reg.get("padj_column")] if reg.get("padj_column") else [])
+            + list(reg.get("padj_columns") or [])
+            + ["padj", "FDR", "fdr", "qvalue"]
+        )
+    )
+    padj_col = next((c for c in padj_candidates if c in header), None)
     gi = header.index("gene_id")
     rows = []
     seen = set()
@@ -302,6 +323,6 @@ def _method_record(
         "effect_col": None,
         "pvalue_col": None,
         "padj_col": None,
-        "sheet_name": SHEET_NAMES.get(key, f"DE_{key}"[:31]),
+        "sheet_name": _sheet_name_for(key, f"DE_{key}"[:31]),
         "warnings": [],
     }

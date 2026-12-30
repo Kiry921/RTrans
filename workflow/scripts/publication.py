@@ -36,6 +36,7 @@ if str(_SCRIPTS_DIR) not in sys.path:
 
 from publication_docx import write_docx  # noqa: E402
 from report_redaction import RedactionContext, redact_columns  # noqa: E402
+from de_method_registry import maybe_get_method as _maybe_get_de_method  # noqa: E402
 
 from publication_lib.constants import (  # noqa: E402,F401
     PUBLICATION_OUTPUTS,
@@ -287,28 +288,19 @@ def build_methods_blocks(facts):
             method_lines = []
             for meth in m["de_methods"]:
                 key = meth.get("method_key")
-                if key in ("deseq2_apeglm", "deseq2_mle"):
-                    if key == "deseq2_apeglm":
-                        method_lines.append(
-                            "DESeq2 (negative-binomial GLM with Wald test) was used with "
-                            f"apeglm LFC shrinkage applied; output `{meth.get('output_file')}`."
-                        )
-                    else:
-                        method_lines.append(
-                            "DESeq2 was used with unshrunken MLE log2 fold changes "
-                            "(apeglm shrinkage was requested but not applied; this is "
-                            f"recorded as a fallback: {_fmt(meth.get('detail'), 'reason not recorded')}); "
-                            f"output `{meth.get('output_file')}`."
-                        )
-                elif key == "limma_voom":
+                de_spec = _maybe_get_de_method(key) if key else None
+                if key == "deseq2_mle":
                     method_lines.append(
-                        "limma-voom was used (TMM normalization with edgeR and voom "
-                        f"precision weights); output `{meth.get('output_file')}`."
+                        f"{de_spec['label'] if de_spec else 'DESeq2 (MLE log2FC; unshrunken)'}: "
+                        "unshrunken MLE log2 fold changes "
+                        "(apeglm shrinkage was requested but not applied; this is "
+                        f"recorded as a fallback: {_fmt(meth.get('detail'), 'reason not recorded')}); "
+                        f"output `{meth.get('output_file')}`."
                     )
-                elif key == "limma_trend":
+                elif de_spec is not None:
                     method_lines.append(
-                        "limma-trend was used on log2-CPM values with empirical Bayes "
-                        f"moderation; output `{meth.get('output_file')}`."
+                        f"{de_spec['label']} was used ({de_spec['estimator_semantics']}); "
+                        f"output `{meth.get('output_file')}`."
                     )
                 elif key == "fgsea":
                     method_lines.append(

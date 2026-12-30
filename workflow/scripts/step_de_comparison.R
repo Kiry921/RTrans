@@ -1,6 +1,6 @@
 #!/usr/bin/env Rscript
 # Rule: de_comparison -- compare differential expression estimates across
-# methods (DESeq2 MLE/apeglm-shrunken, limma-voom, limma-trend) for one model.
+# methods declared by the canonical DE method registry for one model.
 #
 # Inputs are read STRICTLY from the active modern_de.manifest.json and the
 # files it declares (never by scanning the modern directory for stale tables).
@@ -294,7 +294,8 @@ write_manifest(
     thresholds_definition = list(
       significant = paste0(
         "padj < padj_cutoff AND abs(threshold_lfc_column) >= lfc_cutoff (both finite; ",
-        "DESeq2+apeglm threshold_lfc_column is unshrunken log2FoldChange_MLE when present)"),
+        "threshold_lfc_column policy from de_method_registry.json: ",
+        DC_LFC_POLICIES$threshold),
       sign_disagreement = paste0(
         "opposite signs (threshold_lfc_a * threshold_lfc_b < 0) on shared genes ",
         "with finite threshold_lfc_column"),
@@ -305,14 +306,11 @@ write_manifest(
     ),
     lfc_column_policy = list(
       threshold_lfc_column_rule = paste0(
-        "Significance/overlap/UpSet/sign-disagreement metrics use threshold_lfc_column: ",
-        "DESeq2+apeglm log2FoldChange_MLE when present (else explicit fallback to ",
-        "shrunken log2FoldChange with warning), de_deseq2_mle.tsv log2FoldChange, ",
-        "limma logFC."),
+        "Significance/overlap/UpSet/sign-disagreement metrics use threshold_lfc_column ",
+        "(from de_method_registry.json): ", DC_LFC_POLICIES$threshold, "."),
       effect_lfc_column_rule = paste0(
         "log2FC correlations/effect-size summaries use effect_lfc_column ",
-        "(shrunken log2FoldChange for DESeq2+apeglm; log2FoldChange for de_deseq2_mle.tsv; ",
-        "logFC for limma)."),
+        "(from de_method_registry.json): ", DC_LFC_POLICIES$effect, "."),
       note = DC_LFC_COLUMN_POLICY_NOTE,
       threshold_lfc_fallbacks = as.list(
         if (is.data.frame(result$lfc_columns) && nrow(result$lfc_columns)) {

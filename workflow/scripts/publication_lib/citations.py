@@ -159,6 +159,7 @@ METHOD_PACKAGES = {
         ("limma", "R", "differential expression"),
         ("edgeR", "R", "differential expression (TMM normalization)"),
     ],
+    "edger": [("edgeR", "R", "differential expression (quasi-likelihood GLM)")],
     "fgsea": [("fgsea", "R", "gene set enrichment")],
     "gsva": [("GSVA", "R", "gene set variation")],
     "wgcna": [("WGCNA", "R", "co-expression network analysis")],
@@ -172,5 +173,6 @@ METHOD_PACKAGES = {
 
 METHOD_CITATIONS = {
     "limma": ["limma", "edger"],
+    "edger": ["edger"],
     "clusterprofiler": ["clusterprofiler"],
 }

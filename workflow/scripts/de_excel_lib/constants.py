@@ -2,7 +2,15 @@
 
 from __future__ import annotations
 
+import sys
 from datetime import datetime
+from pathlib import Path
+
+_SCRIPTS_DIR = Path(__file__).resolve().parents[1]
+if str(_SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS_DIR))
+
+from de_method_registry import method_keys as _de_method_keys, sheet_name_for as _sheet_name_for  # noqa: E402
 
 SCHEMA_VERSION = 1
 WORKBOOK_FILENAME = "de_excel.xlsx"
@@ -104,10 +112,5 @@ TEXT_COLUMNS = {
 }
 FIXED_WORKBOOK_CREATED = datetime(2000, 1, 1, 0, 0, 0)
 
-SHEET_NAMES = {
-    "deseq2_apeglm": "DE_DESeq2_apeglm",
-    "deseq2_mle": "DE_DESeq2_MLE",
-    "limma_voom": "DE_limma_voom",
-    "limma_trend": "DE_limma_trend",
-    "two_sample_log2fc_only": "DE_two_sample_log2FC",
-}
+# Excel sheet names are part of the canonical DE method registry (issue #75).
+SHEET_NAMES = {key: _sheet_name_for(key, f"DE_{key}"[:31]) for key in _de_method_keys()}

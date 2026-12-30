@@ -53,6 +53,7 @@ from i18n import (  # noqa: E402
     resolve_locale,
 )
 from report_redaction import RedactionContext  # noqa: E402
+from de_method_registry import dashboard_method_specs  # noqa: E402
 
 DASHBOARD_SCHEMA_VERSION = 1
 DASHBOARD_DIRNAME = "dashboard"
@@ -74,66 +75,16 @@ _NA_TOKENS = {"", "NA", "NAN", "NULL", "NONE"}
 _NUM_RE = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$")
 _DRIVE_RE = re.compile(r"^[A-Za-z]:")
 
-_METHOD_SPECS = (
-    {
-        "key": "deseq2_apeglm",
-        "file": "de_deseq2_apeglm.tsv",
-        "label": "DESeq2 (apeglm)",
-        "family": "deseq2",
-        "feature": "deseq2",
-        "inferential": True,
-        "lfc_candidates": ("log2FoldChange", "logFC"),
-        "padj_col": "padj",
-        "stat_candidates": ("stat", "t"),
-    },
-    {
-        "key": "deseq2_mle",
-        "file": "de_deseq2_mle.tsv",
-        "label": "DESeq2 (MLE)",
-        "family": "deseq2",
-        "feature": "deseq2",
-        "inferential": True,
-        "lfc_candidates": ("log2FoldChange", "logFC"),
-        "padj_col": "padj",
-        "stat_candidates": ("stat", "t"),
-    },
-    {
-        "key": "limma_voom",
-        "file": "de_limma_voom.tsv",
-        "label": "limma-voom",
-        "family": "limma",
-        "feature": "limma_voom",
-        "inferential": True,
-        "lfc_candidates": ("logFC", "log2FoldChange"),
-        "padj_col": "padj",
-        "stat_candidates": ("t", "stat"),
-    },
-    {
-        "key": "limma_trend",
-        "file": "de_limma_trend.tsv",
-        "label": "limma-trend",
-        "family": "limma",
-        "feature": "limma_trend",
-        "inferential": True,
-        "lfc_candidates": ("logFC", "log2FoldChange"),
-        "padj_col": "padj",
-        "stat_candidates": ("t", "stat"),
-    },
-    {
-        "key": "two_sample_log2fc_only",
-        "file": "de_log2fc_only.tsv",
-        "label": "two-sample log2FC (descriptive)",
-        "family": "two_sample",
-        "feature": "two_sample_log2fc_only",
-        "inferential": False,
-        "lfc_candidates": ("log2FoldChange", "logFC"),
-        "padj_col": None,
-        "stat_candidates": (),
-    },
-)
+# Canonical DE method metadata from de_method_registry.json (issue #75).
+_METHOD_SPECS = tuple(dashboard_method_specs())
 _METHOD_ORDER = [m["key"] for m in _METHOD_SPECS]
 _METHOD_BY_KEY = {m["key"]: m for m in _METHOD_SPECS}
 _METHOD_BY_FILE = {m["file"]: m for m in _METHOD_SPECS}
+_DESEQ2_METHODS = [k for k in _METHOD_ORDER if _METHOD_BY_KEY[k]["family"] == "deseq2"]
+_DESCRIPTIVE_KEY = next(
+    (k for k in _METHOD_ORDER if not _METHOD_BY_KEY[k]["inferential"]),
+    "two_sample_log2fc_only",
+)
 
 def _global_table_groups():
     return {
@@ -740,10 +691,9 @@ class DashboardBuilder:
         declared_set = set(declared_files)
         features = [f.lower() for f in _as_str_list(manifest.get("features"))]
         manifest_method = _as_text(manifest.get("method")) or ""
-        two_sample_mode = manifest_method == "two_sample_log2fc_only"
-        deseq2_declared_any = bool(
-            {"de_deseq2_apeglm.tsv", "de_deseq2_mle.tsv"} & declared_set
-        )
+        two_sample_mode = manifest_method == _DESCRIPTIVE_KEY
+        deseq2_files = {_METHOD_BY_KEY[k]["file"] for k in _DESEQ2_METHODS}
+        deseq2_declared_any = bool(deseq2_files & declared_set)
         methods = []
 
         for spec in _METHOD_SPECS:
@@ -751,9 +701,9 @@ class DashboardBuilder:
             file_name = spec["file"]
             inferential = bool(spec["inferential"])
             declared = file_name in declared_set
-            requested = key in features or (two_sample_mode and key == "two_sample_log2fc_only")
+            requested = key in features or (two_sample_mode and key == _DESCRIPTIVE_KEY)
             # DESeq2 outputs are represented by whichever of apeglm/mle exists.
-            if key in ("deseq2_apeglm", "deseq2_mle") and "deseq2" in features:
+            if key in _DESEQ2_METHODS and "deseq2" in features:
                 requested = True
             table_id = f"models.{slug}.de.{key}"
             entry = {
@@ -788,7 +738,7 @@ class DashboardBuilder:
 
             mode_mismatch = (
                 (two_sample_mode and inferential)
-                or (not two_sample_mode and key == "two_sample_log2fc_only"
+                or (not two_sample_mode and key == _DESCRIPTIVE_KEY
                     and manifest_method in ("deseq2/limma", "inferential"))
             )
             if mode_mismatch:
@@ -844,8 +794,9 @@ class DashboardBuilder:
                 continue
 
             if requested:
-                if key in ("deseq2_apeglm", "deseq2_mle") and deseq2_declared_any and not declared:
-                    other = "de_deseq2_mle.tsv" if key == "deseq2_apeglm" else "de_deseq2_apeglm.tsv"
+                if key in _DESEQ2_METHODS and deseq2_declared_any and not declared:
+                    siblings = [k for k in _DESEQ2_METHODS if k != key]
+                    other = _METHOD_BY_KEY[siblings[0]]["file"] if siblings else "de_deseq2.tsv"
                     entry["status"] = "not_produced"
                     entry["status_detail"] = (
                         f"{file_name} is not declared; DESeq2 output is supplied by "
@@ -1588,7 +1539,7 @@ class DashboardBuilder:
         declared_or_ok = declared_methods or ok_methods
         if any(m["inferential"] for m in declared_or_ok):
             model_class = "inferential"
-        elif any(m["key"] == "two_sample_log2fc_only" for m in declared_or_ok):
+        elif any(m["key"] == _DESCRIPTIVE_KEY for m in declared_or_ok):
             model_class = "descriptive"
         else:
             model_class = "unavailable"
@@ -1597,8 +1548,8 @@ class DashboardBuilder:
         # Primary method selection (linked selection default).
         primary = None
         if model_class == "descriptive":
-            if any(m["key"] == "two_sample_log2fc_only" and m["status"] == "ok" for m in methods):
-                primary = "two_sample_log2fc_only"
+            if any(m["key"] == _DESCRIPTIVE_KEY and m["status"] == "ok" for m in methods):
+                primary = _DESCRIPTIVE_KEY
         else:
             ds_out = _as_text(manifest.get("deseq2_output_file"))
             if ds_out:

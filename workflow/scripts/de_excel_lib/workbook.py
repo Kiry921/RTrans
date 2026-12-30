@@ -32,6 +32,10 @@ from .constants import (
 from .helpers import _file_size, _scalar, clean_output_dir, write_json_atomic
 from .tables import read_samples_table, row_has_valid_inferential_stats, row_is_significant
 
+from de_method_registry import descriptive_keys as _descriptive_keys  # noqa: E402
+
+_DESCRIPTIVE_KEYS = set(_descriptive_keys())
+
 _XLSXWRITER_IMPORT_ERROR: ImportError | None = None
 try:
     import xlsxwriter
@@ -357,7 +361,7 @@ def _write_methods_sheet(wb, fmt, methods, *, sheet_name="Methods"):
         is_desc = (
             bool(m.get("descriptive"))
             or m.get("model_class") == "descriptive"
-            or (m.get("method_key") == "two_sample_log2fc_only")
+            or (m.get("method_key") in _DESCRIPTIVE_KEYS)
         )
         has_table = bool(m.get("sheet_name")) or m.get("status") == "ok"
         rows.append(

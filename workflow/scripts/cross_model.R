@@ -7,10 +7,10 @@
 #   * Every comparable effect is log2 fold change. Unsupported methods, missing
 #     required columns/files or changed file sizes make the model explicitly
 #     unavailable instead of silently mixing incomparable values.
-#   * Descriptive two-sample comparisons (two_sample_log2fc_only, no p-values)
-#     are always kept in a separate class from inferential DESeq2/limma models:
-#     separate matrices, heatmaps, similarity/clusters and no intersections of
-#     "significant" genes for descriptive comparisons.
+#   * Descriptive two-sample comparisons (registry descriptive key
+#     two_sample_log2fc_only, no p-values) are always kept in a separate class
+#     from inferential models: separate matrices, heatmaps, similarity/clusters
+#     and no intersections of "significant" genes for descriptive comparisons.
 #   * Missing genes/values stay NA; no zero-fill/imputation.
 #   * Each available model gets a deterministic comparability fingerprint
 #     covering design formula/coefficients, covariates (predictor set),
@@ -18,6 +18,20 @@
 #     with differing components or incomplete fingerprints are flagged and
 #     warned about, but retained (warn-and-retain policy); no pair is silently
 #     dropped from matrices/similarity/intersections.
+
+# Canonical DE method metadata (issue #75) is read from the shared registry.
+if (!exists("de_registry_load", mode = "function")) {
+  .de_registry_helper <- if (exists("root", inherits = TRUE)) {
+    file.path(get("root", inherits = TRUE), "workflow", "scripts", "de_method_registry.R")
+  } else {
+    file.path("workflow", "scripts", "de_method_registry.R")
+  }
+  if (!file.exists(.de_registry_helper)) {
+    stop("DE method registry helper not found: ", .de_registry_helper, call. = FALSE)
+  }
+  source(.de_registry_helper, local = FALSE)
+  rm(.de_registry_helper)
+}
 
 cm_default_config <- function() {
   list(
@@ -560,18 +574,20 @@ cm_analyze_model <- function(entry, results_dir, expected_organism = NULL) {
   geneset_file <- ""
 
   # ---- two-sample descriptive mode ----------------------------------------
-  if (identical(method, "two_sample_log2fc_only")) {
+  desc_key <- de_registry_descriptive_key()
+  if (identical(method, desc_key)) {
+    desc_spec <- de_registry_spec(desc_key)
     s$model_class <- "descriptive"
-    s$method_key <- "two_sample_log2fc_only"
-    s$method_label <- "descriptive two-sample log2FC (no p-values)"
-    s$effect_column <- "log2FoldChange"
+    s$method_key <- desc_spec$key
+    s$method_label <- desc_spec$label
+    s$effect_column <- desc_spec$effect_col
     s$effect_units <- "log2FC"
-    s$effect_estimator <- "descriptive two-sample log2FC (1 vs 1; no p-values)"
+    s$effect_estimator <- desc_spec$estimate
     d <- cm_extract_direction(manifest)
     s$direction <- d$direction
     s$direction_source <- d$source
     s$direction_verified <- nzchar(d$direction)
-    de_rel <- "de_log2fc_only.tsv"
+    de_rel <- desc_spec$file
     s$de_file <- de_rel
     problem <- cm_declared_problem(manifest, modern_dir, de_rel)
     if (!is.null(problem)) return(fail("ok", problem, "missing_de_table"))
@@ -581,14 +597,15 @@ cm_analyze_model <- function(entry, results_dir, expected_organism = NULL) {
       return(fail("ok", sprintf("cannot read %s: %s", de_rel, conditionMessage(df)), "invalid_de_table"))
     }
     if (!("gene_id" %in% names(df))) return(fail("ok", sprintf("%s has no gene_id column", de_rel), "invalid_de_table"))
-    if (!("log2FoldChange" %in% names(df))) {
-      return(fail("ok", sprintf("%s has no log2FoldChange column", de_rel), "invalid_de_table"))
+    eff_col <- desc_spec$effect_col
+    if (!(eff_col %in% names(df))) {
+      return(fail("ok", sprintf("%s has no %s column", de_rel, eff_col), "invalid_de_table"))
     }
     gid <- trimws(as.character(df$gene_id))
     if (any(is.na(gid) | !nzchar(gid))) return(fail("ok", sprintf("%s contains empty gene_id values", de_rel), "invalid_de_table"))
     if (anyDuplicated(gid)) return(fail("ok", sprintf("%s contains duplicate gene_id values", de_rel), "invalid_de_table"))
     err_holder <- NULL
-    eff <- tryCatch(cm_coerce_numeric_column(df$log2FoldChange, "log2FoldChange", de_rel),
+    eff <- tryCatch(cm_coerce_numeric_column(df[[eff_col]], eff_col, de_rel),
                     error = function(e) { err_holder <<- conditionMessage(e); NULL })
     if (!is.null(err_holder)) return(fail("ok", err_holder, "invalid_de_table"))
     out_df <- data.frame(
@@ -623,9 +640,16 @@ cm_analyze_model <- function(entry, results_dir, expected_organism = NULL) {
     return(fail("ok", sprintf("unsupported modern_de method '%s'", method), "unsupported_method"))
   }
 
-  # ---- inferential DESeq2 / limma -----------------------------------------
+  # ---- inferential methods (registry-driven) ------------------------------
   s$model_class <- "inferential"
   candidates <- list()
+  inf_keys <- de_registry_inferential_keys()
+  deseq_keys <- Filter(function(k) identical(de_registry_field(k, "family"), "deseq2"), inf_keys)
+  ape_key <- if ("deseq2_apeglm" %in% deseq_keys) "deseq2_apeglm" else deseq_keys[[1]]
+  mle_key <- if ("deseq2_mle" %in% deseq_keys) "deseq2_mle" else deseq_keys[length(deseq_keys)]
+  ape_file <- de_registry_output_file(ape_key)
+  mle_file <- de_registry_output_file(mle_key)
+  deseq_files <- vapply(deseq_keys, function(k) de_registry_output_file(k), character(1))
   d_named <- cm_scalar(manifest$deseq2_output_file)
   if (is.null(d_named) && is.list(manifest$deseq2_shrinkage)) {
     d_named <- cm_scalar(manifest$deseq2_shrinkage$output_file)
@@ -637,28 +661,35 @@ cm_analyze_model <- function(entry, results_dir, expected_organism = NULL) {
     shrink_est <- cm_scalar(manifest$deseq2_shrinkage$estimate)
   }
   if (!is.null(d_named)) {
-    if (!(d_named %in% c("de_deseq2_apeglm.tsv", "de_deseq2_mle.tsv"))) {
+    if (!(d_named %in% deseq_files)) {
       return(fail("ok", sprintf("unsupported DESeq2 output file declared in manifest: %s", d_named), "unsupported_method"))
     }
-    is_mle <- identical(d_named, "de_deseq2_mle.tsv")
-    lbl <- if (!is.null(shrink_label)) shrink_label else if (is_mle) "DESeq2 (MLE log2FC; unshrunken)" else "DESeq2 + apeglm"
-    est <- if (!is.null(shrink_est)) shrink_est else if (is_mle) "MLE log2FC (unshrunken)" else "apeglm-shrunk log2FC"
+    is_mle <- identical(d_named, mle_file)
+    spec <- de_registry_spec(if (is_mle) mle_key else ape_key)
+    lbl <- if (!is.null(shrink_label)) shrink_label else spec$label
+    est <- if (!is.null(shrink_est)) shrink_est else spec$effect_estimator
     candidates[[length(candidates) + 1L]] <- list(
-      key = if (is_mle) "deseq2_mle" else "deseq2_apeglm", file = d_named,
-      label = lbl, effect_col = "log2FoldChange", padj_col = "padj",
-      estimator = est, priority = 1L
+      key = spec$key, file = d_named, label = lbl,
+      effect_col = spec$effect_col, padj_col = spec$padj_col,
+      estimator = est, priority = spec$priority
     )
   }
-  for (spec in list(
-    list(key = "limma_voom", file = "de_limma_voom.tsv", label = "limma-voom",
-         effect_col = "logFC", padj_col = "padj", estimator = "limma-voom log2FC", priority = 2L),
-    list(key = "limma_trend", file = "de_limma_trend.tsv", label = "limma-trend",
-         effect_col = "logFC", padj_col = "padj", estimator = "limma-trend log2FC", priority = 3L)
-  )) {
-    if (spec$file %in% declared) candidates[[length(candidates) + 1L]] <- spec
+  for (key in setdiff(inf_keys, deseq_keys)) {
+    spec <- de_registry_spec(key)
+    if (spec$file %in% declared) {
+      candidates[[length(candidates) + 1L]] <- list(
+        key = spec$key, file = spec$file, label = spec$label,
+        effect_col = spec$effect_col, padj_col = spec$padj_col,
+        estimator = spec$effect_estimator, priority = spec$priority
+      )
+    }
   }
   if (!length(candidates)) {
-    return(fail("ok", "active manifest (method='deseq2/limma') declares no supported inferential DE table (de_deseq2_*.tsv, de_limma_voom.tsv, de_limma_trend.tsv)", "missing_de_table"))
+    files_txt <- paste(vapply(inf_keys, function(k) de_registry_output_file(k), character(1)),
+                       collapse = ", ")
+    return(fail("ok", sprintf(
+      "active manifest (method='deseq2/limma') declares no supported inferential DE table (%s)",
+      files_txt), "missing_de_table"))
   }
   pr <- vapply(candidates, function(x) as.numeric(x$priority), numeric(1))
   cand <- candidates[[order(pr)[1]]]
@@ -1381,7 +1412,8 @@ cm_render_report <- function(report, out_dir) {
     "<title>RTrans cross-model analysis</title>",
     paste0("<style>", style, "</style></head><body>"),
     "<h1>RTrans cross-model analysis</h1>", status_line, th_line,
-    "<div class=\"note\"><strong>Separation rule:</strong> descriptive two-sample comparisons (<code>two_sample_log2fc_only</code>, no p-values) are never mixed with inferential DESeq2/limma models in matrices, heatmaps, similarity/clusters or significant-gene intersections. Descriptive results are shown in a separate section and have no significance/intersection rows.</div>",
+    sprintf("<div class=\"note\"><strong>Separation rule:</strong> descriptive two-sample comparisons (<code>%s</code>, no p-values) are never mixed with inferential models in matrices, heatmaps, similarity/clusters or significant-gene intersections. Descriptive results are shown in a separate section and have no significance/intersection rows.</div>",
+            cm_html_escape(de_registry_descriptive_key())),
     sprintf("<div class=\"note\"><strong>Comparability fingerprint and pair policy:</strong> %s</div>",
             cm_html_escape(report$comparability_note))
   )

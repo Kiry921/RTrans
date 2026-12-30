@@ -60,6 +60,15 @@ from i18n import (
 )
 from report_redaction import RedactionContext
 
+_SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(_SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS_DIR))
+
+from de_method_registry import (  # noqa: E402
+    descriptive_keys as _registry_descriptive_keys,
+    method_specs as _registry_method_specs,
+)
+
 GENE_LOOKUP_SCHEMA_VERSION = 1
 DEFAULT_MAX_EMBEDDED_EXPRESSION_VALUES = 500_000
 DEFAULT_MAX_STATIC_TABLE_ROWS = 500
@@ -638,22 +647,26 @@ def _direction_info(manifest):
 
 
 def _method_specs(manifest, warnings, slug):
-    """Resolve DE method specs from the active modern_de manifest."""
+    """Resolve DE method specs from the active modern_de manifest + registry."""
     method = _clean(manifest.get("method")) or ""
     declared = {str(x).replace("\\", "/") for x in (manifest.get("files") or [])} \
         if isinstance(manifest.get("files"), list) else set()
     specs = []
-    if method == "two_sample_log2fc_only":
+    registry = _registry_method_specs()
+    descriptive = next((s for s in registry.values() if s.get("descriptive")), None)
+    descriptive_key = descriptive["key"] if descriptive else "two_sample_log2fc_only"
+
+    if method == descriptive_key and descriptive is not None:
         specs.append({
-            "method_key": "two_sample_log2fc_only",
-            "method_label": "descriptive two-sample log2FC (no p-values)",
+            "method_key": descriptive["key"],
+            "method_label": descriptive["label"],
             "model_class": "descriptive",
-            "family": "two-sample",
-            "source_file": "de_log2fc_only.tsv",
-            "effect_column": "log2FoldChange",
-            "padj_column": None,
-            "is_shrunken": False,
-            "estimate": "descriptive two-sample log2FC (1 vs 1; no p-values)",
+            "family": descriptive["family"],
+            "source_file": descriptive["output_file"],
+            "effect_column": descriptive["effect_column"],
+            "padj_column": descriptive.get("padj_column"),
+            "is_shrunken": bool(descriptive.get("is_shrunken")),
+            "estimate": descriptive["estimate_display"],
             "significance_status": "not applicable (descriptive two-sample; no p-values)",
         })
         return method, specs
@@ -665,9 +678,16 @@ def _method_specs(manifest, warnings, slug):
         })
         return method, specs
 
+    deseq_specs = [s for s in registry.values() if s.get("family") == "deseq2"]
+    ape_spec = next((s for s in deseq_specs if s["key"] == "deseq2_apeglm"), None)
+    mle_spec = next((s for s in deseq_specs if s["key"] == "deseq2_mle"), None)
+    ape_file = ape_spec["output_file"] if ape_spec else "de_deseq2_apeglm.tsv"
+    mle_file = mle_spec["output_file"] if mle_spec else "de_deseq2_mle.tsv"
+    valid_deseq_files = [s["output_file"] for s in deseq_specs]
+
     shrink = manifest.get("deseq2_shrinkage") if isinstance(manifest.get("deseq2_shrinkage"), dict) else {}
     d_file = _clean(manifest.get("deseq2_output_file")) or _clean(shrink.get("output_file"))
-    if d_file and d_file not in ("de_deseq2_apeglm.tsv", "de_deseq2_mle.tsv"):
+    if d_file and d_file not in valid_deseq_files:
         warnings.append({
             "code": "unsupported_deseq2_table",
             "target": slug,
@@ -675,71 +695,72 @@ def _method_specs(manifest, warnings, slug):
         })
         d_file = None
     if not d_file:
-        if "de_deseq2_apeglm.tsv" in declared:
-            d_file = "de_deseq2_apeglm.tsv"
-        elif "de_deseq2_mle.tsv" in declared:
-            d_file = "de_deseq2_mle.tsv"
+        if ape_file in declared:
+            d_file = ape_file
+        elif mle_file in declared:
+            d_file = mle_file
     if d_file:
-        mle = d_file == "de_deseq2_mle.tsv"
+        mle = d_file == mle_file
         actual = _clean(shrink.get("actual"))
         applied = shrink.get("applied")
         if actual and actual.upper() == "MLE":
             mle = True
         if applied is False:
             mle = True
-        if d_file == "de_deseq2_apeglm.tsv" and mle:
+        if d_file == ape_file and mle:
             warnings.append({
                 "code": "manifest_inconsistency",
                 "target": slug,
                 "message": (
-                    f"model '{slug}': manifest declares de_deseq2_apeglm.tsv but "
+                    f"model '{slug}': manifest declares {ape_file} but "
                     "deseq2_shrinkage reports MLE/not applied; using explicit MLE label"
                 ),
             })
-        if d_file == "de_deseq2_mle.tsv" and applied is True:
+        if d_file == mle_file and applied is True:
             warnings.append({
                 "code": "manifest_inconsistency",
                 "target": slug,
                 "message": (
-                    f"model '{slug}': manifest declares de_deseq2_mle.tsv but "
+                    f"model '{slug}': manifest declares {mle_file} but "
                     "deseq2_shrinkage reports shrinkage applied"
                 ),
             })
-        key = "deseq2_mle" if mle else "deseq2_apeglm"
+        spec = mle_spec if mle else ape_spec
+        key = spec["key"] if spec else ("deseq2_mle" if mle else "deseq2_apeglm")
         label = _clean(shrink.get("method_label")) or (
-            "DESeq2 (MLE log2FC; unshrunken)" if mle else "DESeq2 + apeglm"
+            spec["label"] if spec else ("DESeq2 (MLE log2FC; unshrunken)" if mle else "DESeq2 + apeglm")
         )
         estimate = _clean(shrink.get("estimate")) or (
-            "MLE log2FC (unshrunken)" if mle else "apeglm-shrunk log2FC"
+            spec["estimate_display"] if spec else ("MLE log2FC (unshrunken)" if mle else "apeglm-shrunk log2FC")
         )
         specs.append({
             "method_key": key,
             "method_label": label,
             "model_class": "inferential",
-            "family": "deseq2",
+            "family": spec["family"] if spec else "deseq2",
             "source_file": d_file,
-            "effect_column": "log2FoldChange",
-            "padj_column": "padj",
-            "is_shrunken": not mle,
+            "effect_column": spec["effect_column"] if spec else "log2FoldChange",
+            "padj_column": spec.get("padj_column") if spec else "padj",
+            "is_shrunken": (not mle) if spec is None else bool(spec.get("is_shrunken")),
             "estimate": estimate,
             "significance_status": "inferential (DESeq2 padj)",
         })
-    for fn, key, label in (
-        ("de_limma_voom.tsv", "limma_voom", "limma-voom"),
-        ("de_limma_trend.tsv", "limma_trend", "limma-trend"),
-    ):
+    for reg in registry.values():
+        if not reg.get("inferential") or reg.get("family") == "deseq2":
+            continue
+        fn = reg["output_file"]
         if fn in declared:
             specs.append({
-                "method_key": key,
-                "method_label": label,
+                "method_key": reg["key"],
+                "method_label": reg["label"],
                 "model_class": "inferential",
-                "family": "limma",
+                "family": reg["family"],
                 "source_file": fn,
-                "effect_column": "logFC",
-                "padj_column": "padj",
-                "is_shrunken": False,
-                "estimate": f"{label} log2FC (unmoderated effect; empirical-Bayes variance)",
-                "significance_status": "inferential (limma padj)",
+                "effect_column": reg["effect_column"],
+                "padj_column": reg.get("padj_column"),
+                "is_shrunken": bool(reg.get("is_shrunken")),
+                "estimate": reg["estimate_display"],
+                "significance_status": f"inferential ({reg['family']} padj)",
             })
     return method, specs
 
@@ -3986,7 +4007,9 @@ def generate_gene_lookup(
             meta["direction_verified"] = bool(direction)
             meta["effect_description"] = _clean(manifest.get("effect_description"))
             method_name, specs = _method_specs(manifest, warnings, slug)
-            if method_name == "two_sample_log2fc_only":
+            if method_name == _registry_descriptive_keys()[0] or any(
+                s.get("model_class") == "descriptive" for s in specs
+            ):
                 meta["model_class"] = "descriptive"
             elif method_name == "deseq2/limma":
                 meta["model_class"] = "inferential"

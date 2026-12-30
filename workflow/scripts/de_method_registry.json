@@ -1,0 +1,394 @@
+{
+  "schema_version": 1,
+  "registry_kind": "rtrans_de_method_registry",
+  "description": "Canonical DE method metadata shared by Python and R consumers (issue #75). Add a new DE method here (and implement its stage/consumer wiring); do not maintain separate method lists in consumers. See docs/de_method_registry.md.",
+  "priority_policy": {
+    "rule": "lower numeric priority is preferred when selecting the primary/representative inferential method for a model or gene; ties (and methods absent from this registry) sort by method key",
+    "primary_candidate": "methods with primary_candidate=true participate in inferential primary-method selection in priority order",
+    "descriptive_policy": "two_sample_log2fc_only is descriptive only (no p-values); it never participates in inferential primary selection and is used only when the active manifest method is two_sample_log2fc_only"
+  },
+  "consumer_method_keys": {
+    "gene_panels": [
+      "deseq2_apeglm",
+      "limma_voom",
+      "limma_trend"
+    ],
+    "de_uncertainty": [
+      "deseq2_apeglm",
+      "limma_voom",
+      "limma_trend"
+    ]
+  },
+  "methods": {
+    "deseq2_apeglm": {
+      "key": "deseq2_apeglm",
+      "feature": "deseq2",
+      "run_token": "deseq2",
+      "family": "deseq2",
+      "output_file": "de_deseq2_apeglm.tsv",
+      "label": "DESeq2 + apeglm",
+      "inferential": true,
+      "descriptive": false,
+      "implemented": true,
+      "priority": 0,
+      "primary_candidate": true,
+      "is_shrunken": true,
+      "effect_units": "log2FC",
+      "effect_column": "log2FoldChange",
+      "effect_columns": [
+        "log2FoldChange",
+        "logFC",
+        "log2FC"
+      ],
+      "threshold_effect_column": "log2FoldChange_MLE",
+      "threshold_effect_fallback": "log2FoldChange",
+      "padj_column": "padj",
+      "padj_columns": [
+        "padj",
+        "FDR",
+        "fdr",
+        "qvalue"
+      ],
+      "stat_column": "stat",
+      "stat_label": "stat",
+      "stat_columns": [
+        "stat",
+        "t"
+      ],
+      "pvalue_column": "pvalue",
+      "estimate_type": "apeglm-shrunken log2FC",
+      "estimate_display": "apeglm-shrunk log2FC",
+      "effect_estimator": "apeglm-shrunk log2FC",
+      "estimate_label": "apeglm-shrunk log2FC",
+      "shrinkage": {
+        "applied": "by_default",
+        "method": "apeglm",
+        "affects_effect_column_only": true,
+        "policy": "apeglm empirical-Bayes log2FC shrinkage applied when the tested effect maps to a DESeq2 coefficient; padj/stat come from the unshrunken Wald test. If shrinkage cannot be applied, DESeq2 writes an explicit de_deseq2_mle.tsv fallback recorded in deseq2_shrinkage instead of silently substituting values."
+      },
+      "estimator_semantics": "DESeq2 negative-binomial GLM with Wald test on raw counts; log2FC is shrunken with apeglm (ashr prior); padj/stat come from the unshrunken Wald test; lfcSE is the unshrunken MLE standard error.",
+      "sheet_name": "DE_DESeq2_apeglm",
+      "provenance": {
+        "package": "DESeq2",
+        "companion_packages": [
+          "apeglm"
+        ],
+        "implementation": "workflow/scripts/modern_de_de_impl.R",
+        "manifest_fields": [
+          "method",
+          "deseq2_output_file",
+          "deseq2_shrinkage"
+        ],
+        "citation_keys": [
+          "deseq2",
+          "apeglm"
+        ],
+        "methods_doc": "docs/methods_and_limitations.md"
+      }
+    },
+    "deseq2_mle": {
+      "key": "deseq2_mle",
+      "feature": "deseq2",
+      "run_token": "deseq2",
+      "family": "deseq2",
+      "output_file": "de_deseq2_mle.tsv",
+      "label": "DESeq2 (MLE log2FC; unshrunken)",
+      "inferential": true,
+      "descriptive": false,
+      "implemented": true,
+      "priority": 1,
+      "primary_candidate": true,
+      "is_shrunken": false,
+      "effect_units": "log2FC",
+      "effect_column": "log2FoldChange",
+      "effect_columns": [
+        "log2FoldChange",
+        "logFC",
+        "log2FC"
+      ],
+      "threshold_effect_column": null,
+      "threshold_effect_fallback": "log2FoldChange",
+      "padj_column": "padj",
+      "padj_columns": [
+        "padj",
+        "FDR",
+        "fdr",
+        "qvalue"
+      ],
+      "stat_column": "stat",
+      "stat_label": "stat",
+      "stat_columns": [
+        "stat",
+        "t"
+      ],
+      "pvalue_column": "pvalue",
+      "estimate_type": "MLE log2FC (unshrunken)",
+      "estimate_display": "MLE log2FC (unshrunken)",
+      "effect_estimator": "MLE log2FC (unshrunken)",
+      "estimate_label": "MLE log2FC (unshrunken)",
+      "shrinkage": {
+        "applied": "never",
+        "method": "none",
+        "affects_effect_column_only": false,
+        "policy": "explicit unshrunken MLE fallback output written when apeglm shrinkage fails, is not applicable, or the tested contrast has no equivalent DESeq2 coefficient; the reason is recorded in deseq2_shrinkage."
+      },
+      "estimator_semantics": "DESeq2 negative-binomial GLM with Wald test on raw counts; unshrunken maximum-likelihood log2FC, padj and stat (explicit fallback when apeglm shrinkage is unavailable).",
+      "sheet_name": "DE_DESeq2_MLE",
+      "provenance": {
+        "package": "DESeq2",
+        "companion_packages": [],
+        "implementation": "workflow/scripts/modern_de_de_impl.R",
+        "manifest_fields": [
+          "method",
+          "deseq2_output_file",
+          "deseq2_shrinkage"
+        ],
+        "citation_keys": [
+          "deseq2"
+        ],
+        "methods_doc": "docs/methods_and_limitations.md"
+      }
+    },
+    "limma_voom": {
+      "key": "limma_voom",
+      "feature": "limma_voom",
+      "run_token": "limma_voom",
+      "family": "limma",
+      "output_file": "de_limma_voom.tsv",
+      "label": "limma-voom",
+      "inferential": true,
+      "descriptive": false,
+      "implemented": true,
+      "priority": 2,
+      "primary_candidate": true,
+      "is_shrunken": false,
+      "effect_units": "log2FC",
+      "effect_column": "logFC",
+      "effect_columns": [
+        "logFC",
+        "log2FoldChange",
+        "log2FC"
+      ],
+      "threshold_effect_column": null,
+      "threshold_effect_fallback": "logFC",
+      "padj_column": "padj",
+      "padj_columns": [
+        "padj",
+        "FDR",
+        "fdr",
+        "qvalue"
+      ],
+      "stat_column": "t",
+      "stat_label": "t",
+      "stat_columns": [
+        "t",
+        "stat"
+      ],
+      "pvalue_column": "pvalue",
+      "estimate_type": "limma-voom logFC (unshrunken)",
+      "estimate_display": "limma-voom log2FC (unmoderated effect; empirical-Bayes variance)",
+      "effect_estimator": "limma-voom log2FC",
+      "estimate_label": "limma-voom log2FC",
+      "shrinkage": {
+        "applied": "never",
+        "method": "none",
+        "affects_effect_column_only": false,
+        "policy": "no log2FC shrinkage; empirical Bayes moderates variances (not fold changes)."
+      },
+      "estimator_semantics": "limma-voom linear model on TMM-normalized log2-CPM with voom precision weights and empirical Bayes moderated t-test; logFC is unshrunken.",
+      "sheet_name": "DE_limma_voom",
+      "provenance": {
+        "package": "limma",
+        "companion_packages": [
+          "edgeR"
+        ],
+        "implementation": "workflow/scripts/modern_de_de_impl.R",
+        "manifest_fields": [
+          "method"
+        ],
+        "citation_keys": [
+          "limma",
+          "voom"
+        ],
+        "methods_doc": "docs/methods_and_limitations.md"
+      }
+    },
+    "limma_trend": {
+      "key": "limma_trend",
+      "feature": "limma_trend",
+      "run_token": "limma_trend",
+      "family": "limma",
+      "output_file": "de_limma_trend.tsv",
+      "label": "limma-trend",
+      "inferential": true,
+      "descriptive": false,
+      "implemented": true,
+      "priority": 3,
+      "primary_candidate": true,
+      "is_shrunken": false,
+      "effect_units": "log2FC",
+      "effect_column": "logFC",
+      "effect_columns": [
+        "logFC",
+        "log2FoldChange",
+        "log2FC"
+      ],
+      "threshold_effect_column": null,
+      "threshold_effect_fallback": "logFC",
+      "padj_column": "padj",
+      "padj_columns": [
+        "padj",
+        "FDR",
+        "fdr",
+        "qvalue"
+      ],
+      "stat_column": "t",
+      "stat_label": "t",
+      "stat_columns": [
+        "t",
+        "stat"
+      ],
+      "pvalue_column": "pvalue",
+      "estimate_type": "limma-trend logFC (unshrunken)",
+      "estimate_display": "limma-trend log2FC (unmoderated effect; empirical-Bayes variance)",
+      "effect_estimator": "limma-trend log2FC",
+      "estimate_label": "limma-trend log2FC",
+      "shrinkage": {
+        "applied": "never",
+        "method": "none",
+        "affects_effect_column_only": false,
+        "policy": "no log2FC shrinkage; empirical Bayes moderates variances (not fold changes)."
+      },
+      "estimator_semantics": "limma-trend linear model on log2-CPM with empirical Bayes moderated t-test; logFC is unshrunken.",
+      "sheet_name": "DE_limma_trend",
+      "provenance": {
+        "package": "limma",
+        "companion_packages": [
+          "edgeR"
+        ],
+        "implementation": "workflow/scripts/modern_de_de_impl.R",
+        "manifest_fields": [
+          "method"
+        ],
+        "citation_keys": [
+          "limma"
+        ],
+        "methods_doc": "docs/methods_and_limitations.md"
+      }
+    },
+    "edger_ql": {
+      "key": "edger_ql",
+      "feature": "edger_ql",
+      "run_token": "edger_ql",
+      "family": "edger",
+      "output_file": "de_edger_ql.tsv",
+      "label": "edgeR QL",
+      "inferential": true,
+      "descriptive": false,
+      "implemented": false,
+      "priority": 4,
+      "primary_candidate": true,
+      "is_shrunken": false,
+      "effect_units": "log2FC",
+      "effect_column": "logFC",
+      "effect_columns": [
+        "logFC",
+        "log2FoldChange",
+        "log2FC"
+      ],
+      "threshold_effect_column": null,
+      "threshold_effect_fallback": "logFC",
+      "padj_column": "padj",
+      "padj_columns": [
+        "padj",
+        "FDR",
+        "fdr",
+        "qvalue"
+      ],
+      "stat_column": "F",
+      "stat_label": "F",
+      "stat_columns": [
+        "F"
+      ],
+      "pvalue_column": "pvalue",
+      "estimate_type": "edgeR QL logFC (unshrunken)",
+      "estimate_display": "edgeR QL log2FC (unmoderated effect; empirical-Bayes quasi-dispersion)",
+      "effect_estimator": "edgeR QL log2FC",
+      "estimate_label": "edgeR QL log2FC",
+      "shrinkage": {
+        "applied": "never",
+        "method": "none",
+        "affects_effect_column_only": false,
+        "policy": "no log2FC shrinkage; empirical Bayes moderates quasi-dispersions (not fold changes)."
+      },
+      "estimator_semantics": "edgeR quasi-likelihood GLM F-test on TMM-normalized counts (DGEList -> normLibSizes -> estimateDisp robust=TRUE -> glmQLFit robust=TRUE legacy=FALSE -> glmQLFTest); empirical Bayes moderated quasi-dispersion; no LFC shrinkage; logFC is log2.",
+      "sheet_name": "DE_edgeR_QL",
+      "provenance": {
+        "package": "edgeR",
+        "companion_packages": [],
+        "implementation": "workflow/scripts/modern_de_de_impl.R (issue #73)",
+        "manifest_fields": [
+          "method",
+          "edger_ql"
+        ],
+        "citation_keys": [
+          "edger"
+        ],
+        "methods_doc": "docs/methods_and_limitations.md",
+        "issue": "#73"
+      }
+    },
+    "two_sample_log2fc_only": {
+      "key": "two_sample_log2fc_only",
+      "feature": "two_sample_log2fc_only",
+      "run_token": null,
+      "family": "descriptive",
+      "output_file": "de_log2fc_only.tsv",
+      "label": "descriptive two-sample log2FC (no p-values)",
+      "inferential": false,
+      "descriptive": true,
+      "implemented": true,
+      "priority": null,
+      "primary_candidate": false,
+      "is_shrunken": false,
+      "effect_units": "log2FC",
+      "effect_column": "log2FoldChange",
+      "effect_columns": [
+        "log2FoldChange",
+        "logFC",
+        "log2FC"
+      ],
+      "threshold_effect_column": null,
+      "threshold_effect_fallback": "log2FoldChange",
+      "padj_column": null,
+      "padj_columns": [],
+      "stat_column": null,
+      "stat_label": null,
+      "stat_columns": [],
+      "pvalue_column": null,
+      "estimate_type": "descriptive log2FC (no p-values)",
+      "estimate_display": "descriptive two-sample log2FC (1 vs 1; no p-values)",
+      "effect_estimator": "descriptive two-sample log2FC (1 vs 1; no p-values)",
+      "estimate_label": "descriptive two-sample log2FC (1 vs 1; no p-values)",
+      "shrinkage": {
+        "applied": "not_applicable",
+        "method": "none",
+        "affects_effect_column_only": false,
+        "policy": "descriptive two-sample mode reports a difference of group mean log2-CPM without p-values; no shrinkage or inferential statistics."
+      },
+      "estimator_semantics": "descriptive difference of group mean log2-CPM for two-sample (1 vs 1) designs; no p-values, no inferential test, no LFC shrinkage.",
+      "sheet_name": "DE_two_sample_log2FC",
+      "provenance": {
+        "package": "RTrans",
+        "companion_packages": [],
+        "implementation": "workflow/scripts/modern_de_de_impl.R",
+        "manifest_fields": [
+          "method",
+          "two_sample_groups"
+        ],
+        "citation_keys": [],
+        "methods_doc": "docs/methods_and_limitations.md"
+      }
+    }
+  }
+}

@@ -63,6 +63,7 @@ except ImportError:  # pragma: no cover - dependency error path
 from rtrans_core.hashing import sha256_file
 from rtrans_core.io import atomic_write_json
 from rtrans_core.paths import display_path
+from de_method_registry import consumer_method_keys, method_specs as _de_method_specs
 from i18n import locale_metadata, normalize_locale, resolve_locale, t as _tr
 
 SCHEMA_VERSION = 1
@@ -75,12 +76,19 @@ DEFAULT_MAX_EXCEL_ROWS = 800000
 EXCEL_MAX_ROWS = 1048576
 SMALL_TABLE_LIMIT = 5000
 
-METHODS = (
-    ("deseq2_apeglm", "DESeq2 + apeglm", "de_deseq2_apeglm.tsv"),
-    ("limma_voom", "limma-voom", "de_limma_voom.tsv"),
-    ("limma_trend", "limma-trend", "de_limma_trend.tsv"),
+# Canonical three-method consensus subset defined in de_method_registry.json
+# (issue #75): keys, labels and output files are not maintained here.
+_PANEL_METHOD_SPECS = _de_method_specs()
+METHODS = tuple(
+    (
+        key,
+        str(_PANEL_METHOD_SPECS[key]["label"]),
+        str(_PANEL_METHOD_SPECS[key]["output_file"]),
+    )
+    for key in consumer_method_keys("gene_panels")
 )
 METHOD_KEYS = tuple(m[0] for m in METHODS)
+_PRIMARY_METHOD_KEY = METHOD_KEYS[0] if METHOD_KEYS else None
 
 MISSING_TOKENS = {"", "NA", "NAN", "N/A", "NULL", "NONE", "INF", "-INF", "+INF"}
 
@@ -990,12 +998,13 @@ def _read_de_table(path, gene_set, method_key):
         if "gene_id" not in header:
             return {}, [f"DE table has no gene_id column: {path.name}"]
         gi = header.index("gene_id")
-        if method_key.startswith("deseq2"):
-            effect_candidates = ["log2FoldChange", "logFC", "log2FC"]
-        else:
-            effect_candidates = ["logFC", "log2FoldChange", "log2FC"]
+        reg_spec = _PANEL_METHOD_SPECS.get(method_key, {})
+        effect_candidates = list(
+            reg_spec.get("effect_columns") or [reg_spec.get("effect_column", "log2FC")]
+        )
+        padj_candidates = list(reg_spec.get("padj_columns") or ["padj"])
         effect_col = next((c for c in effect_candidates if c in header), None)
-        padj_col = next((c for c in ("padj", "FDR", "fdr", "qvalue") if c in header), None)
+        padj_col = next((c for c in padj_candidates + ["FDR", "fdr", "qvalue"] if c in header), None)
         if effect_col is None:
             return {}, [f"DE table {path.name} has no log2FC column"]
         ei = header.index(effect_col)
@@ -1039,7 +1048,8 @@ def load_model_de(models, results_dir, union_genes):
         else:
             for method_key, _label, default_name in METHODS:
                 candidates = []
-                if method_key == "deseq2_apeglm":
+                reg_spec = _PANEL_METHOD_SPECS.get(method_key, {})
+                if reg_spec.get("family") == "deseq2":
                     out = _clean_str(manifest.get("deseq2_output_file"))
                     if out:
                         candidates.append(out)
@@ -1346,9 +1356,11 @@ DE_METADATA_COLUMNS = [
     "effect_description", "methods_available", "n_methods_available",
     "n_methods_sig", "consensus", "is_any", "is_majority2", "is_all3",
     "direction", "direction_primary",
-    "log2FC_deseq2_apeglm", "padj_deseq2_apeglm", "sig_deseq2_apeglm",
-    "log2FC_limma_voom", "padj_limma_voom", "sig_limma_voom",
-    "log2FC_limma_trend", "padj_limma_trend", "sig_limma_trend",
+    *[
+        col
+        for key in METHOD_KEYS
+        for col in (f"log2FC_{key}", f"padj_{key}", f"sig_{key}")
+    ],
     "min_padj_sig", "max_abs_log2fc_sig",
 ]
 DE_COLUMNS = DE_METADATA_COLUMNS
@@ -1380,7 +1392,7 @@ def _build_de_row(gene_rec, model, padj_threshold, lfc_threshold):
                 up_sig += 1
             elif lfc < 0:
                 down_sig += 1
-        if method_key == "deseq2_apeglm":
+        if method_key == _PRIMARY_METHOD_KEY:
             primary_lfc = lfc
         elif primary_lfc is None and lfc is not None:
             primary_lfc = lfc

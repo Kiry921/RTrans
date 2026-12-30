@@ -71,6 +71,11 @@ from i18n import (  # noqa: E402
     resolve_locale,
 )
 from report_redaction import RedactionContext  # noqa: E402
+from de_method_registry import (  # noqa: E402
+    descriptive_keys,
+    label_for as _de_method_label,
+    priority_map as _de_method_priority_map,
+)
 
 OVERVIEW_SCHEMA_VERSION = 1
 OVERVIEW_TEMPLATE_NAME = "overview_template.html"
@@ -118,12 +123,16 @@ FAMILY_SUMMARY_COLUMNS = [
 ]
 
 _MISSING_TOKENS = {"", "NA", "N/A", "NAN", "NULL", "NONE", "NA_CHARACTER"}
-_METHOD_PRIORITY = {
-    "deseq2_apeglm": 0,
-    "deseq2_mle": 1,
-    "limma_voom": 2,
-    "limma_trend": 3,
-}
+# Method priority and descriptive-method identity come from the canonical
+# DE method registry (issue #75).
+_METHOD_PRIORITY = _de_method_priority_map()
+_DESCRIPTIVE_METHOD_KEYS = descriptive_keys()
+_DESCRIPTIVE_METHOD_KEY = (
+    _DESCRIPTIVE_METHOD_KEYS[0] if _DESCRIPTIVE_METHOD_KEYS else "two_sample_log2fc_only"
+)
+_DESCRIPTIVE_METHOD_LABEL = (
+    _de_method_label(_DESCRIPTIVE_METHOD_KEY) or "descriptive two-sample log2FC (no p-values)"
+)
 _SEVERITY_RANK = {"error": 0, "warning": 1, "notable": 2, "info": 3}
 _TYPE_ORDER = {
     "shared_hit": 0,
@@ -1041,7 +1050,7 @@ class OverviewBuilder:
                 model["model_class_source"] = "plan"
                 if hint_class == "descriptive":
                     model["descriptive_note"] = (
-                        "Descriptive two-sample model (two_sample_log2fc_only): log2FC only, "
+                        f"Descriptive two-sample model ({_DESCRIPTIVE_METHOD_KEY}): log2FC only, "
                         "no p-values/significance; excluded from inferential findings."
                     )
             self.models.append(model)
@@ -1103,12 +1112,12 @@ class OverviewBuilder:
             )
             model["n_samples_used"] = _opt_int(manifest.get("n_samples_used"))
             model["n_genes_tested"] = _opt_int(manifest.get("n_genes_tested"))
-            if method == "two_sample_log2fc_only":
+            if method == _DESCRIPTIVE_METHOD_KEY:
                 model["model_class"] = "descriptive"
-                model["method_key"] = "two_sample_log2fc_only"
-                model["method_label"] = "descriptive two-sample log2FC (no p-values)"
+                model["method_key"] = _DESCRIPTIVE_METHOD_KEY
+                model["method_label"] = _DESCRIPTIVE_METHOD_LABEL
                 model["descriptive_note"] = (
-                    "Descriptive two-sample model (two_sample_log2fc_only): log2FC only, "
+                    f"Descriptive two-sample model ({_DESCRIPTIVE_METHOD_KEY}): log2FC only, "
                     "no p-values/significance; excluded from inferential findings."
                 )
             elif method == "deseq2/limma":
@@ -1915,7 +1924,7 @@ class OverviewBuilder:
                         model["model_class_source"] = "gene_lookup.gene_de.tsv"
                         if only == "descriptive":
                             model["descriptive_note"] = (
-                                "Descriptive two-sample model (two_sample_log2fc_only): "
+                                f"Descriptive two-sample model ({_DESCRIPTIVE_METHOD_KEY}): "
                                 "log2FC only, no p-values/significance; excluded from "
                                 "inferential findings."
                             )
@@ -2015,10 +2024,10 @@ class OverviewBuilder:
                 model["model_class"] = cls
                 model["model_class_source"] = "gene_lookup.gene_de.tsv"
                 if cls == "descriptive":
-                    model["method_key"] = "two_sample_log2fc_only"
-                    model["method_label"] = "descriptive two-sample log2FC (no p-values)"
+                    model["method_key"] = _DESCRIPTIVE_METHOD_KEY
+                    model["method_label"] = _DESCRIPTIVE_METHOD_LABEL
                     model["descriptive_note"] = (
-                        "Descriptive two-sample model (two_sample_log2fc_only): log2FC only, "
+                        f"Descriptive two-sample model ({_DESCRIPTIVE_METHOD_KEY}): log2FC only, "
                         "no p-values/significance; excluded from inferential findings."
                     )
             return
@@ -2034,7 +2043,7 @@ class OverviewBuilder:
             model["method_label"] = method_label
         if model["model_class"] == "descriptive":
             model["descriptive_note"] = (
-                "Descriptive two-sample model (two_sample_log2fc_only): log2FC only, "
+                f"Descriptive two-sample model ({_DESCRIPTIVE_METHOD_KEY}): log2FC only, "
                 "no p-values/significance; excluded from inferential findings."
             )
         self.models.append(model)

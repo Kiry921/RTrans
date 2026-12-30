@@ -130,6 +130,10 @@ if (file.exists(redaction_helper)) {
   }
   redaction_ctx <- rtrans_redaction_from_report_params(report_params, root)
 }
+de_registry_helper <- file.path(root, "workflow", "scripts", "de_method_registry.R")
+if (file.exists(de_registry_helper) && !exists("de_registry_load", mode = "function")) {
+  source(de_registry_helper, local = FALSE)
+}
 redact_report_df <- function(d) {
   if (!is.null(redaction_ctx) && exists("rtrans_redaction_data_frame", mode = "function")) {
     rtrans_redaction_data_frame(redaction_ctx, d)
@@ -450,26 +454,40 @@ modern_manifest <- if (!is.null(modern_info)) modern_info$manifest else NULL
 deseq_shrink <- if (!is.null(modern_manifest) && is.list(modern_manifest$deseq2_shrinkage)) {
   modern_manifest$deseq2_shrinkage
 } else NULL
-deseq_label <- if (!is.null(deseq_shrink) && !is.null(deseq_shrink$method_label) &&
-                   nzchar(as.character(deseq_shrink$method_label))) {
-  as.character(deseq_shrink$method_label)
-} else "DESeq2 + apeglm"
 deseq_named <- if (!is.null(modern_manifest) && !is.null(modern_manifest$deseq2_output_file) &&
                    is.character(modern_manifest$deseq2_output_file) &&
                    nzchar(modern_manifest$deseq2_output_file)) {
   as.character(modern_manifest$deseq2_output_file)
 } else character()
-deseq_tsv <- NULL
-for (fn in unique(c(deseq_named, "de_deseq2_apeglm.tsv", "de_deseq2_mle.tsv"))) {
+deseq_files <- unique(vapply(
+  Filter(function(k) identical(de_registry_field(k, "family"), "deseq2"),
+         de_registry_inferential_keys()),
+  function(k) de_registry_output_file(k), character(1)))
+deseq_file <- NULL
+for (fn in unique(c(deseq_named, deseq_files))) {
   if (!is.null(fn) && nzchar(fn) && (fn %in% mfiles("modern"))) {
-    deseq_tsv <- read_modern(fn)
-    if (!is.null(deseq_tsv)) break
+    deseq_file <- fn
+    break
   }
 }
-de_deseq <- deseq_tsv
-de_voom  <- read_modern("de_limma_voom.tsv")
-de_trend <- read_modern("de_limma_trend.tsv")
-de_lfc   <- read_modern("de_log2fc_only.tsv")
+deseq_key <- de_registry_key_for_file(deseq_file)
+deseq_label <- if (!is.null(deseq_shrink) && !is.null(deseq_shrink$method_label) &&
+                   nzchar(as.character(deseq_shrink$method_label))) {
+  as.character(deseq_shrink$method_label)
+} else if (!is.null(deseq_key)) {
+  de_registry_label(deseq_key)
+} else {
+  de_registry_label("deseq2_apeglm")
+}
+de_deseq <- if (!is.null(deseq_file)) read_modern(deseq_file) else NULL
+de_other <- list()
+for (mk in setdiff(de_registry_inferential_keys(),
+                   c("deseq2_apeglm", "deseq2_mle"))) {
+  sp <- de_registry_spec(mk)
+  dd <- read_modern(sp$file)
+  if (!is.null(dd)) de_other[[mk]] <- list(spec = sp, data = dd)
+}
+de_lfc <- read_modern(de_registry_output_file(de_registry_descriptive_key()))
 
 if (!is.null(deseq_shrink) && !isTRUE(deseq_shrink$applied)) {
   cat(sprintf("\n**DESeq2 LFC shrinkage:** requested `%s`, actual `%s` (%s). Fallback reason: %s\n\n",
@@ -477,30 +495,29 @@ if (!is.null(deseq_shrink) && !isTRUE(deseq_shrink$applied)) {
               val_or(deseq_shrink$estimate), val_or(deseq_shrink$reason)))
 }
 
+de_summary_row <- function(label, d, spec) {
+  eff_col <- spec$effect_col
+  padj_col <- spec$padj_col
+  has_padj <- !is.null(padj_col) && (padj_col %in% names(d))
+  has_eff <- !is.null(eff_col) && (eff_col %in% names(d))
+  fdr_n <- if (has_padj) sum(d[[padj_col]] < 0.05, na.rm = TRUE) else NA_integer_
+  sig_n <- if (has_padj && has_eff) {
+    sum(d[[padj_col]] < 0.05 & abs(d[[eff_col]]) >= 1, na.rm = TRUE)
+  } else NA_integer_
+  data.frame(
+    Method = label, Genes = nrow(d),
+    `FDR < 0.05` = fdr_n,
+    `FDR < 0.05 and |log2FC| >= 1` = sig_n,
+    check.names = FALSE)
+}
 summary_rows <- list()
 if (!is.null(de_deseq)) {
-  summary_rows[[length(summary_rows) + 1]] <- data.frame(
-    Method = deseq_label,
-    Genes = nrow(de_deseq),
-    `FDR < 0.05` = sum(de_deseq$padj < 0.05, na.rm = TRUE),
-    `FDR < 0.05 and |log2FC| >= 1` = sum(de_deseq$padj < 0.05 & abs(de_deseq$log2FoldChange) >= 1, na.rm = TRUE),
-    check.names = FALSE)
+  deseq_spec <- de_registry_spec(if (!is.null(deseq_key)) deseq_key else "deseq2_apeglm")
+  summary_rows[[length(summary_rows) + 1]] <- de_summary_row(deseq_label, de_deseq, deseq_spec)
 }
-if (!is.null(de_voom)) {
-  summary_rows[[length(summary_rows) + 1]] <- data.frame(
-    Method = "limma-voom",
-    Genes = nrow(de_voom),
-    `FDR < 0.05` = sum(de_voom$padj < 0.05, na.rm = TRUE),
-    `FDR < 0.05 and |log2FC| >= 1` = sum(de_voom$padj < 0.05 & abs(de_voom$logFC) >= 1, na.rm = TRUE),
-    check.names = FALSE)
-}
-if (!is.null(de_trend)) {
-  summary_rows[[length(summary_rows) + 1]] <- data.frame(
-    Method = "limma-trend",
-    Genes = nrow(de_trend),
-    `FDR < 0.05` = sum(de_trend$padj < 0.05, na.rm = TRUE),
-    `FDR < 0.05 and |log2FC| >= 1` = sum(de_trend$padj < 0.05 & abs(de_trend$logFC) >= 1, na.rm = TRUE),
-    check.names = FALSE)
+for (item in de_other) {
+  summary_rows[[length(summary_rows) + 1]] <- de_summary_row(
+    item$spec$label, item$data, item$spec)
 }
 if (length(summary_rows)) {
   show_table(do.call(rbind, summary_rows), caption = rtrans_t("qmd.m26", locale = locale))

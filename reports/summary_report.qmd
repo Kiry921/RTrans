@@ -180,6 +180,10 @@ if (file.exists(redaction_helper)) {
   }
   redaction_ctx <- rtrans_redaction_from_report_params(report_params, root)
 }
+de_registry_helper <- file.path(root, "workflow", "scripts", "de_method_registry.R")
+if (file.exists(de_registry_helper) && !exists("de_registry_load", mode = "function")) {
+  source(de_registry_helper, local = FALSE)
+}
 redact_report_df <- function(d) {
   if (!is.null(redaction_ctx) && exists("rtrans_redaction_data_frame", mode = "function")) {
     rtrans_redaction_data_frame(redaction_ctx, d)
@@ -285,37 +289,64 @@ for (m in models) {
   deseq_shrink <- if (!is.null(modern_manifest) && is.list(modern_manifest$deseq2_shrinkage)) {
     modern_manifest$deseq2_shrinkage
   } else NULL
-  deseq_label <- if (!is.null(deseq_shrink) && !is.null(deseq_shrink$method_label) &&
-                     nzchar(as.character(deseq_shrink$method_label))) {
-    as.character(deseq_shrink$method_label)
-  } else "DESeq2 + apeglm"
   deseq_named <- if (!is.null(modern_manifest) && !is.null(modern_manifest$deseq2_output_file) &&
                      is.character(modern_manifest$deseq2_output_file) &&
                      nzchar(modern_manifest$deseq2_output_file)) {
     as.character(modern_manifest$deseq2_output_file)
   } else character()
-  deseq_file <- intersect(unique(c(deseq_named, "de_deseq2_apeglm.tsv", "de_deseq2_mle.tsv")), modern_files)[1]
+  deseq_files <- unique(vapply(
+    Filter(function(k) identical(de_registry_field(k, "family"), "deseq2"),
+           de_registry_inferential_keys()),
+    function(k) de_registry_output_file(k), character(1)))
+  deseq_file <- intersect(unique(c(deseq_named, deseq_files)), modern_files)[1]
+  deseq_key <- de_registry_key_for_file(deseq_file)
+  deseq_label <- if (!is.null(deseq_shrink) && !is.null(deseq_shrink$method_label) &&
+                     nzchar(as.character(deseq_shrink$method_label))) {
+    as.character(deseq_shrink$method_label)
+  } else if (!is.null(deseq_key)) {
+    de_registry_label(deseq_key)
+  } else {
+    de_registry_label("deseq2_apeglm")
+  }
   d <- if (!is.na(deseq_file)) {
     read_tsv_safe(file.path(modern_dir, deseq_file))
   } else NULL
+  any_inf_method <- !is.null(d) && nrow(d) > 0
   if (!is.null(d) && nrow(d)) {
-    sig <- d$gene_id[!is.na(d$padj) & d$padj < 0.05 & abs(d$log2FoldChange) >= 1]
+    deseq_spec <- de_registry_spec(if (!is.null(deseq_key)) deseq_key else "deseq2_apeglm")
+    eff_col <- deseq_spec$effect_col
+    padj_col <- deseq_spec$padj_col
+    sig <- if (!is.null(padj_col) && padj_col %in% names(d) && eff_col %in% names(d)) {
+      d$gene_id[!is.na(d[[padj_col]]) & d[[padj_col]] < 0.05 & abs(d[[eff_col]]) >= 1]
+    } else character()
     sig_sets[[m$name]] <- sig
     rows[[length(rows) + 1]] <- data.frame(
       Model = m$name, Method = deseq_label, Genes = nrow(d),
-      `FDR<0.05` = sum(d$padj < 0.05, na.rm = TRUE),
+      `FDR<0.05` = if (padj_col %in% names(d)) sum(d[[padj_col]] < 0.05, na.rm = TRUE) else NA_integer_,
       `FDR<0.05, |log2FC|>=1` = length(sig),
       check.names = FALSE)
   }
-  v <- if ("de_limma_voom.tsv" %in% modern_files) {
-    read_tsv_safe(file.path(modern_dir, "de_limma_voom.tsv"))
-  } else NULL
-  if (!is.null(v) && nrow(v)) {
-    rows[[length(rows) + 1]] <- data.frame(
-      Model = m$name, Method = "limma-voom", Genes = nrow(v),
-      `FDR<0.05` = sum(v$padj < 0.05, na.rm = TRUE),
-      `FDR<0.05, |log2FC|>=1` = sum(v$padj < 0.05 & abs(v$logFC) >= 1, na.rm = TRUE),
-      check.names = FALSE)
+  for (mk in setdiff(de_registry_inferential_keys(),
+                     c("deseq2_apeglm", "deseq2_mle"))) {
+    sp <- de_registry_spec(mk)
+    if (!(sp$file %in% modern_files)) next
+    v <- read_tsv_safe(file.path(modern_dir, sp$file))
+    if (!is.null(v) && nrow(v)) {
+      any_inf_method <- TRUE
+      eff_col <- sp$effect_col
+      padj_col <- sp$padj_col
+      fdr_n <- if (!is.null(padj_col) && padj_col %in% names(v)) {
+        sum(v[[padj_col]] < 0.05, na.rm = TRUE)
+      } else NA_integer_
+      sig_n <- if (!is.null(padj_col) && padj_col %in% names(v) && eff_col %in% names(v)) {
+        sum(v[[padj_col]] < 0.05 & abs(v[[eff_col]]) >= 1, na.rm = TRUE)
+      } else NA_integer_
+      rows[[length(rows) + 1]] <- data.frame(
+        Model = m$name, Method = sp$label, Genes = nrow(v),
+        `FDR<0.05` = fdr_n,
+        `FDR<0.05, |log2FC|>=1` = sig_n,
+        check.names = FALSE)
+    }
   }
   de_mi <- mi[["de"]]
   lg <- if (!is.null(de_mi) && ("de_results.tsv" %in% mfiles_mi(mi, "de"))) {
@@ -330,10 +361,11 @@ for (m in models) {
       `FDR<0.05, |log2FC|>=1` = sum(lg[[fdr_col]] < 0.05 & abs(lg[[lfc_col]]) >= 1, na.rm = TRUE),
       check.names = FALSE)
   }
-  lf <- if ("de_log2fc_only.tsv" %in% modern_files) {
-    read_tsv_safe(file.path(modern_dir, "de_log2fc_only.tsv"))
+  desc_file <- de_registry_output_file(de_registry_descriptive_key())
+  lf <- if (desc_file %in% modern_files) {
+    read_tsv_safe(file.path(modern_dir, desc_file))
   } else NULL
-  if (is.null(d) && is.null(v) && is.null(lg) && !is.null(lf) && nrow(lf)) {
+  if (!any_inf_method && is.null(lg) && !is.null(lf) && nrow(lf)) {
     rows[[length(rows) + 1]] <- data.frame(
       Model = m$name, Method = rtrans_t("qmd.s35", locale = locale), Genes = nrow(lf),
       `FDR<0.05` = "—", `FDR<0.05, |log2FC|>=1` = "—",

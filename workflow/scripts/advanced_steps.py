@@ -49,6 +49,12 @@ from pathlib import Path
 from rtrans_core.io import atomic_write_json
 from rtrans_core.paths import display_path
 
+from de_method_registry import (
+    consumer_method_keys,
+    get_method as _get_de_method,
+    inferential_keys as _inferential_de_keys,
+    maybe_get_method as _maybe_get_de_method,
+)
 from gene_panels import (
     _clean_str,
     _collection_from_filename,
@@ -236,10 +242,19 @@ def _write_error_manifest(step, out_dir, error):
 # ---------------------------------------------------------------------------
 # Shared DE helpers
 # ---------------------------------------------------------------------------
+_DE_UNCERTAINTY_METHOD_KEYS = tuple(consumer_method_keys("de_uncertainty"))
+_DE_UNCERTAINTY_PRIMARY_KEY = _DE_UNCERTAINTY_METHOD_KEYS[0]
+_SHRUNKEN_METHOD_KEY = next(
+    (k for k in _inferential_de_keys() if _get_de_method(k).get("is_shrunken")),
+    "deseq2_apeglm",
+)
+
+
 def _read_de_full(path, method_key):
     """Read all rows of a declared DE table with effect/padj/uncertainty."""
     path = Path(path)
     out = {}
+    reg = _maybe_get_de_method(method_key) or {}
     if not path.is_file():
         return out, [f"declared DE table missing: {path}"]
     with open(path, "r", encoding="utf-8-sig", newline="") as fh:
@@ -247,23 +262,30 @@ def _read_de_full(path, method_key):
         header = reader.fieldnames or []
         if "gene_id" not in header:
             return out, [f"DE table has no gene_id column: {path.name}"]
-        if method_key.startswith("deseq2"):
-            eff_candidates = ("log2FoldChange", "logFC", "log2FC")
-        else:
-            eff_candidates = ("logFC", "log2FoldChange", "log2FC")
+        eff_candidates = tuple(
+            reg.get("effect_columns") or ("log2FoldChange", "logFC", "log2FC")
+        )
+        padj_candidates = tuple(
+            dict.fromkeys(list(reg.get("padj_columns") or []) + ["padj", "FDR", "fdr", "qvalue"])
+        )
+        stat_candidates = tuple(
+            dict.fromkeys(list(reg.get("stat_columns") or []) + ["stat", "t", "z"])
+        )
         eff_col = next((c for c in eff_candidates if c in header), None)
         if not eff_col:
             return out, [f"DE table {path.name} has no log2FC column"]
+        padj_col = next((c for c in padj_candidates if c in header), None)
+        stat_col = next((c for c in stat_candidates if c in header), None)
         for row in reader:
             gid = _clean_str(row.get("gene_id"))
             if not gid:
                 continue
             rec = {
                 "log2FC": _parse_float(row.get(eff_col)),
-                "padj": _parse_float(row.get("padj") or row.get("FDR") or row.get("fdr") or row.get("qvalue")),
+                "padj": _parse_float(row.get(padj_col)) if padj_col else None,
                 "pvalue": _parse_float(row.get("pvalue") or row.get("p_value") or row.get("PValue")),
                 "lfcSE": _parse_float(row.get("lfcSE") or row.get("SE") or row.get("se")),
-                "stat": _parse_float(row.get("stat") or row.get("t") or row.get("z")),
+                "stat": _parse_float(row.get(stat_col)) if stat_col else None,
                 "t": _parse_float(row.get("t")),
                 "symbol": _clean_str(row.get("symbol")) or gid,
             }
@@ -273,17 +295,14 @@ def _read_de_full(path, method_key):
 
 def _de_paths(manifest, modern_dir):
     paths = {}
-    for key, default in (
-        ("deseq2_apeglm", "de_deseq2_apeglm.tsv"),
-        ("limma_voom", "de_limma_voom.tsv"),
-        ("limma_trend", "de_limma_trend.tsv"),
-    ):
+    for key in _DE_UNCERTAINTY_METHOD_KEYS:
+        spec = _get_de_method(key)
         candidates = []
-        if key == "deseq2_apeglm":
+        if spec.get("family") == "deseq2":
             out = _clean_str(manifest.get("deseq2_output_file"))
             if out:
                 candidates.append(out)
-        candidates.append(default)
+        candidates.append(spec["output_file"])
         rel = _find_declared(manifest, candidates)
         if rel:
             paths[key] = Path(modern_dir) / rel
@@ -316,7 +335,8 @@ def _ci_for(method_key, rec, df):
     lfc = rec.get("log2FC")
     if lfc is None:
         return None, None, None
-    if method_key == "deseq2_apeglm":
+    spec = _maybe_get_de_method(method_key) or {}
+    if spec.get("stat_column") == "stat":
         se = rec.get("lfcSE")
         if se is None and rec.get("stat") not in (None, 0):
             se = abs(lfc / rec["stat"])
@@ -383,15 +403,14 @@ def generate_de_uncertainty(root, results_dir, config=None, config_path=None,
     detail_cols = [
         "model_slug", "model_name", "group", "gene_id", "symbol",
         "direction_primary", "consensus", "direction", "n_methods_sig",
-        "log2FC_deseq2_apeglm", "lfcSE_deseq2_apeglm",
-        "ci_low_deseq2_apeglm", "ci_high_deseq2_apeglm",
-        "padj_deseq2_apeglm", "sig_deseq2_apeglm",
-        "log2FC_limma_voom", "ci_low_limma_voom", "ci_high_limma_voom",
-        "padj_limma_voom", "sig_limma_voom",
-        "log2FC_limma_trend", "ci_low_limma_trend", "ci_high_limma_trend",
-        "padj_limma_trend", "sig_limma_trend",
-        "ci_primary_low", "ci_primary_high",
     ]
+    for mk in _DE_UNCERTAINTY_METHOD_KEYS:
+        spec = _get_de_method(mk)
+        detail_cols.append(f"log2FC_{mk}")
+        if spec.get("family") == "deseq2":
+            detail_cols.append(f"lfcSE_{mk}")
+        detail_cols.extend([f"ci_low_{mk}", f"ci_high_{mk}", f"padj_{mk}", f"sig_{mk}"])
+    detail_cols.extend(["ci_primary_low", "ci_primary_high"])
     with gzip.open(detail_path, "wt", encoding="utf-8", newline="\n") as fh:
         writer = csv.writer(fh, delimiter="\t", lineterminator="\n")
         writer.writerow(detail_cols)
@@ -405,7 +424,7 @@ def generate_de_uncertainty(root, results_dir, config=None, config_path=None,
             modern_dir = results / "models" / slug / "modern"
             paths = _de_paths(manifest, modern_dir)
             tables = {}
-            for mk in ("deseq2_apeglm", "limma_voom", "limma_trend"):
+            for mk in _DE_UNCERTAINTY_METHOD_KEYS:
                 p = paths.get(mk)
                 if not p:
                     warnings.append(_warn("missing_method", f"{slug}: method {mk} not declared"))
@@ -446,10 +465,10 @@ def generate_de_uncertainty(root, results_dir, config=None, config_path=None,
                     direction = "up" if up > down else ("down" if down > up else "mixed")
                 else:
                     direction = "none"
-                # primary direction
-                prim = recs.get("deseq2_apeglm", {}).get("log2FC")
+                # primary direction (registry priority order)
+                prim = recs.get(_DE_UNCERTAINTY_PRIMARY_KEY, {}).get("log2FC")
                 if prim is None:
-                    for mk in ("limma_voom", "limma_trend"):
+                    for mk in _DE_UNCERTAINTY_METHOD_KEYS[1:]:
                         prim = recs.get(mk, {}).get("log2FC")
                         if prim is not None:
                             break
@@ -504,26 +523,26 @@ def generate_de_uncertainty(root, results_dir, config=None, config_path=None,
                     "model_name": model["name"],
                     "group": model.get("group") or "",
                     "gene_id": gid,
-                    "symbol": recs.get("deseq2_apeglm", {}).get("symbol") or gid,
+                    "symbol": recs.get(_DE_UNCERTAINTY_PRIMARY_KEY, {}).get("symbol") or gid,
                     "direction_primary": direction_primary,
                     "consensus": consensus,
                     "direction": direction,
                     "n_methods_sig": n_sig,
                 }
-                for mk in ("deseq2_apeglm", "limma_voom", "limma_trend"):
+                for mk in _DE_UNCERTAINTY_METHOD_KEYS:
                     rec = recs.get(mk, {})
                     lfc = rec.get("log2FC")
                     padj = rec.get("padj")
                     lo, hi, se = _ci_for(mk, rec, df)
                     row[f"log2FC_{mk}"] = lfc
-                    if mk == "deseq2_apeglm":
+                    if _get_de_method(mk).get("family") == "deseq2":
                         row[f"lfcSE_{mk}"] = se
                     row[f"ci_low_{mk}"] = lo
                     row[f"ci_high_{mk}"] = hi
                     row[f"padj_{mk}"] = padj
                     row[f"sig_{mk}"] = bool(sig_flags.get(mk))
-                # primary CI: deseq2 if available else limma_voom/trend
-                for mk in ("deseq2_apeglm", "limma_voom", "limma_trend"):
+                # primary CI: registry priority order
+                for mk in _DE_UNCERTAINTY_METHOD_KEYS:
                     if row.get(f"ci_low_{mk}") is not None:
                         row["ci_primary_low"] = row.get(f"ci_low_{mk}")
                         row["ci_primary_high"] = row.get(f"ci_high_{mk}")
@@ -1667,8 +1686,9 @@ def generate_regulator_activity(root, results_dir, config=None, config_path=None
             continue
         modern_dir = results / "models" / slug / "modern"
         paths = _de_paths(manifest, modern_dir)
-        p = paths.get("deseq2_apeglm")
-        de, w = _read_de_full(p, "deseq2_apeglm") if p else ({}, ["missing DE table"])
+        primary_key = _DE_UNCERTAINTY_PRIMARY_KEY
+        p = paths.get(primary_key)
+        de, w = _read_de_full(p, primary_key) if p else ({}, ["missing DE table"])
         for msg in w:
             warnings.append(_warn("de_read", f"{slug}: {msg}"))
         if not de:
@@ -1873,11 +1893,12 @@ def generate_contrast_meta(root, results_dir, config=None, config_path=None,
         manifest = model["manifest"]
         modern_dir = results / "models" / slug / "modern"
         paths = _de_paths(manifest, modern_dir)
-        p = paths.get("deseq2_apeglm") or paths.get("limma_voom") or paths.get("limma_trend")
+        primary_key = next((k for k in _DE_UNCERTAINTY_METHOD_KEYS if paths.get(k)), None)
+        p = paths.get(primary_key) if primary_key else None
         if not p:
             warnings.append(_warn("missing_de", f"{slug}: no declared DE table"))
             continue
-        de, w = _read_de_full(p, "deseq2_apeglm" if paths.get("deseq2_apeglm") else "limma_voom")
+        de, w = _read_de_full(p, primary_key)
         for msg in w:
             warnings.append(_warn("de_read", f"{slug}: {msg}"))
         if not de:
@@ -2236,8 +2257,9 @@ def generate_reporting_checklist(root, results_dir, config=None, config_path=Non
         "modern_de.manifest.json")
     add("multiple_testing", "ok", "BH FDR (padj) in DE tables; fgsea/ORA adjusted p-values",
         "modern_de manifests", "verify thresholds in methods")
-    add("effect_shrinkage", "ok" if method_counts.get("deseq2_apeglm") else "warning",
-        "DESeq2 + apeglm" if method_counts.get("deseq2_apeglm") else "not declared",
+    shrink_label = _get_de_method(_SHRUNKEN_METHOD_KEY)["label"]
+    add("effect_shrinkage", "ok" if method_counts.get(_SHRUNKEN_METHOD_KEY) else "warning",
+        shrink_label if method_counts.get(_SHRUNKEN_METHOD_KEY) else "not declared",
         "modern_de.manifest.json")
     # optional advanced steps: reflect manifest status/status_detail and
     # exploratory labels instead of treating manifest presence as "ok".

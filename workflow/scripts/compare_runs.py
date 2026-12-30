@@ -60,6 +60,7 @@ _SCRIPT_DIR = Path(__file__).resolve().parent
 if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
+from de_method_registry import method_specs as _de_method_specs  # noqa: E402
 from run_manifest import (  # noqa: E402
     RUNS_DIRNAME,
     RUN_MANIFEST_FILENAME,
@@ -705,20 +706,32 @@ def _resolve_methods(side: dict, slug: str, manifest: dict) -> dict:
     declared_set = set(declared)
     modern_dir = f"models/{slug}/modern"
     m_method = _scalar(manifest.get("method"))
+    specs = _de_method_specs()
+    descriptive_spec = next(
+        (s for s in specs.values() if s.get("descriptive") and s.get("inferential") is False),
+        None,
+    )
+    descriptive_key = descriptive_spec["key"] if descriptive_spec else "two_sample_log2fc_only"
+    descriptive_file = descriptive_spec["output_file"] if descriptive_spec else "de_log2fc_only.tsv"
+    deseq_specs = [s for s in specs.values() if s.get("family") == "deseq2"]
+    apeglm_spec = next((s for s in deseq_specs if s["key"] == "deseq2_apeglm"), None)
+    mle_spec = next((s for s in deseq_specs if s["key"] == "deseq2_mle"), None)
+    apeglm_file = apeglm_spec["output_file"] if apeglm_spec else "de_deseq2_apeglm.tsv"
+    mle_file = mle_spec["output_file"] if mle_spec else "de_deseq2_mle.tsv"
 
-    if m_method == "two_sample_log2fc_only":
-        fn = "de_log2fc_only.tsv"
+    if m_method == descriptive_key:
+        fn = descriptive_file
         rel = f"{modern_dir}/{fn}"
         if fn not in declared_set:
-            out["two_sample_log2fc_only"] = _method_entry(
-                "two_sample_log2fc_only", rel, status="missing",
-                reason="descriptive two-sample mode: de_log2fc_only.tsv is not declared in modern_de.manifest.json files",
+            out[descriptive_key] = _method_entry(
+                descriptive_key, rel, status="missing",
+                reason=f"descriptive two-sample mode: {fn} is not declared in modern_de.manifest.json files",
                 descriptive=True,
             )
         else:
-            entry = _method_entry("two_sample_log2fc_only", rel, descriptive=True)
+            entry = _method_entry(descriptive_key, rel, descriptive=True)
             _check_method_artifact(side, entry)
-            out["two_sample_log2fc_only"] = entry
+            out[descriptive_key] = entry
         return out
 
     if m_method not in ("deseq2/limma", None):
@@ -734,7 +747,7 @@ def _resolve_methods(side: dict, slug: str, manifest: dict) -> dict:
     d_file = None
     d_status = None
     d_reason = None
-    valid_files = ("de_deseq2_apeglm.tsv", "de_deseq2_mle.tsv")
+    valid_files = tuple(s["output_file"] for s in deseq_specs)
     if named:
         if named in valid_files:
             d_file = named
@@ -742,45 +755,45 @@ def _resolve_methods(side: dict, slug: str, manifest: dict) -> dict:
             d_status = "error"
             d_reason = f"unsupported DESeq2 output file declared in modern_de manifest: {named}"
     if d_file is None and d_status is None:
-        has_ap = "de_deseq2_apeglm.tsv" in declared_set
-        has_mle = "de_deseq2_mle.tsv" in declared_set
+        has_ap = apeglm_file in declared_set
+        has_mle = mle_file in declared_set
         if has_ap and has_mle:
             d_status = "error"
             d_reason = (
-                "ambiguous DESeq2 output: both de_deseq2_apeglm.tsv and "
-                "de_deseq2_mle.tsv are declared in modern_de manifest"
+                f"ambiguous DESeq2 output: both {apeglm_file} and "
+                f"{mle_file} are declared in modern_de manifest"
             )
         elif has_ap:
-            d_file = "de_deseq2_apeglm.tsv"
+            d_file = apeglm_file
         elif has_mle:
-            d_file = "de_deseq2_mle.tsv"
-    is_mle = d_file == "de_deseq2_mle.tsv"
+            d_file = mle_file
+    is_mle = d_file == mle_file
     if not is_mle and actual is not None and actual.upper() == "MLE":
         is_mle = True
     if not is_mle and applied is False:
         is_mle = True
-    if d_status is None and d_file == "de_deseq2_apeglm.tsv" and is_mle:
+    if d_status is None and d_file == apeglm_file and is_mle:
         d_status = "error"
         d_reason = (
-            "manifest inconsistency: de_deseq2_apeglm.tsv declared but "
+            f"manifest inconsistency: {apeglm_file} declared but "
             "deseq2_shrinkage reports MLE / shrinkage not applied"
         )
-    if d_status is None and d_file == "de_deseq2_mle.tsv" and (
+    if d_status is None and d_file == mle_file and (
         applied is True or (actual is not None and actual.upper() == "APEGLM")
     ):
         d_status = "error"
         d_reason = (
-            "manifest inconsistency: de_deseq2_mle.tsv declared but "
+            f"manifest inconsistency: {mle_file} declared but "
             "deseq2_shrinkage reports apeglm/shrinkage applied"
         )
 
     has_deseq2_evidence = bool(
-        named or shrink is not None or "de_deseq2_apeglm.tsv" in declared_set
-        or "de_deseq2_mle.tsv" in declared_set or d_status is not None
+        named or shrink is not None or apeglm_file in declared_set
+        or mle_file in declared_set or d_status is not None
     )
     if has_deseq2_evidence:
         key = "deseq2_mle" if is_mle else "deseq2_apeglm"
-        fn = d_file or ("de_deseq2_mle.tsv" if is_mle else "de_deseq2_apeglm.tsv")
+        fn = d_file or (mle_file if is_mle else apeglm_file)
         rel = f"{modern_dir}/{fn}"
         if d_status is not None:
             entry = _method_entry(key, rel, status=d_status, reason=d_reason)
@@ -801,12 +814,14 @@ def _resolve_methods(side: dict, slug: str, manifest: dict) -> dict:
             _check_method_artifact(side, entry)
             out[key] = entry
 
-    for key, fn in (("limma_voom", "de_limma_voom.tsv"),
-                    ("limma_trend", "de_limma_trend.tsv")):
+    for spec in specs.values():
+        if not spec.get("inferential") or spec.get("family") == "deseq2":
+            continue
+        fn = spec["output_file"]
         if fn in declared_set:
-            entry = _method_entry(key, f"{modern_dir}/{fn}")
+            entry = _method_entry(spec["key"], f"{modern_dir}/{fn}")
             _check_method_artifact(side, entry)
-            out[key] = entry
+            out[spec["key"]] = entry
     return out
 
 

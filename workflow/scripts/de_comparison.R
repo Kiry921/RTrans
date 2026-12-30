@@ -12,6 +12,9 @@
 #     verified the comparison is skipped with an explicit status;
 #   * MLE and shrunken DESeq2 estimates are distinguished in every table
 #     (`estimate_type`, `is_shrunken`, method_key deseq2_mle vs deseq2_apeglm);
+#     DESeq2+apeglm thresholds use the unshrunken log2FoldChange_MLE column
+#     when present (registry threshold_effect_column; explicit fallback to
+#     log2FoldChange otherwise);
 #   * missing methods stay NA with an explicit status (never zero counts);
 #   * agreement on shared samples is NOT independent validation: all methods
 #     reuse the same counts/samples/design/effect and only differ in estimator.
@@ -21,31 +24,83 @@ DC_LFC_CUTOFF_DEFAULT <- 1.0
 DC_MAX_UPSET_INTERSECTIONS_DEFAULT <- 20L
 DC_MIN_CORRELATION_GENES <- 3L
 
+# Canonical DE method metadata (issue #75) is read from the shared registry.
+if (!exists("de_registry_load", mode = "function")) {
+  .de_registry_helper <- if (exists("root", inherits = TRUE)) {
+    file.path(get("root", inherits = TRUE), "workflow", "scripts", "de_method_registry.R")
+  } else {
+    file.path("workflow", "scripts", "de_method_registry.R")
+  }
+  if (!file.exists(.de_registry_helper)) {
+    stop("DE method registry helper not found: ", .de_registry_helper, call. = FALSE)
+  }
+  source(.de_registry_helper, local = FALSE)
+  rm(.de_registry_helper)
+}
+
+dc_registry_na <- function(x) {
+  if (is.null(x) || !length(x) || is.na(x[[1]])) NA_character_ else as.character(x[[1]])
+}
+
+DC_INFERENTIAL_KEYS <- de_registry_inferential_keys()
+DC_DESCRIPTIVE_KEY <- de_registry_descriptive_key()
+DC_DESEQ2_KEYS <- Filter(function(k) identical(de_registry_field(k, "family"), "deseq2"),
+                         DC_INFERENTIAL_KEYS)
+DC_APEGLM_KEY <- if ("deseq2_apeglm" %in% DC_DESEQ2_KEYS) "deseq2_apeglm" else DC_DESEQ2_KEYS[[1]]
+DC_MLE_KEY <- if ("deseq2_mle" %in% DC_DESEQ2_KEYS) "deseq2_mle" else DC_DESEQ2_KEYS[length(DC_DESEQ2_KEYS)]
+DC_APEGLM_FILE <- de_registry_output_file(DC_APEGLM_KEY)
+DC_MLE_FILE <- de_registry_output_file(DC_MLE_KEY)
+DC_DESEQ2_FILES <- vapply(DC_DESEQ2_KEYS, function(k) de_registry_output_file(k), character(1))
+
+dc_registry_label_list <- function(keys = DC_INFERENTIAL_KEYS) {
+  vapply(keys, function(k) de_registry_label(k), character(1))
+}
+
 DC_CAVEAT <- paste0(
   "Agreement between methods on the same samples is not independent validation: ",
-  "DESeq2, limma-voom and limma-trend all reuse the same raw counts, samples, ",
-  "design and tested effect and differ only in normalization/variance/estimator. ",
-  "Correlated log2FC and overlapping significant genes show estimator/model ",
-  "sensitivity, not orthogonal replication; independent validation requires new ",
-  "samples/experiments or orthogonal assays."
+  paste(dc_registry_label_list(), collapse = ", "),
+  " all reuse the same raw counts, samples, design and tested effect and differ ",
+  "only in normalization/variance/estimator. Correlated log2FC and overlapping ",
+  "significant genes show estimator/model sensitivity, not orthogonal replication; ",
+  "independent validation requires new samples/experiments or orthogonal assays."
 )
+
+dc_registry_semantics_text <- function(keys = DC_INFERENTIAL_KEYS) {
+  paste(vapply(keys, function(k) {
+    sprintf("%s: %s", de_registry_label(k), de_registry_field(k, "estimator_semantics"))
+  }, character(1)), collapse = " ")
+}
 
 DC_SHRINKAGE_NOTE <- paste0(
-  "DESeq2 apeglm shrinks log2 fold changes towards zero (a prior/regularization ",
-  "step) while p-values/padj come from the unshrunken Wald test; the MLE fallback ",
-  "is unshrunken. limma logFC is also unshrunken (empirical Bayes moderates ",
-  "variances, not log2FC). A shrunken estimate is not independent confirmation ",
-  "of an MLE/limma estimate, and shrinkage changes effect-size magnitude, not ",
-  "the underlying evidence."
+  "Estimator and LFC shrinkage semantics (DE method registry): ",
+  dc_registry_semantics_text(),
+  " A shrunken estimate is not independent confirmation of an unshrunken ",
+  "(MLE/limma/edgeR) estimate, and shrinkage changes effect-size magnitude, ",
+  "not the underlying evidence."
 )
 
+dc_registry_lfc_policy <- function(keys = DC_INFERENTIAL_KEYS) {
+  thr <- vapply(keys, function(k) {
+    s <- de_registry_spec(k)
+    if (identical(s$threshold_lfc_column, s$effect_col)) {
+      sprintf("%s: %s", s$label, s$effect_col)
+    } else {
+      sprintf("%s: %s when present (else explicit warning + fallback to %s)",
+              s$label, s$threshold_lfc_column, s$effect_col)
+    }
+  }, character(1))
+  eff <- vapply(keys, function(k) {
+    s <- de_registry_spec(k)
+    sprintf("%s: %s", s$label, s$effect_col)
+  }, character(1))
+  list(threshold = paste(thr, collapse = "; "), effect = paste(eff, collapse = "; "))
+}
+DC_LFC_POLICIES <- dc_registry_lfc_policy()
 DC_LFC_COLUMN_POLICY_NOTE <- paste0(
   "LFC scales are separated explicitly: significance/overlap/UpSet/sign-disagreement ",
-  "metrics use each method's threshold_lfc_column (unshrunken log2FoldChange_MLE for ",
-  "DESeq2+apeglm when present in the table; an explicit warning and recorded fallback ",
-  "to shrunken log2FoldChange when it is absent; log2FoldChange for de_deseq2_mle.tsv; ",
-  "logFC for limma). log2FC correlations and effect-size summaries use the method's ",
-  "effect_lfc_column (shrunken log2FoldChange for DESeq2+apeglm)."
+  "metrics use each method's threshold_lfc_column (", DC_LFC_POLICIES$threshold,
+  "); log2FC correlations and effect-size summaries use each method's ",
+  "effect_lfc_column (", DC_LFC_POLICIES$effect, ")."
 )
 
 dc_scalar <- function(x) {
@@ -112,8 +167,8 @@ dc_thresholds_df <- function(thresholds, lfc_columns = NULL) {
       "padj < padj_cutoff AND abs(threshold_lfc_column) >= lfc_cutoff (both finite)",
       "opposite signs of threshold_lfc_column among shared genes with finite threshold_lfc_column in both methods",
       "opposite signs of threshold_lfc_column among shared finite-threshold_lfc_column genes where max(abs(lfc_a), abs(lfc_b)) >= lfc_cutoff",
-      "DESeq2+apeglm: log2FoldChange_MLE when present (else explicit fallback to log2FoldChange with warning); DESeq2 MLE table: log2FoldChange; limma: logFC",
-      "DESeq2+apeglm: log2FoldChange (shrunken); DESeq2 MLE: log2FoldChange; limma: logFC (used for correlations/effect-size summaries only)"
+      DC_LFC_POLICIES$threshold,
+      DC_LFC_POLICIES$effect
     ),
     scope = c(
       "significance", "significance", "correlation", "display",
@@ -183,21 +238,23 @@ dc_resolve_methods <- function(manifest, modern_dir) {
          status = status, status_reason = reason)
   }
 
-  if (!is.null(m_method) && identical(m_method, "two_sample_log2fc_only")) {
-    fn <- "de_log2fc_only.tsv"
+  if (!is.null(m_method) && identical(m_method, DC_DESCRIPTIVE_KEY)) {
+    dspec <- de_registry_spec(DC_DESCRIPTIVE_KEY)
+    fn <- dspec$file
     if (!(fn %in% declared)) {
       st <- "missing"
-      rsn <- "descriptive two-sample log2FC-only mode: de_log2fc_only.tsv is not declared in the modern_de manifest"
+      rsn <- sprintf("descriptive two-sample log2FC-only mode: %s is not declared in the modern_de manifest", fn)
     } else if (!file_present(fn)) {
       st <- "missing"
-      rsn <- "descriptive two-sample log2FC-only mode: declared de_log2fc_only.tsv is missing on disk"
+      rsn <- sprintf("descriptive two-sample log2FC-only mode: declared %s is missing on disk", fn)
     } else {
       st <- "skipped"
       rsn <- "descriptive two-sample log2FC-only mode (no inferential p-values); method comparison not applicable"
     }
-    return(list(mk("two_sample_log2fc_only", "descriptive two-sample log2FC",
-                   "descriptive", "descriptive log2FC (no p-values)", FALSE,
-                   fn, "log2FoldChange", NA_character_, NA_character_, st, rsn)))
+    return(list(mk(dspec$key, dspec$label, dspec$family, dspec$estimate_type,
+                   isTRUE(dspec$is_shrunken), fn, dspec$effect_col,
+                   dc_registry_na(dspec$padj_col), dc_registry_na(dspec$stat_col),
+                   st, rsn, threshold_lfc_column = dspec$threshold_lfc_column)))
   }
 
   out <- list()
@@ -217,7 +274,7 @@ dc_resolve_methods <- function(manifest, modern_dir) {
   d_status <- NULL
   d_reason <- NULL
   if (!is.null(named)) {
-    if (named %in% c("de_deseq2_apeglm.tsv", "de_deseq2_mle.tsv")) {
+    if (named %in% DC_DESEQ2_FILES) {
       d_file <- named
     } else {
       d_status <- "error"
@@ -225,36 +282,36 @@ dc_resolve_methods <- function(manifest, modern_dir) {
     }
   }
   if (is.null(d_file) && is.null(d_status)) {
-    has_ap <- "de_deseq2_apeglm.tsv" %in% declared
-    has_mle <- "de_deseq2_mle.tsv" %in% declared
+    has_ap <- DC_APEGLM_FILE %in% declared
+    has_mle <- DC_MLE_FILE %in% declared
     if (has_ap && has_mle) {
       d_status <- "error"
-      d_reason <- paste0("ambiguous DESeq2 output: both de_deseq2_apeglm.tsv and ",
-                         "de_deseq2_mle.tsv are declared in the modern_de manifest")
+      d_reason <- paste0("ambiguous DESeq2 output: both ", DC_APEGLM_FILE, " and ",
+                         DC_MLE_FILE, " are declared in the modern_de manifest")
     } else if (has_ap) {
-      d_file <- "de_deseq2_apeglm.tsv"
+      d_file <- DC_APEGLM_FILE
     } else if (has_mle) {
-      d_file <- "de_deseq2_mle.tsv"
+      d_file <- DC_MLE_FILE
     } else {
       d_status <- "missing"
       d_reason <- "DESeq2 table is not declared in modern_de manifest (feature disabled or not run)"
     }
   }
 
-  is_mle <- identical(d_file, "de_deseq2_mle.tsv")
+  is_mle <- identical(d_file, DC_MLE_FILE)
   if (!is_mle && !is.null(actual) && identical(toupper(actual), "MLE")) is_mle <- TRUE
   if (!is_mle && identical(applied, FALSE)) is_mle <- TRUE
 
-  if (is.null(d_status) && identical(d_file, "de_deseq2_apeglm.tsv") && is_mle) {
+  if (is.null(d_status) && identical(d_file, DC_APEGLM_FILE) && is_mle) {
     d_status <- "error"
-    d_reason <- paste0("manifest inconsistency: de_deseq2_apeglm.tsv declared but ",
+    d_reason <- paste0("manifest inconsistency: ", DC_APEGLM_FILE, " declared but ",
                        "deseq2_shrinkage reports MLE / shrinkage not applied")
   }
-  if (is.null(d_status) && identical(d_file, "de_deseq2_mle.tsv") &&
+  if (is.null(d_status) && identical(d_file, DC_MLE_FILE) &&
       ((!is.null(applied) && identical(applied, TRUE)) ||
        (!is.null(actual) && identical(toupper(actual), "APEGLM")))) {
     d_status <- "error"
-    d_reason <- paste0("manifest inconsistency: de_deseq2_mle.tsv declared but ",
+    d_reason <- paste0("manifest inconsistency: ", DC_MLE_FILE, " declared but ",
                        "deseq2_shrinkage reports apeglm/shrinkage applied")
   }
   if (is.null(d_status)) {
@@ -271,34 +328,29 @@ dc_resolve_methods <- function(manifest, modern_dir) {
     }
   }
   if (is.null(d_file)) {
-    d_file <- if (is_mle) "de_deseq2_mle.tsv" else "de_deseq2_apeglm.tsv"
+    d_file <- if (is_mle) DC_MLE_FILE else DC_APEGLM_FILE
   }
-  d_key <- if (is_mle) "deseq2_mle" else "deseq2_apeglm"
+  d_key <- if (is_mle) DC_MLE_KEY else DC_APEGLM_KEY
+  d_spec <- de_registry_spec(d_key)
   label_manifest <- if (!is.null(shrink)) dc_scalar(shrink$method_label) else NULL
   d_label <- if (!is.null(label_manifest)) {
     label_manifest
-  } else if (is_mle) {
-    "DESeq2 (MLE log2FC; unshrunken)"
   } else {
-    "DESeq2 + apeglm"
+    d_spec$label
   }
-  d_est <- if (is_mle) "MLE log2FC (unshrunken)" else "apeglm-shrunken log2FC"
-  # Effect (display/correlation) LFC is log2FoldChange; significance/overlap
-  # thresholds use unshrunken log2FoldChange_MLE when DESeq2+apeglm.  Missing
-  # MLE columns are handled explicitly (warning/fallback) in dc_prepare_table.
-  d_threshold_col <- if (is_mle) "log2FoldChange" else "log2FoldChange_MLE"
+  # Effect (display/correlation) LFC, significance/overlap threshold column and
+  # estimator semantics come from the shared DE method registry.
   out[[length(out) + 1L]] <- mk(
-    d_key, d_label, "deseq2", d_est, !is_mle, d_file,
-    "log2FoldChange", "padj", "stat", d_status, d_reason,
-    threshold_lfc_column = d_threshold_col
+    d_key, d_label, d_spec$family, d_spec$estimate_type,
+    isTRUE(d_spec$is_shrunken), d_file,
+    d_spec$effect_col, d_spec$padj_col, d_spec$stat_col, d_status, d_reason,
+    threshold_lfc_column = d_spec$threshold_lfc_column
   )
 
-  # ---- limma-voom / limma-trend -------------------------------------------
-  for (spec in list(
-    list(key = "limma_voom", fn = "de_limma_voom.tsv", label = "limma-voom"),
-    list(key = "limma_trend", fn = "de_limma_trend.tsv", label = "limma-trend")
-  )) {
-    fn <- spec$fn
+  # ---- other inferential methods (limma-voom, limma-trend, edgeR QL, ...) --
+  for (key in setdiff(DC_INFERENTIAL_KEYS, DC_DESEQ2_KEYS)) {
+    sr <- de_registry_spec(key)
+    fn <- sr$file
     if (!(fn %in% declared)) {
       st <- "missing"
       rsn <- if (file_present(fn)) {
@@ -315,10 +367,10 @@ dc_resolve_methods <- function(manifest, modern_dir) {
       rsn <- NULL
     }
     out[[length(out) + 1L]] <- mk(
-      spec$key, spec$label, "limma",
-      "limma moderated log2FC (unshrunken; empirical-Bayes variance)",
-      FALSE, fn, "logFC", "padj", "t", st, rsn,
-      threshold_lfc_column = "logFC"
+      sr$key, sr$label, sr$family, sr$estimate_type,
+      isTRUE(sr$is_shrunken), fn, sr$effect_col,
+      dc_registry_na(sr$padj_col), dc_registry_na(sr$stat_col), st, rsn,
+      threshold_lfc_column = sr$threshold_lfc_column
     )
   }
   out
@@ -356,7 +408,7 @@ dc_direction_info <- function(manifest) {
     deseq2_coefficient = NA_character_, deseq2_contrast = NA_character_,
     coefficient_sign = NA_real_, sign_adjustment_note = NA_character_
   )
-  if (!is.null(method) && identical(method, "two_sample_log2fc_only")) {
+  if (!is.null(method) && identical(method, DC_DESCRIPTIVE_KEY)) {
     base$status <- "skipped"
     base$reason <- "descriptive two-sample log2FC-only mode; no inferential method comparison"
     return(base)
@@ -1324,7 +1376,8 @@ dc_html_report <- function(result, meta, out_dir = NULL, plot_rel = NULL, locale
             as.integer(thr$max_upset_intersections)),
     dc_table_html(result$thresholds_df, caption = "de_comparison_thresholds.tsv"),
     "<h2>LFC column usage per method</h2>",
-    "<p><code>threshold_lfc_column</code> drives significance, overlaps, UpSet intersections and sign disagreements. <code>effect_lfc_column</code> drives log2FC correlations/effect-size summaries. DESeq2+apeglm uses unshrunken <code>log2FoldChange_MLE</code> for thresholds when present; a missing MLE column is recorded as <code>threshold_lfc_fallback=TRUE</code> with the reason in <code>threshold_lfc_note</code> (never silent).</p>",
+    sprintf("<p><code>threshold_lfc_column</code> drives significance, overlaps, UpSet intersections and sign disagreements. <code>effect_lfc_column</code> drives log2FC correlations/effect-size summaries. %s A missing threshold column is recorded as <code>threshold_lfc_fallback=TRUE</code> with the reason in <code>threshold_lfc_note</code> (never silent).</p>",
+            esc(DC_LFC_COLUMN_POLICY_NOTE)),
     dc_table_html(result$lfc_columns, caption = "LFC columns used per method (manifest lfc_columns)"),
     "<h2>Methods overview (including missing methods)</h2>",
     "<p>Missing/skipped methods keep NA counts (never zero). <code>is_shrunken=TRUE</code> marks DESeq2 apeglm-shrunken log2FC; <code>deseq2_mle</code> is the explicit unshrunken fallback. Overview counts (<code>n_significant</code>, up/down, finite LFC) use <code>threshold_lfc_column</code>. Gene IDs are aligned exactly on <code>gene_id</code>; duplicate/empty IDs are explicit errors.</p>",

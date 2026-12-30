@@ -2,6 +2,15 @@
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+_SCRIPTS_DIR = Path(__file__).resolve().parents[1]
+if str(_SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS_DIR))
+
+from de_method_registry import method_specs  # noqa: E402
+
 COMPARE_REPORT_SCHEMA_VERSION = 1
 COMPARE_REPORT_KIND = "rtrans_run_comparison"
 COMPARE_EXPORT_MANIFEST_KIND = "rtrans_run_comparison_export"
@@ -14,62 +23,21 @@ DEFAULT_HTML_MAX_ROWS = 200
 DEFAULT_HTML_GENE_LIST_ROWS = 100
 DEFAULT_HTML_PROBLEM_ROWS = 50
 
+# Canonical DE method metadata is defined once in de_method_registry.json
+# (issue #75); compare_runs must not maintain an independent copy.
 METHOD_SPECS = {
-    "deseq2_apeglm": {
-        "family": "deseq2",
-        "label": "DESeq2 + apeglm",
-        "estimate_type": "apeglm-shrunken log2FC",
-        "is_shrunken": True,
-        "lfc_column": "log2FoldChange",
-        "padj_column": "padj",
-        "inferential": True,
-        "descriptive": False,
-        "table_file": "de_deseq2_apeglm.tsv",
-    },
-    "deseq2_mle": {
-        "family": "deseq2",
-        "label": "DESeq2 (MLE log2FC; unshrunken)",
-        "estimate_type": "MLE log2FC (unshrunken)",
-        "is_shrunken": False,
-        "lfc_column": "log2FoldChange",
-        "padj_column": "padj",
-        "inferential": True,
-        "descriptive": False,
-        "table_file": "de_deseq2_mle.tsv",
-    },
-    "limma_voom": {
-        "family": "limma",
-        "label": "limma-voom",
-        "estimate_type": "limma-voom logFC (unshrunken)",
-        "is_shrunken": False,
-        "lfc_column": "logFC",
-        "padj_column": "padj",
-        "inferential": True,
-        "descriptive": False,
-        "table_file": "de_limma_voom.tsv",
-    },
-    "limma_trend": {
-        "family": "limma",
-        "label": "limma-trend",
-        "estimate_type": "limma-trend logFC (unshrunken)",
-        "is_shrunken": False,
-        "lfc_column": "logFC",
-        "padj_column": "padj",
-        "inferential": True,
-        "descriptive": False,
-        "table_file": "de_limma_trend.tsv",
-    },
-    "two_sample_log2fc_only": {
-        "family": "descriptive",
-        "label": "descriptive two-sample log2FC",
-        "estimate_type": "descriptive log2FC (no p-values)",
-        "is_shrunken": False,
-        "lfc_column": "log2FoldChange",
-        "padj_column": None,
-        "inferential": False,
-        "descriptive": True,
-        "table_file": "de_log2fc_only.tsv",
-    },
+    key: {
+        "family": spec["family"],
+        "label": spec["label"],
+        "estimate_type": spec["estimate_type"],
+        "is_shrunken": bool(spec["is_shrunken"]),
+        "lfc_column": spec["effect_column"],
+        "padj_column": spec.get("padj_column"),
+        "inferential": bool(spec["inferential"]),
+        "descriptive": bool(spec["descriptive"]),
+        "table_file": spec["output_file"],
+    }
+    for key, spec in method_specs().items()
 }
 
 MODEL_FIELDS = [

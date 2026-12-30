@@ -604,8 +604,8 @@ manifest_extra <- list(
   ),
   comparability = list(
     effect_units = "log2FC",
-    supported_inferential_methods = as.list(c("deseq2_apeglm", "deseq2_mle", "limma_voom", "limma_trend")),
-    supported_descriptive_methods = as.list("two_sample_log2fc_only"),
+    supported_inferential_methods = as.list(de_registry_inferential_keys()),
+    supported_descriptive_methods = as.list(de_registry_descriptive_key()),
     rule = "inferential and descriptive models are analysed in separate matrices, heatmaps, clusters, similarity plots and intersections; missing values remain NA",
     fingerprint_schema = "rtrans_cross_model_comparability_v1",
     fingerprint_algorithm = fp_algorithm,

@@ -202,6 +202,9 @@ jobs:
         run: Rscript tests/test_qc_sex_swap.R
       - name: R DE method comparison tests
         run: Rscript tests/test_de_comparison.R
+      - name: R DE method registry drift tests
+        shell: bash -el {0}
+        run: Rscript tests/test_de_method_registry.R
       - name: R localization tests
         run: Rscript tests/test_localization.R
       - name: R report redaction tests
