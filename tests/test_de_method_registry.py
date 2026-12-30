@@ -409,6 +409,7 @@ class DeMethodRegistryConsumerDriftTests(unittest.TestCase):
         for rel in ("reports/model_report.qmd", "reports/summary_report.qmd"):
             text = (ROOT / rel).read_text(encoding="utf-8")
             self.assertIn("de_method_registry.R", text, rel)
+            self.assertIn("rtrans.de_method_registry", text, rel)
             self.assertIn("de_registry_inferential_keys", text, rel)
             for needle in (
                 "de_deseq2_apeglm.tsv",

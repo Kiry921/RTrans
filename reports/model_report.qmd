@@ -99,6 +99,7 @@ slug <- if (!is.null(report_params)) report_params$slug else params$slug
 model <- if (!is.null(report_params)) report_params$model else params$model
 organism_input <- if (!is.null(report_params)) report_params$organism else params$organism
 root <- normalizePath(root_input, winslash = "/", mustWork = TRUE)
+options(rtrans.de_method_registry = file.path(root, "workflow", "scripts", "de_method_registry.json"))
 res <- if (grepl("^(/|[A-Za-z]:)", results_dir)) results_dir else file.path(root, results_dir)
 model_dir <- file.path(res, "models", slug)
 

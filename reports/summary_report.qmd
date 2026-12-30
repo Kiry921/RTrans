@@ -180,6 +180,7 @@ if (file.exists(redaction_helper)) {
   }
   redaction_ctx <- rtrans_redaction_from_report_params(report_params, root)
 }
+options(rtrans.de_method_registry = file.path(root, "workflow", "scripts", "de_method_registry.json"))
 de_registry_helper <- file.path(root, "workflow", "scripts", "de_method_registry.R")
 if (file.exists(de_registry_helper) && !exists("de_registry_load", mode = "function")) {
   source(de_registry_helper, local = FALSE)
