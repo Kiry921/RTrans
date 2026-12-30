@@ -66,6 +66,7 @@ rule gene_lookup:
         out_dir = _root_path(os.path.join(RESULTS, "gene_lookup")),
         organism_b64 = ORGANISM_B64,
         models_b64 = gene_lookup_models_b64(),
+        locale = report_locale(),
         logs = LOGS,
     threads: 1
     resources:
@@ -77,7 +78,7 @@ rule gene_lookup:
     shell:
         """
         mkdir -p {params.logs:q}
-        python3 {params.script:q} --root {params.root:q} --config {params.config:q} --results-dir {params.results_dir:q} --out-dir {params.out_dir:q} --organism-b64 {params.organism_b64:q} --models-b64 {params.models_b64:q} > {log:q} 2>&1
+        python3 {params.script:q} --root {params.root:q} --config {params.config:q} --results-dir {params.results_dir:q} --out-dir {params.out_dir:q} --organism-b64 {params.organism_b64:q} --models-b64 {params.models_b64:q} --locale {params.locale:q} > {log:q} 2>&1
         test -s {output.manifest:q}
         test -s {output.html:q}
         """

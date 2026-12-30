@@ -19,4 +19,5 @@ write_model_report_params(
     organism=snakemake.params.organism_label,
     manifests=snakemake.params.manifests,
     analysis_plan=snakemake.params.analysis_plan,
+    locale=snakemake.params.locale,
 )

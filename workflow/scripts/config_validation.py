@@ -794,6 +794,33 @@ def _validate_cross_model_config(config):
     return errors
 
 
+_SUPPORTED_LOCALES = {"en", "ru"}
+
+
+def _validate_locale_config(config):
+    """Validate locale selection (top-level, ui.locale, reports.locale)."""
+    errors = []
+    if "locale" in config:
+        val = config.get("locale")
+        if not isinstance(val, str) or val not in _SUPPORTED_LOCALES:
+            errors.append("`locale` must be one of: en, ru")
+    for section_key in ("ui", "reports"):
+        if section_key not in config:
+            continue
+        section = config.get(section_key)
+        if not isinstance(section, dict):
+            errors.append(f"`{section_key}` must be a mapping")
+            continue
+        for key in section:
+            if key != "locale":
+                errors.append(f"unknown `{section_key}` configuration key: {key!r}")
+        if "locale" in section:
+            val = section.get("locale")
+            if not isinstance(val, str) or val not in _SUPPORTED_LOCALES:
+                errors.append(f"`{section_key}.locale` must be one of: en, ru")
+    return errors
+
+
 def _validate_dashboard_config(config):
     """Validate optional `dashboard:` options and steps.dashboard flag.
 
@@ -813,10 +840,15 @@ def _validate_dashboard_config(config):
     allowed = {
         "padj_threshold", "lfc_threshold", "max_volcano_points",
         "max_heatmap_genes", "max_geneset_heatmap_rows", "max_table_rows",
+        "locale",
     }
     for key in dash:
         if key not in allowed:
             errors.append(f"unknown `dashboard` configuration key: {key!r}")
+    if "locale" in dash:
+        val = dash.get("locale")
+        if not isinstance(val, str) or val not in _SUPPORTED_LOCALES:
+            errors.append("`dashboard.locale` must be one of: en, ru")
     numbers = {
         "padj_threshold": (0, 1, True),
         "lfc_threshold": (0, None, False),
@@ -1025,11 +1057,15 @@ def _validate_overview_config(config):
     allowed = {
         "padj_threshold", "lfc_threshold", "min_models", "max_gene_findings",
         "max_family_findings", "max_qc_findings", "max_families_embedded",
-        "max_family_members_embedded",
+        "max_family_members_embedded", "locale",
     }
     for key in section:
         if key not in allowed:
             errors.append(f"unknown `overview` configuration key: {key!r}")
+    if "locale" in section:
+        val = section.get("locale")
+        if not isinstance(val, str) or val not in _SUPPORTED_LOCALES:
+            errors.append("`overview.locale` must be one of: en, ru")
     if "padj_threshold" in section:
         val = section["padj_threshold"]
         if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
@@ -3412,6 +3448,12 @@ def validate_workflow_config(
         "name": "preset_config",
         "status": "failed" if len(errors) > preset_before else "passed",
         "detail": preset_detail,
+    })
+    locale_before = len(errors)
+    errors.extend(_validate_locale_config(config))
+    checks.append({
+        "name": "locale_config",
+        "status": "failed" if len(errors) > locale_before else "passed",
     })
     dash_before = len(errors)
     errors.extend(_validate_dashboard_config(config))

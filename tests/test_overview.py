@@ -1319,8 +1319,8 @@ class OverviewTests(unittest.TestCase):
             fam1 = [f for f in fam_findings if f["subject_id"] == "testdb:FAM1"][0]
             self.assertEqual(fam1["evidence"]["n_significant_genes"], 4)
             self.assertEqual(fam1["evidence"]["n_genes_total"], 4)
-            self.assertIn("аннотац", fam1["caveat"])
-            self.assertIn("статистическ", fam1["caveat"])
+            self.assertIn("annotation", fam1["caveat"])
+            self.assertIn("statistical", fam1["caveat"])
             self.assertEqual(fam_findings[0]["subject_id"], "testdb:FAM1")
 
             # findings.tsv / findings.json / manifest counters consistent
@@ -1867,7 +1867,7 @@ class OverviewTests(unittest.TestCase):
                 )
             )
             html = (fx["results"] / "index.html").read_text(encoding="utf-8")
-            self.assertIn("Семейства генов недоступны", html)
+            self.assertIn("Gene families unavailable", html)
 
     def test_analysis_plan_missing_explicit_status(self):
         with tempfile.TemporaryDirectory() as td:

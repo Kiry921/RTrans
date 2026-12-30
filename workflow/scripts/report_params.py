@@ -4,6 +4,7 @@ Large studies cannot pass model/manifest maps as Base64 command-line
 arguments (OS argument length limits).  Snakemake rules write tracked JSON
 parameter files with this module and pass only a short path to Quarto.
 """
+
 from __future__ import annotations
 
 import json
@@ -11,6 +12,7 @@ import os
 import re
 
 from rtrans_core.io import atomic_write_json as _atomic_write_json_core
+from i18n import catalog_relpath, catalog_version, normalize_locale
 
 SCHEMA_VERSION = 1
 SLUG_RE = re.compile(r"^[a-z0-9_]+$")
@@ -44,9 +46,7 @@ def _validate_path(value, field):
 def _validate_schema_version(obj, path=""):
     version = obj.get("schema_version")
     if isinstance(version, bool) or not isinstance(version, int) or version != SCHEMA_VERSION:
-        raise ValueError(
-            f"Report params {path}: schema_version must be integer {SCHEMA_VERSION}"
-        )
+        raise ValueError(f"Report params {path}: schema_version must be integer {SCHEMA_VERSION}")
 
 
 def _validate_manifest_path(value, field):
@@ -109,6 +109,30 @@ def _validate_analysis_plan_summary(obj, kind="model"):
     return obj
 
 
+def _validate_locale_fields(obj, path=""):
+    for key in ("locale", "locale_version", "locale_catalog"):
+        if key not in obj:
+            continue
+        value = obj.get(key)
+        if not isinstance(value, str) or not value.strip() or _CONTROL_RE.search(value):
+            raise ValueError(f"Report params {path}: {key} must be a non-empty string")
+    if "locale" in obj:
+        try:
+            norm = normalize_locale(obj["locale"])
+        except ValueError as exc:
+            raise ValueError(f"Report params {path}: {exc}") from exc
+        if norm != obj["locale"]:
+            raise ValueError(
+                f"Report params {path}: locale must be a canonical base code, got {obj['locale']!r}"
+            )
+    localization = obj.get("localization")
+    if localization is not None:
+        if not isinstance(localization, dict):
+            raise ValueError(f"Report params {path}: localization must be an object")
+        _validate_locale_fields(localization, f"{path}.localization")
+    return obj
+
+
 def validate_model_params(obj):
     if not isinstance(obj, dict):
         raise ValueError("Report params: model params must be a JSON object")
@@ -132,6 +156,7 @@ def validate_model_params(obj):
             raise ValueError(f"Report params: invalid manifest step key {step!r}")
         _validate_manifest_path(path, f"manifests.{step}")
     _validate_analysis_plan_summary(obj.get("analysis_plan"), kind="model")
+    _validate_locale_fields(obj, "model")
     return obj
 
 
@@ -165,9 +190,7 @@ def validate_summary_params(obj):
     if not isinstance(manifests, dict):
         raise ValueError("Report params: `manifests` must be an object slug -> {step: path}")
     if set(manifests.keys()) != set(slugs):
-        raise ValueError(
-            "Report params: `manifests` keys must match the configured model slugs"
-        )
+        raise ValueError("Report params: `manifests` keys must match the configured model slugs")
     for slug, steps in manifests.items():
         if not isinstance(steps, dict):
             raise ValueError(f"Report params: manifests.{slug} must be an object")
@@ -176,19 +199,39 @@ def validate_summary_params(obj):
                 raise ValueError(f"Report params: manifests.{slug}: invalid step key {step!r}")
             _validate_manifest_path(path, f"manifests.{slug}.{step}")
     _validate_analysis_plan_summary(obj.get("analysis_plan"), kind="summary")
+    _validate_locale_fields(obj, "summary")
     return obj
 
 
 def _atomic_write_json(path, payload):
     return str(
         _atomic_write_json_core(
-            path, payload, indent=2, sort_keys=True, default=None,
+            path,
+            payload,
+            indent=2,
+            sort_keys=True,
+            default=None,
         )
     )
 
 
-def write_model_report_params(path, *, root, results_dir, slug, model, organism, manifests,
-                              analysis_plan=None):
+def _locale_metadata(locale):
+    loc = normalize_locale(locale)
+    return {
+        "locale": loc,
+        "locale_version": catalog_version(loc),
+        "locale_catalog": catalog_relpath(loc),
+        "localization": {
+            "locale": loc,
+            "locale_version": catalog_version(loc),
+            "locale_catalog": catalog_relpath(loc),
+        },
+    }
+
+
+def write_model_report_params(
+    path, *, root, results_dir, slug, model, organism, manifests, analysis_plan=None, locale=None
+):
     payload = {
         "schema_version": SCHEMA_VERSION,
         "root": str(root),
@@ -198,14 +241,16 @@ def write_model_report_params(path, *, root, results_dir, slug, model, organism,
         "organism": str(organism),
         "manifests": {str(k): str(v) for k, v in dict(manifests).items()},
     }
+    payload.update(_locale_metadata(locale if locale is not None else "en"))
     if analysis_plan is not None:
         payload["analysis_plan"] = analysis_plan
     validate_model_params(payload)
     return _atomic_write_json(path, payload)
 
 
-def write_summary_report_params(path, *, root, results_dir, models, manifests,
-                                analysis_plan=None):
+def write_summary_report_params(
+    path, *, root, results_dir, models, manifests, analysis_plan=None, locale=None
+):
     model_entries = [{"name": str(m["name"]), "slug": str(m["slug"])} for m in models]
     manifest_map = {
         str(slug): {str(k): str(v) for k, v in dict(steps).items()}
@@ -218,6 +263,7 @@ def write_summary_report_params(path, *, root, results_dir, models, manifests,
         "models": model_entries,
         "manifests": manifest_map,
     }
+    payload.update(_locale_metadata(locale if locale is not None else "en"))
     if analysis_plan is not None:
         payload["analysis_plan"] = analysis_plan
     validate_summary_params(payload)

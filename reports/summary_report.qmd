@@ -1,5 +1,5 @@
 ---
-title: "RTrans: сводный отчёт по моделям"
+title: "RTrans: summary report across models"
 format:
   html:
     toc: true
@@ -51,6 +51,7 @@ read_summary_report_params <- function(path) {
   out <- list(
     root = s1(payload$root, "root"),
     results_dir = s1(payload$results_dir, "results_dir"),
+    locale = if (!is.null(payload$locale)) as.character(payload$locale)[1] else "en",
     models = list(),
     manifests = list()
   )
@@ -110,12 +111,14 @@ if (!is.null(report_params)) {
   results_dir <- report_params$results_dir
   root <- normalizePath(root_input, winslash = "/", mustWork = TRUE)
   res <- if (grepl("^(/|[A-Za-z]:)", results_dir)) results_dir else file.path(root, results_dir)
+  locale_param <- report_params$locale
   models <- report_params$models
   manifest_map <- report_params$manifests
 } else {
   root <- normalizePath(params$root, winslash = "/", mustWork = TRUE)
   results_dir <- params$results_dir
   res <- if (grepl("^(/|[A-Za-z]:)", results_dir)) results_dir else file.path(root, results_dir)
+  locale_param <- NULL
   if (!is.null(params$models_b64) && length(params$models_b64) &&
       nzchar(as.character(params$models_b64)[1]) &&
       requireNamespace("base64enc", quietly = TRUE)) {
@@ -155,6 +158,16 @@ if (!is.null(report_params)) {
     names(manifest_map) <- vapply(models, function(m) m$slug, character(1))
   }
 }
+i18n_file <- file.path(root, "workflow", "scripts", "i18n.R")
+if (!exists("rtrans_t", mode = "function")) {
+  if (!file.exists(i18n_file)) stop("Localization helper not found: ", i18n_file)
+  source(i18n_file)
+}
+cfg_locale <- if (file.exists(file.path(root, "config", "config.yaml"))) {
+  tryCatch(yaml::read_yaml(file.path(root, "config", "config.yaml")), error = function(e) list())
+} else list()
+locale <- rtrans_normalize_locale(if (!is.null(locale_param)) locale_param else rtrans_resolve_locale(cfg_locale))
+locale_meta <- rtrans_locale_metadata(locale)
 read_tsv_safe <- function(path) {
   if (!file.exists(path)) return(NULL)
   tryCatch(data.table::fread(path, data.table = FALSE, check.names = FALSE),
@@ -223,7 +236,15 @@ role <- function(text) {
 }
 ```
 
-## Сводка по моделям
+```{r rtrans-locale-meta, echo=FALSE, results='asis'}
+cat(sprintf(
+  paste0('<div id="rtrans-locale-meta" hidden data-locale="%s" ',
+         'data-locale-version="%s" data-locale-catalog="%s"></div>\n'),
+  locale_meta$locale, locale_meta$locale_version, locale_meta$locale_catalog
+))
+```
+
+## `r rtrans_t("qmd.s.head_models", locale = locale)`
 
 ```{r summary-table, results='asis'}
 rows <- list()
@@ -255,7 +276,7 @@ for (m in models) {
     sig <- d$gene_id[!is.na(d$padj) & d$padj < 0.05 & abs(d$log2FoldChange) >= 1]
     sig_sets[[m$name]] <- sig
     rows[[length(rows) + 1]] <- data.frame(
-      Модель = m$name, Метод = deseq_label, Генов = nrow(d),
+      Model = m$name, Method = deseq_label, Genes = nrow(d),
       `FDR<0.05` = sum(d$padj < 0.05, na.rm = TRUE),
       `FDR<0.05, |log2FC|>=1` = length(sig),
       check.names = FALSE)
@@ -265,7 +286,7 @@ for (m in models) {
   } else NULL
   if (!is.null(v) && nrow(v)) {
     rows[[length(rows) + 1]] <- data.frame(
-      Модель = m$name, Метод = "limma-voom", Генов = nrow(v),
+      Model = m$name, Method = "limma-voom", Genes = nrow(v),
       `FDR<0.05` = sum(v$padj < 0.05, na.rm = TRUE),
       `FDR<0.05, |log2FC|>=1` = sum(v$padj < 0.05 & abs(v$logFC) >= 1, na.rm = TRUE),
       check.names = FALSE)
@@ -278,7 +299,7 @@ for (m in models) {
     fdr_col <- grep("^FDR", names(lg), value = TRUE)[1]
     lfc_col <- grep("^(LogFC|logFC)", names(lg), value = TRUE)[1]
     rows[[length(rows) + 1]] <- data.frame(
-      Модель = m$name, Метод = "legacy (edgeR)", Генов = nrow(lg),
+      Model = m$name, Method = "legacy (edgeR)", Genes = nrow(lg),
       `FDR<0.05` = sum(lg[[fdr_col]] < 0.05, na.rm = TRUE),
       `FDR<0.05, |log2FC|>=1` = sum(lg[[fdr_col]] < 0.05 & abs(lg[[lfc_col]]) >= 1, na.rm = TRUE),
       check.names = FALSE)
@@ -288,25 +309,25 @@ for (m in models) {
   } else NULL
   if (is.null(d) && is.null(v) && is.null(lg) && !is.null(lf) && nrow(lf)) {
     rows[[length(rows) + 1]] <- data.frame(
-      Модель = m$name, Метод = "log2FC only (2 образца)", Генов = nrow(lf),
+      Model = m$name, Method = rtrans_t("qmd.s35", locale = locale), Genes = nrow(lf),
       `FDR<0.05` = "—", `FDR<0.05, |log2FC|>=1` = "—",
       check.names = FALSE)
   }
 }
 if (length(rows)) {
-  show_table(do.call(rbind, rows), caption = "Сводка дифференциальной экспрессии")
+  show_table(do.call(rbind, rows), caption = rtrans_t("qmd.s36", locale = locale))
 } else {
-  cat("Результаты DE пока отсутствуют.\n")
+  cat(rtrans_t("qmd.s37", locale = locale))
 }
 dc_any <- any(vapply(models, function(m) {
   "de_comparison" %in% names(model_minfo(m$slug))
 }, logical(1)))
 if (dc_any) {
-  cat("\n**Сравнение DE-методов (`de_comparison`):** согласие DESeq2/limma-voom/limma-trend на одних и тех же образцах не является независимой валидацией — все методы используют одни и те же counts, образцы, дизайн и проверяемый эффект и различаются только оценщиком; MLE и shrunken (apeglm) оценки различаются явно (`is_shrunken`). Подробности, пороги и UpSet-пересечения — в `de_comparison.html` / `de_comparison.manifest.json` каждой модели.\n\n")
+  cat(rtrans_t("qmd.s38", locale = locale))
 }
 ```
 
-## Пересечение значимых генов (UpSet)
+## `r rtrans_t("qmd.s.head_upset", locale = locale)`
 
 ```{r upset, fig.width=11, fig.height=6.5}
 sig_sets <- sig_sets[lengths(sig_sets) > 0]
@@ -328,8 +349,8 @@ if (length(sig_sets) >= 2) {
     p <- ggplot2::ggplot(df, ggplot2::aes(x = sets)) +
       ggplot2::geom_bar() +
       ggupset::scale_x_upset(order_by = "degree", n_intersections = 20) +
-      ggplot2::labs(x = "Комбинации моделей", y = "Число генов",
-                    title = "Пересечение генов: DESeq2 FDR<0.05 и |log2FC|>=1") +
+      ggplot2::labs(x = rtrans_t("qmd.s39", locale = locale), y = rtrans_t("qmd.s40", locale = locale),
+                    title = rtrans_t("qmd.s41", locale = locale)) +
       ggplot2::theme_bw(base_size = 10) +
       ggplot2::theme(axis.text.x = ggplot2::element_text(angle = 0, size = 8),
                      plot.margin = ggplot2::margin(8, 16, 8, 8))
@@ -339,11 +360,11 @@ if (length(sig_sets) >= 2) {
                                   sets = vapply(membership, paste, character(1), collapse = ";"))))
   }
 } else {
-  cat("Недостаточно моделей со значимыми генами DESeq2 для построения UpSet-диаграммы.\n")
+  cat(rtrans_t("qmd.s42", locale = locale))
 }
 ```
 
-## fgsea: топ-пути по моделям
+## `r rtrans_t("qmd.s.head_fgsea", locale = locale)`
 
 ```{r fgsea-find, echo=FALSE}
 fg_collection <- NULL
@@ -356,7 +377,7 @@ for (m in models) {
 cand <- unique(cand)
 if (length(cand)) {
   fg_collection <- if ("H" %in% cand) "H" else sort(cand)[1]
-  if (length(cand) > 1) cat(sprintf("Показана коллекция `%s` (доступны: %s).\n", fg_collection, paste(cand, collapse = ", ")))
+  if (length(cand) > 1) cat(sprintf(rtrans_t("qmd.s43", locale = locale), fg_collection, paste(cand, collapse = ", ")))
 }
 ```
 
@@ -400,7 +421,7 @@ if (!is.null(fg_collection)) {
     for (cn in colnames(padj_mat)) {
       show_df[[cn]] <- formatC(padj_mat[top, cn], format = "e", digits = 2)
     }
-    show_table(show_df, caption = sprintf("padj fgsea (%s): 15 наборов с минимальным padj", fg_collection))
+    show_table(show_df, caption = sprintf(rtrans_t("qmd.s44", locale = locale), fg_collection))
 
     if (requireNamespace("pheatmap", quietly = TRUE) && ncol(nes_mat) >= 1) {
       m_nes <- nes_mat[top, , drop = FALSE]
@@ -411,7 +432,7 @@ if (!is.null(fg_collection)) {
       rownames(m_nes) <- rn
       pheatmap::pheatmap(
         m_nes, cluster_cols = ncol(m_nes) > 1, cluster_rows = FALSE,
-        main = sprintf("NES fgsea (%s), топ-15 наборов", fg_collection),
+        main = sprintf(rtrans_t("qmd.s45", locale = locale), fg_collection),
         color = colorRampPalette(c("#2166ac", "white", "#b2182b"))(101),
         breaks = seq(-3, 3, length.out = 102),
         border_color = "grey85",
@@ -421,14 +442,14 @@ if (!is.null(fg_collection)) {
         silent = FALSE)
     }
   } else {
-    cat("Результаты fgsea отсутствуют.\n")
+    cat(rtrans_t("qmd.s46", locale = locale))
   }
 } else {
-  cat("Результаты fgsea отсутствуют.\n")
+  cat(rtrans_t("qmd.s46", locale = locale))
 }
 ```
 
-## Доступные шаги по моделям
+## `r rtrans_t("qmd.s.head_steps", locale = locale)`
 
 ```{r analysis_plan, results='asis'}
 if (!is.null(report_params) && !is.null(report_params$analysis_plan)) {
@@ -442,21 +463,21 @@ if (!is.null(report_params) && !is.null(report_params$analysis_plan)) {
             if (!is.null(org$code)) as.character(org$code) else "?",
             if (!is.null(org$legacy)) as.character(org$legacy) else "?")
   } else "-"
-  cat(sprintf("\nПлан анализа (`analysis_plan`, schema v%s; организм %s): включено шагов — %d; пропущено — %d. Включённые шаги: %s.\n\n",
+  cat(sprintf(rtrans_t("qmd.s47", locale = locale),
               if (!is.null(pl$schema_version)) as.character(pl$schema_version) else "?",
               org_txt, length(en), if (is.null(sk)) 0L else length(sk),
               if (length(en)) paste(en, collapse = ", ") else "-"))
   if (!is.null(sk) && length(sk)) {
     ptab <- do.call(rbind, lapply(sk, function(x) data.frame(
-      `Шаг` = if (!is.null(x$step)) as.character(x$step) else "",
-      `Причина` = if (!is.null(x$code)) as.character(x$code) else "",
-      `Детали` = if (!is.null(x$detail)) as.character(x$detail) else "",
+      `Step` = if (!is.null(x$step)) as.character(x$step) else "",
+      `Reason` = if (!is.null(x$code)) as.character(x$code) else "",
+      `Details` = if (!is.null(x$detail)) as.character(x$detail) else "",
       check.names = FALSE)))
-    show_table(ptab, caption = "Шаги, пропущенные планом анализа (skip reasons)")
+    show_table(ptab, caption = rtrans_t("qmd.s48", locale = locale))
   }
   if (!is.null(pl$paired)) {
     pr <- pl$paired
-    cat(sprintf("\n**Paired/repeated-measures дизайн:** subject_column = `%s`; condition_column = `%s`; design = `%s`; subject_effect = `%s`. Субъекты моделируются как категориальный фиксированный эффект; парные контрасты проверяют within-subject эффекты условия/времени; случайные/блочные эффекты (например, limma duplicateCorrelation) не поддерживаются. Диагностика (missing pairs, дубликаты, конфаундинг субъекта) — в `qc/paired_*.tsv`, `qc/design_rank.tsv` и манифестах modern_de.\n",
+    cat(sprintf(rtrans_t("qmd.s49", locale = locale),
                 if (!is.null(pr$subject_column)) as.character(pr$subject_column) else "?",
                 if (!is.null(pr$condition_column)) as.character(pr$condition_column) else "—",
                 if (!is.null(pr$design)) as.character(pr$design) else "auto",
@@ -474,18 +495,18 @@ for (m in models) {
     parts <- vapply(steps, function(k) {
       n_ok <- length(mi[[k]]$files)
       n_bad <- length(mi[[k]]$invalid)
-      sprintf("%s (%d%s)", k, n_ok, if (n_bad > 0) sprintf(", %d недоступно", n_bad) else "")
+      sprintf("%s (%d%s)", k, n_ok, if (n_bad > 0) sprintf(rtrans_t("qmd.s50", locale = locale), n_bad) else "")
     }, character(1))
     paste(parts, collapse = ", ")
   } else "—"
-  tab[[m$slug]] <- data.frame(Модель = m$name,
-                              Шаги = if (nzchar(show_steps)) show_steps else "—",
+  tab[[m$slug]] <- data.frame(Model = m$name,
+                              Steps = if (nzchar(show_steps)) show_steps else "—",
                               check.names = FALSE)
 }
-if (length(tab)) show_table(do.call(rbind, tab), caption = "Шаги и число валидных файлов из манифестов (шаги текущей конфигурации)")
+if (length(tab)) show_table(do.call(rbind, tab), caption = rtrans_t("qmd.s51", locale = locale))
 ```
 
-## Excel-книги DE и профилей экспрессии (`de_excel`)
+## `r rtrans_t("qmd.s.head_excel", locale = locale)`
 
 ```{r de_excel_joint, results='asis'}
 xe_path <- file.path(res, "de_excel", "de_excel.manifest.json")
@@ -495,7 +516,7 @@ if (file.exists(xe_path)) {
   if (!is.null(xe)) {
     xe_detail <- if (!is.null(xe$status_detail)) as.character(xe$status_detail)[1] else ""
     xe_thr <- if (is.list(xe$thresholds)) xe$thresholds else list()
-    cat(sprintf("\nСовместная Excel-книга (`de_excel/de_excel.xlsx`, Python/xlsxwriter, без R): статус **%s**%s. Пороги: padj < %s, |log2FC| >= %s. Листы Top-N: %s. Описательные two-sample модели помечены `descriptive; no p-values` и не смешиваются с инференциальными; отсутствующие значения — явные `NA`.\n\n",
+    cat(sprintf(rtrans_t("qmd.s52", locale = locale),
                 if (!is.null(xe$status)) as.character(xe$status) else "?",
                 if (nzchar(xe_detail)) paste0(" (", xe_detail, ")") else "",
                 if (!is.null(xe_thr$padj_threshold)) as.character(xe_thr$padj_threshold) else "?",
@@ -503,11 +524,11 @@ if (file.exists(xe_path)) {
                 if (!is.null(xe$top_n)) paste(vapply(xe$top_n, function(x) if (!is.null(x$sheet_name)) as.character(x$sheet_name) else "?", character(1)), collapse = ", ") else "—"))
   }
 } else {
-  cat("\nСовместная Excel-книга `de_excel/de_excel.xlsx` отсутствует (шаг не запускался или отключён `steps.de_excel`).\n\n")
+  cat(rtrans_t("qmd.s53", locale = locale))
 }
 ```
 
-## Межмодельный анализ (`cross_model`)
+## `r rtrans_t("qmd.s.head_cross", locale = locale)`
 
 ```{r cross_model, results='asis'}
 cm_manifest_path <- file.path(res, "cross_model", "cross_model.manifest.json")
@@ -515,7 +536,7 @@ if (file.exists(cm_manifest_path)) {
   cm <- tryCatch(jsonlite::fromJSON(cm_manifest_path, simplifyVector = FALSE),
                  error = function(e) NULL)
   if (!is.null(cm)) {
-    cat(sprintf("\nСтатус межмодельного шага: **%s**. Инференциальных моделей: %s; описательных two-sample: %s; недоступных: %s. Порог значимости: padj &le; %s, |log2FC| &ge; %s. Отдельный отчёт: `cross_model/cross_model.html`.\n\n",
+    cat(sprintf(rtrans_t("qmd.s54", locale = locale),
                 if (!is.null(cm$status)) as.character(cm$status) else "?",
                 if (!is.null(cm$n_models_inferential)) as.character(cm$n_models_inferential) else "0",
                 if (!is.null(cm$n_models_descriptive)) as.character(cm$n_models_descriptive) else "0",
@@ -524,30 +545,30 @@ if (file.exists(cm_manifest_path)) {
                 if (!is.null(cm$thresholds$lfc_threshold)) as.character(cm$thresholds$lfc_threshold) else "?"))
     if (length(cm$warnings)) {
       wdf <- do.call(rbind, lapply(cm$warnings, function(w) data.frame(
-        `Код` = if (!is.null(w$warning_code)) as.character(w$warning_code) else "",
-        `Уровень` = if (!is.null(w$severity)) as.character(w$severity) else "",
-        `Объект` = if (!is.null(w$target)) as.character(w$target) else "",
-        `Сообщение` = if (!is.null(w$message)) as.character(w$message) else "",
+        `Code` = if (!is.null(w$warning_code)) as.character(w$warning_code) else "",
+        `Level` = if (!is.null(w$severity)) as.character(w$severity) else "",
+        `Target` = if (!is.null(w$target)) as.character(w$target) else "",
+        `Message` = if (!is.null(w$message)) as.character(w$message) else "",
         check.names = FALSE)))
-      show_table(wdf, caption = "Предупреждения и ограничения cross-model анализа")
+      show_table(wdf, caption = rtrans_t("qmd.s55", locale = locale))
     }
     if (!is.null(cm$comparability$fingerprint_schema)) {
-      cat(sprintf("\nФингерпринт сопоставимости: `%s` (алгоритм `%s`); политика пар: **%s**. Полные компоненты и флаги пар — в `cross_model/model_summary.tsv`, `similarity_*.tsv`, `pairwise_overlap.tsv` и `cross_model/cross_model.html`.\n",
+      cat(sprintf(rtrans_t("qmd.s56", locale = locale),
                   as.character(cm$comparability$fingerprint_schema),
                   if (!is.null(cm$comparability$fingerprint_algorithm)) as.character(cm$comparability$fingerprint_algorithm) else "?",
                   if (!is.null(cm$comparability$pair_policy)) as.character(cm$comparability$pair_policy) else "?"))
     }
     if (!is.null(cm$geneset_status)) {
-      cat(sprintf("\nГенные наборы: %s.\n", as.character(cm$geneset_status)))
+      cat(sprintf(rtrans_t("qmd.s57", locale = locale), as.character(cm$geneset_status)))
     }
-    cat("\nОписательные two-sample сравнения (`two_sample_log2fc_only`) не смешиваются с инференциальными моделями: матрицы, кластеры, similarity-графики и пересечения значимых генов строятся раздельно.\n")
+    cat(rtrans_t("qmd.s58", locale = locale))
   }
 } else {
-  cat("\nМанифест `cross_model/cross_model.manifest.json` отсутствует (шаг не запускался или отключён `steps.cross_model`).\n")
+  cat(rtrans_t("qmd.s59", locale = locale))
 }
 ```
 
-## Поиск и карточка гена (`gene_lookup`)
+## `r rtrans_t("qmd.s.head_gene", locale = locale)`
 
 ```{r gene_lookup, results='asis'}
 gl_manifest_path <- file.path(res, "gene_lookup", "gene_lookup.manifest.json")
@@ -556,34 +577,36 @@ if (file.exists(gl_manifest_path) && file.exists(gl_html_path)) {
   gl <- tryCatch(jsonlite::fromJSON(gl_manifest_path, simplifyVector = FALSE),
                  error = function(e) NULL)
   if (!is.null(gl)) {
-    cat(sprintf("\nОтдельный offline-отчёт поиска по генам: [gene_lookup/gene_lookup.html](../gene_lookup/gene_lookup.html). Статус: **%s**. Проиндексировано генов: %s; моделей: %s; генов с DE-оценками: %s; генов с WGCNA: %s. Поиск по стабильному ID/символу/алиасу/Entrez; неоднозначные совпадения показывают список кандидатов, неизвестные запросы — явное «not found», описательные two-sample результаты не маскируются под инференциальные. Структурированные таблицы и provenance: `gene_lookup/gene_index.tsv`, `gene_lookup/manifest`.\n\n",
+    cat(sprintf(rtrans_t("qmd.s60", locale = locale),
                 if (!is.null(gl$status)) as.character(gl$status) else "?",
                 if (!is.null(gl$n_genes)) as.character(gl$n_genes) else "?",
                 if (!is.null(gl$models)) as.character(length(gl$models)) else "?",
                 if (!is.null(gl$n_genes_with_any_de)) as.character(gl$n_genes_with_any_de) else "?",
                 if (!is.null(gl$n_genes_with_wgcna)) as.character(gl$n_genes_with_wgcna) else "?"))
     if (!is.null(gl$status_detail) && nzchar(as.character(gl$status_detail))) {
-      cat(sprintf("\nДетали статуса: %s.\n", as.character(gl$status_detail)))
+      cat(sprintf(rtrans_t("qmd.s61", locale = locale), as.character(gl$status_detail)))
     }
     if (length(gl$warnings)) {
       gwdf <- do.call(rbind, lapply(gl$warnings, function(w) data.frame(
-        `Код` = if (!is.null(w$warning_code)) as.character(w$warning_code) else if (!is.null(w$code)) as.character(w$code) else "",
-        `Объект` = if (!is.null(w$target)) as.character(w$target) else "",
-        `Сообщение` = if (!is.null(w$message)) as.character(w$message) else "",
+        `Code` = if (!is.null(w$warning_code)) as.character(w$warning_code) else if (!is.null(w$code)) as.character(w$code) else "",
+        `Target` = if (!is.null(w$target)) as.character(w$target) else "",
+        `Message` = if (!is.null(w$message)) as.character(w$message) else "",
         check.names = FALSE)))
-      show_table(gwdf, caption = "Предупреждения gene_lookup (недоступные/отсутствующие источники)")
+      show_table(gwdf, caption = rtrans_t("qmd.s62", locale = locale))
     }
   }
 } else {
-  cat("\nМанифест/HTML `gene_lookup/gene_lookup.manifest.json` / `gene_lookup/gene_lookup.html` отсутствует (шаг не запускался или отключён `steps.gene_lookup`).\n")
+  cat(rtrans_t("qmd.s63", locale = locale))
 }
 ```
 
-## Интерактивный офлайн-дашборд
+## `r rtrans_t("qmd.s.head_dash", locale = locale)`
 
-Результаты также доступны в самодостаточном офлайн-дашборде (без запущенного R/Quarto-сервера, без внешних CDN): [открыть `dashboard.html`](../dashboard/dashboard.html) и [машиночитаемые данные `dashboard_data.json`](../dashboard/dashboard_data.json). Дашборд строится шагом `dashboard` (`steps.dashboard: true` по умолчанию, цель `dashboard_all` включена в `all`) только из активных манифестов и объявленных в них файлов; отсутствующие/пропущенные методы и `NA` показываются явно, descriptive two-sample модели отделены от inferential. При отключённом JavaScript доступна статическая версия на той же странице, а при `steps.dashboard: false` ссылка ведёт на не созданный файл — проверяйте `results/dashboard/dashboard.manifest.json`.
+`r rtrans_t("qmd.s.para_dashboard", locale = locale)`
 
-## Анализ выживаемости с явными метаданными событий и цензурирования (`survival`)
+<!-- localized links: ../dashboard/dashboard.html ../dashboard/dashboard_data.json ../gene_lookup/gene_lookup.html ../cross_model/cross_model.html ../survival/survival.html ../time_course/ ../time_course/time_course.html time_course: steps.time_course de_excel.xlsx Top- descriptive; no p-values -->
+
+## `r rtrans_t("qmd.s.head_surv", locale = locale)`
 
 ```{r survival, results='asis'}
 sv_manifest_path <- file.path(res, "survival", "survival.manifest.json")
@@ -592,7 +615,7 @@ if (file.exists(sv_manifest_path) && file.exists(sv_html_path)) {
   sv <- tryCatch(jsonlite::fromJSON(sv_manifest_path, simplifyVector = FALSE),
                  error = function(e) NULL)
   if (!is.null(sv)) {
-    cat(sprintf("\nОтдельный отчёт time-to-event анализа: [survival/survival.html](../survival/survival.html). Статус: **%s**. Единицы времени: %s; колонка времени: `%s`; колонка события: `%s`; явные коды события: %s; явные коды цензурирования: %s. Валидных записей для генного анализа: %s из %s; событий: %s; цензурировано: %s; проблем метаданных: %s. Протестировано генов: %s; значимых по BH FDR &le; %s: %s.\n\n",
+    cat(sprintf(rtrans_t("qmd.s64", locale = locale),
                 if (!is.null(sv$status)) as.character(sv$status) else "?",
                 if (!is.null(sv$time_unit)) as.character(sv$time_unit) else "?",
                 if (!is.null(sv$config$time_column)) as.character(sv$config$time_column) else "?",
@@ -607,22 +630,22 @@ if (file.exists(sv_manifest_path) && file.exists(sv_html_path)) {
                 if (!is.null(sv$gene_summary$n_genes_tested)) as.character(sv$gene_summary$n_genes_tested) else "?",
                 if (!is.null(sv$thresholds$padj_cutoff)) as.character(sv$thresholds$padj_cutoff) else "?",
                 if (!is.null(sv$gene_summary$n_significant)) as.character(sv$gene_summary$n_significant) else "?"))
-    cat("\nМодель: раздельные Cox PH модели для каждого гена (log2(CPM+1), HR на 1 единицу, Wald CI и p-value, BH FDR по всем протестированным генам); опциональный групповой log-rank/Kaplan-Meier — только для заранее заданного `group_column`. Статус события выводится только из явных кодов; длительность follow-up никогда не трактуется как событие; конфликтующие/неполные записи исключаются и перечислены в `survival/survival_issues.tsv`. Допущения (пропорциональные риски, независимое цензурирование, отсутствие левого усечения/конкурирующих рисков), диагностика (events-per-variable, сходимость, separation, cox.zph для top-генов), неопределённость (CI) и мультипликативность (BH FDR) описаны в `survival/survival_methods.tsv`, `survival/survival.html` и манифесте. Ассоциации не являются причинными; time-to-event анализ отделён от обычных моделей «экспрессия ~ числовой предиктор».\n\n")
+    cat(rtrans_t("qmd.s65", locale = locale))
     if (length(sv$warnings)) {
       swdf <- do.call(rbind, lapply(sv$warnings, function(w) data.frame(
-        `Код` = if (!is.null(w$code)) as.character(w$code) else "",
-        `Уровень` = if (!is.null(w$severity)) as.character(w$severity) else "",
-        `Сообщение` = if (!is.null(w$message)) as.character(w$message) else "",
+        `Code` = if (!is.null(w$code)) as.character(w$code) else "",
+        `Level` = if (!is.null(w$severity)) as.character(w$severity) else "",
+        `Message` = if (!is.null(w$message)) as.character(w$message) else "",
         check.names = FALSE)))
-      show_table(swdf, caption = "Предупреждения и ограничения survival-анализа")
+      show_table(swdf, caption = rtrans_t("qmd.s66", locale = locale))
     }
   }
 } else {
-  cat("\nМанифест/HTML `survival/survival.manifest.json` / `survival/survival.html` отсутствует (шаг не запускался, не сконфигурирован блок `survival:` или отключён `steps.survival`).\n")
+  cat(rtrans_t("qmd.s67", locale = locale))
 }
 ```
 
-## Анализ временных рядов / time-course с явными метаданными времени (`time_course`)
+## `r rtrans_t("qmd.s.head_tc", locale = locale)`
 
 ```{r time_course, results='asis'}
 tc_manifest_path <- file.path(res, "time_course", "time_course.manifest.json")
@@ -633,7 +656,7 @@ if (file.exists(tc_manifest_path) && (file.exists(tc_html_path) || file.exists(t
                  error = function(e) NULL)
   if (!is.null(tc)) {
     tc_link_file <- if (file.exists(tc_traj_html_path)) "time_course_trajectories.html" else "time_course.html"
-    cat(sprintf("\nОтдельный отчёт time-course/траекторий: [time_course/%s](../time_course/%s). Статус: **%s**. Колонка времени: `%s`; единицы: `%s`; модель тренда: `%s` (spline_df=%s); гипотезы: %s. Валидных для моделей записей: %s из %s; наблюдаемых точек времени: %s; упорядоченных: %s; пропущенных: %s; разреженных: %s; повторных субъектов: %s; групп: %s. Проблемы метаданных/расписания: %s.\n\n",
+    cat(sprintf(rtrans_t("qmd.s68", locale = locale),
                 tc_link_file, tc_link_file,
                 if (!is.null(tc$status)) as.character(tc$status) else "?",
                 if (!is.null(tc$config$time_column)) as.character(tc$config$time_column) else "?",
@@ -650,18 +673,18 @@ if (file.exists(tc_manifest_path) && (file.exists(tc_html_path) || file.exists(t
                 if (!is.null(tc$metadata_summary$n_repeated_subjects)) as.character(tc$metadata_summary$n_repeated_subjects) else "?",
                 if (!is.null(tc$metadata_summary$n_groups)) as.character(tc$metadata_summary$n_groups) else "?",
                 if (!is.null(tc$metadata_summary$n_issues)) as.character(tc$metadata_summary$n_issues) else "?"))
-    cat("\nГипотезы: общий тренд `time_effect` (линейный по фактическим числовым значениям времени или natural spline), `group_by_time` (различие трендов групп относительно явной reference-группы), `within_subject_time_effect` (тренд с fixed subject effects; согласовано с `paired.subject_column` из issue #22, без random/mixed моделей), `timepoint_contrasts` (последующие точки против первой упорядоченной наблюдаемой). Экспрессия: log2(CPM+1); OLS с явными design matrix, partial t/F тестами и BH FDR внутри семейства гипотезы (включая gene x contrast); постоянные/неоценимые гены имеют явные статусы и NA p-value. Траектории показывают средние/медианы с t-based CI и явно помечают sparse/missing timepoints; пропуски не импутируются, приглаженные/нерегулярные расписания используют фактические значения времени. Ограничения и допущения описаны в `time_course/time_course_methods.tsv`, `time_course/time_course.html` и манифесте.\n\n")
+    cat(rtrans_t("qmd.s69", locale = locale))
     if (length(tc$warnings)) {
       twdf <- do.call(rbind, lapply(tc$warnings, function(w) data.frame(
-        `Код` = if (!is.null(w$code)) as.character(w$code) else "",
-        `Уровень` = if (!is.null(w$severity)) as.character(w$severity) else "",
-        `Сообщение` = if (!is.null(w$message)) as.character(w$message) else "",
+        `Code` = if (!is.null(w$code)) as.character(w$code) else "",
+        `Level` = if (!is.null(w$severity)) as.character(w$severity) else "",
+        `Message` = if (!is.null(w$message)) as.character(w$message) else "",
         check.names = FALSE)))
-      show_table(twdf, caption = "Предупреждения и ограничения time-course анализа")
+      show_table(twdf, caption = rtrans_t("qmd.s70", locale = locale))
     }
   }
 } else {
-  cat("\nМанифест/HTML `time_course/time_course.manifest.json` / `time_course/time_course.html` отсутствует (шаг не запускался, не сконфигурирован блок `time_course:` или отключён `steps.time_course`).\n")
+  cat(rtrans_t("qmd.s71", locale = locale))
 }
 ```
 

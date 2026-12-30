@@ -20,6 +20,19 @@ if (!exists("design_matrix_info", mode = "function")) {
   rm(.design_spec_path)
 }
 
+# Shared localization helper (issue #50): en default, ru selectable.
+if (!exists("rtrans_t", mode = "function")) {
+  .i18n_path <- if (exists("root", inherits = TRUE)) {
+    file.path(root, "workflow", "scripts", "i18n.R")
+  } else {
+    file.path("workflow", "scripts", "i18n.R")
+  }
+  if (file.exists(.i18n_path)) {
+    source(.i18n_path, local = FALSE)
+  }
+  rm(.i18n_path)
+}
+
 parse_cli <- function(argv = commandArgs(trailingOnly = TRUE)) {
   out <- list()
   i <- 1L

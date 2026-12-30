@@ -1,8 +1,10 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="__LOCALE__">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="rtrans-locale" content="__LOCALE__">
+<meta name="rtrans-locale-version" content="__LOCALE_VERSION__">
 <title>__TITLE__</title>
 <style>
 :root {
@@ -126,87 +128,87 @@ summary { cursor: pointer; font-weight: 600; }
 <noscript><style>.interactive-only { display: none !important; }</style></noscript>
 </head>
 <body>
-<a class="skip-link" href="#main">Перейти к содержимому</a>
+<a class="skip-link" href="#main">__T_seg.s001__</a>
 <header class="page-header">
-  <h1>RTrans — офлайн-интерактивный дашборд результатов</h1>
-  <p id="subtitle" class="muted">Самодостаточная страница без R-сервера, CDN и внешних ресурсов; работает из file://.</p>
-  <p id="overview-badge" class="badge" role="status" aria-live="polite">Загрузка данных…</p>
+  <h1>__T_seg.s002__</h1>
+  <p id="subtitle" class="muted">__T_seg.s003__</p>
+  <p id="overview-badge" class="badge" role="status" aria-live="polite">__T_seg.s004__</p>
 </header>
-<nav class="toc" aria-label="Разделы дашборда">
+<nav class="toc" aria-label="__T_seg.s060__">
   <ul>
-    <li><a href="#overview">Обзор</a></li>
-    <li><a href="#linked">Выбор модели/метода</a></li>
-    <li><a href="#gene-search">Поиск генов</a></li>
-    <li><a href="#models">Модели</a></li>
-    <li><a href="#de">DE-таблица</a></li>
+    <li><a href="#overview">__T_seg.s005__</a></li>
+    <li><a href="#linked">__T_seg.s006__</a></li>
+    <li><a href="#gene-search">__T_seg.s007__</a></li>
+    <li><a href="#models">__T_seg.s008__</a></li>
+    <li><a href="#de">__T_seg.s009__</a></li>
     <li><a href="#volcano">Volcano</a></li>
     <li><a href="#heatmap">Heatmap</a></li>
     <li><a href="#qc">QC</a></li>
-    <li><a href="#genesets">Генные наборы</a></li>
+    <li><a href="#genesets">__T_seg.s010__</a></li>
     <li><a href="#cross-model">Cross-model</a></li>
-    <li><a href="#tables">Все таблицы</a></li>
-    <li><a href="#links">Ссылки</a></li>
-    <li><a href="#static-fallback">Статическая версия</a></li>
+    <li><a href="#tables">__T_seg.s011__</a></li>
+    <li><a href="#links">__T_seg.s012__</a></li>
+    <li><a href="#static-fallback">__T_seg.s013__</a></li>
   </ul>
 </nav>
 <noscript>
-  <p class="noscript-note">JavaScript отключён: интерактивные элементы управления скрыты, ниже показана предрендеренная статическая версия данных и локальные ссылки. Полные загруженные данные также лежат в <code>dashboard_data.json</code>.</p>
+  <p class="noscript-note">__T_seg.s014__<code>dashboard_data.json</code>.</p>
 </noscript>
 <main id="main">
   <section id="overview" class="panel">
-    <h2>Обзор</h2>
+    <h2>__T_seg.s005__</h2>
     <div id="overview-cards" class="cards interactive-only"></div>
     <div id="overview-truncation" class="interactive-only" role="status" aria-live="polite"></div>
     <div id="overview-issues" class="interactive-only"></div>
-    <h3>Шаги плана анализа</h3>
+    <h3>__T_seg.s015__</h3>
     <div id="overview-steps" class="interactive-only"></div>
   </section>
 
   <section id="linked" class="panel">
-    <h2>Связанный выбор модели и DE-метода</h2>
+    <h2>__T_seg.s016__</h2>
     <div class="controls interactive-only">
-      <label for="model-select">Модель</label>
-      <select id="model-select" aria-label="Выбранная модель"></select>
-      <label for="method-select">DE-метод</label>
-      <select id="method-select" aria-label="Выбранный DE-метод"></select>
+      <label for="model-select">__T_seg.s017__</label>
+      <select id="model-select" aria-label="__T_seg.s061__"></select>
+      <label for="method-select">__T_seg.s018__</label>
+      <select id="method-select" aria-label="__T_seg.s062__"></select>
     </div>
-    <p class="help interactive-only">Переключение модели/метода обновляет DE-таблицу, volcano и heatmap одновременно. Descriptive two-sample модели явно отделены от inferential.</p>
+    <p class="help interactive-only">__T_seg.s019__</p>
     <div id="model-details" class="details-box interactive-only" aria-live="polite"></div>
   </section>
 
   <section id="gene-search" class="panel">
-    <h2>Глобальный поиск генов</h2>
-    <p class="help">Поиск по <strong>всем</strong> строкам объявленных DE-таблиц (не только по загруженным в просмотрщик первым строкам). Точное совпадение gene_id/символа показывается первым, затем префиксы и подстроки; версионный суффикс (например, <code>.9</code> у Ensembl ID) сопоставляется безопасно. Текущая DE-таблица ниже может быть усечена лимитом — для полного набора используйте этот поиск и карточку <code>gene_lookup</code>.</p>
+    <h2>__T_seg.s020__</h2>
+    <p class="help">__T_seg.s021__<strong>__T_seg.s022__</strong>__T_seg.s023__<code>.9</code>__T_seg.s024__<code>gene_lookup</code>.</p>
     <div class="controls interactive-only">
-      <label for="gene-search-input">gene_id или символ</label>
-      <input id="gene-search-input" type="search" placeholder="например, ENSG00000171862 или TP53" autocomplete="off" spellcheck="false">
-      <button type="button" id="gene-search-button">Найти</button>
+      <label for="gene-search-input">__T_seg.s025__</label>
+      <input id="gene-search-input" type="search" placeholder="__T_seg.s063__" autocomplete="off" spellcheck="false">
+      <button type="button" id="gene-search-button">__T_seg.s026__</button>
     </div>
     <p id="gene-search-status" class="status-line" role="status" aria-live="polite"></p>
-    <div id="gene-search-results" class="table-scroll interactive-only" role="region" aria-label="Результаты глобального поиска генов" tabindex="0"></div>
-    <noscript><p>Интерактивный поиск требует JavaScript. Полный индекс генов доступен в <code>gene_lookup/gene_index.tsv</code> и через <a href="../gene_lookup/gene_lookup.html">gene_lookup.html</a>.</p></noscript>
+    <div id="gene-search-results" class="table-scroll interactive-only" role="region" aria-label="__T_seg.s064__" tabindex="0"></div>
+    <noscript><p>__T_seg.s027__<code>gene_lookup/gene_index.tsv</code>__T_seg.s028__<a href="../gene_lookup/gene_lookup.html">gene_lookup.html</a>.</p></noscript>
   </section>
 
   <section id="models" class="panel">
-    <h2>Таблица моделей</h2>
+    <h2>__T_seg.s029__</h2>
     <div id="models-table-view" class="table-view interactive-only">
       <div class="table-controls">
-        <label for="models-search">Поиск</label>
-        <input id="models-search" type="search" placeholder="поиск по всем колонкам" autocomplete="off">
-        <label for="models-filter-column">Фильтр по колонке</label>
+        <label for="models-search">__T_seg.s030__</label>
+        <input id="models-search" type="search" placeholder="__T_seg.s065__" autocomplete="off">
+        <label for="models-filter-column">__T_seg.s031__</label>
         <select id="models-filter-column"></select>
-        <label for="models-filter-value">Значение</label>
-        <input id="models-filter-value" type="search" placeholder="подстрока" autocomplete="off">
-        <button type="button" id="models-export-csv">Экспорт CSV</button>
-        <button type="button" id="models-export-tsv">Экспорт TSV</button>
+        <label for="models-filter-value">__T_seg.s032__</label>
+        <input id="models-filter-value" type="search" placeholder="__T_seg.s066__" autocomplete="off">
+        <button type="button" id="models-export-csv">__T_seg.s033__</button>
+        <button type="button" id="models-export-tsv">__T_seg.s034__</button>
       </div>
       <p id="models-table-status" class="status-line" role="status" aria-live="polite"></p>
-      <div id="models-table-container" class="table-scroll" role="region" aria-label="Таблица моделей" tabindex="0"></div>
+      <div id="models-table-container" class="table-scroll" role="region" aria-label="__T_seg.s029__" tabindex="0"></div>
       <div class="pager">
-        <button type="button" id="models-prev">Назад</button>
+        <button type="button" id="models-prev">__T_seg.s035__</button>
         <span id="models-page-info"></span>
-        <button type="button" id="models-next">Вперёд</button>
-        <label for="models-page-size">Строк на странице</label>
+        <button type="button" id="models-next">__T_seg.s036__</button>
+        <label for="models-page-size">__T_seg.s037__</label>
         <select id="models-page-size">
           <option value="25">25</option>
           <option value="50" selected>50</option>
@@ -218,26 +220,26 @@ summary { cursor: pointer; font-weight: 600; }
   </section>
 
   <section id="de" class="panel">
-    <h2>DE-таблица выбранной модели и метода</h2>
+    <h2>__T_seg.s038__</h2>
     <p id="de-heading" class="muted"></p>
     <div id="de-table-view" class="table-view interactive-only">
       <div class="table-controls">
-        <label for="de-search">Поиск</label>
-        <input id="de-search" type="search" placeholder="поиск по gene_id/symbol/padj…" autocomplete="off">
-        <label for="de-filter-column">Фильтр по колонке</label>
+        <label for="de-search">__T_seg.s030__</label>
+        <input id="de-search" type="search" placeholder="__T_seg.s067__" autocomplete="off">
+        <label for="de-filter-column">__T_seg.s031__</label>
         <select id="de-filter-column"></select>
-        <label for="de-filter-value">Значение</label>
-        <input id="de-filter-value" type="search" placeholder="подстрока" autocomplete="off">
-        <button type="button" id="de-export-csv">Экспорт CSV</button>
-        <button type="button" id="de-export-tsv">Экспорт TSV</button>
+        <label for="de-filter-value">__T_seg.s032__</label>
+        <input id="de-filter-value" type="search" placeholder="__T_seg.s066__" autocomplete="off">
+        <button type="button" id="de-export-csv">__T_seg.s033__</button>
+        <button type="button" id="de-export-tsv">__T_seg.s034__</button>
       </div>
       <p id="de-table-status" class="status-line" role="status" aria-live="polite"></p>
-      <div id="de-table-container" class="table-scroll" role="region" aria-label="DE таблица" tabindex="0"></div>
+      <div id="de-table-container" class="table-scroll" role="region" aria-label="__T_seg.s068__" tabindex="0"></div>
       <div class="pager">
-        <button type="button" id="de-prev">Назад</button>
+        <button type="button" id="de-prev">__T_seg.s035__</button>
         <span id="de-page-info"></span>
-        <button type="button" id="de-next">Вперёд</button>
-        <label for="de-page-size">Строк на странице</label>
+        <button type="button" id="de-next">__T_seg.s036__</button>
+        <label for="de-page-size">__T_seg.s037__</label>
         <select id="de-page-size">
           <option value="25">25</option>
           <option value="50" selected>50</option>
@@ -252,65 +254,64 @@ summary { cursor: pointer; font-weight: 600; }
     <h2>Volcano plot</h2>
     <p id="volcano-message" class="status-line" role="status" aria-live="polite"></p>
     <div class="controls interactive-only">
-      <label for="volcano-padj">Порог padj ≤</label>
+      <label for="volcano-padj">__T_seg.s039__</label>
       <input id="volcano-padj" type="number" min="0.0000001" max="1" step="0.001">
-      <label for="volcano-lfc">Порог |log2FC| ≥</label>
+      <label for="volcano-lfc">__T_seg.s040__</label>
       <input id="volcano-lfc" type="number" min="0" step="0.1">
       <label class="check" for="volcano-labels">
-        <input id="volcano-labels" type="checkbox" checked> Подписи генов
-      </label>
-      <button type="button" id="volcano-zoom-in" aria-label="Приблизить volcano">+</button>
-      <button type="button" id="volcano-zoom-out" aria-label="Отдалить volcano">−</button>
-      <button type="button" id="volcano-reset">Сбросить масштаб</button>
+        <input id="volcano-labels" type="checkbox" checked>__T_seg.s041__</label>
+      <button type="button" id="volcano-zoom-in" aria-label="__T_seg.s069__">+</button>
+      <button type="button" id="volcano-zoom-out" aria-label="__T_seg.s070__">−</button>
+      <button type="button" id="volcano-reset">__T_seg.s042__</button>
     </div>
     <div class="canvas-wrap interactive-only">
       <canvas id="volcano-canvas" width="960" height="520" tabindex="0" role="img"
-              aria-label="Volcano plot выбранной модели и метода"
-              aria-describedby="volcano-readout volcano-help">Ваш браузер не поддерживает canvas; используйте таблицу точек.</canvas>
+              aria-label="__T_seg.s071__"
+              aria-describedby="volcano-readout volcano-help">__T_seg.s043__</canvas>
       <div id="volcano-tooltip" class="tooltip" role="status" hidden></div>
     </div>
     <p id="volcano-readout" class="readout" role="status" aria-live="polite"></p>
-    <p id="volcano-help" class="help">Клавиатура: фокус на графике; стрелки — панорамирование, + / − — масштаб, 0 или Home — сброс, Escape — скрыть подсказку; колесо мыши — масштаб, перетаскивание — панорамирование. Порог padj не применяется к descriptive two-sample моделям (p-values/padj = NA, volcano не строится). Доступная таблица точек — в разделе <a href="#de">DE-таблица</a>.</p>
+    <p id="volcano-help" class="help">__T_seg.s044__<a href="#de">__T_seg.s009__</a>.</p>
     <p id="volcano-counts" class="muted" role="status" aria-live="polite"></p>
   </section>
 
   <section id="heatmap" class="panel">
-    <h2>Zoomable heatmap выбранной модели и метода</h2>
+    <h2>__T_seg.s045__</h2>
     <p id="heatmap-message" class="status-line" role="status" aria-live="polite"></p>
     <div class="controls interactive-only">
-      <button type="button" id="heatmap-zoom-in" aria-label="Приблизить heatmap">+</button>
-      <button type="button" id="heatmap-zoom-out" aria-label="Отдалить heatmap">−</button>
-      <button type="button" id="heatmap-reset">Сбросить масштаб</button>
+      <button type="button" id="heatmap-zoom-in" aria-label="__T_seg.s072__">+</button>
+      <button type="button" id="heatmap-zoom-out" aria-label="__T_seg.s073__">−</button>
+      <button type="button" id="heatmap-reset">__T_seg.s042__</button>
       <span id="heatmap-legend" class="muted small"></span>
     </div>
     <div class="canvas-wrap interactive-only">
       <canvas id="heatmap-canvas" width="960" height="520" tabindex="0" role="img"
-              aria-label="Heatmap экспрессии выбранной модели и метода"
-              aria-describedby="heatmap-readout heatmap-help">Ваш браузер не поддерживает canvas; значения доступны в таблице ниже и в DE-таблице.</canvas>
+              aria-label="__T_seg.s074__"
+              aria-describedby="heatmap-readout heatmap-help">__T_seg.s046__</canvas>
       <div id="heatmap-tooltip" class="tooltip" role="status" hidden></div>
     </div>
     <p id="heatmap-readout" class="readout" role="status" aria-live="polite"></p>
-    <p id="heatmap-help" class="help">Значения: log2(CPM+1) из объявленного cpm_matrix.tsv; строки — топ-гены выбранного метода; NA-клетки серые (не заменены нулём). Аннотации строки: log2FC/padj выбранного метода; аннотация столбца — образец и его метаданные. Клавиатура: стрелки — выбор клетки, Shift+стрелки — панорамирование, + / − — масштаб, 0/Home — сброс, Escape — скрыть подсказку; колесо мыши и перетаскивание — zoom/pan.</p>
+    <p id="heatmap-help" class="help">__T_seg.s047__</p>
     <details id="heatmap-values-details" class="interactive-only">
-      <summary>Доступная таблица значений heatmap (сортировка/фильтр/пагинация)</summary>
+      <summary>__T_seg.s048__</summary>
       <div id="heatmap-values-view" class="table-view">
         <div class="table-controls">
-          <label for="heatmap-values-search">Поиск</label>
-          <input id="heatmap-values-search" type="search" placeholder="ген, образец или значение" autocomplete="off">
-          <label for="heatmap-values-filter-column">Фильтр по колонке</label>
+          <label for="heatmap-values-search">__T_seg.s030__</label>
+          <input id="heatmap-values-search" type="search" placeholder="__T_seg.s075__" autocomplete="off">
+          <label for="heatmap-values-filter-column">__T_seg.s031__</label>
           <select id="heatmap-values-filter-column"></select>
-          <label for="heatmap-values-filter-value">Значение</label>
-          <input id="heatmap-values-filter-value" type="search" placeholder="подстрока" autocomplete="off">
-          <button type="button" id="heatmap-values-export-csv">Экспорт CSV</button>
-          <button type="button" id="heatmap-values-export-tsv">Экспорт TSV</button>
+          <label for="heatmap-values-filter-value">__T_seg.s032__</label>
+          <input id="heatmap-values-filter-value" type="search" placeholder="__T_seg.s066__" autocomplete="off">
+          <button type="button" id="heatmap-values-export-csv">__T_seg.s033__</button>
+          <button type="button" id="heatmap-values-export-tsv">__T_seg.s034__</button>
         </div>
         <p id="heatmap-values-table-status" class="status-line" role="status" aria-live="polite"></p>
-        <div id="heatmap-values-table" class="table-scroll" role="region" aria-label="Таблица значений heatmap" tabindex="0"></div>
+        <div id="heatmap-values-table" class="table-scroll" role="region" aria-label="__T_seg.s076__" tabindex="0"></div>
         <div class="pager">
-          <button type="button" id="heatmap-values-prev">Назад</button>
+          <button type="button" id="heatmap-values-prev">__T_seg.s035__</button>
           <span id="heatmap-values-page-info"></span>
-          <button type="button" id="heatmap-values-next">Вперёд</button>
-          <label for="heatmap-values-page-size">Строк на странице</label>
+          <button type="button" id="heatmap-values-next">__T_seg.s036__</button>
+          <label for="heatmap-values-page-size">__T_seg.s037__</label>
           <select id="heatmap-values-page-size">
             <option value="25">25</option>
             <option value="50" selected>50</option>
@@ -323,61 +324,61 @@ summary { cursor: pointer; font-weight: 600; }
   </section>
 
   <section id="qc" class="panel">
-    <h2>QC эксперимента и дизайна</h2>
+    <h2>__T_seg.s049__</h2>
     <div id="qc-summary" class="summary-box interactive-only"></div>
   </section>
 
   <section id="genesets" class="panel">
-    <h2>Генные наборы (fgsea / GSVA / ssGSEA)</h2>
+    <h2>__T_seg.s050__</h2>
     <div id="genesets-status" class="interactive-only"></div>
   </section>
 
   <section id="cross-model" class="panel">
-    <h2>Межмодельный анализ (cross_model)</h2>
+    <h2>__T_seg.s051__</h2>
     <div id="cross-model-summary" class="summary-box interactive-only"></div>
-    <h3>Zoomable heatmap матриц cross_model</h3>
+    <h3>__T_seg.s052__</h3>
     <div class="controls interactive-only">
-      <label for="cross-heatmap-select">Матрица</label>
+      <label for="cross-heatmap-select">__T_seg.s053__</label>
       <select id="cross-heatmap-select"></select>
-      <button type="button" id="cross-heatmap-zoom-in" aria-label="Приблизить cross-model heatmap">+</button>
-      <button type="button" id="cross-heatmap-zoom-out" aria-label="Отдалить cross-model heatmap">−</button>
-      <button type="button" id="cross-heatmap-reset">Сбросить масштаб</button>
+      <button type="button" id="cross-heatmap-zoom-in" aria-label="__T_seg.s077__">+</button>
+      <button type="button" id="cross-heatmap-zoom-out" aria-label="__T_seg.s078__">−</button>
+      <button type="button" id="cross-heatmap-reset">__T_seg.s042__</button>
     </div>
     <p id="cross-heatmap-message" class="status-line" role="status" aria-live="polite"></p>
     <div class="canvas-wrap interactive-only">
       <canvas id="cross-heatmap-canvas" width="960" height="520" tabindex="0" role="img"
               aria-label="Zoomable cross-model heatmap"
-              aria-describedby="cross-heatmap-readout">Ваш браузер не поддерживает canvas; матрицы доступны в проводнике таблиц.</canvas>
+              aria-describedby="cross-heatmap-readout">__T_seg.s054__</canvas>
       <div id="cross-heatmap-tooltip" class="tooltip" role="status" hidden></div>
     </div>
     <p id="cross-heatmap-readout" class="readout" role="status" aria-live="polite"></p>
-    <p class="help">Отдельные матрицы: gene_effect_matrix_inferential.tsv и gene_effect_matrix_descriptive.tsv (descriptive two-sample не смешивается с inferential) и geneset_nes_matrix.tsv. NA-клетки серые, не заменяются нулём; аннотации столбцов — класс модели (inferential/descriptive) и метод по model_summary.tsv. Клавиатура: стрелки — выбор клетки, Shift+стрелки — панорамирование, + / − — масштаб, 0/Home — сброс, Escape — скрыть подсказку; колесо/перетаскивание — zoom/pan.</p>
+    <p class="help">__T_seg.s055__</p>
   </section>
 
   <section id="tables" class="panel">
-    <h2>Проводник по всем объявленным таблицам</h2>
+    <h2>__T_seg.s056__</h2>
     <div class="controls interactive-only">
-      <label for="table-select">Таблица</label>
-      <select id="table-select" aria-label="Выбор таблицы"></select>
+      <label for="table-select">__T_seg.s057__</label>
+      <select id="table-select" aria-label="__T_seg.s079__"></select>
     </div>
     <div id="explorer-table-view" class="table-view interactive-only">
       <div class="table-controls">
-        <label for="explorer-search">Поиск</label>
-        <input id="explorer-search" type="search" placeholder="поиск по всем колонкам" autocomplete="off">
-        <label for="explorer-filter-column">Фильтр по колонке</label>
+        <label for="explorer-search">__T_seg.s030__</label>
+        <input id="explorer-search" type="search" placeholder="__T_seg.s065__" autocomplete="off">
+        <label for="explorer-filter-column">__T_seg.s031__</label>
         <select id="explorer-filter-column"></select>
-        <label for="explorer-filter-value">Значение</label>
-        <input id="explorer-filter-value" type="search" placeholder="подстрока" autocomplete="off">
-        <button type="button" id="explorer-export-csv">Экспорт CSV</button>
-        <button type="button" id="explorer-export-tsv">Экспорт TSV</button>
+        <label for="explorer-filter-value">__T_seg.s032__</label>
+        <input id="explorer-filter-value" type="search" placeholder="__T_seg.s066__" autocomplete="off">
+        <button type="button" id="explorer-export-csv">__T_seg.s033__</button>
+        <button type="button" id="explorer-export-tsv">__T_seg.s034__</button>
       </div>
       <p id="explorer-table-status" class="status-line" role="status" aria-live="polite"></p>
-      <div id="explorer-table-container" class="table-scroll" role="region" aria-label="Таблица результатов" tabindex="0"></div>
+      <div id="explorer-table-container" class="table-scroll" role="region" aria-label="__T_seg.s080__" tabindex="0"></div>
       <div class="pager">
-        <button type="button" id="explorer-prev">Назад</button>
+        <button type="button" id="explorer-prev">__T_seg.s035__</button>
         <span id="explorer-page-info"></span>
-        <button type="button" id="explorer-next">Вперёд</button>
-        <label for="explorer-page-size">Строк на странице</label>
+        <button type="button" id="explorer-next">__T_seg.s036__</button>
+        <label for="explorer-page-size">__T_seg.s037__</label>
         <select id="explorer-page-size">
           <option value="25">25</option>
           <option value="50" selected>50</option>
@@ -389,9 +390,9 @@ summary { cursor: pointer; font-weight: 600; }
   </section>
 
   <section id="links" class="panel">
-    <h2>Локальные ссылки и статусы модулей</h2>
+    <h2>__T_seg.s058__</h2>
     <div id="links-container" class="interactive-only"></div>
-    <p class="note">Все ссылки относительные (работают из file://, без сети и CDN); файл может отсутствовать, если соответствующий шаг отключён в конфигурации.</p>
+    <p class="note">__T_seg.s059__</p>
   </section>
 </main>
 __STATIC_HTML__
@@ -405,7 +406,7 @@ __TABLE_CHUNKS__
     DATA = JSON.parse(document.getElementById("rtrans-dashboard-data").textContent);
   } catch (err) {
     var badge = document.getElementById("overview-badge");
-    if (badge) { badge.textContent = "Ошибка чтения встроенных данных: " + err; }
+    if (badge) { badge.textContent = "__TJ_seg.s081__" + err; }
     return;
   }
   if (!DATA) { return; }
@@ -683,7 +684,7 @@ __TABLE_CHUNKS__
     var table = this.getTable();
     var current = this.filterColumn.value;
     clear(this.filterColumn);
-    this.filterColumn.appendChild(el("option", { value: "" }, "Все колонки"));
+    this.filterColumn.appendChild(el("option", { value: "" }, "__TJ_seg.s082__"));
     if (table && table.columns) {
       table.columns.forEach(function (c) {
         this.filterColumn.appendChild(el("option", { value: c }, c));
@@ -765,7 +766,7 @@ __TABLE_CHUNKS__
     var text = tableToDelimited(table, rows, delimiter);
     var base = String(this.tableId || "table").replace(/[^A-Za-z0-9_.-]+/g, "_");
     downloadText(base + "_filtered." + ext, text, mime);
-    this.lastExportMessage = "Экспортировано " + rows.length + " строк (" + ext.toUpperCase() + ")";
+    this.lastExportMessage = "__TJ_seg.s083__" + rows.length + "__TJ_seg.s084__" + ext.toUpperCase() + ")";
     this.render();
   };
   TableView.prototype.setControlsEnabled = function (enabled) {
@@ -786,7 +787,7 @@ __TABLE_CHUNKS__
     if (table && table._chunk !== undefined && !this.externalTable) {
       if (table._rows_loaded && table._rows_error) {
         this.setControlsEnabled(false);
-        var loadMsg = "Таблица не декодирована: " + table._rows_error;
+        var loadMsg = "__TJ_seg.s085__" + table._rows_error;
         if (this.status) { this.status.textContent = loadMsg; }
         this.container.appendChild(el("p", { className: "na" }, loadMsg));
         return;
@@ -803,15 +804,15 @@ __TABLE_CHUNKS__
         });
         this.setControlsEnabled(false);
         if (this.status) {
-          this.status.textContent = "Загрузка таблицы (gzip+base64 chunk #" + table._chunk + ")…";
+          this.status.textContent = "__TJ_seg.s086__" + table._chunk + ")…";
         }
-        this.container.appendChild(el("p", { className: "na" }, "Декодирование данных таблицы…"));
+        this.container.appendChild(el("p", { className: "na" }, "__TJ_seg.s087__"));
         return;
       }
     }
     if (!table) {
       this.setControlsEnabled(false);
-      var msg = "Таблица не выбрана или недоступна для выбранной модели/метода.";
+      var msg = "__TJ_seg.s088__";
       if (this.status) { this.status.textContent = msg; }
       this.container.appendChild(el("p", { className: "na" }, msg));
       return;
@@ -821,7 +822,7 @@ __TABLE_CHUNKS__
     if (badStatus && !(table.columns && table.columns.length)) {
       this.setControlsEnabled(false);
       var detail = table.status + (table.status_detail ? ": " + table.status_detail : "");
-      if (this.status) { this.status.textContent = "Таблица недоступна — " + detail; }
+      if (this.status) { this.status.textContent = "__TJ_seg.s089__" + detail; }
       this.container.appendChild(el("p", { className: "na" }, detail));
       return;
     }
@@ -847,7 +848,7 @@ __TABLE_CHUNKS__
         type: "button",
         className: "sort-button",
         "data-sort-col": String(idx),
-        "aria-label": "Сортировать по колонке " + colName + (this.sortCol === idx ? (this.sortDir > 0 ? " (по убыванию)" : " (по возрастанию)") : "")
+        "aria-label": "__TJ_seg.s090__" + colName + (this.sortCol === idx ? (this.sortDir > 0 ? "__TJ_seg.s091__" : "__TJ_seg.s092__") : "")
       }, colName + (this.sortCol === idx ? (this.sortDir > 0 ? " ▲" : " ▼") : ""));
       th.appendChild(btn);
       headRow.appendChild(th);
@@ -857,11 +858,11 @@ __TABLE_CHUNKS__
     if (!pageRows.length) {
       var trEmpty = el("tr");
       var emptyText = total === 0 && table.total_rows === 0
-        ? "Нет строк (таблица пуста)"
-        : "Нет строк, соответствующих поиску/фильтру";
+        ? "__TJ_seg.s093__"
+        : "__TJ_seg.s094__";
       if (table.truncated && this.search && String(this.search.value || "").trim() && table.total_rows > table.shown_rows) {
-        emptyText += " — в загруженных строках (" + table.shown_rows + " из " +
-          table.total_rows + ") совпадений нет; таблица усечена, проверьте раздел «Поиск генов».";
+        emptyText += "__TJ_seg.s095__" + table.shown_rows + "__TJ_seg.s096__" +
+          table.total_rows + "__TJ_seg.s097__";
       }
       trEmpty.appendChild(el("td", { colspan: String(Math.max(1, cols.length)), className: "na" },
         emptyText));
@@ -881,28 +882,28 @@ __TABLE_CHUNKS__
     tbl.appendChild(tbody);
     this.container.appendChild(tbl);
     var statusParts = [];
-    statusParts.push("Показано " + (total ? (start + 1) + "–" + end : "0") + " из " + total + " (отфильтровано)");
-    statusParts.push("всего в таблице: " + table.total_rows + ", загружено: " + table.shown_rows);
+    statusParts.push("__TJ_seg.s098__" + (total ? (start + 1) + "–" + end : "0") + "__TJ_seg.s096__" + total + "__TJ_seg.s099__");
+    statusParts.push("__TJ_seg.s100__" + table.total_rows + "__TJ_seg.s101__" + table.shown_rows);
     if (table.truncated) {
-      statusParts.push("ТАБЛИЦА УСЕЧЕНА: " + table.shown_rows + " из " + table.total_rows +
-        " (selection: " + (table.selection || "n/a") + "); поиск/фильтр/сортировка " +
-        "применяются только к загруженным строкам — для поиска по всем генам " +
-        "используйте раздел «Глобальный поиск генов»");
+      statusParts.push("__TJ_seg.s102__" + table.shown_rows + "__TJ_seg.s096__" + table.total_rows +
+        " (selection: " + (table.selection || "n/a") + "__TJ_seg.s103__" +
+        "__TJ_seg.s104__" +
+        "__TJ_seg.s105__");
     }
     if (table.status !== "ok" && table.status_detail) {
-      statusParts.push("статус " + table.status + ": " + table.status_detail);
+      statusParts.push("__TJ_seg.s106__" + table.status + ": " + table.status_detail);
     }
     if (this.lastExportMessage) {
       statusParts.push(this.lastExportMessage);
       this.lastExportMessage = "";
     }
     if (this.status) { this.status.textContent = statusParts.join(" · "); }
-    if (this.pageInfo) { this.pageInfo.textContent = "Страница " + (this.page + 1) + " из " + pages + " (строк: " + total + ")"; }
+    if (this.pageInfo) { this.pageInfo.textContent = "__TJ_seg.s107__" + (this.page + 1) + "__TJ_seg.s096__" + pages + "__TJ_seg.s108__" + total + ")"; }
     if (this.prev) { this.prev.disabled = this.page <= 0; }
     if (this.next) { this.next.disabled = this.page >= pages - 1; }
     if (this.exportCsv) { this.exportCsv.disabled = total === 0; }
     if (this.exportTsv) { this.exportTsv.disabled = total === 0; }
-    this.container.setAttribute("aria-label", (table.label || table.id) + ": таблица, " + total + " строк после фильтрации");
+    this.container.setAttribute("aria-label", (table.label || table.id) + "__TJ_seg.s109__" + total + "__TJ_seg.s110__");
   };
 
   // ---------------------------------------------------------------------
@@ -932,7 +933,7 @@ __TABLE_CHUNKS__
   function fillSelect(select, options, value) {
     clear(select);
     if (!options.length) {
-      select.appendChild(el("option", { value: "" }, "— недоступно —"));
+      select.appendChild(el("option", { value: "" }, "__TJ_seg.s111__"));
       select.disabled = true;
       return;
     }
@@ -993,31 +994,31 @@ __TABLE_CHUNKS__
   function renderOverview() {
     var badge = $("overview-badge");
     if (badge) {
-      badge.textContent = "Статус: " + DATA.overview.status + " · моделей: " + DATA.overview.n_models +
+      badge.textContent = "__TJ_seg.s112__" + DATA.overview.status + "__TJ_seg.s113__" + DATA.overview.n_models +
         " · inferential: " + DATA.overview.n_inferential + " · descriptive: " + DATA.overview.n_descriptive;
       badge.className = "badge status-" + DATA.overview.status;
     }
     var sub = $("subtitle");
     if (sub) {
       var org = DATA.organism || {};
-      sub.textContent = "Организм: " + (org.profile_key || org.code || "?") +
+      sub.textContent = "__TJ_seg.s114__" + (org.profile_key || org.code || "?") +
         (org.code ? " (" + org.code + ")" : "") +
-        ". Сгенерировано: " + DATA.generated_at +
-        ". Только активные объявленные манифесты/файлы; без CDN/сети; работает из file://.";
+        "__TJ_seg.s115__" + DATA.generated_at +
+        "__TJ_seg.s116__";
     }
     var cards = $("overview-cards");
     if (cards) {
       clear(cards);
       var cardsData = [
-        ["Статус", DATA.overview.status],
-        ["Моделей", DATA.overview.n_models],
+        ["__TJ_seg.s117__", DATA.overview.status],
+        ["__TJ_seg.s118__", DATA.overview.n_models],
         ["Inferential", DATA.overview.n_inferential],
         ["Descriptive two-sample", DATA.overview.n_descriptive],
         ["Unavailable / not run", DATA.overview.n_unavailable],
-        ["Таблиц загружено", Object.keys(DATA.tables || {}).length],
-        ["Предупреждений/ошибок", (DATA.overview.issues || []).length],
-        ["Порог UI padj ≤", DATA.options.padj_threshold],
-        ["Порог UI |log2FC| ≥", DATA.options.lfc_threshold]
+        ["__TJ_seg.s119__", Object.keys(DATA.tables || {}).length],
+        ["__TJ_seg.s120__", (DATA.overview.issues || []).length],
+        ["__TJ_seg.s121__", DATA.options.padj_threshold],
+        ["__TJ_seg.s122__", DATA.options.lfc_threshold]
       ];
       cardsData.forEach(function (pair) {
         var card = el("div", { className: "card" });
@@ -1030,12 +1031,12 @@ __TABLE_CHUNKS__
     if (truncBox) {
       clear(truncBox);
       var trunc = DATA.truncation || {};
-      var truncSummary = "Ограничения встраивания: таблиц усечено " +
+      var truncSummary = "__TJ_seg.s123__" +
         (trunc.n_truncated_tables || 0) + ", volcano " +
         (trunc.n_truncated_volcano || 0) + ", heatmap " +
-        (trunc.n_truncated_heatmaps || 0) + ". Лимиты: строк на таблицу " +
-        ((DATA.options || {}).max_table_rows) + ", volcano-точек " +
-        ((DATA.options || {}).max_volcano_points) + ", генов heatmap " +
+        (trunc.n_truncated_heatmaps || 0) + "__TJ_seg.s124__" +
+        ((DATA.options || {}).max_table_rows) + "__TJ_seg.s125__" +
+        ((DATA.options || {}).max_volcano_points) + "__TJ_seg.s126__" +
         ((DATA.options || {}).max_heatmap_genes) + ".";
       truncBox.appendChild(el("p", {
         className: trunc.any_truncated ? "status-line truncation-visible" : "status-line muted"
@@ -1043,33 +1044,33 @@ __TABLE_CHUNKS__
       if (trunc.any_truncated) {
         var tlist = el("ul", { className: "issues" });
         (trunc.tables || []).slice(0, 100).forEach(function (t) {
-          tlist.appendChild(el("li", null, "Таблица " + (t.table_id || "") + ": показано " +
-            t.shown_rows + " из " + t.total_rows + " строк (пропущено " +
+          tlist.appendChild(el("li", null, "__TJ_seg.s127__" + (t.table_id || "") + "__TJ_seg.s128__" +
+            t.shown_rows + "__TJ_seg.s096__" + t.total_rows + "__TJ_seg.s129__" +
             t.omitted_rows + "; selection=" + (t.selection || "n/a") + ")"));
         });
         (trunc.volcano || []).slice(0, 100).forEach(function (v) {
           tlist.appendChild(el("li", null, "Volcano " + (v.model || "") + " · " +
-            (v.method || "") + ": точек " + v.shown_points + " из " + v.total_points +
-            (v.table_truncated ? " (таблица тоже усечена)" : "")));
+            (v.method || "") + "__TJ_seg.s130__" + v.shown_points + "__TJ_seg.s096__" + v.total_points +
+            (v.table_truncated ? "__TJ_seg.s131__" : "")));
         });
         (trunc.heatmaps || []).slice(0, 100).forEach(function (hm) {
           tlist.appendChild(el("li", null, "Heatmap " + (hm.scope || "") + " " +
-            (hm.model || hm.id || "") + ": " + hm.shown_rows + " из " + hm.total_rows +
-            " строк"));
+            (hm.model || hm.id || "") + ": " + hm.shown_rows + "__TJ_seg.s096__" + hm.total_rows +
+            "__TJ_seg.s132__"));
         });
         truncBox.appendChild(tlist);
         truncBox.appendChild(el("p", { className: "note" },
-          "Полные данные — в исходных TSV/JSON и разделе «Глобальный поиск генов»; " +
-          "подробности ограничений — в dashboard.manifest.json → truncation."));
+          "__TJ_seg.s133__" +
+          "__TJ_seg.s134__"));
       }
     }
     var issuesBox = $("overview-issues");
     if (issuesBox) {
       clear(issuesBox);
-      issuesBox.appendChild(el("h3", null, "Предупреждения, ошибки и ограничения"));
+      issuesBox.appendChild(el("h3", null, "__TJ_seg.s135__"));
       var issues = DATA.overview.issues || [];
       if (!issues.length) {
-        issuesBox.appendChild(el("p", { className: "na" }, "Явных предупреждений/ошибок нет."));
+        issuesBox.appendChild(el("p", { className: "na" }, "__TJ_seg.s136__"));
       } else {
         var ul = el("ul", { className: "issues" });
         issues.slice(0, 300).forEach(function (it) {
@@ -1079,7 +1080,7 @@ __TABLE_CHUNKS__
           ul.appendChild(li);
         });
         if (issues.length > 300) {
-          ul.appendChild(el("li", null, "… ещё " + (issues.length - 300) + " записей (см. manifest/issues)"));
+          ul.appendChild(el("li", null, "__TJ_seg.s137__" + (issues.length - 300) + "__TJ_seg.s138__"));
         }
         issuesBox.appendChild(ul);
       }
@@ -1092,7 +1093,7 @@ __TABLE_CHUNKS__
       clear(stepsBox);
       var cols = DATA.overview.steps_table_columns || [];
       var rows = DATA.overview.steps_table_rows || [];
-      var wrap = el("div", { className: "table-scroll", role: "region", "aria-label": "Шаги плана анализа", tabindex: "0" });
+      var wrap = el("div", { className: "table-scroll", role: "region", "aria-label": "__TJ_seg.s015__", tabindex: "0" });
       var table = el("table");
       var thead = el("thead");
       var hr = el("tr");
@@ -1125,20 +1126,20 @@ __TABLE_CHUNKS__
     clear(box);
     var model = currentModel();
     if (!model) {
-      box.appendChild(el("p", { className: "na" }, "Нет сконфигурированных моделей в плане анализа."));
+      box.appendChild(el("p", { className: "na" }, "__TJ_seg.s139__"));
       return;
     }
-    box.appendChild(el("h3", null, model.name + " (" + model.slug + ") · " + model.model_class + " · статус: " + model.status));
+    box.appendChild(el("h3", null, model.name + " (" + model.slug + ") · " + model.model_class + "__TJ_seg.s140__" + model.status));
     if (model.status_detail) { box.appendChild(el("p", { className: "muted small" }, model.status_detail)); }
     var dl = el("dl");
-    addDefinition(dl, "Манифест modern_de", model.manifest_path || "не объявлен (шаг отключён/не запущен)");
-    addDefinition(dl, "Статус манифеста", model.manifest_status);
-    addDefinition(dl, "Метод (manifest)", model.method);
-    addDefinition(dl, "Основной метод", model.method_label);
-    addDefinition(dl, "Формула дизайна", model.design_formula);
-    addDefinition(dl, "Эффект", model.effect_description);
-    addDefinition(dl, "Образцов использовано", model.n_samples_used);
-    addDefinition(dl, "Генов на входе / протестировано", (model.n_genes_input !== null && model.n_genes_input !== undefined ? model.n_genes_input : "NA") + " / " + (model.n_genes_tested !== null && model.n_genes_tested !== undefined ? model.n_genes_tested : "NA"));
+    addDefinition(dl, "__TJ_seg.s141__", model.manifest_path || "__TJ_seg.s142__");
+    addDefinition(dl, "__TJ_seg.s143__", model.manifest_status);
+    addDefinition(dl, "__TJ_seg.s144__", model.method);
+    addDefinition(dl, "__TJ_seg.s145__", model.method_label);
+    addDefinition(dl, "__TJ_seg.s146__", model.design_formula);
+    addDefinition(dl, "__TJ_seg.s147__", model.effect_description);
+    addDefinition(dl, "__TJ_seg.s148__", model.n_samples_used);
+    addDefinition(dl, "__TJ_seg.s149__", (model.n_genes_input !== null && model.n_genes_input !== undefined ? model.n_genes_input : "NA") + " / " + (model.n_genes_tested !== null && model.n_genes_tested !== undefined ? model.n_genes_tested : "NA"));
     addDefinition(dl, "Features", (model.features || []).join(", ") || null);
     addDefinition(dl, "Gene sets (manifest)", (model.gene_sets || []).join(", ") || null);
     if (model.deseq2_shrinkage) {
@@ -1164,16 +1165,16 @@ __TABLE_CHUNKS__
     box.appendChild(dl);
     var links = model.links || {};
     var linkLine = el("p", { className: "small" });
-    [["Отчёт модели", links.model_report], ["de_comparison.html", links.de_comparison_html], ["modern_de.manifest.json", links.modern_manifest]].forEach(function (pair) {
+    [["__TJ_seg.s150__", links.model_report], ["de_comparison.html", links.de_comparison_html], ["modern_de.manifest.json", links.modern_manifest]].forEach(function (pair) {
       if (!pair[1]) { return; }
       if (linkLine.childNodes.length) { linkLine.appendChild(document.createTextNode(" · ")); }
       linkLine.appendChild(el("a", { href: pair[1] }, pair[0]));
     });
     box.appendChild(linkLine);
-    box.appendChild(el("h3", null, "Статусы DE-методов"));
+    box.appendChild(el("h3", null, "__TJ_seg.s151__"));
     var methods = model.methods || [];
     if (!methods.length) {
-      box.appendChild(el("p", { className: "na" }, "Методы не объявлены/не запущены (modern_de отключён или манифест отсутствует)."));
+      box.appendChild(el("p", { className: "na" }, "__TJ_seg.s152__"));
     } else {
       var ul = el("ul");
       methods.forEach(function (m) {
@@ -1192,8 +1193,8 @@ __TABLE_CHUNKS__
     var model = currentModel();
     var method = currentMethod();
     if (heading) {
-      if (!model) { heading.textContent = "Нет выбранной модели."; }
-      else if (!method) { heading.textContent = model.name + " (" + model.slug + ") · нет доступного DE-метода (см. статусы ниже)."; }
+      if (!model) { heading.textContent = "__TJ_seg.s153__"; }
+      else if (!method) { heading.textContent = model.name + " (" + model.slug + "__TJ_seg.s154__"; }
       else {
         heading.textContent = model.name + " (" + model.slug + ") · " + method.label + " · " +
           (method.inferential ? "inferential" : "descriptive two-sample log2FC-only") +
@@ -1208,13 +1209,13 @@ __TABLE_CHUNKS__
     var box = $(boxId);
     if (!box) { return; }
     clear(box);
-    if (!section) { box.appendChild(el("p", { className: "na" }, "Нет данных.")); return; }
+    if (!section) { box.appendChild(el("p", { className: "na" }, "__TJ_seg.s155__")); return; }
     var dl = el("dl");
-    addDefinition(dl, title + ": статус", section.status);
-    addDefinition(dl, "Объявлен", section.declared ? "да" : "нет");
-    addDefinition(dl, "Путь", section.path);
-    addDefinition(dl, "Статус манифеста", section.manifest_status);
-    addDefinition(dl, "Детали", section.status_detail);
+    addDefinition(dl, title + "__TJ_seg.s156__", section.status);
+    addDefinition(dl, "__TJ_seg.s157__", section.declared ? "__TJ_seg.s158__" : "__TJ_seg.s159__");
+    addDefinition(dl, "__TJ_seg.s160__", section.path);
+    addDefinition(dl, "__TJ_seg.s143__", section.manifest_status);
+    addDefinition(dl, "__TJ_seg.s161__", section.status_detail);
     var summary = section.summary || {};
     Object.keys(summary).forEach(function (key) {
       if (key === "status" && summary[key] === section.manifest_status) { return; }
@@ -1224,7 +1225,7 @@ __TABLE_CHUNKS__
     });
     box.appendChild(dl);
     if (section.issues && section.issues.length) {
-      var listTitle = el("p", null, "Замечания/предупреждения:");
+      var listTitle = el("p", null, "__TJ_seg.s162__");
       box.appendChild(listTitle);
       var ul = el("ul", { className: "issues" });
       section.issues.slice(0, 50).forEach(function (msg) { ul.appendChild(el("li", null, String(msg))); });
@@ -1233,7 +1234,7 @@ __TABLE_CHUNKS__
     var tablesBox = el("div");
     var tableIds = section.tables || [];
     if (tableIds.length) {
-      tablesBox.appendChild(el("p", null, "Таблицы раздела (открыть в проводнике таблиц):"));
+      tablesBox.appendChild(el("p", null, "__TJ_seg.s163__"));
       var btns = el("div", { className: "controls" });
       tableIds.forEach(function (tid) {
         var t = (DATA.tables || {})[tid];
@@ -1250,7 +1251,7 @@ __TABLE_CHUNKS__
       });
       tablesBox.appendChild(btns);
     } else {
-      tablesBox.appendChild(el("p", { className: "na" }, "Таблицы раздела отсутствуют или шаг не запускался."));
+      tablesBox.appendChild(el("p", { className: "na" }, "__TJ_seg.s164__"));
     }
     box.appendChild(tablesBox);
   }
@@ -1259,15 +1260,15 @@ __TABLE_CHUNKS__
     if (!box) { return; }
     clear(box);
     var model = currentModel();
-    if (!model) { box.appendChild(el("p", { className: "na" }, "Нет выбранной модели.")); return; }
+    if (!model) { box.appendChild(el("p", { className: "na" }, "__TJ_seg.s153__")); return; }
     var gs = model.genesets || [];
-    box.appendChild(el("p", null, "Модель " + model.name + " (" + model.slug + "): генные наборы — " + (gs.length ? gs.length + " записей" : "не объявлены/недоступны")));
+    box.appendChild(el("p", null, "__TJ_seg.s165__" + model.name + " (" + model.slug + "__TJ_seg.s166__" + (gs.length ? gs.length + "__TJ_seg.s167__" : "__TJ_seg.s168__")));
     if (!gs.length) { return; }
-    var wrap = el("div", { className: "table-scroll", role: "region", "aria-label": "Статусы генных наборов", tabindex: "0" });
+    var wrap = el("div", { className: "table-scroll", role: "region", "aria-label": "__TJ_seg.s169__", tabindex: "0" });
     var table = el("table");
     var thead = el("thead");
     var hr = el("tr");
-    ["Вид", "Коллекция", "Статус", "Детали", "Таблица", "nsets/ngenes/источник"].forEach(function (c) { hr.appendChild(el("th", { scope: "col" }, c)); });
+    ["__TJ_seg.s170__", "__TJ_seg.s171__", "__TJ_seg.s117__", "__TJ_seg.s161__", "__TJ_seg.s057__", "__TJ_seg.s172__"].forEach(function (c) { hr.appendChild(el("th", { scope: "col" }, c)); });
     thead.appendChild(hr);
     var tbody = el("tbody");
     gs.forEach(function (g) {
@@ -1278,7 +1279,7 @@ __TABLE_CHUNKS__
       tr.appendChild(el("td", null, g.status_detail || g.manifest_status || ""));
       var tdTable = el("td");
       if (g.table_id && (DATA.tables || {})[g.table_id]) {
-        var btn = el("button", { type: "button" }, "Открыть таблицу");
+        var btn = el("button", { type: "button" }, "__TJ_seg.s173__");
         btn.addEventListener("click", function () {
           var sel = $("table-select");
           if (sel) { sel.value = g.table_id; }
@@ -1315,24 +1316,24 @@ __TABLE_CHUNKS__
       li.appendChild(document.createTextNode(")"));
       ul.appendChild(li);
     }
-    addLink("Сводный отчёт Quarto", links.summary_report);
+    addLink("__TJ_seg.s174__", links.summary_report);
     addLink("cross_model HTML", links.cross_model_html);
     addLink("QC HTML", links.qc_html);
-    addLink("Покрытие аннотаций HTML", links.annotation_coverage_html);
-    addLink("Поиск/карточка гена (gene_lookup)", links.gene_lookup_html);
-    addLink("Структурированный gene_lookup_data.json", links.gene_lookup_data_json);
-    addLink("Машиночитаемые данные dashboard_data.json", links.data_json);
+    addLink("__TJ_seg.s175__", links.annotation_coverage_html);
+    addLink("__TJ_seg.s176__", links.gene_lookup_html);
+    addLink("__TJ_seg.s177__", links.gene_lookup_data_json);
+    addLink("__TJ_seg.s178__", links.data_json);
     Object.keys(links.model_reports || {}).forEach(function (slug) {
-      addLink("Отчёт модели " + slug, links.model_reports[slug]);
+      addLink("__TJ_seg.s179__" + slug, links.model_reports[slug]);
     });
     Object.keys(links.de_comparison_html || {}).forEach(function (slug) {
-      addLink("DE-сравнение " + slug, links.de_comparison_html[slug]);
+      addLink("__TJ_seg.s180__" + slug, links.de_comparison_html[slug]);
     });
     box.appendChild(ul);
     var dl = el("dl");
     ["qc", "cross_model", "annotation_coverage", "wgcna", "summaries"].forEach(function (sid) {
       var sec = DATA[sid] || {};
-      addDefinition(dl, sid + ": статус", sec.status + (sec.status_detail ? " (" + sec.status_detail + ")" : ""));
+      addDefinition(dl, sid + "__TJ_seg.s156__", sec.status + (sec.status_detail ? " (" + sec.status_detail + ")" : ""));
     });
     box.appendChild(dl);
   }
@@ -1383,11 +1384,11 @@ __TABLE_CHUNKS__
   }
   function volcanoSummaryText(volc, points) {
     var method = currentMethod();
-    if (!method) { return "Нет выбранного метода."; }
-    if (!volc) { return "Volcano недоступен для выбранного метода."; }
+    if (!method) { return "__TJ_seg.s181__"; }
+    if (!volc) { return "__TJ_seg.s182__"; }
     if (!volc.available) {
-      return "Volcano недоступен: " + (volc.reason || "нет данных") +
-        " · модель/метод: " + method.label + " [" + (method.inferential ? "inferential" : "descriptive") + "]";
+      return "__TJ_seg.s183__" + (volc.reason || "__TJ_seg.s184__") +
+        "__TJ_seg.s185__" + method.label + " [" + (method.inferential ? "inferential" : "descriptive") + "]";
     }
     var padjThr = isFinite(volcanoState.padj) ? volcanoState.padj : DATA.options.padj_threshold;
     var lfcThr = isFinite(volcanoState.lfc) ? volcanoState.lfc : DATA.options.lfc_threshold;
@@ -1406,15 +1407,15 @@ __TABLE_CHUNKS__
       } else { nsig += 1; }
     });
     var parts = [];
-    parts.push("Модель/метод: " + method.label);
-    parts.push("порог: padj ≤ " + fmt(padjThr) + ", |log2FC| ≥ " + fmt(lfcThr));
-    parts.push("по загруженным точкам: up " + up + ", down " + down + ", не значимы " + nsig);
-    if (missingPadj) { parts.push("padj=NA (не показаны): " + missingPadj); }
+    parts.push("__TJ_seg.s186__" + method.label);
+    parts.push("__TJ_seg.s187__" + fmt(padjThr) + ", |log2FC| ≥ " + fmt(lfcThr));
+    parts.push("__TJ_seg.s188__" + up + ", down " + down + "__TJ_seg.s189__" + nsig);
+    if (missingPadj) { parts.push("__TJ_seg.s190__" + missingPadj); }
     if (volc.truncated) {
-      parts.push("volcano усечён: " + volc.shown_points + " из " + volc.total_points + " (strategy: " + volc.strategy + ")");
+      parts.push("__TJ_seg.s191__" + volc.shown_points + "__TJ_seg.s096__" + volc.total_points + " (strategy: " + volc.strategy + ")");
     }
     if (volc.table_truncated) {
-      parts.push("таблица усечена (loaded rows only; см. DE-таблицу)");
+      parts.push("__TJ_seg.s192__");
     }
     return parts.join(" · ");
   }
@@ -1432,19 +1433,19 @@ __TABLE_CHUNKS__
     var method = currentMethod();
     var volc = volcanoPoints();
     if (!method) {
-      if (message) { message.textContent = "Volcano: нет выбранного метода."; }
+      if (message) { message.textContent = "__TJ_seg.s193__"; }
       if (counts) { counts.textContent = ""; }
       return;
     }
     if (!volc || !volc.available || !(volc.points || []).length) {
-      var reason = volc ? (volc.reason || "нет точек") : "volcano не объявлен";
+      var reason = volc ? (volc.reason || "__TJ_seg.s194__") : "__TJ_seg.s195__";
       if (message) {
-        message.textContent = "Volcano недоступен: " + reason + " [" + method.label + "]";
+        message.textContent = "__TJ_seg.s183__" + reason + " [" + method.label + "]";
       }
       if (counts) {
         counts.textContent = method.inferential ?
-          "Volcano не построен: " + reason :
-          "Descriptive two-sample модель: p-values/padj = NA; volcano не подменяется синтетическими значениями. Смотрите |log2FC| в DE-таблице.";
+          "__TJ_seg.s196__" + reason :
+          "__TJ_seg.s197__";
       }
       ctx.fillStyle = "#6b7280";
       ctx.font = "15px system-ui, sans-serif";
@@ -1452,7 +1453,7 @@ __TABLE_CHUNKS__
       wrapCanvasText(ctx, reason, w / 2, h / 2 - 10, Math.max(200, w - 80), 22);
       ctx.fillStyle = "#9ca3af";
       ctx.font = "12px system-ui, sans-serif";
-      ctx.fillText("См. доступную таблицу точек в разделе DE-таблица", w / 2, h / 2 + 44);
+      ctx.fillText("__TJ_seg.s198__", w / 2, h / 2 + 44);
       ctx.textAlign = "left";
       volcanoState.drawn = [];
       volcanoState.domain = null;
@@ -1465,7 +1466,7 @@ __TABLE_CHUNKS__
     if (message) {
       message.textContent = "Volcano: " + (currentModel() ? currentModel().slug : "") + " · " + method.label +
         " [" + (method.inferential ? "inferential" : "descriptive") + "]" +
-        (volc.truncated ? " · усечено " + volc.shown_points + "/" + volc.total_points : "");
+        (volc.truncated ? "__TJ_seg.s199__" + volc.shown_points + "/" + volc.total_points : "");
     }
     if (counts) { counts.textContent = volcanoSummaryText(volc, points); }
     var maxAbsLfc = 0;
@@ -1487,7 +1488,7 @@ __TABLE_CHUNKS__
       ctx.fillStyle = "#6b7280";
       ctx.font = "15px system-ui, sans-serif";
       ctx.textAlign = "center";
-      wrapCanvasText(ctx, "Нет точек с конечными padj и log2FC (padj=NA не заменяется нулём)", w / 2, h / 2, w - 80, 22);
+      wrapCanvasText(ctx, "__TJ_seg.s200__", w / 2, h / 2, w - 80, 22);
       ctx.textAlign = "left";
       volcanoState.drawn = [];
       if (readout) { readout.textContent = volcanoSummaryText(volc, points); }
@@ -1614,13 +1615,13 @@ __TABLE_CHUNKS__
     ctx.font = "12px system-ui, sans-serif";
     ctx.textAlign = "left";
     ctx.fillStyle = "#57606a";
-    ctx.fillText("Красный: up; синий: down; серый: не значим; пунктир: пороги. Zoom " +
-      fmt(volcanoState.zoom) + "x" + (volc.truncated ? " · усечено" : ""),
+    ctx.fillText("__TJ_seg.s201__" +
+      fmt(volcanoState.zoom) + "x" + (volc.truncated ? "__TJ_seg.s202__" : ""),
       margin.left, 16);
     if (readout) {
-      readout.textContent = "Volcano готов: " + validPoints.length + " точек (" +
-        (volc.truncated ? "усечено " + volc.shown_points + " из " + volc.total_points : "полный набор") +
-        "). Фокус на графике: стрелки — пан, + / − — масштаб, 0 — сброс.";
+      readout.textContent = "__TJ_seg.s203__" + validPoints.length + "__TJ_seg.s204__" +
+        (volc.truncated ? "__TJ_seg.s205__" + volc.shown_points + "__TJ_seg.s096__" + volc.total_points : "__TJ_seg.s206__") +
+        "__TJ_seg.s207__";
     }
   }
   function volcanoHit(clientX, clientY) {
@@ -1644,7 +1645,7 @@ __TABLE_CHUNKS__
       "\nlog2FC: " + fmt(pt.lfc) +
       "\npadj: " + fmt(pt.padj) +
       "\nstat: " + fmt(pt.stat) +
-      "\n" + (rec.sig ? "значим при текущих порогах" : "не значим при текущих порогах");
+      "\n" + (rec.sig ? "__TJ_seg.s208__" : "__TJ_seg.s209__");
   }
   function wireVolcano() {
     var canvas = $("volcano-canvas");
@@ -1900,8 +1901,8 @@ __TABLE_CHUNKS__
     var val = (data.values || [])[r] ? data.values[r][c] : null;
     var lines = [String(rowLabel) + " × " + String(colLabel), (data.value_label || "value") + ": " + fmt(val)];
     if (rowAnn.symbol) { lines.push("symbol: " + rowAnn.symbol); }
-    if (rowAnn.log2fc !== undefined) { lines.push("log2FC (метод): " + fmt(rowAnn.log2fc)); }
-    if (rowAnn.padj !== undefined) { lines.push("padj (метод): " + fmt(rowAnn.padj)); }
+    if (rowAnn.log2fc !== undefined) { lines.push("__TJ_seg.s210__" + fmt(rowAnn.log2fc)); }
+    if (rowAnn.padj !== undefined) { lines.push("__TJ_seg.s211__" + fmt(rowAnn.padj)); }
     if (colAnn.meta && typeof colAnn.meta === "object") {
       Object.keys(colAnn.meta).forEach(function (k) {
         var v = colAnn.meta[k];
@@ -1929,9 +1930,9 @@ __TABLE_CHUNKS__
     var data = this.data;
     if (this.message) { this.message.textContent = ""; }
     if (!data || !data.available) {
-      var reason = data ? (data.reason || "heatmap недоступен") : "нет данных";
-      if (this.message) { this.message.textContent = "Heatmap недоступен: " + reason; }
-      if (this.readout) { this.readout.textContent = "Heatmap недоступен: " + reason; }
+      var reason = data ? (data.reason || "__TJ_seg.s212__") : "__TJ_seg.s184__";
+      if (this.message) { this.message.textContent = "__TJ_seg.s213__" + reason; }
+      if (this.readout) { this.readout.textContent = "__TJ_seg.s213__" + reason; }
       ctx.fillStyle = "#6b7280";
       ctx.font = "15px system-ui, sans-serif";
       ctx.textAlign = "center";
@@ -1943,8 +1944,8 @@ __TABLE_CHUNKS__
     }
     var rows = data.rows || [], cols = data.cols || [], values = data.values || [];
     if (!rows.length || !cols.length) {
-      if (this.message) { this.message.textContent = "Heatmap недоступен: нет строк/колонок."; }
-      if (this.readout) { this.readout.textContent = "Heatmap недоступен: нет строк/колонок."; }
+      if (this.message) { this.message.textContent = "__TJ_seg.s214__"; }
+      if (this.readout) { this.readout.textContent = "__TJ_seg.s214__"; }
       if (this.legend) { this.legend.textContent = ""; }
       this.renderValuesTable();
       return;
@@ -1955,14 +1956,14 @@ __TABLE_CHUNKS__
     var mode = data.value_mode || "diverging";
     if (this.legend) {
       this.legend.textContent = (data.value_label || "value") + ": " +
-        (mode === "diverging" ? "±" + fmt(range.maxAbs) + " (синий–белый–красный)" :
-          fmt(range.min) + " … " + fmt(range.max) + " (светло–тёмно-синий)") +
-        "; NA — серый" + (data.truncated ? "; матрица усечена: " + data.shown_rows + " из " + data.total_rows : "");
+        (mode === "diverging" ? "±" + fmt(range.maxAbs) + "__TJ_seg.s215__" :
+          fmt(range.min) + " … " + fmt(range.max) + "__TJ_seg.s216__") +
+        "__TJ_seg.s217__" + (data.truncated ? "__TJ_seg.s218__" + data.shown_rows + "__TJ_seg.s096__" + data.total_rows : "");
     }
     if (this.message) {
-      this.message.textContent = (data.title || "Heatmap") + ": " + rows.length + " строк × " + cols.length + " столбцов" +
-        (data.truncated ? " · усечено: " + data.shown_rows + " из " + data.total_rows + " (" + data.strategy + ")" : "") +
-        (data.missing_cpm_genes && data.missing_cpm_genes.length ? " · NA генов нет в cpm: " + data.missing_cpm_genes.length : "");
+      this.message.textContent = (data.title || "Heatmap") + ": " + rows.length + "__TJ_seg.s219__" + cols.length + "__TJ_seg.s220__" +
+        (data.truncated ? "__TJ_seg.s221__" + data.shown_rows + "__TJ_seg.s096__" + data.total_rows + " (" + data.strategy + ")" : "") +
+        (data.missing_cpm_genes && data.missing_cpm_genes.length ? "__TJ_seg.s222__" + data.missing_cpm_genes.length : "");
     }
     var left = 190, top = 92, right = 18, bottom = 22;
     var plotW = Math.max(80, w - left - right);
@@ -2077,7 +2078,7 @@ __TABLE_CHUNKS__
     if (this.readout) {
       this.readout.textContent = this.cellText(this.selRow, this.selCol).replace(/\n/g, " · ") +
         " · zoom " + fmt(this.zoom) + "x" +
-        " (стрелки — выбор клетки, Shift+стрелки — пан, +/−/0 — масштаб)";
+        "__TJ_seg.s223__";
     }
     this.renderValuesTable();
   };
@@ -2101,7 +2102,7 @@ __TABLE_CHUNKS__
     var unavailable = function (reason) {
       valuesView.setExternalTable({
         id: "heatmap.values",
-        label: "Таблица значений heatmap",
+        label: "__TJ_seg.s076__",
         group: "heatmap",
         path: null,
         status: "missing",
@@ -2117,7 +2118,7 @@ __TABLE_CHUNKS__
     };
     if (!data || !data.available) {
       this.valuesTableSignature = null;
-      unavailable((data && data.reason) || "heatmap не построен");
+      unavailable((data && data.reason) || "__TJ_seg.s224__");
       return;
     }
     var rows = data.rows || [], cols = data.cols || [], values = data.values || [];
@@ -2140,11 +2141,11 @@ __TABLE_CHUNKS__
     }
     valuesView.setExternalTable({
       id: "heatmap.values",
-      label: "Таблица значений heatmap: " + (data.title || ""),
+      label: "__TJ_seg.s225__" + (data.title || ""),
       group: "heatmap",
       path: null,
       status: cells.length ? "ok" : "empty",
-      status_detail: cells.length ? null : "нет ячеек для отображения",
+      status_detail: cells.length ? null : "__TJ_seg.s226__",
       columns: ["row", "col", valueLabel],
       rows: cells,
       total_rows: cells.length,
@@ -2160,14 +2161,14 @@ __TABLE_CHUNKS__
   function perModelHeatmapData() {
     var model = currentModel();
     var method = currentMethod();
-    if (!model) { return { available: false, reason: "Нет выбранной модели" }; }
+    if (!model) { return { available: false, reason: "__TJ_seg.s227__" }; }
     var hm = model.heatmap || {};
-    if (!method) { return { available: false, reason: "Нет выбранного DE-метода" }; }
+    if (!method) { return { available: false, reason: "__TJ_seg.s228__" }; }
     if (method.status !== "ok") {
-      return { available: false, reason: "Выбранный метод недоступен (" + method.status + "): " + (method.status_detail || "") };
+      return { available: false, reason: "__TJ_seg.s229__" + method.status + "): " + (method.status_detail || "") };
     }
     if (!hm.available) {
-      return { available: false, reason: hm.reason || "heatmap недоступен (cpm_matrix.tsv отсутствует/не объявлен)" };
+      return { available: false, reason: hm.reason || "__TJ_seg.s230__" };
     }
     var rows = (hm.method_genes || {})[method.key] || [];
     var cols = hm.samples || [];
@@ -2187,7 +2188,7 @@ __TABLE_CHUNKS__
     });
     return {
       available: cols.length > 0 && rows.length > 0,
-      reason: !rows.length ? "Нет строк heatmap для выбранного метода (DE-таблица пуста или нет общих генов)" : null,
+      reason: !rows.length ? "__TJ_seg.s231__" : null,
       title: model.name + " · " + method.label + " · " + hm.value_transform,
       rows: rows,
       cols: cols,
@@ -2213,8 +2214,8 @@ __TABLE_CHUNKS__
   }
   function crossHeatmapData(key) {
     var hm = (DATA.cross_model && DATA.cross_model.heatmaps) ? DATA.cross_model.heatmaps[key] : null;
-    if (!hm) { return { available: false, reason: "Матрица не объявлена" }; }
-    if (!hm.available) { return { available: false, reason: hm.reason || "матрица недоступна" }; }
+    if (!hm) { return { available: false, reason: "__TJ_seg.s232__" }; }
+    if (!hm.available) { return { available: false, reason: hm.reason || "__TJ_seg.s233__" }; }
     var colAnn = (hm.col_annotations || []).map(function (a, i) {
       return { label: (hm.cols || [])[i], meta: a || {} };
     });
@@ -2252,12 +2253,12 @@ __TABLE_CHUNKS__
       var keys = Object.keys(hms);
       clear(sel);
       if (!keys.length) {
-        sel.appendChild(el("option", { value: "" }, "— cross_model недоступен —"));
+        sel.appendChild(el("option", { value: "" }, "__TJ_seg.s234__"));
         sel.disabled = true;
       } else {
         keys.forEach(function (k) {
           var hm = hms[k];
-          sel.appendChild(el("option", { value: k }, hm.label + (hm.available ? "" : " [недоступно: " + (hm.reason || "нет данных") + "]")));
+          sel.appendChild(el("option", { value: k }, hm.label + (hm.available ? "" : "__TJ_seg.s235__" + (hm.reason || "__TJ_seg.s184__") + "]")));
         });
         sel.addEventListener("change", function () {
           if (crossHeatmapView) { crossHeatmapView.setData(crossHeatmapData(sel.value), true); }
@@ -2320,15 +2321,15 @@ __TABLE_CHUNKS__
     var genes = gs.genes || [];
     var models = gs.models || [];
     if (!gs.status || gs.status === "not available") {
-      status.textContent = "Глобальный поиск генов недоступен: " +
-        (gs.reason || "индекс не построен");
+      status.textContent = "__TJ_seg.s236__" +
+        (gs.reason || "__TJ_seg.s237__");
       return;
     }
     var qRaw = input ? String(input.value || "").trim().toLowerCase() : "";
     if (!qRaw) {
-      status.textContent = "Проиндексировано " + genes.length + " ген(ов) из " +
-        (gs.n_de_tables || 0) + " объявленных DE-таблиц(ы) (все строки, без лимита " +
-        "загруженных строк). Введите gene_id или символ.";
+      status.textContent = "__TJ_seg.s238__" + genes.length + "__TJ_seg.s239__" +
+        (gs.n_de_tables || 0) + "__TJ_seg.s240__" +
+        "__TJ_seg.s241__";
       return;
     }
     var q = qRaw;
@@ -2359,7 +2360,7 @@ __TABLE_CHUNKS__
     if (!exactCount && rawQuery) {
       var exactNote = el("p", { className: "note" });
       exactNote.appendChild(document.createTextNode(
-        "Точного совпадения gene_id/символа в DE-индексе нет. Проверить запрос в полной карточке gene_lookup: "
+        "__TJ_seg.s242__"
       ));
       exactNote.appendChild(el("a", {
         href: lookupHref, target: "_blank", rel: "noopener"
@@ -2367,23 +2368,23 @@ __TABLE_CHUNKS__
       results.appendChild(exactNote);
     }
     if (!matches.length) {
-      status.textContent = "Не найдено совпадений среди " + genes.length +
-        " проиндексированных генов (точное совпадение gene_id/символа, " +
-        "версионный суффикс или подстрока).";
-      var none = el("p", { className: "na" }, "Совпадений нет.");
+      status.textContent = "__TJ_seg.s243__" + genes.length +
+        "__TJ_seg.s244__" +
+        "__TJ_seg.s245__";
+      var none = el("p", { className: "na" }, "__TJ_seg.s246__");
       results.appendChild(none);
       return;
     }
     var limit = 100;
     var shown = matches.slice(0, limit);
-    status.textContent = "Найдено " + matches.length + " совпадени(й)" +
-      (exactCount ? " (точных: " + exactCount + ")" : " (точных нет)") +
-      "; точные совпадения первыми, затем префиксы и подстроки" +
-      (matches.length > shown.length ? "; показаны первые " + shown.length : "") + ".";
+    status.textContent = "__TJ_seg.s247__" + matches.length + "__TJ_seg.s248__" +
+      (exactCount ? "__TJ_seg.s249__" + exactCount + ")" : "__TJ_seg.s250__") +
+      "__TJ_seg.s251__" +
+      (matches.length > shown.length ? "__TJ_seg.s252__" + shown.length : "") + ".";
     var tbl = el("table");
     var thead = el("thead");
     var hr = el("tr");
-    ["gene_id", "symbol", "модели с DE", "действия"].forEach(function (c) {
+    ["gene_id", "symbol", "__TJ_seg.s253__", "__TJ_seg.s254__"].forEach(function (c) {
       hr.appendChild(el("th", { scope: "col" }, c));
     });
     thead.appendChild(hr);
@@ -2405,13 +2406,13 @@ __TABLE_CHUNKS__
       var href = "../gene_lookup/gene_lookup.html?gene=" + encodeURIComponent(gid);
       actions.appendChild(el("a", {
         href: href, target: "_blank", rel: "noopener",
-        title: "Открыть карточку гена в gene_lookup.html"
+        title: "__TJ_seg.s255__"
       }, "gene_lookup"));
       actions.appendChild(document.createTextNode(" "));
       actions.appendChild(el("button", {
         type: "button", "data-gene-fill": gid,
-        title: "Подставить gene_id в поиск текущей DE-таблицы"
-      }, "в DE-таблицу"));
+        title: "__TJ_seg.s256__"
+      }, "__TJ_seg.s257__"));
       tr.appendChild(actions);
       tbody.appendChild(tr);
     });
@@ -2527,7 +2528,7 @@ __TABLE_CHUNKS__
   } catch (err) {
     var badge = $("overview-badge");
     if (badge) {
-      badge.textContent = "Ошибка интерактивного режима: " + err + " — показана статическая версия ниже.";
+      badge.textContent = "__TJ_seg.s258__" + err + "__TJ_seg.s259__";
       badge.className = "badge status-partial";
     }
     var sf = $("static-fallback");

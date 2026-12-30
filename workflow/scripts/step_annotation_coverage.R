@@ -28,6 +28,30 @@ source(file.path(root, "workflow", "scripts", "common.R"))
 source(file.path(root, "workflow", "scripts", "annotation_coverage.R"))
 args <- parse_cli(.argv)
 
+locale <- "en"
+if (!is.null(args[["locale"]]) && nzchar(as.character(args[["locale"]])[1])) {
+  locale <- rtrans_normalize_locale(args[["locale"]])
+} else {
+  cfg_eff <- NULL
+  if (!is.null(args[["config-b64"]]) && nzchar(as.character(args[["config-b64"]])[1])) {
+    cfg_eff <- tryCatch(decode_json_b64(as.character(args[["config-b64"]])[1]),
+                        error = function(e) NULL)
+  }
+  if (!is.list(cfg_eff)) {
+    cfg_path_l <- args[["config"]]
+    if (is.null(cfg_path_l) || !nzchar(as.character(cfg_path_l)[1])) {
+      cfg_path_l <- file.path(root, "config", "config.yaml")
+    } else {
+      cfg_path_l <- as.character(cfg_path_l)[1]
+      if (!grepl("^(/|[A-Za-z]:)", cfg_path_l)) cfg_path_l <- file.path(root, cfg_path_l)
+    }
+    cfg_eff <- if (file.exists(cfg_path_l)) {
+      tryCatch(yaml::read_yaml(cfg_path_l), error = function(e) list())
+    } else list()
+  }
+  locale <- rtrans_resolve_locale(cfg_eff, NULL)
+}
+
 species <- if (is.null(args[["species"]])) "" else args[["species"]]
 org <- organism_from_cli(args, root, if (nzchar(species)) species else NULL)
 
@@ -159,7 +183,7 @@ result <- compute_annotation_coverage(
 
 clean_output_dir(out_dir)
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
-out <- write_annotation_coverage_outputs(result, out_dir, root = root)
+out <- write_annotation_coverage_outputs(result, out_dir, root = root, locale = locale)
 
 n_unav <- sum(!is.na(result$coverage$status) & !startsWith(result$coverage$status, "ok"))
 log_msg("annotation_coverage", sprintf(

@@ -65,8 +65,11 @@ class DeComparisonWiringTests(unittest.TestCase):
         self.assertIn("max_upset_intersections:", schema)
         qmd = (ROOT / "reports" / "model_report.qmd").read_text(encoding="utf-8")
         self.assertIn('"de_comparison"', qmd)
-        self.assertIn("не является независимой валидацией", qmd)
+        self.assertIn('qmd.m58', qmd)
         self.assertIn("de_method_pairs.tsv", qmd)
+        catalog = (ROOT / "workflow" / "scripts" / "locales" / "en.json").read_text(
+            encoding="utf-8")
+        self.assertIn("not independent validation", catalog)
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assertIn("de_comparison", readme)
         self.assertIn("не является независимой валидацией", readme)

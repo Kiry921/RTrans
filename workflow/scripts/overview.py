@@ -59,6 +59,17 @@ from rtrans_core.io import (  # noqa: E402
 )
 from rtrans_core.paths import safe_relative_path  # noqa: E402
 from rtrans_core.text import html_escape as _core_html_escape  # noqa: E402
+from i18n import (  # noqa: E402
+    R as _R,
+    catalog_relpath,
+    catalog_version,
+    format_datetime,
+    format_int,
+    locale_context,
+    locale_metadata,
+    localize_placeholders,
+    resolve_locale,
+)
 
 OVERVIEW_SCHEMA_VERSION = 1
 OVERVIEW_TEMPLATE_NAME = "overview_template.html"
@@ -586,13 +597,15 @@ def _normalize_family_sources(raw):
 
 class OverviewBuilder:
     def __init__(
-        self, root, results_abs, out_abs, html_abs, config, plan_arg, options_arg, created
+        self, root, results_abs, out_abs, html_abs, config, plan_arg, options_arg, created,
+        locale=None,
     ):
         self.root = root
         self.results_abs = results_abs
         self.out_abs = out_abs
         self.html_abs = html_abs
         self.config = config if isinstance(config, dict) else {}
+        self.locale = resolve_locale(self.config, explicit=locale)
         self.plan_arg = plan_arg
         self.options_arg = options_arg
         self.created = created or datetime.now(timezone.utc).replace(microsecond=0).isoformat()
@@ -1169,24 +1182,24 @@ class OverviewBuilder:
         cand = [
             {
                 "id": "dashboard",
-                "label": "Дашборд",
-                "description": "Интерактивный дашборд результатов",
+                "label": f"{_R('seg.s485')}",
+                "description": f"{_R('seg.s486')}",
                 "path": "dashboard/dashboard.html",
                 "step": "dashboard",
                 "kind": "report",
             },
             {
                 "id": "gene_lookup",
-                "label": "Поиск по генам",
-                "description": "Эксперимент-широкий поиск генов и детальные карточки",
+                "label": f"{_R('seg.s487')}",
+                "description": f"{_R('seg.s488')}",
                 "path": "gene_lookup/gene_lookup.html",
                 "step": "gene_lookup",
                 "kind": "report",
             },
             {
                 "id": "summary_report",
-                "label": "Сводный отчёт",
-                "description": "Сводный HTML-отчёт по моделям",
+                "label": f"{_R('seg.s489')}",
+                "description": f"{_R('seg.s490')}",
                 "path": "reports/summary_report.html",
                 "step": "reports",
                 "kind": "report",
@@ -1197,8 +1210,8 @@ class OverviewBuilder:
             cand.append(
                 {
                     "id": f"model_report:{slug}",
-                    "label": f"Отчёт модели: {name}",
-                    "description": f"HTML-отчёт модели {slug}",
+                    "label": f"{_R('seg.s491')}{name}",
+                    "description": f"{_R('seg.s492')}{slug}",
                     "path": f"models/{slug}/report/model_report.html",
                     "step": "reports",
                     "kind": "model_report",
@@ -1209,24 +1222,24 @@ class OverviewBuilder:
             [
                 {
                     "id": "qc",
-                    "label": "QC-отчёт",
-                    "description": "Контроль качества и предупреждения",
+                    "label": f"{_R('seg.s493')}",
+                    "description": f"{_R('seg.s494')}",
                     "path": "qc/qc_report.html",
                     "step": "qc",
                     "kind": "report",
                 },
                 {
                     "id": "cross_model",
-                    "label": "Сравнение моделей",
-                    "description": "Кросс-модельный отчёт и сравнение значимых генов",
+                    "label": f"{_R('seg.s495')}",
+                    "description": f"{_R('seg.s496')}",
                     "path": "cross_model/cross_model.html",
                     "step": "cross_model",
                     "kind": "report",
                 },
                 {
                     "id": "annotation_coverage",
-                    "label": "Покрытие аннотаций",
-                    "description": "Покрытие аннотаций и маппинг идентификаторов",
+                    "label": f"{_R('seg.s421')}",
+                    "description": f"{_R('seg.s497')}",
                     "path": "annotation_coverage/annotation_coverage.html",
                     "step": "annotation_coverage",
                     "kind": "report",
@@ -1238,8 +1251,8 @@ class OverviewBuilder:
             cand.append(
                 {
                     "id": f"de_comparison:{slug}",
-                    "label": f"Сравнение DE-методов: {name}",
-                    "description": f"Сравнение методов DE для модели {slug}",
+                    "label": f"{_R('seg.s498')}{name}",
+                    "description": f"{_R('seg.s499')}{slug}",
                     "path": f"models/{slug}/de_comparison/de_comparison.html",
                     "step": "de_comparison",
                     "kind": "de_comparison",
@@ -1250,32 +1263,32 @@ class OverviewBuilder:
             [
                 {
                     "id": "de_excel",
-                    "label": "Excel с DE-результатами",
-                    "description": "Книга Excel со сводными DE-таблицами",
+                    "label": f"{_R('seg.s500')}",
+                    "description": f"{_R('seg.s501')}",
                     "path": "de_excel/de_excel.xlsx",
                     "step": "de_excel",
                     "kind": "table",
                 },
                 {
                     "id": "survival",
-                    "label": "Анализ выживаемости",
-                    "description": "Отчёт по анализу выживаемости",
+                    "label": f"{_R('seg.s502')}",
+                    "description": f"{_R('seg.s503')}",
                     "path": "survival/survival.html",
                     "step": "survival",
                     "kind": "report",
                 },
                 {
                     "id": "time_course",
-                    "label": "Анализ временных рядов",
-                    "description": "Отчёт по time-course анализу",
+                    "label": f"{_R('seg.s504')}",
+                    "description": f"{_R('seg.s505')}",
                     "path": "time_course/time_course.html",
                     "step": "time_course",
                     "kind": "report",
                 },
                 {
                     "id": "publication_methods",
-                    "label": "Методы для публикации",
-                    "description": "Черновик раздела Methods",
+                    "label": f"{_R('seg.s506')}",
+                    "description": f"{_R('seg.s507')}",
                     "path": "publication/methods.md",
                     "step": "publication",
                     "kind": "document",
@@ -2141,9 +2154,9 @@ class OverviewBuilder:
                 "cross_model/significant_genes.tsv (limited)",
             )
             self.caveats.append(
-                "gene_lookup недоступен: биологические находки построены по fallback-таблице "
-                "cross_model/significant_genes.tsv (неполный universe; top_effect ограничен "
-                "заявленными значимыми строками; method_disagreement недоступен)."
+                f"{_R('seg.s508')}"
+                f"{_R('seg.s509')}"
+                f"{_R('seg.s510')}"
             )
             if info.get("status") != "not_available":
                 self.degraded.append(
@@ -2159,7 +2172,7 @@ class OverviewBuilder:
         if info.get("status") != "not_available":
             self.degraded.append("gene_lookup unavailable and no fallback biology source")
         self.caveats.append(
-            "Биологические находки недоступны: нет активного gene_lookup и нет declared "
+            f"{_R('seg.s511')}"
             "cross_model/significant_genes.tsv."
         )
 
@@ -2916,13 +2929,13 @@ class OverviewBuilder:
                 }
                 if opposite:
                     caveat = (
-                        "Ген значим в нескольких inferential моделях, но направления эффекта "
-                        "расходятся (opposite_direction); трактовать направление с осторожностью."
+                        f"{_R('seg.s512')}"
+                        f"{_R('seg.s513')}"
                     )
                 else:
                     caveat = (
-                        "Значимость определена по настроенным порогам padj/|log2FC| в inferential "
-                        "моделях; дизайн/выборки моделей могут различаться (см. cross-model comparability)."
+                        f"{_R('seg.s514')}"
+                        f"{_R('seg.s515')}"
                     )
                 cats["shared"].append(
                     self._make_finding(
@@ -2999,8 +3012,8 @@ class OverviewBuilder:
                     "ranking": "padj asc, |log2fc| desc, gene_id",
                 }
                 caveat = (
-                    "Топ-ген одной inferential модели по padj и |log2FC|; не является "
-                    "доказательством воспроизводимости в других моделях."
+                    f"{_R('seg.s516')}"
+                    f"{_R('seg.s517')}"
                 )
                 cats["top_effect"].append(
                     self._make_finding(
@@ -3069,7 +3082,7 @@ class OverviewBuilder:
                 severity = "notable"
             sym = gd["symbols"].get(gid)
             label = (
-                f"{sym} ({gid}) — методы DE расходятся" if sym else f"{gid} — методы DE расходятся"
+                f"{sym} ({gid}{_R('seg.s518')}" if sym else f"{gid}{_R('seg.s519')}"
             )
             ml_a = _clean(row.get("method_label_a")) or ka
             ml_b = _clean(row.get("method_label_b")) or kb
@@ -3106,8 +3119,8 @@ class OverviewBuilder:
                 },
             }
             caveat = (
-                "Методы DE внутри одной модели расходятся по знаку/значимости; "
-                "интерпретировать направление и значимость гена с осторожностью."
+                f"{_R('seg.s520')}"
+                f"{_R('seg.s521')}"
             )
             cats["method_disagreement"].append(
                 self._make_finding(
@@ -3162,9 +3175,9 @@ class OverviewBuilder:
                 "anchor": summary["anchor"],
             }
             caveat = (
-                "Членство в семействе основано на аннотации; кандидаты ранжированы по числу "
-                "значимых генов без новых статистических тестов; размер и состав семейства "
-                "могут влиять на счётчики и долю."
+                f"{_R('seg.s522')}"
+                f"{_R('seg.s523')}"
+                f"{_R('seg.s524')}"
             )
             deep_link = f"#family-{summary['anchor']}" if key in embedded else None
             cats["family_candidate"].append(
@@ -3405,7 +3418,7 @@ class OverviewBuilder:
                     item["message"],
                     [slug],
                     evidence,
-                    "Предупреждение дизайна модели из modern_de.manifest.json; дизайн не изменяется автоматически.",
+                    f"{_R('seg.s525')}",
                     "model_manifest",
                     manifest_rel,
                     manifest_rel,
@@ -3477,8 +3490,8 @@ class OverviewBuilder:
                         message or code,
                         models,
                         evidence,
-                        "Сравнимость моделей носит предупреждающий характер (warn-and-retain); "
-                        "модели не исключаются автоматически.",
+                        f"{_R('seg.s526')}"
+                        f"{_R('seg.s527')}",
                         "cross_model",
                         cm_warnings_file,
                         cm_manifest_rel,
@@ -3524,7 +3537,7 @@ class OverviewBuilder:
                     "union": _opt_int(row.get("union")),
                     "jaccard": _num(row.get("jaccard")),
                 }
-                label = f"Пара моделей {a} и {b}: {_clean(row.get('comparability_status')) or 'incomparable'}"
+                label = f"{_R('seg.s528')}{a}{_R('seg.s529')}{b}: {_clean(row.get('comparability_status')) or 'incomparable'}"
                 models = [x for x in (a, b) if x in self.models_by_slug] or [a, b]
                 comp_findings.append(
                     self._make_finding(
@@ -3535,7 +3548,7 @@ class OverviewBuilder:
                         label,
                         models,
                         evidence,
-                        "Пара моделей помечена как несравнимая/неизвестная; см. cross_model comparability.",
+                        f"{_R('seg.s530')}",
                         "cross_model",
                         cm_pairwise_file,
                         cm_manifest_rel,
@@ -3581,10 +3594,10 @@ class OverviewBuilder:
                         severity,
                         "source",
                         slug,
-                        f"Модель {slug}: {cstatus}",
+                        f"{_R('seg.s165')}{slug}: {cstatus}",
                         [slug] if slug in self.models_by_slug else [],
                         evidence,
-                        "Статус сравнимости модели из cross_model/model_summary.tsv.",
+                        f"{_R('seg.s531')}",
                         "cross_model",
                         cm_summary_file,
                         cm_manifest_rel,
@@ -3646,10 +3659,10 @@ class OverviewBuilder:
                         "warning",
                         "source",
                         f"annotation:{coll}",
-                        f"Недоступный источник аннотаций: {coll}",
+                        f"{_R('seg.s532')}{coll}",
                         [],
                         evidence,
-                        "Источник аннотаций/наборов недоступен; см. annotation_coverage.",
+                        f"{_R('seg.s533')}",
                         "annotation_coverage",
                         ann_manifest_rel,
                         ann_manifest_rel,
@@ -3676,10 +3689,10 @@ class OverviewBuilder:
                         sev,
                         "source",
                         "input_universe",
-                        f"Входной universe аннотаций: {ius}",
+                        f"{_R('seg.s534')}{ius}",
                         [],
                         {"input_universe_status": ius, "manifest": ann_manifest_rel},
-                        "Статус входного universe из annotation_coverage.manifest.json.",
+                        f"{_R('seg.s535')}",
                         "annotation_coverage",
                         ann_manifest_rel,
                         ann_manifest_rel,
@@ -3700,10 +3713,10 @@ class OverviewBuilder:
                         sev,
                         "source",
                         "annotation_coverage",
-                        f"Статус annotation_coverage: {mstatus}",
+                        f"{_R('seg.s536')}{mstatus}",
                         [],
                         {"manifest_status": mstatus, "manifest": ann_manifest_rel},
-                        "Статус из annotation_coverage.manifest.json.",
+                        f"{_R('seg.s537')}",
                         "annotation_coverage",
                         ann_manifest_rel,
                         ann_manifest_rel,
@@ -3747,7 +3760,7 @@ class OverviewBuilder:
                         f"{coll}: {st}",
                         [],
                         evidence,
-                        reason or "Покрытие/маппинг коллекции неполное; см. annotation_coverage.",
+                        reason or f"{_R('seg.s538')}",
                         "annotation_coverage",
                         ann_cov_file,
                         ann_manifest_rel,
@@ -3804,10 +3817,10 @@ class OverviewBuilder:
                         sev,
                         "source",
                         f"{scope}:{identifier}",
-                        f"Пробелы идентификаторов: {scope}/{identifier}",
+                        f"{_R('seg.s539')}{scope}/{identifier}",
                         [],
                         evidence,
-                        details or "Неполное покрытие/неоднозначность идентификаторов в аннотации.",
+                        details or f"{_R('seg.s540')}",
                         "annotation_coverage",
                         ann_id_file,
                         ann_manifest_rel,
@@ -3847,14 +3860,14 @@ class OverviewBuilder:
                     "warning",
                     "source",
                     "analysis_plan",
-                    "analysis_plan.json недоступен",
+                    f"{_R('seg.s541')}",
                     [],
                     {
                         "status": self.plan_status,
                         "detail": self.plan_status_detail,
                         "path": plan_rel,
                     },
-                    "Активность шагов и ожидаемые выходы не проверены без analysis_plan.json.",
+                    f"{_R('seg.s542')}",
                     "analysis_plan",
                     plan_rel,
                     plan_rel,
@@ -3870,7 +3883,7 @@ class OverviewBuilder:
                     "info",
                     "step",
                     sid,
-                    f"Шаг пропущен: {sid}",
+                    f"{_R('seg.s543')}{sid}",
                     [],
                     {
                         "step": sid,
@@ -3880,7 +3893,7 @@ class OverviewBuilder:
                         "skip_code": step.get("skip_code"),
                         "skip_detail": step.get("skip_detail"),
                     },
-                    "Шаг отключён/неприменим в analysis_plan.json; его результаты отсутствуют намеренно.",
+                    f"{_R('seg.s544')}",
                     "analysis_plan",
                     plan_rel,
                     plan_rel,
@@ -3909,14 +3922,14 @@ class OverviewBuilder:
                         "warning",
                         "source",
                         name,
-                        f"Источник недоступен: {name}",
+                        f"{_R('seg.s545')}{name}",
                         [],
                         {
                             "status": st,
                             "detail": info.get("status_detail"),
                             "manifest": manifest_rel,
                         },
-                        "Манифест источника отсутствует или повреждён; раздел показывает явный статус.",
+                        f"{_R('seg.s546')}",
                         name,
                         manifest_rel,
                         manifest_rel,
@@ -3935,14 +3948,14 @@ class OverviewBuilder:
                     sev,
                     "source",
                     "gene_families",
-                    f"Семейства генов недоступны: {fam_status}",
+                    f"{_R('seg.s547')}{fam_status}",
                     [],
                     {
                         "status": fam_status,
                         "detail": self.fam_info.get("status_detail"),
                         "manifest": manifest_rel,
                     },
-                    "Семейства генов не выдумываются; раздел показывает явный статус.",
+                    f"{_R('seg.s548')}",
                     "gene_families",
                     manifest_rel,
                     manifest_rel,
@@ -3959,10 +3972,10 @@ class OverviewBuilder:
                         "warning",
                         "source",
                         src.get("source") or "unknown",
-                        f"Источник семейств недоступен: {src.get('source') or 'unknown'}",
+                        f"{_R('seg.s549')}{src.get('source') or 'unknown'}",
                         [],
                         dict(src),
-                        "Источник семейств недоступен/неполон; его семейства не выдумываются.",
+                        f"{_R('seg.s550')}",
                         "gene_families",
                         manifest_rel,
                         manifest_rel,
@@ -3987,10 +4000,10 @@ class OverviewBuilder:
                     "warning",
                     "source",
                     "gene_families",
-                    f"Статус gene_families: {mstatus}",
+                    f"{_R('seg.s551')}{mstatus}",
                     [],
                     {"manifest_status": mstatus, "manifest": manifest_rel},
-                    "Статус манифеста семейств указывает на ошибку/недоступность.",
+                    f"{_R('seg.s552')}",
                     "gene_families",
                     manifest_rel,
                     manifest_rel,
@@ -4014,7 +4027,7 @@ class OverviewBuilder:
                     "warning",
                     "source",
                     slug,
-                    f"Модель недоступна: {model.get('name') or slug} ({slug})",
+                    f"{_R('seg.s553')}{model.get('name') or slug} ({slug})",
                     [slug],
                     {
                         "model_slug": slug,
@@ -4025,7 +4038,7 @@ class OverviewBuilder:
                         "status_detail": model.get("status_detail"),
                         "manifest_path": manifest_rel,
                     },
-                    "Модель недоступна или её манифест невалиден; биологические находки по ней не строятся.",
+                    f"{_R('seg.s554')}",
                     "model_manifest",
                     manifest_rel,
                     manifest_rel,
@@ -4062,11 +4075,11 @@ class OverviewBuilder:
                 "info",
                 "source",
                 f"truncation:{key}",
-                f"Ограничение вывода: {key} (показано {shown} из {total})",
+                f"{_R('seg.s555')}{key}{_R('seg.s556')}{shown}{_R('seg.s096')}{total})",
                 [],
                 evidence,
-                "Отчёт показывает ограниченное число записей согласно лимитам overview; "
-                "см. manifest limits/truncation.",
+                f"{_R('seg.s557')}"
+                f"{_R('seg.s558')}",
                 "overview",
                 None,
                 None,
@@ -4199,47 +4212,47 @@ class OverviewBuilder:
     def _add_caveats(self):
         caveats = []
         caveats.append(
-            "Читаются только активные manifest-declared файлы (analysis_plan.json и манифесты "
-            "шагов с заявленными в них таблицами); произвольные файлы и сеть не используются."
+            f"{_R('seg.s559')}"
+            f"{_R('seg.s560')}"
         )
         caveats.append(
-            f"Порог значимости: padj ≤ {self.options['padj_threshold']} и |log2FC| ≥ "
-            f"{self.options['lfc_threshold']}; shared/robust требуют не менее "
-            f"min(min_models={self.options['min_models']}, число inferential моделей) значимых моделей."
+            f"{_R('seg.s561')}{self.options['padj_threshold']}{_R('seg.s562')}"
+            f"{self.options['lfc_threshold']}{_R('seg.s563')}"
+            f"min(min_models={self.options['min_models']}{_R('seg.s564')}"
         )
         desc_models = [m["slug"] for m in self.models if m.get("model_class") == "descriptive"]
         if desc_models:
             caveats.append(
-                "Descriptive two-sample модели (two_sample_log2fc_only: "
+                f"{_R('seg.s565')}"
                 + ", ".join(desc_models)
-                + ") не имеют p-values/значимости и исключены из биологических находок; "
-                "их статус показан только в таблице моделей."
+                + f"{_R('seg.s566')}"
+                f"{_R('seg.s567')}"
             )
         if self.family_summaries:
             caveats.append(
-                "Кандидаты семейств генов основаны на аннотированном членстве и счётчиках "
-                "значимых генов без новых статистических тестов; размер/состав семейства "
-                "может смещать счётчики и долю (знаменатель — измеренные гены семейства)."
+                f"{_R('seg.s568')}"
+                f"{_R('seg.s569')}"
+                f"{_R('seg.s570')}"
             )
         if self.gene_data.get("fallback_loaded"):
             caveats.append(
-                "Биологические находки построены по fallback cross_model/significant_genes.tsv: "
-                "неполный universe; top_effect ограничен заявленными значимыми строками, "
-                "method_disagreement недоступен."
+                f"{_R('seg.s571')}"
+                f"{_R('seg.s572')}"
+                f"{_R('seg.s573')}"
             )
         if self.truncation.get("any_truncated"):
             caveats.append(
-                "Часть находок/семейств/участников/строк усечена согласно лимитам overview; "
-                "подробности в manifest limits/truncation и находках truncation_note."
+                f"{_R('seg.s574')}"
+                f"{_R('seg.s575')}"
             )
         if self.plan_status != "ok":
             caveats.append(
-                "analysis_plan.json недоступен/повреждён: активность шагов и ожидаемые "
-                "выходы не проверены; статус указан явно."
+                f"{_R('seg.s576')}"
+                f"{_R('seg.s577')}"
             )
         caveats.append(
-            "QC и cross-model предупреждения носят рекомендательный характер; данные и "
-            "дизайн моделей не изменяются автоматически."
+            f"{_R('seg.s578')}"
+            f"{_R('seg.s579')}"
         )
         # preserve earlier fallback caveat? avoid exact duplicates
         for c in self.caveats:
@@ -4411,7 +4424,7 @@ class OverviewBuilder:
         payload = {
             "schema_version": OVERVIEW_SCHEMA_VERSION,
             "generated_at": self.created,
-            "title": "RTrans — обзор результатов",
+            "title": f"{_R('seg.s580')}",
             "organism": organism_payload,
             "overview": overview,
             "options": options,
@@ -4441,36 +4454,44 @@ class OverviewBuilder:
         ov = payload["overview"]
         parts = [
             '<div id="noscript-fallback" class="static-fallback">',
-            '<p class="static-banner"><strong>Статическая версия отчёта (без JavaScript).</strong> '
-            "Интерактивные фильтры, карточка семейства и экспорт TSV требуют JavaScript; "
-            "ниже приведены статические таблицы ключевых находок, моделей, семейств и отчётов.</p>",
+            f"{_R('seg.s581')}"
+            f"{_R('seg.s582')}"
+            f"{_R('seg.s583')}",
         ]
         org = payload.get("organism") or {}
         parts.append(
-            f"<p>Организм: <code>{_html_text(org.get('profile_key') or org.get('code') or '?')}</code>; "
-            f"статус: <strong>{_html_text(ov.get('status'))}</strong>; "
-            f"моделей: <strong>{_html_text(ov.get('n_models'))}</strong> "
-            f"(inferential: {_html_text(ov.get('n_inferential_models'))}, "
-            f"descriptive two-sample: {_html_text(ov.get('n_descriptive_models'))}, "
-            f"недоступно: {_html_text(ov.get('n_unavailable_models'))}); "
-            f"генов: <strong>{_html_text(ov.get('n_genes'))}</strong>; "
-            f"находок: <strong>{_html_text(ov.get('n_findings'))}</strong>; "
-            f"семейств: <strong>{_html_text(ov.get('n_families_total'))}</strong>; "
-            f"предупреждений: <strong>{_html_text(ov.get('n_warnings'))}</strong>.</p>"
+            f"{_R('seg.s438')}{_html_text(org.get('profile_key') or org.get('code') or '?')}</code>; "
+            f"{_R('seg.s584')}{_html_text(ov.get('status'))}</strong>; "
+            f"{_R('seg.s585')}{_html_text(format_int(ov.get('n_models')))}</strong> "
+            f"(inferential: {_html_text(format_int(ov.get('n_inferential_models')))}, "
+            f"descriptive two-sample: {_html_text(format_int(ov.get('n_descriptive_models')))}, "
+            f"{_R('seg.s586')}{_html_text(format_int(ov.get('n_unavailable_models')))}); "
+            f"{_R('seg.s587')}{_html_text(format_int(ov.get('n_genes')))}</strong>; "
+            f"{_R('seg.s588')}{_html_text(format_int(ov.get('n_findings')))}</strong>; "
+            f"{_R('seg.s589')}{_html_text(format_int(ov.get('n_families_total')))}</strong>; "
+            f"{_R('seg.s590')}{_html_text(format_int(ov.get('n_warnings')))}</strong>.</p>"
         )
         if ov.get("status_detail") and ov.get("status_detail") != "ok":
-            parts.append(f"<p>Детали статуса: {_html_text(ov.get('status_detail'))}</p>")
+            parts.append(f"{_R('seg.s591')}{_html_text(ov.get('status_detail'))}</p>")
         parts.append(
-            f"<p>Пороги: padj ≤ {_html_text(ov['thresholds'].get('padj_threshold'))}, "
+            f"{_R('seg.s592')}{_html_text(ov['thresholds'].get('padj_threshold'))}, "
             f"|log2FC| ≥ {_html_text(ov['thresholds'].get('lfc_threshold'))}, "
             f"min_models = {_html_text(ov['thresholds'].get('min_models'))}.</p>"
         )
         parts.append(
-            "<p>Дата генерации: <code>" + _html_text(payload.get("generated_at")) + "</code></p>"
+            f"{_R('seg.s593')}"
+            + _html_text(format_datetime(payload.get("generated_at")))
+            + "</code> · "
+            + _html_text(_R("report.locale"))
+            + ": "
+            + _html_text(str(payload.get("locale") or self.locale))
+            + " ("
+            + _html_text(str(payload.get("locale_version") or catalog_version(self.locale)))
+            + ")</p>"
         )
 
         # Key findings static table (capped)
-        parts.append('<section id="static-findings"><h2>Ключевые находки</h2>')
+        parts.append(f"{_R('seg.s594')}")
         shown = self.findings[:STATIC_MAX_FINDINGS]
         th = "".join(
             f'<th scope="col">{_html_text(c)}</th>'
@@ -4481,9 +4502,9 @@ class OverviewBuilder:
             link = ""
             if f.get("deep_link"):
                 if str(f["deep_link"]).startswith("#"):
-                    link = f' <a href="{_html_text(f["deep_link"])}">открыть</a>'
+                    link = f' <a href="{_html_text(f["deep_link"])}{_R('seg.s595')}'
                 else:
-                    link = f' <a href="{_html_text(f["deep_link"])}">открыть</a>'
+                    link = f' <a href="{_html_text(f["deep_link"])}{_R('seg.s595')}'
             models = ";".join(f.get("models") or [])
             rows_html.append(
                 "<tr>"
@@ -4496,32 +4517,32 @@ class OverviewBuilder:
                 "</tr>"
             )
         if not rows_html:
-            rows_html.append('<tr><td colspan="6" class="na">Находок нет.</td></tr>')
+            rows_html.append(f"{_R('seg.s596')}")
         parts.append(
             '<div class="static-table-wrap"><table class="static-table">'
             f"<thead><tr>{th}</tr></thead><tbody>{''.join(rows_html)}</tbody></table></div>"
         )
         if len(self.findings) > len(shown):
             parts.append(
-                f"<p>Показано {len(shown)} из {len(self.findings)} находок; полный список — "
-                "<code>overview/findings.tsv</code> и <code>overview/findings.json</code>.</p>"
+                f"{_R('seg.s597')}{len(shown)}{_R('seg.s096')}{len(self.findings)}{_R('seg.s598')}"
+                f"{_R('seg.s599')}"
             )
         parts.append("</section>")
 
         # Models static table
-        parts.append('<section id="static-models"><h2>Модели</h2>')
+        parts.append(f"{_R('seg.s453')}")
         th = "".join(
             f'<th scope="col">{_html_text(c)}</th>'
             for c in (
-                "Модель",
+                f"{_R('seg.s017')}",
                 "slug",
-                "Класс",
-                "Статус",
-                "Метод",
-                "Направление",
-                "Генов DE",
-                "Значимых",
-                "Сравнимость",
+                f"{_R('seg.s377')}",
+                f"{_R('seg.s117')}",
+                f"{_R('seg.s378')}",
+                f"{_R('seg.s379')}",
+                f"{_R('seg.s382')}",
+                f"{_R('seg.s350')}",
+                f"{_R('seg.s383')}",
             )
         )
         rows_html = []
@@ -4541,7 +4562,7 @@ class OverviewBuilder:
             )
         if not rows_html:
             rows_html.append(
-                '<tr><td colspan="9" class="na">Модели не настроены/недоступны.</td></tr>'
+                f"{_R('seg.s600')}"
             )
         parts.append(
             '<div class="static-table-wrap"><table class="static-table">'
@@ -4551,12 +4572,12 @@ class OverviewBuilder:
 
         # Families static table with anchors (id=family-<anchor>)
         fams = payload.get("families") or {}
-        parts.append('<section id="static-families"><h2>Семейства генов</h2>')
+        parts.append(f"{_R('seg.s601')}")
         fstatus = fams.get("status")
         if fstatus not in ("ok", "empty") or not fams.get("items"):
             detail = fams.get("status_detail") or fams.get("manifest_status") or ""
             parts.append(
-                f'<p class="na">Семейства генов недоступны (статус: {_html_text(fstatus)}'
+                f'{_R('seg.s602')}{_html_text(fstatus)}'
                 + (f"; {_html_text(detail)}" if detail else "")
                 + ").</p>"
             )
@@ -4564,14 +4585,14 @@ class OverviewBuilder:
             th = "".join(
                 f'<th scope="col">{_html_text(c)}</th>'
                 for c in (
-                    "Семейство",
+                    f"{_R('seg.s270')}",
                     "ID",
-                    "Источник",
-                    "Гены (всего/измерено)",
-                    "С DE",
-                    "Значимых",
-                    "Модели",
-                    "Топ-гены",
+                    f"{_R('seg.s603')}",
+                    f"{_R('seg.s604')}",
+                    f"{_R('seg.s349')}",
+                    f"{_R('seg.s350')}",
+                    f"{_R('seg.s008')}",
+                    f"{_R('seg.s353')}",
                 )
             )
             rows_html = []
@@ -4595,14 +4616,14 @@ class OverviewBuilder:
             )
             if fams.get("families_omitted", 0) > 0:
                 parts.append(
-                    f"<p>Показаны {fams.get('families_embedded')} из {fams.get('n_families_total')} "
-                    "семейств (лимит max_families_embedded); полный список — "
+                    f"{_R('seg.s605')}{fams.get('families_embedded')}{_R('seg.s096')}{fams.get('n_families_total')} "
+                    f"{_R('seg.s606')}"
                     "<code>overview/family_summary.tsv</code>.</p>"
                 )
         parts.append("</section>")
 
         # Reports static links
-        parts.append('<section id="static-reports"><h2>Отчёты и навигация</h2>')
+        parts.append(f"{_R('seg.s607')}")
         links = payload.get("links") or []
         if links:
             parts.append("<ul>")
@@ -4614,15 +4635,15 @@ class OverviewBuilder:
                 )
             parts.append("</ul>")
         else:
-            parts.append('<p class="na">Доступных отчётов не найдено.</p>')
+            parts.append(f"{_R('seg.s608')}")
         parts.append("</section>")
 
         # Limits / caveats static
-        parts.append('<section id="static-quality"><h2>Качество данных и ограничения</h2>')
+        parts.append(f"{_R('seg.s609')}")
         trunc = payload.get("truncation") or {}
         parts.append(
-            f"<p>Усечение данных: {'да' if trunc.get('any_truncated') else 'нет'}. "
-            f"Лимиты: {_html_text(json.dumps(payload.get('limits') or {}, ensure_ascii=False, sort_keys=True))}</p>"
+            f"{_R('seg.s610')}{f"{_R('seg.s158')}" if trunc.get('any_truncated') else f"{_R('seg.s159')}"}. "
+            f"{_R('seg.s611')}{_html_text(json.dumps(payload.get('limits') or {}, ensure_ascii=False, sort_keys=True))}</p>"
         )
         caveats = payload.get("caveats") or []
         if caveats:
@@ -4632,7 +4653,7 @@ class OverviewBuilder:
             parts.append("</ul>")
         warnings = (payload.get("quality") or {}).get("warnings") or []
         if warnings:
-            parts.append("<h3>Предупреждения</h3><ul>")
+            parts.append(f"{_R('seg.s612')}")
             for w in warnings[:100]:
                 parts.append(
                     f"<li><code>{_html_text(w.get('code'))}</code> "
@@ -4645,8 +4666,10 @@ class OverviewBuilder:
 
     def _render_html(self, payload):
         template_path = _SCRIPTS_DIR / OVERVIEW_TEMPLATE_NAME
-        template_text = template_path.read_text(encoding="utf-8")
-        title = "RTrans — обзор результатов"
+        template_text = localize_placeholders(
+            template_path.read_text(encoding="utf-8"), self.locale
+        )
+        title = f"{_R('seg.s580')}"
         org = self.organism
         org_code = org.get("code") or org.get("profile_key")
         if org_code:
@@ -4684,6 +4707,9 @@ class OverviewBuilder:
         payload, limits = self._build_payload(status, status_detail)
         self._finalize_static_truncation()
         payload, limits = self._build_payload(status, status_detail)
+        meta = locale_metadata(self.locale)
+        payload.update(meta)
+        payload["localization"] = meta
         html_text = self._render_html(payload)
 
         self.out_abs.mkdir(parents=True, exist_ok=True)
@@ -4742,6 +4768,10 @@ class OverviewBuilder:
             "status": status,
             "status_detail": status_detail,
             "created": self.created,
+            "locale": self.locale,
+            "locale_version": catalog_version(self.locale),
+            "locale_catalog": catalog_relpath(self.locale),
+            "localization": locale_metadata(self.locale),
             "organism": organism_code,
             "organism_name": self.organism.get("name"),
             "organism_profile_key": self.organism.get("profile_key"),
@@ -4830,6 +4860,7 @@ def generate_overview(
     plan=None,
     options=None,
     created=None,
+    locale=None,
 ):
     """Generate the offline overview report and return ``(manifest, payload)``."""
     root = Path(root).resolve()
@@ -4852,8 +4883,10 @@ def generate_overview(
         plan_arg=plan,
         options_arg=options,
         created=created,
+        locale=locale,
     )
-    return builder.build()
+    with locale_context(builder.locale):
+        return builder.build()
 
 
 def main(argv=None):
@@ -4880,6 +4913,9 @@ def main(argv=None):
     parser.add_argument(
         "--created", default=None, help="Override created timestamp (reproducible tests)"
     )
+    parser.add_argument(
+        "--locale", default=None, help="UI/report language: en (default) or ru"
+    )
     args = parser.parse_args(argv)
     root = Path(args.root).resolve()
     config = None
@@ -4894,6 +4930,7 @@ def main(argv=None):
         else:
             print("error: --config-b64 must decode to a JSON object", file=sys.stderr)
             return 1
+    locale = resolve_locale(config, args.locale)
     results_dir = args.results_dir
     if not results_dir and isinstance(config, dict):
         results_dir = _clean(config.get("results_dir"))
@@ -4909,6 +4946,7 @@ def main(argv=None):
             html_path=html_path,
             config=config,
             created=args.created,
+            locale=locale,
         )
     except Exception as exc:
         print(f"error: overview generation failed: {exc}", file=sys.stderr)

@@ -39,6 +39,19 @@ from rtrans_core.io import (  # noqa: E402
     read_json_result as _read_json_core,
 )
 from rtrans_core.paths import default_project_root, safe_relative_path  # noqa: E402
+from i18n import (  # noqa: E402
+    DEFAULT_LOCALE,
+    R as _R,
+    catalog_relpath,
+    catalog_version,
+    format_datetime,
+    format_int,
+    locale_context,
+    locale_metadata,
+    localize_placeholders,
+    normalize_locale,
+    resolve_locale,
+)
 
 DASHBOARD_SCHEMA_VERSION = 1
 DASHBOARD_DIRNAME = "dashboard"
@@ -121,17 +134,18 @@ _METHOD_ORDER = [m["key"] for m in _METHOD_SPECS]
 _METHOD_BY_KEY = {m["key"]: m for m in _METHOD_SPECS}
 _METHOD_BY_FILE = {m["file"]: m for m in _METHOD_SPECS}
 
-_GLOBAL_TABLE_GROUPS = {
-    "models": "Модели",
-    "de": "DE-таблицы",
-    "genesets": "Генные наборы",
-    "de_comparison": "Сравнение методов DE",
-    "enrichplot": "Enrichplot",
-    "qc": "QC",
-    "cross_model": "Межмодельный анализ",
-    "annotation_coverage": "Покрытие аннотаций",
-    "wgcna": "WGCNA",
-}
+def _global_table_groups():
+    return {
+        "models": f"{_R('seg.s008')}",
+        "de": f"{_R('seg.s418')}",
+        "genesets": f"{_R('seg.s010')}",
+        "de_comparison": f"{_R('seg.s419')}",
+        "enrichplot": "Enrichplot",
+        "qc": "QC",
+        "cross_model": f"{_R('seg.s420')}",
+        "annotation_coverage": f"{_R('seg.s421')}",
+        "wgcna": "WGCNA",
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -144,11 +158,14 @@ def normalize_dashboard_options(raw=None):
         return opts
     if not isinstance(raw, dict):
         raise ValueError("`dashboard` options must be a mapping")
-    allowed = set(DEFAULT_DASHBOARD_OPTIONS)
+    allowed = set(DEFAULT_DASHBOARD_OPTIONS) | {"locale"}
     for key in raw:
         if key not in allowed:
             raise ValueError(f"unknown `dashboard` configuration key: {key!r}")
     for key, val in raw.items():
+        if key == "locale":
+            normalize_locale(val)
+            continue
         if key in ("padj_threshold", "lfc_threshold"):
             if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
                 raise ValueError(f"`dashboard.{key}` must be a finite number")
@@ -656,7 +673,7 @@ class DashboardBuilder:
             self._group_ids[group] = []
             self.table_groups.append({
                 "id": group,
-                "label": _GLOBAL_TABLE_GROUPS.get(group, group),
+                "label": _global_table_groups().get(group, group),
                 "tables": self._group_ids[group],
             })
         if tid not in self._group_ids[group]:
@@ -1799,7 +1816,7 @@ class DashboardBuilder:
         default_heatmaps = {
             "gene_effect_inferential": {
                 "id": "gene_effect_inferential",
-                "label": "log2FC эффекты генов (inferential)",
+                "label": f"{_R('seg.s422')}",
                 "available": False, "reason": "cross_model manifest not available",
                 "rows": [], "cols": [], "values": [],
                 "total_rows": 0, "shown_rows": 0, "truncated": False,
@@ -1808,7 +1825,7 @@ class DashboardBuilder:
             },
             "gene_effect_descriptive": {
                 "id": "gene_effect_descriptive",
-                "label": "log2FC эффекты генов (descriptive two-sample)",
+                "label": f"{_R('seg.s423')}",
                 "available": False, "reason": "cross_model manifest not available",
                 "rows": [], "cols": [], "values": [],
                 "total_rows": 0, "shown_rows": 0, "truncated": False,
@@ -1987,7 +2004,7 @@ class DashboardBuilder:
             ])
         self.register_table({
             "id": "models.overview",
-            "label": "Модели (обзор)",
+            "label": f"{_R('seg.s424')}",
             "group": "models",
             "path": None,
             "status": "ok" if self.models else "empty",
@@ -2328,14 +2345,14 @@ def _static_table(columns, rows, caption, max_rows=None, note=None):
         out.append("<tr>" + "".join(cells) + "</tr>")
     if not shown:
         out.append(f'<tr><td colspan="{max(1, len(columns))}" class="na">'
-                   "Нет строк</td></tr>")
+                   f"{_R('seg.s425')}")
     out.append("</tbody></table>")
     if note:
         out.append(f'<p class="note">{_html_text(note)}</p>')
     elif max_rows is not None and len(rows) > max_rows:
         out.append(
-            f'<p class="note">Показано {max_rows} из {len(rows)} строк; '
-            "полные данные — в интерактивном режиме и dashboard_data.json.</p>"
+            f'{_R('seg.s426')}{max_rows}{_R('seg.s096')}{len(rows)}{_R('seg.s427')}'
+            f"{_R('seg.s428')}"
         )
     out.append("</div>")
     return "".join(out)
@@ -2345,48 +2362,61 @@ def _render_static_fallback(payload):
     ov = payload["overview"]
     opts = payload["options"]
     parts = ['<div id="static-fallback" class="static-fallback">',
-             '<p class="static-banner"><strong>Статическая версия (без JavaScript).</strong> '
-             'Интерактивные поиск/фильтр/сортировка/экспорт, volcano и zoomable heatmap '
-             'доступны при включённом JavaScript; ниже — предрендеренные данные.</p>']
+             f"{_R('seg.s429')}"
+             f"{_R('seg.s430')}"
+             f"{_R('seg.s431')}"]
+    parts.append(
+        '<p class="note" id="static-locale">'
+        + _html_text(_R("report.generated_at"))
+        + ": "
+        + _html_text(format_datetime(payload.get("generated_at")))
+        + " · "
+        + _html_text(_R("report.locale"))
+        + ": "
+        + _html_text(str(payload.get("locale") or ""))
+        + " ("
+        + _html_text(str(payload.get("locale_version") or ""))
+        + ")</p>"
+    )
     trunc = payload.get("truncation") or {}
     if trunc.get("any_truncated"):
         parts.append(
             '<p class="note" id="static-truncation-note">'
-            "Явные ограничения данных: усечённых таблиц — "
+            f"{_R('seg.s432')}"
             + _html_text(trunc.get("n_truncated_tables"))
             + ", volcano — "
             + _html_text(trunc.get("n_truncated_volcano"))
             + ", heatmap — "
             + _html_text(trunc.get("n_truncated_heatmaps"))
-            + ". Показаны только загруженные строки/точки; полные данные — в "
-            "исходных TSV и dashboard_data.json (подробности в "
+            + f"{_R('seg.s433')}"
+            f"{_R('seg.s434')}"
             "dashboard.manifest.json → truncation).</p>"
         )
     else:
         parts.append(
-            '<p class="note" id="static-truncation-note">Усечений таблиц/volcano/heatmap '
-            "по настроенным лимитам нет; статическая версия всё равно ограничена "
-            "предпросмотром (до 10 строк на таблицу, до 200 моделей/шагов, до 300 методов).</p>"
+            f"{_R('seg.s435')}"
+            f"{_R('seg.s436')}"
+            f"{_R('seg.s437')}"
         )
     org = payload.get("organism") or {}
     parts.append(
-        "<p>Организм: <code>"
+        f"{_R('seg.s438')}"
         + _html_text(org.get("profile_key") or org.get("code") or "?")
-        + "</code>. Статус: <strong>"
+        + f"{_R('seg.s439')}"
         + _html_text(ov.get("status"))
-        + "</strong>. Моделей: <strong>"
-        + _html_text(ov.get("n_models"))
+        + f"{_R('seg.s440')}"
+        + _html_text(format_int(ov.get("n_models")))
         + "</strong> (inferential: "
-        + _html_text(ov.get("n_inferential"))
+        + _html_text(format_int(ov.get("n_inferential")))
         + ", descriptive two-sample: "
-        + _html_text(ov.get("n_descriptive"))
+        + _html_text(format_int(ov.get("n_descriptive")))
         + ", unavailable/not_run: "
-        + _html_text(ov.get("n_unavailable"))
-        + "). Порог UI: padj &le; "
+        + _html_text(format_int(ov.get("n_unavailable")))
+        + f"{_R('seg.s441')}"
         + _html_text(opts.get("padj_threshold"))
         + ", |log2FC| &ge; "
         + _html_text(opts.get("lfc_threshold"))
-        + ". Лимиты встраивания: volcano points "
+        + f"{_R('seg.s442')}"
         + _html_text(opts.get("max_volcano_points"))
         + ", heatmap genes "
         + _html_text(opts.get("max_heatmap_genes"))
@@ -2394,16 +2424,16 @@ def _render_static_fallback(payload):
         + _html_text(opts.get("max_table_rows"))
         + ".</p>"
     )
-    parts.append('<nav class="static-nav" aria-label="Статические разделы">'
-                 '<a href="#static-models">Модели</a> '
-                 '<a href="#static-methods">Методы DE</a> '
-                 '<a href="#static-de">DE-таблицы (превью)</a> '
+    parts.append(f"{_R('seg.s443')}"
+                 f"{_R('seg.s444')}"
+                 f"{_R('seg.s445')}"
+                 f"{_R('seg.s446')}"
                  '<a href="#static-global">QC / cross-model</a> '
-                 '<a href="#static-steps">Шаги плана</a> '
-                 '<a href="#static-links">Ссылки</a></nav>')
+                 f"{_R('seg.s447')}"
+                 f"{_R('seg.s448')}")
 
     issues = ov.get("issues") or []
-    parts.append('<section id="static-issues"><h2>Предупреждения и ошибки</h2>')
+    parts.append(f"{_R('seg.s449')}")
     if issues:
         parts.append('<ul class="issues">')
         for it in issues[:100]:
@@ -2414,10 +2444,10 @@ def _render_static_fallback(payload):
                 + _html_text(it.get("message")) + '</li>'
             )
         if len(issues) > 100:
-            parts.append(f'<li>… ещё {len(issues) - 100} записей (см. manifest)</li>')
+            parts.append(f'{_R('seg.s450')}{len(issues) - 100}{_R('seg.s451')}')
         parts.append('</ul>')
     else:
-        parts.append('<p class="na">Нет предупреждений/ошибок.</p>')
+        parts.append(f"{_R('seg.s452')}")
     parts.append('</section>')
 
     # Models table.
@@ -2432,11 +2462,11 @@ def _render_static_fallback(payload):
             ", ".join(methods_ok) if methods_ok else None,
             m.get("status_detail"),
         ])
-    parts.append('<section id="static-models"><h2>Модели</h2>')
+    parts.append(f"{_R('seg.s453')}")
     parts.append(_static_table(
-        ["Модель", "slug", "Класс", "Статус", "Основной метод", "Эффект",
-         "Формула", "Образцы", "Гены", "Доступные DE", "Детали"],
-        model_rows, "Модели и статусы активных modern_de-манифестов",
+        [f"{_R('seg.s017')}", "slug", f"{_R('seg.s377')}", f"{_R('seg.s117')}", f"{_R('seg.s145')}", f"{_R('seg.s147')}",
+         f"{_R('seg.s454')}", f"{_R('seg.s380')}", f"{_R('seg.s455')}", f"{_R('seg.s456')}", f"{_R('seg.s161')}"],
+        model_rows, f"{_R('seg.s457')}",
         max_rows=200,
     ))
     parts.append('</section>')
@@ -2453,17 +2483,17 @@ def _render_static_fallback(payload):
                 "yes" if volc.get("available") else "no",
                 f"{volc.get('shown_points', 0)}/{volc.get('total_points', 0)}",
             ])
-    parts.append('<section id="static-methods"><h2>Методы DE и статусы</h2>')
+    parts.append(f"{_R('seg.s458')}")
     parts.append(_static_table(
-        ["Модель", "Метод", "Подпись", "Класс", "Статус", "Файл",
-         "Детали", "Volcano", "Точек (показано/всего)"],
-        method_rows, "Явные статусы методов (missing/not_declared/not_applicable/ok)",
+        [f"{_R('seg.s017')}", f"{_R('seg.s378')}", f"{_R('seg.s459')}", f"{_R('seg.s377')}", f"{_R('seg.s117')}", f"{_R('seg.s460')}",
+         f"{_R('seg.s161')}", "Volcano", f"{_R('seg.s461')}"],
+        method_rows, f"{_R('seg.s462')}",
         max_rows=300,
     ))
     parts.append('</section>')
 
     # DE previews for up to 3 models.
-    parts.append('<section id="static-de"><h2>DE-таблицы: статическое превью</h2>')
+    parts.append(f"{_R('seg.s463')}")
     preview_count = 0
     for m in (payload.get("models") or [])[:3]:
         for me in (m.get("methods") or []):
@@ -2475,8 +2505,8 @@ def _render_static_fallback(payload):
                 continue
             caption = (
                 f"{m.get('slug')} · {me.get('label')} "
-                f"(показано {min(10, len(table['rows']))} из {table.get('total_rows')} "
-                f"строк, загружено {table.get('shown_rows')} из {table.get('total_rows')})"
+                f"{_R('seg.s464')}{min(10, len(table['rows']))}{_R('seg.s096')}{table.get('total_rows')} "
+                f"{_R('seg.s465')}{table.get('shown_rows')}{_R('seg.s096')}{table.get('total_rows')})"
             )
             parts.append(f'<h3>{_html_text(m.get("slug"))} · {_html_text(me.get("label"))}</h3>')
             parts.append(_static_table(
@@ -2487,11 +2517,11 @@ def _render_static_fallback(payload):
         if preview_count >= 6:
             break
     if preview_count == 0:
-        parts.append('<p class="na">Нет доступных DE-таблиц для статического превью.</p>')
+        parts.append(f"{_R('seg.s466')}")
     parts.append('</section>')
 
     # Global key tables preview (QC / cross-model / other).
-    parts.append('<section id="static-global"><h2>QC, cross-model и другие глобальные таблицы</h2>')
+    parts.append(f"{_R('seg.s467')}")
     global_groups = [
         ("qc", "QC"), ("cross_model", "cross_model"),
         ("annotation_coverage", "annotation_coverage"), ("wgcna", "WGCNA"),
@@ -2517,20 +2547,20 @@ def _render_static_fallback(payload):
             shown_tables += 1
         sec = payload.get(gid) or {}
         if sec.get("declared") and sec.get("status") != "ok":
-            parts.append(f'<p class="note">{_html_text(glabel)}: статус '
+            parts.append(f'<p class="note">{_html_text(glabel)}{_R('seg.s468')}'
                          f'{_html_text(sec.get("status"))} '
                          f'({_html_text(sec.get("status_detail"))}).</p>')
     if not any_global:
-        parts.append('<p class="na">Глобальные таблицы QC/cross-model не загружены '
-                     'или шаги отключены (см. статусы шагов).</p>')
+        parts.append(f"{_R('seg.s469')}"
+                     f"{_R('seg.s470')}")
     parts.append('</section>')
 
     # Plan steps.
-    parts.append('<section id="static-steps"><h2>Шаги плана анализа</h2>')
+    parts.append(f"{_R('seg.s471')}")
     parts.append(_static_table(
         ov.get("steps_table_columns") or [],
         ov.get("steps_table_rows") or [],
-        "Шаги и причины пропуска (analysis_plan.json)",
+        f"{_R('seg.s472')}",
         max_rows=200,
     ))
     parts.append('</section>')
@@ -2538,42 +2568,42 @@ def _render_static_fallback(payload):
     # Global gene search summary (JS-only search; data in gene_search).
     links = payload.get("links") or {}
     gs = payload.get("gene_search") or {}
-    parts.append('<section id="static-gene-search"><h2>Глобальный поиск генов</h2>')
+    parts.append(f"{_R('seg.s473')}")
     parts.append(
-        '<p>Индекс по всем строкам объявленных DE-таблиц: '
-        + _html_text(gs.get("n_genes", 0)) + ' ген(ов) из '
-        + _html_text(gs.get("n_de_tables", 0)) + ' таблиц(ы); статус: '
-        + _html_text(gs.get("status")) + '. Интерактивный поиск с точными '
-        'совпадениями первыми доступен при включённом JavaScript. Полная '
-        'карточка гена: <a href="'
+        f"{_R('seg.s474')}"
+        + _html_text(gs.get("n_genes", 0)) + f"{_R('seg.s239')}"
+        + _html_text(gs.get("n_de_tables", 0)) + f"{_R('seg.s475')}"
+        + _html_text(gs.get("status")) + f"{_R('seg.s476')}"
+        f"{_R('seg.s477')}"
+        f"{_R('seg.s478')}"
         + _html_text(links.get("gene_lookup_html") or "../gene_lookup/gene_lookup.html")
-        + '">gene_lookup.html</a>; полный индекс также в '
+        + f"{_R('seg.s479')}"
         '<code>gene_lookup/gene_index.tsv</code>.</p>'
     )
     parts.append('</section>')
 
     # Local links.
-    parts.append('<section id="static-links"><h2>Локальные ссылки</h2><ul>')
+    parts.append(f"{_R('seg.s480')}")
     for label, href in (
-        ("Сводный отчёт Quarto", links.get("summary_report")),
+        (f"{_R('seg.s174')}", links.get("summary_report")),
         ("cross_model HTML", links.get("cross_model_html")),
         ("QC HTML", links.get("qc_html")),
-        ("Покрытие аннотаций HTML", links.get("annotation_coverage_html")),
-        ("Поиск/карточка гена (gene_lookup)", links.get("gene_lookup_html")),
-        ("Структурированный gene_lookup_data.json", links.get("gene_lookup_data_json")),
-        ("Машиночитаемые данные dashboard_data.json", links.get("data_json")),
+        (f"{_R('seg.s175')}", links.get("annotation_coverage_html")),
+        (f"{_R('seg.s176')}", links.get("gene_lookup_html")),
+        (f"{_R('seg.s177')}", links.get("gene_lookup_data_json")),
+        (f"{_R('seg.s178')}", links.get("data_json")),
     ):
         if href:
             parts.append(f'<li><a href="{_html_text(href)}">{_html_text(label)}</a> '
                          f'(<code>{_html_text(href)}</code>)</li>')
     for slug, href in (links.get("model_reports") or {}).items():
-        parts.append(f'<li><a href="{_html_text(href)}">Отчёт модели '
+        parts.append(f'<li><a href="{_html_text(href)}{_R('seg.s481')}'
                      f'{_html_text(slug)}</a></li>')
     for slug, href in (links.get("de_comparison_html") or {}).items():
-        parts.append(f'<li><a href="{_html_text(href)}">DE-сравнение '
+        parts.append(f'<li><a href="{_html_text(href)}{_R('seg.s482')}'
                      f'{_html_text(slug)}</a></li>')
-    parts.append('</ul><p class="note">Ссылки относительные и работают из '
-                 'file://, если соответствующий HTML был создан; сеть не используется.</p>')
+    parts.append(f"{_R('seg.s483')}"
+                 f"{_R('seg.s484')}")
     parts.append('</section>')
     parts.append('</div>')
     parts.append('<!-- /static-fallback -->')
@@ -2646,7 +2676,24 @@ def _prepare_dashboard_html_payload(payload, chunk_min_chars=None):
     return html_payload, chunks
 
 
-def build_dashboard_payload(root, results_dir, plan, options=None, created=None):
+def _resolve_dashboard_locale(plan, options=None, explicit=None):
+    if explicit is not None:
+        return normalize_locale(explicit)
+    if isinstance(options, dict) and options.get("locale") is not None:
+        return normalize_locale(options.get("locale"))
+    if isinstance(plan, dict):
+        if plan.get("locale") is not None:
+            return normalize_locale(plan.get("locale"))
+        inputs = plan.get("inputs")
+        if isinstance(inputs, dict):
+            dash = inputs.get("dashboard")
+            if isinstance(dash, dict) and dash.get("locale") is not None:
+                return normalize_locale(dash.get("locale"))
+    return DEFAULT_LOCALE
+
+
+def build_dashboard_payload(root, results_dir, plan, options=None, created=None,
+                            locale=None):
     root = _default_root(root)
     results_path = Path(str(results_dir))
     results_abs = results_path if results_path.is_absolute() else root / results_path
@@ -2655,9 +2702,15 @@ def build_dashboard_payload(root, results_dir, plan, options=None, created=None)
     raw_opts = options
     if raw_opts is None:
         raw_opts = ((plan.get("inputs") or {}).get("dashboard") or {})
+    resolved_locale = _resolve_dashboard_locale(plan, raw_opts, locale)
     opts = normalize_dashboard_options(raw_opts)
-    builder = DashboardBuilder(root, results_abs, plan, opts, created=created)
-    return builder.build()
+    with locale_context(resolved_locale):
+        builder = DashboardBuilder(root, results_abs, plan, opts, created=created)
+        payload = builder.build()
+        meta = locale_metadata(resolved_locale)
+        payload.update(meta)
+        payload["localization"] = meta
+        return payload
 
 
 def write_dashboard(
@@ -2673,6 +2726,7 @@ def write_dashboard(
     template_path=None,
     split_files=False,
     chunk_min_chars=None,
+    locale=None,
 ):
     """Generate dashboard.html/data.json/manifest atomically.
 
@@ -2699,14 +2753,19 @@ def write_dashboard(
         if err is not None or not isinstance(plan_obj, dict):
             raise ValueError(f"cannot load analysis plan {plan_file}: {err or 'not an object'}")
         plan = plan_obj
+    resolved_locale = _resolve_dashboard_locale(plan, options, locale)
     payload = build_dashboard_payload(
-        root, results_abs, plan, options=options, created=created
+        root, results_abs, plan, options=options, created=created,
+        locale=resolved_locale,
     )
     template = Path(template_path) if template_path is not None else (
         _SCRIPTS_DIR / DASHBOARD_TEMPLATE_NAME
     )
-    template_text = template.read_text(encoding="utf-8")
-    static_html = _render_static_fallback(payload)
+    with locale_context(resolved_locale):
+        template_text = localize_placeholders(
+            template.read_text(encoding="utf-8"), resolved_locale
+        )
+        static_html = _render_static_fallback(payload)
 
     def _rel_out(p):
         try:
@@ -2831,6 +2890,10 @@ def write_dashboard(
         "model": None,
         "schema_version": DASHBOARD_SCHEMA_VERSION,
         "created": payload["generated_at"],
+        "locale": resolved_locale,
+        "locale_version": catalog_version(resolved_locale),
+        "locale_catalog": catalog_relpath(resolved_locale),
+        "localization": locale_metadata(resolved_locale),
         "status": payload["overview"]["status"],
         "files": files,
         "file_sizes": file_sizes,
@@ -2907,10 +2970,13 @@ def main(argv=None):
                     help="Stage table chunks as separate dashboard_chunks/*.js files "
                          "(file:// compatible; avoids duplicating table rows in "
                          "dashboard_data.json)")
+    ap.add_argument("--locale", default=None,
+                    help="UI language: en (default) or ru")
     args = ap.parse_args(argv)
     root = Path(args.root).resolve() if args.root else _default_root()
     plan = None
     results_dir = args.results_dir
+    locale = normalize_locale(args.locale) if args.locale else None
     if args.config:
         try:
             import yaml
@@ -2918,6 +2984,7 @@ def main(argv=None):
                 (Path(args.config) if Path(args.config).is_absolute()
                  else Path.cwd() / args.config).read_text(encoding="utf-8")
             ) or {}
+            locale = resolve_locale(cfg, args.locale)
             from analysis_plan import build_analysis_plan
             plan = build_analysis_plan(cfg, root)
             results_dir = results_dir or cfg.get("results_dir", "results")
@@ -2950,6 +3017,7 @@ def main(argv=None):
             plan=plan,
             created=args.created,
             split_files=args.split_files,
+            locale=locale,
         )
     except Exception as exc:
         print(f"error: dashboard generation failed: {exc}", file=sys.stderr)

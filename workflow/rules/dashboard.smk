@@ -20,6 +20,7 @@ rule dashboard:
         results_dir = RESULTS,
         plan = ANALYSIS_PLAN,
         options = dashboard_config(),
+        locale = report_locale(),
         log_file = os.path.join(ROOT, LOGS, "dashboard.log"),
     threads: 1
     resources:

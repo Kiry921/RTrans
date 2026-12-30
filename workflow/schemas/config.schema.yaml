@@ -156,6 +156,37 @@ properties:
   excel_reports:
     type: boolean
     default: true
+  locale:
+    type: string
+    enum: [en, ru]
+    default: en
+    description: >-
+      UI/report locale (issue #50). English (`en`) is the default; Russian
+      (`ru`) is a selectable translation. Equivalent selectors `ui.locale` and
+      `reports.locale` are also accepted; CLI entry points accept `--locale`.
+      The selected locale, catalog version and catalog path are recorded in
+      generated report manifests (`locale`, `locale_version`,
+      `locale_catalog`).
+  ui:
+    type: object
+    additionalProperties: false
+    description: Interface/report presentation options (issue #50).
+    properties:
+      locale:
+        type: string
+        enum: [en, ru]
+        default: en
+        description: UI/report language (`en` default, `ru` translation).
+  reports:
+    type: object
+    additionalProperties: false
+    description: Quarto/HTML report presentation options (issue #50).
+    properties:
+      locale:
+        type: string
+        enum: [en, ru]
+        default: en
+        description: Report language (`en` default, `ru` translation).
   merge_samples_separator:
     type: [string, "null"]
     description: >-
@@ -623,6 +654,10 @@ properties:
         minimum: 10
         default: 3000
         description: Maximum rows embedded per declared table (total_rows, shown_rows, truncated and selection are recorded)
+      locale:
+        type: string
+        enum: [en, ru]
+        description: Optional dashboard-only locale override (`en` default, `ru`).
   gene_panels:
     type: object
     additionalProperties: false
@@ -1022,6 +1057,10 @@ properties:
         minimum: 1
         default: 50000
         description: Maximum family membership rows embedded for family cards.
+      locale:
+        type: string
+        enum: [en, ru]
+        description: Optional overview-only locale override (`en` default, `ru`).
   de_excel:
     type: object
     additionalProperties: false

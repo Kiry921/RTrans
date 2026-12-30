@@ -39,6 +39,7 @@ rule de_comparison:
         organism_b64 = ORGANISM_B64,
         model_name = lambda wildcards: SLUG_TO_MODEL[wildcards.model],
         thresholds_b64 = de_comparison_config_b64(),
+        locale = report_locale(),
         logs = os.path.join(LOGS, "models", "{model}"),
     threads: 1
     resources:
@@ -50,5 +51,5 @@ rule de_comparison:
     shell:
         """
         mkdir -p {params.logs:q}
-        {params.cmd} --results-dir {params.results_dir:q} --species {params.species:q} --organism-profile-b64 {params.organism_b64:q} --model {params.model_name:q} --slug {wildcards.model:q} --thresholds-b64 {params.thresholds_b64:q} > {log:q} 2>&1
+        {params.cmd} --results-dir {params.results_dir:q} --species {params.species:q} --organism-profile-b64 {params.organism_b64:q} --model {params.model_name:q} --slug {wildcards.model:q} --thresholds-b64 {params.thresholds_b64:q} --locale {params.locale:q} > {log:q} 2>&1
         """

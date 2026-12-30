@@ -97,6 +97,7 @@ rule report_params:
         organism_label = "{} ({})".format(ORGANISM.get("name", ORGANISM_KEY), ORGANISM_KEY),
         manifests = lambda wildcards: model_manifests_map(wildcards.model),
         analysis_plan = lambda wildcards: plan_report_summary(ANALYSIS_PLAN, slug=wildcards.model),
+        locale = lambda wildcards: report_locale(),
     threads: 1
     resources:
         mem_mb = 200,
@@ -154,6 +155,7 @@ rule summary_report_params:
         models = MODELS,
         manifests = summary_manifests_map(),
         analysis_plan = plan_report_summary(ANALYSIS_PLAN),
+        locale = report_locale(),
     threads: 1
     resources:
         mem_mb = 200,

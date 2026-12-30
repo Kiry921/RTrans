@@ -28,6 +28,12 @@ from analysis_plan import (
     resolve_modern_gene_sets as _plan_modern_gene_sets,
 )
 from step_registry import effective_flag_value
+from i18n import resolve_locale as _resolve_locale
+
+
+def report_locale():
+    """Effective UI/report locale from config (`ui.locale`/`reports.locale`/`locale`)."""
+    return _resolve_locale(config)
 
 try:
     from snakemake.exceptions import WorkflowError

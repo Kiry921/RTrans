@@ -35,6 +35,18 @@ source(file.path(root, "workflow", "scripts", "common.R"))
 source(file.path(root, "workflow", "scripts", "de_comparison.R"))
 args <- parse_cli(.argv)
 
+locale <- "en"
+if (!is.null(args[["locale"]]) && nzchar(as.character(args[["locale"]])[1])) {
+  locale <- rtrans_normalize_locale(args[["locale"]])
+} else {
+  cfg_path_loc <- file.path(root, "config", "config.yaml")
+  cfg_loc <- if (file.exists(cfg_path_loc)) {
+    tryCatch(yaml::read_yaml(cfg_path_loc), error = function(e) list())
+  } else list()
+  locale <- rtrans_resolve_locale(cfg_loc, NULL)
+}
+locale_meta <- rtrans_locale_metadata(locale)
+
 results_dir <- args[["results-dir"]]
 if (is.null(results_dir) || !nzchar(as.character(results_dir))) results_dir <- "results"
 results_dir <- as.character(results_dir)[1]
@@ -218,7 +230,8 @@ meta <- list(
   plot_status = plot_status,
   files = planned_files
 )
-html_lines <- dc_html_report(result, meta, out_dir = out_dir, plot_rel = plot_png_rel)
+html_lines <- dc_html_report(result, meta, out_dir = out_dir, plot_rel = plot_png_rel,
+                             locale = locale)
 html_path <- out_file("de_comparison.html")
 writeLines(html_lines, html_path, useBytes = TRUE)
 if (!file.exists(html_path) || is.na(file.info(html_path)$size) ||
@@ -256,6 +269,10 @@ write_manifest(
   files = as.list(produced),
   extra = list(
     slug = slug,
+    locale = locale_meta$locale,
+    locale_version = locale_meta$locale_version,
+    locale_catalog = locale_meta$locale_catalog,
+    localization = locale_meta$localization,
     organism = if (is.null(org$code)) "" else as.character(org$code),
     organism_name = if (is.null(org$name)) "" else as.character(org$name),
     status = status_txt,

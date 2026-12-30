@@ -15,4 +15,5 @@ write_summary_report_params(
     models=snakemake.params.models,
     manifests=snakemake.params.manifests,
     analysis_plan=snakemake.params.analysis_plan,
+    locale=snakemake.params.locale,
 )

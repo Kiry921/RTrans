@@ -1090,8 +1090,10 @@ fmt_set_sizes_cell <- function(mn, md, mx) {
   paste(format(c(mn, md, mx), scientific = FALSE, trim = TRUE, digits = 4), collapse = " / ")
 }
 
-html_table <- function(df, caption = NULL) {
-  if (is.null(df) || !nrow(df)) return("<p><em>Нет строк для отображения.</em></p>")
+html_table <- function(df, caption = NULL, locale = "en") {
+  if (is.null(df) || !nrow(df)) {
+    return(paste0("<p><em>", html_escape(rtrans_t("ac.no_rows", locale = locale)), "</em></p>"))
+  }
   th <- paste0("<th>", html_escape(names(df)), "</th>", collapse = "")
   body <- character(nrow(df))
   for (i in seq_len(nrow(df))) {
@@ -1103,60 +1105,76 @@ html_table <- function(df, caption = NULL) {
          paste(body, collapse = "\n"), "</tbody></table></div>")
 }
 
-render_annotation_coverage_html <- function(cov, ids, versions, summary) {
+render_annotation_coverage_html <- function(cov, ids, versions, summary, locale = "en") {
+  locale <- rtrans_normalize_locale(locale)
+  tr <- function(key) rtrans_t(key, locale = locale)
+  sets_filter_fmt <- function(n_in, n_all, lo, hi, below, above) {
+    sprintf(tr("ac.sets_after_filter_fmt"), n_in, n_all, lo, hi, below, above)
+  }
   cov_disp <- data.frame(
-    Источник = cov$source,
-    Коллекция = cov$collection,
-    Статус = cov$status,
-    Причина = cov$status_reason,
-    `Терминов` = fmt_num_cell(cov$n_terms),
-    `Генов в коллекции` = fmt_num_cell(cov$genes_in_collection_total),
-    `Покрытие базы аннотации (гены коллекции / universe)` =
-      mapply(fmt_ratio_cell, cov$annotation_universe_covered_genes, cov$annotation_universe_genes),
-    `Маппинг генов коллекции в базу` =
-      mapply(fmt_ratio_cell, cov$genes_in_collection_matched_annotation, cov$genes_in_collection_total),
-    `Покрытие входного universe` =
-      mapply(fmt_ratio_cell, cov$input_genes_in_collection, cov$input_universe_genes),
-    `Размеры наборов min / median / max` =
-      mapply(fmt_set_sizes_cell, cov$set_size_min, cov$set_size_median, cov$set_size_max),
-    `Наборов после фильтра размеров` =
-      ifelse(is.na(cov$n_sets_before_filter), "—",
-             sprintf("%s / %s (фильтр %s–%s; ниже %s, выше %s)",
-                     fmt_num_cell(cov$n_sets_in_size_range), fmt_num_cell(cov$n_sets_before_filter),
-                     fmt_num_cell(cov$size_filter_min), fmt_num_cell(cov$size_filter_max),
-                     fmt_num_cell(cov$n_sets_below_min), fmt_num_cell(cov$n_sets_above_max))),
-    `Дубликаты пар` = fmt_num_cell(cov$duplicate_pairs),
-    `Неоднозначные термины` = fmt_num_cell(cov$ambiguous_terms),
-    `Версия/источник` = ifelse(is.na(cov$resource_version), "—", cov$resource_version),
-    `URL источника` = ifelse(is.na(cov$source_url), "—", cov$source_url),
+    cov$source,
+    cov$collection,
+    cov$status,
+    cov$status_reason,
+    fmt_num_cell(cov$n_terms),
+    fmt_num_cell(cov$genes_in_collection_total),
+    mapply(fmt_ratio_cell, cov$annotation_universe_covered_genes, cov$annotation_universe_genes),
+    mapply(fmt_ratio_cell, cov$genes_in_collection_matched_annotation, cov$genes_in_collection_total),
+    mapply(fmt_ratio_cell, cov$input_genes_in_collection, cov$input_universe_genes),
+    mapply(fmt_set_sizes_cell, cov$set_size_min, cov$set_size_median, cov$set_size_max),
+    ifelse(is.na(cov$n_sets_before_filter), "—",
+           mapply(sets_filter_fmt,
+                  fmt_num_cell(cov$n_sets_in_size_range), fmt_num_cell(cov$n_sets_before_filter),
+                  fmt_num_cell(cov$size_filter_min), fmt_num_cell(cov$size_filter_max),
+                  fmt_num_cell(cov$n_sets_below_min), fmt_num_cell(cov$n_sets_above_max))),
+    fmt_num_cell(cov$duplicate_pairs),
+    fmt_num_cell(cov$ambiguous_terms),
+    ifelse(is.na(cov$resource_version), "—", cov$resource_version),
+    ifelse(is.na(cov$source_url), "—", cov$source_url),
     check.names = FALSE, stringsAsFactors = FALSE
+  )
+  names(cov_disp) <- c(
+    tr("ac.col.source"), tr("ac.col.collection"), tr("ac.col.status"), tr("ac.col.reason"),
+    tr("ac.col.n_terms"), tr("ac.col.genes_in_collection"), tr("ac.col.annotation_coverage"),
+    tr("ac.col.collection_mapping"), tr("ac.col.input_coverage"), tr("ac.col.set_sizes"),
+    tr("ac.col.sets_after_filter"), tr("ac.col.duplicate_pairs"), tr("ac.col.ambiguous_terms"),
+    tr("ac.col.version_source"), tr("ac.col.source_url")
   )
   id_disp <- data.frame(
-    Scope = ids$scope,
-    Идентификатор = ids$identifier,
-    Статус = ids$status,
-    `Всего` = fmt_num_cell(ids$total),
-    `Уникальных` = fmt_num_cell(ids$unique),
-    `Присутствует` = fmt_num_cell(ids$present),
-    `Пропущено` = fmt_num_cell(ids$missing),
-    `Дубликатов` = fmt_num_cell(ids$duplicate),
-    `Неоднозначных` = fmt_num_cell(ids$ambiguous),
-    `Сопоставлено (matched)` = fmt_num_cell(ids$matched),
-    `Не сопоставлено (unmatched)` = fmt_num_cell(ids$unmatched),
-    `Доля (matched / denominator)` =
-      mapply(fmt_ratio_cell, ids$matched, ids$denominator),
-    `Детали` = ids$details,
+    ids$scope,
+    ids$identifier,
+    ids$status,
+    fmt_num_cell(ids$total),
+    fmt_num_cell(ids$unique),
+    fmt_num_cell(ids$present),
+    fmt_num_cell(ids$missing),
+    fmt_num_cell(ids$duplicate),
+    fmt_num_cell(ids$ambiguous),
+    fmt_num_cell(ids$matched),
+    fmt_num_cell(ids$unmatched),
+    mapply(fmt_ratio_cell, ids$matched, ids$denominator),
+    ids$details,
     check.names = FALSE, stringsAsFactors = FALSE
   )
+  names(id_disp) <- c(
+    tr("ac.col.scope"), tr("ac.col.identifier"), tr("ac.col.status"), tr("ac.col.total"),
+    tr("ac.col.unique"), tr("ac.col.present"), tr("ac.col.missing"), tr("ac.col.duplicates"),
+    tr("ac.col.ambiguous"), tr("ac.col.matched"), tr("ac.col.unmatched"),
+    tr("ac.col.matched_fraction"), tr("ac.col.details")
+  )
   ver_disp <- data.frame(
-    Ресурс = versions$resource,
-    Тип = versions$kind,
-    Версия = versions$version,
-    Источник = versions$source,
-    Статус = versions$status,
-    Изменён = versions$modified,
-    Байт = fmt_num_cell(versions$bytes),
+    versions$resource,
+    versions$kind,
+    versions$version,
+    versions$source,
+    versions$status,
+    versions$modified,
+    fmt_num_cell(versions$bytes),
     check.names = FALSE, stringsAsFactors = FALSE
+  )
+  names(ver_disp) <- c(
+    tr("ac.col.resource"), tr("ac.col.kind"), tr("ac.col.version"), tr("ac.col.source"),
+    tr("ac.col.status"), tr("ac.col.modified"), tr("ac.col.bytes")
   )
 
   unav <- cov[!is.na(cov$status) & !startsWith(cov$status, "ok"), c("source", "collection", "status", "status_reason"), drop = FALSE]
@@ -1167,7 +1185,7 @@ render_annotation_coverage_html <- function(cov, ids, versions, summary) {
                            paste0(" — ", html_escape(unav$status_reason))), "</li>")
     paste0("<ul>", paste(items, collapse = "\n"), "</ul>")
   } else {
-    "<p>Все проверенные источники доступны.</p>"
+    paste0("<p>", html_escape(tr("ac.all_sources_ok")), "</p>")
   }
 
   org_name <- if (!is.na(summary$name) && nzchar(summary$name)) summary$name else summary$organism
@@ -1176,10 +1194,13 @@ render_annotation_coverage_html <- function(cov, ids, versions, summary) {
                        if (!is.na(summary$code)) paste0(", code=", summary$code) else "",
                        if (!is.na(summary$kingdom)) paste0(", kingdom=", summary$kingdom) else "")
   input_label <- if (!is.null(summary$input_universe_genes) && !is.na(summary$input_universe_genes)) {
-    sprintf("%s генов; статус: %s%s", summary$input_universe_genes, summary$input_universe_status,
-            if (!is.na(summary$input_universe_source)) paste0("; источник: ", summary$input_universe_source) else "")
+    sprintf(tr("ac.input_genes_fmt"), fmt_num_cell(summary$input_universe_genes),
+            summary$input_universe_status,
+            if (!is.na(summary$input_universe_source)) {
+              paste0(tr("ac.input_source_suffix"), summary$input_universe_source)
+            } else "")
   } else {
-    sprintf("недоступен (%s)", summary$input_universe_status)
+    sprintf(tr("ac.input_unavailable_fmt"), summary$input_universe_status)
   }
   css <- paste0(
     "body{font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;margin:24px auto;max-width:1500px;",
@@ -1195,45 +1216,46 @@ render_annotation_coverage_html <- function(cov, ids, versions, summary) {
     ".warn{background:#fff8c5;border:1px solid #d4a72c;border-radius:6px;padding:10px 14px;margin:12px 0}",
     "ul{margin-top:4px}"
   )
+  loc_meta <- rtrans_locale_metadata(locale)
   meta_items <- c(
-    sprintf("<li>Организм: <strong>%s</strong>; профиль кэша: <code>%s</code></li>", html_escape(org_label), html_escape(summary$cache_dir)),
-    sprintf("<li>annotation.tsv: %s строк, %s уникальных gene_id (знаменатель universe аннотации)</li>",
+    sprintf(tr("ac.meta.organism"), html_escape(org_label), html_escape(summary$cache_dir)),
+    sprintf(tr("ac.meta.annotation"),
             fmt_num_cell(summary$n_annotation_rows), fmt_num_cell(summary$n_annotation_genes)),
-    sprintf("<li>Манифест аннотации создан: %s</li>", html_escape(cov_or(summary$annotation_manifest, "—"))),
-    sprintf("<li>Входной universe: %s</li>", html_escape(input_label)),
-    sprintf("<li>Фильтр размеров наборов: %s–%s генов; сгенерировано: %s</li>",
+    sprintf(tr("ac.meta.annotation_manifest"), html_escape(cov_or(summary$annotation_manifest, "—"))),
+    sprintf(tr("ac.meta.input_universe"), html_escape(input_label)),
+    sprintf(tr("ac.meta.size_filter"),
             fmt_num_cell(summary$min_set_size), fmt_num_cell(summary$max_set_size),
-            html_escape(summary$generated))
+            html_escape(summary$generated)),
+    sprintf("<li>%s: <code>%s</code> (%s %s)</li>",
+            html_escape(rtrans_t("report.locale", locale = locale)),
+            html_escape(locale), html_escape(loc_meta$locale_version),
+            html_escape(loc_meta$locale_catalog))
   )
   paste0(
-    "<!DOCTYPE html>\n<html lang=\"ru\">\n<head>\n<meta charset=\"utf-8\">\n",
-    "<title>RTrans: покрытие аннотаций и качество маппинга идентификаторов</title>\n",
+    "<!DOCTYPE html>\n<html lang=\"", html_escape(locale), "\">\n<head>\n<meta charset=\"utf-8\">\n",
+    "<meta name=\"rtrans-locale\" content=\"", html_escape(locale), "\">\n",
+    "<meta name=\"rtrans-locale-version\" content=\"", html_escape(loc_meta$locale_version), "\">\n",
+    "<title>", html_escape(tr("ac.title")), "</title>\n",
     "<style>", css, "</style>\n</head>\n<body>\n",
-    "<h1>Покрытие аннотаций и качество маппинга идентификаторов</h1>\n",
+    "<h1>", html_escape(tr("ac.h1")), "</h1>\n",
     "<div class=\"meta\"><ul>\n", paste(meta_items, collapse = "\n"), "\n</ul></div>\n",
-    "<div class=\"warn\"><strong>Как читать отчёт.</strong> ",
-    "Знаменатели (denominators) указаны в каждой ячейке как <code>(числитель / знаменатель)</code>. ",
-    "«Покрытие базы аннотации» = гены коллекции ∩ universe <code>annotation.tsv</code> / universe <code>annotation.tsv</code>. ",
-    "«Маппинг генов коллекции в базу» = гены коллекции ∩ <code>annotation.tsv</code> / все уникальные гены коллекции. ",
-    "«Покрытие входного universe» = гены коллекции ∩ входной universe / входной universe. ",
-    "Размеры наборов считаются по уникальным генам терминов внутри <code>set_size_universe</code> ",
-    "(входной universe, если он доступен, иначе universe аннотации). ",
-    "Недоступный источник <strong>не считается нулём</strong>: числовые метрики показаны как «—», а причина указана в статусе. ",
-    "Пустая коллекция (файл есть, пар нет) отмечается отдельным статусом и реальными нулями; доля при нулевом знаменателе не вычисляется. ",
-    "Если обогащение слабое при низком покрытии источников, это может отражать неполноту аннотации (особенно для custom genomes с одним InterPro), а не отсутствие биологического сигнала.</div>\n",
-    "<h2>Доступность источников</h2>\n", unav_html, "\n",
-    "<h2>Покрытие источников и коллекций</h2>\n",
-    html_table(cov_disp, "Покрытие коллекций/источников (GO/KEGG/InterPro и коллекции профиля); недоступные источники имеют явный статус и NA вместо нулей"),
-    "\n<h2>Качество идентификаторов</h2>\n",
-    html_table(id_disp, "Total / matched / missing / duplicate / ambiguous identifiers и доли со знаменателями"),
-    "\n<h2>Версии и источники ресурсов</h2>\n",
-    html_table(ver_disp, "Версии/источники из annotation.manifest.json, organism_profile.json, кэша _raw и R-пакетов"),
+    tr("ac.howto"), "\n",
+    "<h2>", html_escape(tr("ac.h2.sources")), "</h2>\n", unav_html, "\n",
+    "<h2>", html_escape(tr("ac.h2.coverage")), "</h2>\n",
+    html_table(cov_disp, tr("ac.caption.coverage"), locale = locale),
+    "\n<h2>", html_escape(tr("ac.h2.identifiers")), "</h2>\n",
+    html_table(id_disp, tr("ac.caption.identifiers"), locale = locale),
+    "\n<h2>", html_escape(tr("ac.h2.versions")), "</h2>\n",
+    html_table(ver_disp, tr("ac.caption.versions"), locale = locale),
     "\n</body>\n</html>\n"
   )
 }
 
 write_annotation_coverage_outputs <- function(result, out_dir, root = NULL,
-                                              extra_manifest = list()) {
+                                              extra_manifest = list(),
+                                              locale = "en") {
+  locale <- rtrans_normalize_locale(locale)
+  loc_meta <- rtrans_locale_metadata(locale)
   dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
   cov <- sanitize_tsv_df(result$coverage)
   ids <- sanitize_tsv_df(result$identifiers)
@@ -1245,7 +1267,7 @@ write_annotation_coverage_outputs <- function(result, out_dir, root = NULL,
   data.table::fwrite(cov, tsv_cov, sep = "\t", na = "NA", quote = FALSE)
   data.table::fwrite(ids, tsv_ids, sep = "\t", na = "NA", quote = FALSE)
   data.table::fwrite(ver, tsv_ver, sep = "\t", na = "NA", quote = FALSE)
-  html <- render_annotation_coverage_html(cov, ids, ver, result$summary)
+  html <- render_annotation_coverage_html(cov, ids, ver, result$summary, locale = locale)
   writeLines(html, html_path, useBytes = TRUE)
   produced <- c("annotation_coverage.tsv", "identifier_mapping.tsv",
                 "resource_versions.tsv", "annotation_coverage.html")
@@ -1271,7 +1293,11 @@ write_annotation_coverage_outputs <- function(result, out_dir, root = NULL,
         max_set_size = result$summary$max_set_size,
         unavailable_sources = as.list(result$coverage$collection[
           !is.na(result$coverage$status) & !startsWith(result$coverage$status, "ok")
-        ])
+        ]),
+        locale = loc_meta$locale,
+        locale_version = loc_meta$locale_version,
+        locale_catalog = loc_meta$locale_catalog,
+        localization = loc_meta$localization
       ), extra_manifest)
     )
   } else {
@@ -1289,7 +1315,11 @@ write_annotation_coverage_outputs <- function(result, out_dir, root = NULL,
       code = result$summary$code,
       n_annotation_genes = result$summary$n_annotation_genes,
       input_universe_status = result$summary$input_universe_status,
-      input_universe_genes = result$summary$input_universe_genes
+      input_universe_genes = result$summary$input_universe_genes,
+      locale = loc_meta$locale,
+      locale_version = loc_meta$locale_version,
+      locale_catalog = loc_meta$locale_catalog,
+      localization = loc_meta$localization
     ), extra_manifest)
     jsonlite::write_json(payload, manifest_path, auto_unbox = TRUE, pretty = TRUE,
                          null = "null", na = "null")

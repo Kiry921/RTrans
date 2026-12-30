@@ -25,6 +25,7 @@ rule annotation_coverage:
                    else os.path.join(ROOT, ANNOTATION_COVERAGE_DIR)),
         min_set_size = 15,
         max_set_size = 500,
+        locale = report_locale(),
         logs = LOGS,
     threads: 1
     resources:
@@ -36,5 +37,5 @@ rule annotation_coverage:
     shell:
         """
         mkdir -p {params.out_dir:q} {params.logs:q}
-        {params.cmd} --species {params.species:q} --organism-profile-b64 {params.organism_b64:q} --config-b64 {params.config_b64:q} --results-dir {params.results_dir:q} --out-dir {params.out_dir:q} --min-set-size {params.min_set_size} --max-set-size {params.max_set_size} > {log:q} 2>&1
+        {params.cmd} --species {params.species:q} --organism-profile-b64 {params.organism_b64:q} --config-b64 {params.config_b64:q} --results-dir {params.results_dir:q} --out-dir {params.out_dir:q} --min-set-size {params.min_set_size} --max-set-size {params.max_set_size} --locale {params.locale:q} > {log:q} 2>&1
         """

@@ -1232,11 +1232,13 @@ dc_cell_fmt <- function(v) {
   dc_html_escape(s)
 }
 
-dc_table_html <- function(df, caption = NULL, max_rows = NULL) {
+dc_table_html <- function(df, caption = NULL, max_rows = NULL, locale = "en") {
   if (is.null(df) || !is.data.frame(df) || !nrow(df)) {
     return(paste0(
       if (!is.null(caption)) sprintf("<p><em>%s</em></p>", dc_html_escape(caption)) else "",
-      "<p class=\"empty\">Нет строк / не применимо.</p>"
+      "<p class=\"empty\">",
+      dc_html_escape(rtrans_t("dc.empty", locale = locale)),
+      "</p>"
     ))
   }
   if (!is.null(max_rows) && nrow(df) > max_rows) {
@@ -1254,7 +1256,13 @@ dc_table_html <- function(df, caption = NULL, max_rows = NULL) {
           cap, th, paste(body, collapse = "\n"))
 }
 
-dc_html_report <- function(result, meta, out_dir = NULL, plot_rel = NULL) {
+dc_html_report <- function(result, meta, out_dir = NULL, plot_rel = NULL, locale = "en") {
+  locale <- rtrans_normalize_locale(locale)
+  loc_meta <- rtrans_locale_metadata(locale)
+  orig_dc_table_html <- dc_table_html
+  dc_table_html <- function(df, caption = NULL, max_rows = NULL) {
+    orig_dc_table_html(df, caption = caption, max_rows = max_rows, locale = locale)
+  }
   esc <- dc_html_escape
   thr <- result$thresholds
   dir_info <- result$direction
@@ -1265,7 +1273,10 @@ dc_html_report <- function(result, meta, out_dir = NULL, plot_rel = NULL) {
   }
   lines <- c(
     "<!DOCTYPE html>",
-    "<html lang=\"en\"><head><meta charset=\"utf-8\">",
+    paste0("<html lang=\"", esc(locale), "\"><head><meta charset=\"utf-8\">"),
+    paste0("<meta name=\"rtrans-locale\" content=\"", esc(locale), "\">"),
+    paste0("<meta name=\"rtrans-locale-version\" content=\"",
+           esc(loc_meta$locale_version), "\">"),
     "<title>RTrans DE method comparison</title>",
     "<style>",
     "body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;margin:1.5rem auto;max-width:1500px;padding:0 1rem;color:#1b1b1b;line-height:1.45}",

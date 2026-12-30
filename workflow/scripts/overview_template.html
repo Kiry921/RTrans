@@ -1,8 +1,10 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="__LOCALE__">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="rtrans-locale" content="__LOCALE__">
+<meta name="rtrans-locale-version" content="__LOCALE_VERSION__">
 <title>__TITLE__</title>
 <style>
 :root {
@@ -103,114 +105,114 @@ details summary { cursor: pointer; }
 <noscript><style>.interactive-only { display: none !important; }</style></noscript>
 </head>
 <body>
-<a class="skip-link" href="#main">Перейти к содержимому</a>
+<a class="skip-link" href="#main">__T_seg.s001__</a>
 <header class="page-header">
-  <h1>RTrans — обзор результатов, находок и семейств генов</h1>
-  <p class="muted">Офлайн-отчёт: только активные manifest-declared входы, без сети и CDN; работает из file://. Русские подписи интерфейса, машинные ключи данных — английские.</p>
-  <p id="overview-badge" class="badge" role="status" aria-live="polite">Загрузка данных…</p>
+  <h1>__T_seg.s260__</h1>
+  <p class="muted">__T_seg.s261__</p>
+  <p id="overview-badge" class="badge" role="status" aria-live="polite">__T_seg.s004__</p>
   <p id="overview-subtitle" class="muted small"></p>
 </header>
-<nav class="toc" aria-label="Разделы отчёта">
+<nav class="toc" aria-label="__T_seg.s293__">
   <ul>
-    <li><a href="#overview">Обзор</a></li>
-    <li><a href="#findings">Находки</a></li>
-    <li><a href="#families">Семейства генов</a></li>
-    <li><a href="#models">Модели</a></li>
-    <li><a href="#reports">Отчёты</a></li>
-    <li><a href="#quality">Качество данных</a></li>
+    <li><a href="#overview">__T_seg.s005__</a></li>
+    <li><a href="#findings">__T_seg.s262__</a></li>
+    <li><a href="#families">__T_seg.s263__</a></li>
+    <li><a href="#models">__T_seg.s008__</a></li>
+    <li><a href="#reports">__T_seg.s264__</a></li>
+    <li><a href="#quality">__T_seg.s265__</a></li>
   </ul>
 </nav>
 <noscript>__STATIC_HTML__</noscript>
 <main id="main">
   <section id="overview" class="panel">
-    <h2>Обзор</h2>
+    <h2>__T_seg.s005__</h2>
     <div id="overview-cards" class="cards interactive-only"></div>
     <p id="overview-status-line" class="status-line interactive-only"></p>
     <div id="overview-caveats" class="interactive-only"></div>
-    <noscript><p>Интерактивный обзор требует JavaScript; статическая версия отчёта приведена выше.</p></noscript>
+    <noscript><p>__T_seg.s266__</p></noscript>
   </section>
 
   <section id="findings" class="panel">
-    <h2>Находки</h2>
-    <p class="help">Биологические находки строятся только по inferential-моделям; descriptive two-sample модели (two_sample_log2fc_only) не дают значимости. QC/cross-model/annotation предупреждения и пропущенные источники включены в общий список.</p>
+    <h2>__T_seg.s262__</h2>
+    <p class="help">__T_seg.s267__</p>
     <div id="findings-summary" class="chips interactive-only"></div>
     <div class="controls interactive-only">
-      <label for="findings-type">Тип</label>
-      <select id="findings-type" aria-label="Фильтр по типу находки"></select>
-      <label for="findings-severity">Серьёзность</label>
-      <select id="findings-severity" aria-label="Фильтр по серьёзности"></select>
-      <label for="findings-model">Модель</label>
-      <select id="findings-model" aria-label="Фильтр по модели"></select>
-      <label for="findings-family">Семейство</label>
-      <select id="findings-family" aria-label="Фильтр по семейству"></select>
-      <label for="findings-search">Поиск</label>
-      <input id="findings-search" type="search" placeholder="ген, семейство, тип, evidence…" autocomplete="off" spellcheck="false">
-      <label for="findings-sort">Сортировка</label>
-      <select id="findings-sort" aria-label="Сортировка находок">
-        <option value="default">по типу и серьёзности</option>
-        <option value="severity">по серьёзности</option>
-        <option value="type">по типу</option>
-        <option value="subject">по субъекту</option>
-        <option value="models">по числу моделей</option>
+      <label for="findings-type">__T_seg.s268__</label>
+      <select id="findings-type" aria-label="__T_seg.s294__"></select>
+      <label for="findings-severity">__T_seg.s269__</label>
+      <select id="findings-severity" aria-label="__T_seg.s295__"></select>
+      <label for="findings-model">__T_seg.s017__</label>
+      <select id="findings-model" aria-label="__T_seg.s296__"></select>
+      <label for="findings-family">__T_seg.s270__</label>
+      <select id="findings-family" aria-label="__T_seg.s297__"></select>
+      <label for="findings-search">__T_seg.s030__</label>
+      <input id="findings-search" type="search" placeholder="__T_seg.s298__" autocomplete="off" spellcheck="false">
+      <label for="findings-sort">__T_seg.s271__</label>
+      <select id="findings-sort" aria-label="__T_seg.s299__">
+        <option value="default">__T_seg.s272__</option>
+        <option value="severity">__T_seg.s273__</option>
+        <option value="type">__T_seg.s274__</option>
+        <option value="subject">__T_seg.s275__</option>
+        <option value="models">__T_seg.s276__</option>
       </select>
-      <button type="button" id="findings-export-tsv">Экспорт TSV</button>
+      <button type="button" id="findings-export-tsv">__T_seg.s034__</button>
     </div>
     <p id="findings-status" class="status-line" role="status" aria-live="polite"></p>
-    <div id="findings-table-view" class="table-scroll interactive-only" role="region" aria-label="Таблица находок" tabindex="0"></div>
-    <noscript><p>Фильтры и таблица находок требуют JavaScript; статическая таблица приведена выше.</p></noscript>
+    <div id="findings-table-view" class="table-scroll interactive-only" role="region" aria-label="__T_seg.s300__" tabindex="0"></div>
+    <noscript><p>__T_seg.s277__</p></noscript>
   </section>
 
   <section id="families" class="panel">
-    <h2>Семейства генов</h2>
-    <p class="help">Кандидаты семейств — аннотированное членство и счётчики значимых генов без новых статистических тестов. Клик по семейству открывает карточку с участниками и per-model log2FC/padj/значимостью.</p>
+    <h2>__T_seg.s263__</h2>
+    <p class="help">__T_seg.s278__</p>
     <p id="families-status" class="status-line interactive-only"></p>
     <div class="controls interactive-only">
-      <label for="family-source-select">Источник семейств</label>
-      <select id="family-source-select" aria-label="Источник семейств"></select>
-      <label for="family-search">Поиск</label>
-      <input id="family-search" type="search" placeholder="ID, название, ген…" autocomplete="off" spellcheck="false">
-      <label for="family-sort">Сортировка</label>
-      <select id="family-sort" aria-label="Сортировка семейств">
-        <option value="significant">по значимым генам</option>
-        <option value="fraction">по доле значимых</option>
-        <option value="total">по размеру семейства</option>
-        <option value="name">по названию</option>
+      <label for="family-source-select">__T_seg.s279__</label>
+      <select id="family-source-select" aria-label="__T_seg.s279__"></select>
+      <label for="family-search">__T_seg.s030__</label>
+      <input id="family-search" type="search" placeholder="__T_seg.s301__" autocomplete="off" spellcheck="false">
+      <label for="family-sort">__T_seg.s271__</label>
+      <select id="family-sort" aria-label="__T_seg.s302__">
+        <option value="significant">__T_seg.s280__</option>
+        <option value="fraction">__T_seg.s281__</option>
+        <option value="total">__T_seg.s282__</option>
+        <option value="name">__T_seg.s283__</option>
       </select>
-      <label for="family-page-size">Строк</label>
-      <select id="family-page-size" aria-label="Число семейств на странице">
+      <label for="family-page-size">__T_seg.s284__</label>
+      <select id="family-page-size" aria-label="__T_seg.s303__">
         <option value="25">25</option>
         <option value="50" selected>50</option>
         <option value="100">100</option>
         <option value="200">200</option>
       </select>
     </div>
-    <div id="families-table-view" class="table-scroll interactive-only" role="region" aria-label="Таблица семейств генов" tabindex="0"></div>
+    <div id="families-table-view" class="table-scroll interactive-only" role="region" aria-label="__T_seg.s304__" tabindex="0"></div>
     <div class="pager interactive-only">
-      <button type="button" id="family-prev">Назад</button>
+      <button type="button" id="family-prev">__T_seg.s035__</button>
       <span id="family-page-info"></span>
-      <button type="button" id="family-next">Вперёд</button>
+      <button type="button" id="family-next">__T_seg.s036__</button>
     </div>
     <div id="family-detail" class="interactive-only" aria-live="polite"></div>
-    <noscript><p>Интерактивный выбор источника и карточка семейства требуют JavaScript; статическая таблица семейств приведена выше.</p></noscript>
+    <noscript><p>__T_seg.s285__</p></noscript>
   </section>
 
   <section id="models" class="panel">
-    <h2>Модели и результаты</h2>
-    <div id="models-table-view" class="table-scroll interactive-only" role="region" aria-label="Таблица моделей" tabindex="0"></div>
-    <noscript><p>Таблица моделей приведена в статической версии выше.</p></noscript>
+    <h2>__T_seg.s286__</h2>
+    <div id="models-table-view" class="table-scroll interactive-only" role="region" aria-label="__T_seg.s029__" tabindex="0"></div>
+    <noscript><p>__T_seg.s287__</p></noscript>
   </section>
 
   <section id="reports" class="panel">
-    <h2>Навигация по отчётам</h2>
+    <h2>__T_seg.s288__</h2>
     <div id="links-container" class="interactive-only"></div>
-    <p class="help">Ссылки строятся только на реально существующие файлы результатов (относительно этого HTML); отключённые шаги не ссылаются на устаревшие файлы.</p>
-    <noscript><p>Список отчётов приведён в статической версии выше.</p></noscript>
+    <p class="help">__T_seg.s289__</p>
+    <noscript><p>__T_seg.s290__</p></noscript>
   </section>
 
   <section id="quality" class="panel">
-    <h2>Качество данных и ограничения</h2>
+    <h2>__T_seg.s291__</h2>
     <div id="quality-container" class="interactive-only"></div>
-    <noscript><p>Лимиты, предупреждения и ограничения приведены в статической версии выше.</p></noscript>
+    <noscript><p>__T_seg.s292__</p></noscript>
   </section>
 </main>
 <script type="application/json" id="overview-data">__DATA_JSON__</script>
@@ -222,7 +224,7 @@ details summary { cursor: pointer; }
     DATA = JSON.parse(document.getElementById("overview-data").textContent);
   } catch (err) {
     var b = document.getElementById("overview-badge");
-    if (b) { b.textContent = "Ошибка чтения встроенных данных: " + err; }
+    if (b) { b.textContent = "__TJ_seg.s081__" + err; }
     return;
   }
   if (!DATA) { return; }
@@ -276,7 +278,7 @@ details summary { cursor: pointer; }
     var tbody = el("tbody");
     if (!rows.length) {
       var tr0 = el("tr");
-      var td0 = el("td", "na", "Нет данных.");
+      var td0 = el("td", "na", "__TJ_seg.s155__");
       td0.setAttribute("colspan", String(headers.length));
       tr0.appendChild(td0);
       tbody.appendChild(tr0);
@@ -319,33 +321,33 @@ details summary { cursor: pointer; }
   var org = DATA.organism || {};
   var badge = byId("overview-badge");
   if (badge) {
-    badge.textContent = "Статус: " + escText(ov.status) + " · организм: " +
-      escText(org.code || org.profile_key || "?") + " · дата: " + escText(DATA.generated_at || ov.generated_at);
+    badge.textContent = "__TJ_seg.s112__" + escText(ov.status) + "__TJ_seg.s305__" +
+      escText(org.code || org.profile_key || "?") + "__TJ_seg.s306__" + escText(DATA.generated_at || ov.generated_at);
     badge.className = "badge status-" + (ov.status === "ok" ? "ok" : (ov.status === "partial" ? "partial" : "empty"));
   }
   var subtitle = byId("overview-subtitle");
   if (subtitle) {
-    subtitle.textContent = "Модели: " + fmtInt(ov.n_models) + " (inferential " +
+    subtitle.textContent = "__TJ_seg.s307__" + fmtInt(ov.n_models) + " (inferential " +
       fmtInt(ov.n_inferential_models) + ", descriptive two-sample " +
-      fmtInt(ov.n_descriptive_models) + ", недоступно " + fmtInt(ov.n_unavailable_models) +
-      ") · найдено находок: " + fmtInt(ov.n_findings) + " · семейств: " + fmtInt(ov.n_families_total);
+      fmtInt(ov.n_descriptive_models) + "__TJ_seg.s308__" + fmtInt(ov.n_unavailable_models) +
+      "__TJ_seg.s309__" + fmtInt(ov.n_findings) + "__TJ_seg.s310__" + fmtInt(ov.n_families_total);
   }
   (function renderOverview() {
     var cards = byId("overview-cards");
     if (!cards) { return; }
     clear(cards);
     var items = [
-      ["Модели", ov.n_models],
+      ["__TJ_seg.s008__", ov.n_models],
       ["Inferential", ov.n_inferential_models],
       ["Descriptive 2-sample", ov.n_descriptive_models],
-      ["Недоступные модели", ov.n_unavailable_models],
-      ["Гены (universe)", ov.n_genes],
-      ["Гены с DE", ov.n_genes_with_any_de],
-      ["Значимые гены (≥1 модель)", ov.n_significant_genes],
-      ["Находки", ov.n_findings],
-      ["Предупреждения", ov.n_warnings],
-      ["Семейства", ov.n_families_total],
-      ["Отчёты-ссылки", ov.n_links]
+      ["__TJ_seg.s311__", ov.n_unavailable_models],
+      ["__TJ_seg.s312__", ov.n_genes],
+      ["__TJ_seg.s313__", ov.n_genes_with_any_de],
+      ["__TJ_seg.s314__", ov.n_significant_genes],
+      ["__TJ_seg.s262__", ov.n_findings],
+      ["__TJ_seg.s315__", ov.n_warnings],
+      ["__TJ_seg.s316__", ov.n_families_total],
+      ["__TJ_seg.s317__", ov.n_links]
     ];
     items.forEach(function (it) {
       var c = el("div", "card");
@@ -354,16 +356,16 @@ details summary { cursor: pointer; }
     });
     var st = byId("overview-status-line");
     if (st) {
-      st.textContent = "Статус: " + escText(ov.status) + (ov.status_detail && ov.status_detail !== "ok" ? " — " + ov.status_detail : "") +
-        ". План: " + escText(ov.plan_status) + (ov.plan_status_detail && ov.plan_status_detail !== "ok" ? " — " + ov.plan_status_detail : "") +
-        ". Семейства: " + escText(ov.families_status) + (ov.families_status_detail ? " — " + ov.families_status_detail : "") + ".";
+      st.textContent = "__TJ_seg.s112__" + escText(ov.status) + (ov.status_detail && ov.status_detail !== "ok" ? " — " + ov.status_detail : "") +
+        "__TJ_seg.s318__" + escText(ov.plan_status) + (ov.plan_status_detail && ov.plan_status_detail !== "ok" ? " — " + ov.plan_status_detail : "") +
+        "__TJ_seg.s319__" + escText(ov.families_status) + (ov.families_status_detail ? " — " + ov.families_status_detail : "") + ".";
     }
     var cav = byId("overview-caveats");
     if (cav) {
       clear(cav);
       var caveats = DATA.caveats || [];
       if (caveats.length) {
-        cav.appendChild(el("h3", null, "Ограничения и методические замечания"));
+        cav.appendChild(el("h3", null, "__TJ_seg.s320__"));
         var ul = el("ul");
         caveats.forEach(function (x) { ul.appendChild(el("li", null, x)); });
         cav.appendChild(ul);
@@ -415,9 +417,9 @@ details summary { cursor: pointer; }
     var typeVals = Object.keys(types).sort();
     var sevVals = Object.keys(sevs).sort(function (a, b) { return severityRank(a) - severityRank(b); });
     var modelVals = Object.keys(models).sort();
-    fillSelect(byId("findings-type"), "Все типы", typeVals);
-    fillSelect(byId("findings-severity"), "Все серьёзности", sevVals);
-    fillSelect(byId("findings-model"), "Все модели", modelVals);
+    fillSelect(byId("findings-type"), "__TJ_seg.s321__", typeVals);
+    fillSelect(byId("findings-severity"), "__TJ_seg.s322__", sevVals);
+    fillSelect(byId("findings-model"), "__TJ_seg.s323__", modelVals);
     var fams = {};
     findingsAll.forEach(function (f) {
       if (f.type === "family_candidate") { fams[f.subject_id] = f.label || f.subject_id; }
@@ -425,7 +427,7 @@ details summary { cursor: pointer; }
     var famSelect = byId("findings-family");
     if (famSelect) {
       clear(famSelect);
-      var o0 = el("option", null, "Все семейства");
+      var o0 = el("option", null, "__TJ_seg.s324__");
       o0.value = "";
       famSelect.appendChild(o0);
       Object.keys(fams).sort().forEach(function (k) {
@@ -512,7 +514,7 @@ details summary { cursor: pointer; }
     if (!box) { return; }
     clear(box);
     var summary = DATA.findings_summary || {};
-    var totalChip = el("span", "chip", "Всего находок: " + fmtInt(summary.total || findingsAll.length));
+    var totalChip = el("span", "chip", "__TJ_seg.s325__" + fmtInt(summary.total || findingsAll.length));
     box.appendChild(totalChip);
     var bySev = summary.by_severity || {};
     ["error", "warning", "notable", "info"].forEach(function (sev) {
@@ -535,11 +537,11 @@ details summary { cursor: pointer; }
     var limit = 500;
     var shown = list.slice(0, limit);
     if (status) {
-      status.textContent = "Показано " + shown.length + " из " + list.length +
-        " отфильтрованных находок (всего в отчёте: " + findingsAll.length + ")" +
-        (list.length > shown.length ? "; используйте фильтры/поиск или экспорт TSV для полного отфильтрованного списка." : ".");
+      status.textContent = "__TJ_seg.s098__" + shown.length + "__TJ_seg.s096__" + list.length +
+        "__TJ_seg.s326__" + findingsAll.length + ")" +
+        (list.length > shown.length ? "__TJ_seg.s327__" : ".");
     }
-    var headers = ["Серьёзность", "Тип", "Субъект", "Метка", "Модели", "Ограничение", "Детали (evidence)", "Ссылка"];
+    var headers = ["__TJ_seg.s269__", "__TJ_seg.s268__", "__TJ_seg.s328__", "__TJ_seg.s329__", "__TJ_seg.s008__", "__TJ_seg.s330__", "__TJ_seg.s331__", "__TJ_seg.s332__"];
     var rows = shown.map(function (f) {
       var sev = el("span", "sev-" + f.severity, f.severity);
       var subj = el("span");
@@ -550,7 +552,7 @@ details summary { cursor: pointer; }
       var linkCell = el("span");
       if (f.deep_link) {
         var href = f.deep_link;
-        linkCell.appendChild(relLinkOrText(href, href.indexOf("#") === 0 ? "к семейству" : "открыть"));
+        linkCell.appendChild(relLinkOrText(href, href.indexOf("#") === 0 ? "__TJ_seg.s333__" : "__TJ_seg.s334__"));
       } else {
         linkCell.className = "na";
         linkCell.textContent = "—";
@@ -569,7 +571,7 @@ details summary { cursor: pointer; }
     var tbody = el("tbody");
     if (!rows.length) {
       var tr0 = el("tr");
-      var td0 = el("td", "na", "Находок по заданным фильтрам нет.");
+      var td0 = el("td", "na", "__TJ_seg.s335__");
       td0.setAttribute("colspan", String(headers.length));
       tr0.appendChild(td0);
       tbody.appendChild(tr0);
@@ -733,7 +735,7 @@ details summary { cursor: pointer; }
     var fstatus = fams.status || "unavailable";
     var controls = document.querySelectorAll("#families .controls, .pager");
     if (fstatus !== "ok" && fstatus !== "empty") {
-      var msg = "Семейства генов недоступны (статус: " + fstatus +
+      var msg = "__TJ_seg.s336__" + fstatus +
         (fams.status_detail ? "; " + fams.status_detail : "") + ").";
       if (status) { status.textContent = msg; }
       if (pagerInfo) { pagerInfo.textContent = ""; }
@@ -743,10 +745,10 @@ details summary { cursor: pointer; }
     }
     controls.forEach(function (c) { c.style.display = ""; });
     if (!(fams.items || []).length) {
-      var m2 = "Семейства не встроены/отсутствуют (статус: " + fstatus + ").";
+      var m2 = "__TJ_seg.s337__" + fstatus + ").";
       if (fams.n_families_total > 0) {
-        m2 += " Всего семейств в family_summary.tsv: " + fams.n_families_total +
-          " (лимит max_families_embedded=" + ((DATA.limits || {}).max_families_embedded) + ").";
+        m2 += "__TJ_seg.s338__" + fams.n_families_total +
+          "__TJ_seg.s339__" + ((DATA.limits || {}).max_families_embedded) + ").";
       } else if (fams.status_detail) {
         m2 += " " + fams.status_detail;
       }
@@ -770,26 +772,26 @@ details summary { cursor: pointer; }
     if (status) {
       var extra = "";
       if (fams.families_omitted > 0) {
-        extra = " · встроено " + fams.families_embedded + " из " + fams.n_families_total +
-          " семейств (лимит max_families_embedded=" + ((DATA.limits || {}).max_families_embedded) + ")";
+        extra = "__TJ_seg.s340__" + fams.families_embedded + "__TJ_seg.s096__" + fams.n_families_total +
+          "__TJ_seg.s341__" + ((DATA.limits || {}).max_families_embedded) + ")";
       }
       if (fams.members_omitted > 0) {
-        extra += " · участники усечены (лимит max_family_members_embedded=" +
+        extra += "__TJ_seg.s342__" +
           ((DATA.limits || {}).max_family_members_embedded) + ")";
       }
-      status.textContent = "Источник: " + escText(famState.source) + " · семейств в источнике: " +
-        list.length + " · показано " + (list.length ? (start + 1) : 0) + "–" +
+      status.textContent = "__TJ_seg.s343__" + escText(famState.source) + "__TJ_seg.s344__" +
+        list.length + "__TJ_seg.s345__" + (list.length ? (start + 1) : 0) + "–" +
         Math.min(start + famState.pageSize, list.length) + extra + ".";
     }
     if (pagerInfo) {
-      pagerInfo.textContent = "Страница " + (famState.page + 1) + " из " + pages + " (семейств: " + list.length + ")";
+      pagerInfo.textContent = "__TJ_seg.s107__" + (famState.page + 1) + "__TJ_seg.s096__" + pages + "__TJ_seg.s346__" + list.length + ")";
     }
     var prev = byId("family-prev");
     var next = byId("family-next");
     if (prev) { prev.disabled = famState.page <= 0; }
     if (next) { next.disabled = famState.page + 1 >= pages; }
-    var headers = ["Семейство", "ID", "Источник / версия", "Гены (всего / измерено)",
-      "С DE", "Значимых", "Доля", "Значимые по моделям", "Топ-гены"];
+    var headers = ["__TJ_seg.s270__", "ID", "__TJ_seg.s347__", "__TJ_seg.s348__",
+      "__TJ_seg.s349__", "__TJ_seg.s350__", "__TJ_seg.s351__", "__TJ_seg.s352__", "__TJ_seg.s353__"];
     var table = el("table");
     var thead = el("thead");
     var htr = el("tr");
@@ -798,7 +800,7 @@ details summary { cursor: pointer; }
     var tbody = el("tbody");
     if (!pageItems.length) {
       var tr0 = el("tr");
-      var td0 = el("td", "na", "Семейств по фильтру нет.");
+      var td0 = el("td", "na", "__TJ_seg.s354__");
       td0.setAttribute("colspan", String(headers.length));
       tr0.appendChild(td0);
       tbody.appendChild(tr0);
@@ -807,7 +809,7 @@ details summary { cursor: pointer; }
       var tr = el("tr", "clickable-row");
       tr.id = "family-" + item.anchor;
       tr.tabIndex = 0;
-      tr.title = "Открыть карточку семейства";
+      tr.title = "__TJ_seg.s355__";
       var open = function () { openFamilyDetail(item); };
       tr.addEventListener("click", open);
       tr.addEventListener("keydown", function (ev) {
@@ -835,7 +837,7 @@ details summary { cursor: pointer; }
     append(table, thead, tbody);
     host.appendChild(table);
     if (detail && !detail.getAttribute("data-open-family")) {
-      detail.appendChild(el("p", "help", "Клик по строке семейства открывает карточку с участниками и per-model статистикой."));
+      detail.appendChild(el("p", "help", "__TJ_seg.s356__"));
     }
   }
   function openFamilyDetail(item, fromHash) {
@@ -844,27 +846,27 @@ details summary { cursor: pointer; }
     detail.setAttribute("data-open-family", item.family_source + ":" + item.family_id);
     clear(detail);
     var card = el("div", "family-card");
-    card.appendChild(el("h3", null, "Семейство: " + (item.family_name || item.family_id) + " (" + item.family_id + ")"));
+    card.appendChild(el("h3", null, "__TJ_seg.s357__" + (item.family_name || item.family_id) + " (" + item.family_id + ")"));
     var meta = el("p", "small muted",
-      "Источник: " + item.family_source + (item.family_source_version ? " v" + item.family_source_version : "") +
+      "__TJ_seg.s343__" + item.family_source + (item.family_source_version ? " v" + item.family_source_version : "") +
       " · anchor: family-" + item.anchor +
-      " · генов всего: " + fmtInt(item.n_genes_total) +
-      " · измерено (в universe): " + fmtInt(item.n_genes_measured) +
-      " · с DE: " + fmtInt(item.n_genes_with_de) +
-      " · значимых: " + fmtInt(item.n_significant_genes) +
-      " · доля: " + (item.fraction_significant === null || item.fraction_significant === undefined ? "NA" : (Number(item.fraction_significant) * 100).toFixed(2) + "%") +
-      " · моделей с значимыми: " + fmtInt(item.n_models_with_significant));
+      "__TJ_seg.s358__" + fmtInt(item.n_genes_total) +
+      "__TJ_seg.s359__" + fmtInt(item.n_genes_measured) +
+      "__TJ_seg.s360__" + fmtInt(item.n_genes_with_de) +
+      "__TJ_seg.s361__" + fmtInt(item.n_significant_genes) +
+      "__TJ_seg.s362__" + (item.fraction_significant === null || item.fraction_significant === undefined ? "NA" : (Number(item.fraction_significant) * 100).toFixed(2) + "%") +
+      "__TJ_seg.s363__" + fmtInt(item.n_models_with_significant));
     card.appendChild(meta);
     if (item.top_genes_text) {
-      card.appendChild(el("p", "small", "Топ-гены: " + item.top_genes_text));
+      card.appendChild(el("p", "small", "__TJ_seg.s364__" + item.top_genes_text));
     }
     card.appendChild(el("p", "help",
-      "Кандидатность основана на аннотированном членстве и счётчиках значимых генов (inferential-модели, пороги отчёта); новые стат-тесты не выполнялись. Размер семейства влияет на счётчики/долю."));
+      "__TJ_seg.s365__"));
     if (item.members_truncated) {
       card.appendChild(el("p", "small",
-        "Показаны первые " + fmtInt(item.members_embedded) + " из " + fmtInt(item.members_total) +
-        " участников (лимит max_family_members_embedded=" +
-        fmtInt((DATA.limits || {}).max_family_members_embedded) + "). Полный список — в gene_families.tsv."));
+        "__TJ_seg.s366__" + fmtInt(item.members_embedded) + "__TJ_seg.s096__" + fmtInt(item.members_total) +
+        "__TJ_seg.s367__" +
+        fmtInt((DATA.limits || {}).max_family_members_embedded) + "__TJ_seg.s368__"));
     }
     var models = (DATA.models || []).filter(function (m) { return m.model_class === "inferential"; });
     var slugs = models.map(function (m) { return m.slug; });
@@ -877,8 +879,8 @@ details summary { cursor: pointer; }
     }
     var modelName = {};
     models.forEach(function (m) { modelName[m.slug] = m.name || m.slug; });
-    var headers = ["Ген", "Символ", "В universe", "Есть DE", "Значим в моделях"];
-    slugs.forEach(function (s) { headers.push("Модель " + (modelName[s] || s) + " (" + s + ")"); });
+    var headers = ["__TJ_seg.s369__", "__TJ_seg.s370__", "__TJ_seg.s371__", "__TJ_seg.s372__", "__TJ_seg.s373__"];
+    slugs.forEach(function (s) { headers.push("__TJ_seg.s165__" + (modelName[s] || s) + " (" + s + ")"); });
     var rows = (item.members || []).map(function (m) {
       var geneCell = el("span");
       var href = geneLink(m.gene_id);
@@ -890,8 +892,8 @@ details summary { cursor: pointer; }
       var row = [
         geneCell,
         m.symbol || "NA",
-        m.in_universe ? "да" : "нет",
-        m.has_de ? "да" : "нет",
+        m.in_universe ? "__TJ_seg.s158__" : "__TJ_seg.s159__",
+        m.has_de ? "__TJ_seg.s158__" : "__TJ_seg.s159__",
         (m.significant_models || []).length ? m.significant_models.join(", ") : "—"
       ];
       slugs.forEach(function (slug) {
@@ -901,7 +903,7 @@ details summary { cursor: pointer; }
         } else {
           var padj = me.padj === null || me.padj === undefined ? "NA" : fmt(me.padj);
           row.push("log2FC " + fmt(me.log2fc) + " · padj " + padj + " · " +
-            (me.significant ? "значим" : "не значим"));
+            (me.significant ? "__TJ_seg.s374__" : "__TJ_seg.s375__"));
         }
       });
       return row;
@@ -911,7 +913,7 @@ details summary { cursor: pointer; }
     }
     card.appendChild(makeTable(headers, rows, "family-members-table"));
     if (!sourceHrefById("gene_lookup")) {
-      card.appendChild(el("p", "small muted", "gene_lookup.html недоступен; ссылки на карточки генов не строятся."));
+      card.appendChild(el("p", "small muted", "__TJ_seg.s376__"));
     }
     detail.appendChild(card);
     if (!fromHash && card.scrollIntoView) {
@@ -955,18 +957,18 @@ details summary { cursor: pointer; }
   function renderModels() {
     var host = byId("models-table-view");
     if (!host) { return; }
-    var headers = ["Модель", "slug", "Класс", "Статус", "Детали", "Метод", "Направление",
-      "Образцы", "Генов протестировано", "Генов DE", "Inferential DE", "Значимых",
-      "Descriptive", "Сравнимость", "Отчёт"];
+    var headers = ["__TJ_seg.s017__", "slug", "__TJ_seg.s377__", "__TJ_seg.s117__", "__TJ_seg.s161__", "__TJ_seg.s378__", "__TJ_seg.s379__",
+      "__TJ_seg.s380__", "__TJ_seg.s381__", "__TJ_seg.s382__", "Inferential DE", "__TJ_seg.s350__",
+      "Descriptive", "__TJ_seg.s383__", "__TJ_seg.s384__"];
     var rows = (DATA.models || []).map(function (m) {
       var statusText = m.model_class === "descriptive"
         ? (m.descriptive_note || m.status_detail || m.status)
         : (m.status_detail || m.status || "");
       var report = "—";
       if (m.report_href) {
-        report = relLinkOrText(m.report_href, "HTML-отчёт");
+        report = relLinkOrText(m.report_href, "__TJ_seg.s385__");
       } else if (m.report_status) {
-        report = "нет (" + m.report_status + ")";
+        report = "__TJ_seg.s386__" + m.report_status + ")";
       }
       return [
         m.name || m.slug, m.slug, m.model_class, m.status,
@@ -974,11 +976,11 @@ details summary { cursor: pointer; }
         m.direction || "—", fmtInt(m.n_samples_used), fmtInt(m.n_genes_tested),
         fmtInt(m.n_genes_with_de), fmtInt(m.n_genes_inferential_de),
         fmtInt(m.n_significant_genes),
-        m.model_class === "descriptive" ? ("да (" + fmtInt(m.n_descriptive_genes) + " генов; без p-values)") : fmtInt(m.n_descriptive_genes),
+        m.model_class === "descriptive" ? ("__TJ_seg.s387__" + fmtInt(m.n_descriptive_genes) + "__TJ_seg.s388__") : fmtInt(m.n_descriptive_genes),
         m.comparability_status || "—", report
       ];
     });
-    if (!rows.length) { rows.push(["—", "—", "—", "—", "Модели не настроены/недоступны"]); }
+    if (!rows.length) { rows.push(["—", "—", "—", "—", "__TJ_seg.s389__"]); }
     host.appendChild(makeTable(headers, rows, "models-table"));
   }
 
@@ -989,7 +991,7 @@ details summary { cursor: pointer; }
     clear(host);
     var links = DATA.links || [];
     if (!links.length) {
-      host.appendChild(el("p", "na", "Доступных отчётов не найдено."));
+      host.appendChild(el("p", "na", "__TJ_seg.s390__"));
     } else {
       var grid = el("div", "link-grid");
       links.forEach(function (l) {
@@ -1004,8 +1006,8 @@ details summary { cursor: pointer; }
     var statuses = (DATA.report_status || []).filter(function (r) { return r.status !== "ok"; });
     if (statuses.length) {
       var det = el("details");
-      det.appendChild(el("summary", null, "Ожидаемые, но отсутствующие/недоступные отчёты (" + statuses.length + ")"));
-      var table = makeTable(["Отчёт", "Путь", "Статус", "Причина"], statuses.map(function (r) {
+      det.appendChild(el("summary", null, "__TJ_seg.s391__" + statuses.length + ")"));
+      var table = makeTable(["__TJ_seg.s384__", "__TJ_seg.s160__", "__TJ_seg.s117__", "__TJ_seg.s392__"], statuses.map(function (r) {
         return [r.label || r.id, r.path, r.status, r.reason || "—"];
       }), "report-status-table");
       det.appendChild(table);
@@ -1021,7 +1023,7 @@ details summary { cursor: pointer; }
     var q = DATA.quality || {};
     var statusBox = el("div", "cards");
     [
-      ["План", (q.plan || {}).status || "?"],
+      ["__TJ_seg.s393__", (q.plan || {}).status || "?"],
       ["gene_lookup", (q.gene_lookup || {}).status || "?"],
       ["QC", (q.qc || {}).status || "?"],
       ["cross_model", (q.cross_model || {}).status || "?"],
@@ -1034,62 +1036,62 @@ details summary { cursor: pointer; }
     });
     host.appendChild(statusBox);
 
-    host.appendChild(el("h3", null, "Лимиты (overview options)"));
+    host.appendChild(el("h3", null, "__TJ_seg.s394__"));
     var limits = DATA.limits || q.limits || {};
     var limRows = Object.keys(limits).sort().map(function (k) { return [k, String(limits[k])]; });
-    host.appendChild(makeTable(["Параметр", "Значение"], limRows, "limits-table"));
+    host.appendChild(makeTable(["__TJ_seg.s395__", "__TJ_seg.s032__"], limRows, "limits-table"));
 
-    host.appendChild(el("h3", null, "Усечение (truncation)"));
+    host.appendChild(el("h3", null, "__TJ_seg.s396__"));
     var trunc = DATA.truncation || q.truncation || {};
     var truncKeys = Object.keys(trunc).filter(function (k) {
       return k !== "any_truncated" && trunc[k] && typeof trunc[k] === "object";
     }).sort();
     var truncRows = truncKeys.map(function (k) {
       var r = trunc[k];
-      return [k, r.truncated ? "да" : "нет", fmtInt(r.cap !== undefined ? r.cap : r.cap_per_model),
+      return [k, r.truncated ? "__TJ_seg.s158__" : "__TJ_seg.s159__", fmtInt(r.cap !== undefined ? r.cap : r.cap_per_model),
         fmtInt(r.total), fmtInt(r.shown), fmtInt(r.omitted)];
     });
-    host.appendChild(el("p", "small muted", "Усечение данных: " + (trunc.any_truncated ? "да" : "нет")));
-    host.appendChild(makeTable(["Категория", "Усечено", "Лимит", "Всего", "Показано", "Пропущено"], truncRows, "truncation-table"));
+    host.appendChild(el("p", "small muted", "__TJ_seg.s397__" + (trunc.any_truncated ? "__TJ_seg.s158__" : "__TJ_seg.s159__")));
+    host.appendChild(makeTable(["__TJ_seg.s398__", "__TJ_seg.s399__", "__TJ_seg.s400__", "__TJ_seg.s401__", "__TJ_seg.s402__", "__TJ_seg.s403__"], truncRows, "truncation-table"));
 
     var caveats = DATA.caveats || q.caveats || [];
     if (caveats.length) {
-      host.appendChild(el("h3", null, "Ограничения и методические замечания"));
+      host.appendChild(el("h3", null, "__TJ_seg.s320__"));
       var ul = el("ul");
       caveats.forEach(function (c) { ul.appendChild(el("li", null, c)); });
       host.appendChild(ul);
     }
 
     var warnings = q.warnings || [];
-    host.appendChild(el("h3", null, "Предупреждения генератора (" + warnings.length + ")"));
+    host.appendChild(el("h3", null, "__TJ_seg.s404__" + warnings.length + ")"));
     if (warnings.length) {
       var wrows = warnings.map(function (w) { return [w.code, w.target || "—", w.message]; });
-      host.appendChild(makeTable(["Код", "Цель", "Сообщение"], wrows, "warnings-table"));
+      host.appendChild(makeTable(["__TJ_seg.s405__", "__TJ_seg.s406__", "__TJ_seg.s407__"], wrows, "warnings-table"));
     } else {
-      host.appendChild(el("p", "na", "Предупреждений нет."));
+      host.appendChild(el("p", "na", "__TJ_seg.s408__"));
     }
 
     var sources = q.sources || [];
-    host.appendChild(el("h3", null, "Статусы входных источников (" + sources.length + ")"));
+    host.appendChild(el("h3", null, "__TJ_seg.s409__" + sources.length + ")"));
     if (sources.length) {
       var srows = sources.map(function (s) { return [s.role, s.path || "—", s.status, s.reason || "—"]; });
-      host.appendChild(makeTable(["Роль", "Путь", "Статус", "Причина"], srows, "sources-table"));
+      host.appendChild(makeTable(["__TJ_seg.s410__", "__TJ_seg.s160__", "__TJ_seg.s117__", "__TJ_seg.s392__"], srows, "sources-table"));
     } else {
-      host.appendChild(el("p", "na", "Источники не зафиксированы."));
+      host.appendChild(el("p", "na", "__TJ_seg.s411__"));
     }
 
     var plan = q.plan || {};
-    host.appendChild(el("h3", null, "План анализа"));
+    host.appendChild(el("h3", null, "__TJ_seg.s412__"));
     host.appendChild(el("p", "small",
-      "Статус: " + escText(plan.status) + (plan.status_detail && plan.status_detail !== "ok" ? " — " + plan.status_detail : "") +
-      " · шагов: " + fmtInt(plan.n_steps) + " · включено: " + fmtInt((plan.enabled_steps || []).length) +
-      " · пропущено: " + fmtInt((plan.disabled_steps || []).length) + "."));
+      "__TJ_seg.s112__" + escText(plan.status) + (plan.status_detail && plan.status_detail !== "ok" ? " — " + plan.status_detail : "") +
+      "__TJ_seg.s413__" + fmtInt(plan.n_steps) + "__TJ_seg.s414__" + fmtInt((plan.enabled_steps || []).length) +
+      "__TJ_seg.s415__" + fmtInt((plan.disabled_steps || []).length) + "."));
     var disabled = plan.disabled_steps || [];
     if (disabled.length) {
       var drows = disabled.map(function (s) {
         return [s.id, s.skip_code || "—", s.skip_detail || JSON.stringify(s.skip_reason || null)];
       });
-      host.appendChild(makeTable(["Шаг", "Код пропуска", "Детали"], drows, "disabled-steps-table"));
+      host.appendChild(makeTable(["__TJ_seg.s416__", "__TJ_seg.s417__", "__TJ_seg.s161__"], drows, "disabled-steps-table"));
     }
   }
 

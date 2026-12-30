@@ -25,6 +25,7 @@ rule overview:
         html_path = _root_path(os.path.join(RESULTS, "index.html")),
         config = config,
         plan = ANALYSIS_PLAN,
+        locale = report_locale(),
         log_file = os.path.join(LOGS, "overview.log"),
     threads: 1
     resources:

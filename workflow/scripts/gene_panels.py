@@ -63,6 +63,7 @@ except ImportError:  # pragma: no cover - dependency error path
 from rtrans_core.hashing import sha256_file
 from rtrans_core.io import atomic_write_json
 from rtrans_core.paths import display_path
+from i18n import locale_metadata, normalize_locale, resolve_locale, t as _tr
 
 SCHEMA_VERSION = 1
 STEP_NAME = "gene_panels"
@@ -1549,69 +1550,41 @@ def _column_width(col):
     return 14
 
 
-def _write_readme_sheet(wb, panel, meta, warnings):
+def _write_readme_sheet(wb, panel, meta, warnings, locale="en"):
+    locale = normalize_locale(locale)
     ws = wb.add_worksheet("README")
     ws.set_column(0, 0, 125)
     wrap = wb.add_format({"text_wrap": True, "valign": "top"})
     title = wb.add_format({"bold": True, "font_size": 14, "font_color": _COLOR_HEADER})
     h2 = wb.add_format({"bold": True, "font_size": 11, "font_color": _COLOR_HEADER})
+    def tr(key, **kw):
+        return _tr(locale, key, **kw)
+    de_full_state = tr(
+        "gp.de_full_included" if meta["de_full_included"] else "gp.de_full_excluded"
+    )
     lines = [
         ("title", f"RTrans gene panel: {panel['label']} ({panel['id']})"),
         ("p", panel.get("description") or ""),
-        ("h", "Сборка и объём"),
-        ("p", (
-            f"Сборка: {meta['created']}. Моделей: {meta['n_models']}; "
-            f"генов панели: {meta['n_genes']}; строк DE_significant: "
-            f"{meta['n_de_significant']}; строк DE_full: {meta['n_de_full']} "
-            f"(лист DE_full {'включён' if meta['de_full_included'] else 'не включён'}; "
-            f"порог max_excel_rows={meta['max_excel_rows']})."
+        ("h", tr("gp.h.build")),
+        ("p", tr(
+            "gp.p.build",
+            created=meta["created"], n_models=meta["n_models"], n_genes=meta["n_genes"],
+            n_de_significant=meta["n_de_significant"], n_de_full=meta["n_de_full"],
+            de_full_state=de_full_state, max_excel_rows=meta["max_excel_rows"],
         )),
-        ("h", "Пороги и консенсус методов"),
-        ("p", (
-            f"Значимость метода: finite padj < {meta['padj_threshold']} AND "
-            f"finite |log2FC| >= {meta['lfc_threshold']}. Методы: DESeq2 + apeglm "
-            "(shrunken log2FC), limma-voom и limma-trend (unshrunken log2FC). "
-            "Методы используют одни и те же образцы и не являются независимой валидацией."
+        ("h", tr("gp.h.thresholds")),
+        ("p", tr(
+            "gp.p.thresholds", padj=meta["padj_threshold"], lfc=meta["lfc_threshold"]
         )),
-        ("p", (
-            "consensus — точное число значимых методов: all3 = 3, majority2 = ровно 2, "
-            "any = ровно 1, none = 0. Для фильтра «>= 2 методов» используйте "
-            "булевы колонки is_majority2 / is_all3 / is_any."
-        )),
-        ("h", "Направление эффекта"),
-        ("p", (
-            "log2FC > 0 означает более высокий уровень в numerator, чем в denominator "
-            "соответствующего контраста (колонки model_slug, numerator, denominator, "
-            "effect_description). direction вычислен относительно numerator: up/down/mixed/none; "
-            "direction_primary — знак DESeq2+apeglm (или первого доступного метода)."
-        )),
-        ("h", "Листы книги"),
-        ("p", (
-            "Genes — гены панели, аннотация, доказательства (annotation/GO/InterPro/explicit), "
-            "семейства и категории in_<panel>. DE_significant — только строки ген×модель, "
-            "значимые хотя бы одним методом. DE_full — все гены панели × все модели. "
-            "Model_summary — сводка по моделям и топ релевантных терминов обогащения. "
-            "Enrichment — FGSEA/ORA по терминам, релевантным панели, с leading edge. "
-            "Cross_model_top — гены, отсортированные по числу моделей значимости. "
-            "Gene_families — семейства и другие члены семейства в организме. "
-            "Sources — параметры, версии, SHA-256 и счётчики строк."
-        )),
-        ("h", "Как фильтровать"),
-        ("p", (
-            "1) DE_significant: автофильтр model_slug = нужный контраст, затем "
-            "is_majority2 = TRUE (или consensus = all3) и direction = up/down. "
-            "2) Genes: фильтр in_<panel> = TRUE, matched_by / panel_categories. "
-            "3) Enrichment: фильтр model_slug и padj < 0.05, при необходимости direction. "
-            "4) DE_full: полная матрица для произвольных порогов; отсутствующие значения — NA, "
-            "не ноль."
-        )),
-        ("h", "Ограничения интерпретации"),
-        ("p", (
-            "Панель — тематический фильтр кандидатов по ключевым словам аннотации, GO и InterPro; "
-            "она не доказывает функцию гена. Ортогруппа (OG...) — контекст гомологии, а не "
-            "название функции; diamond_self_clusters — внутривидовые паралогичные кластеры, "
-            "а не межвидовые ортогруппы. Проверяйте аннотацию, экспрессию и литературу."
-        )),
+        ("p", tr("gp.p.consensus")),
+        ("h", tr("gp.h.direction")),
+        ("p", tr("gp.p.direction")),
+        ("h", tr("gp.h.sheets")),
+        ("p", tr("gp.p.sheets")),
+        ("h", tr("gp.h.filter")),
+        ("p", tr("gp.p.filter")),
+        ("h", tr("gp.h.limits")),
+        ("p", tr("gp.p.limits")),
     ]
     for kind, text in lines:
         if kind == "title":
@@ -1627,7 +1600,7 @@ def _write_readme_sheet(wb, panel, meta, warnings):
             ws.set_row(row, max(16, min(180, 15 * (len(text) // 115 + 1))))
             row += 1
     if warnings:
-        ws.write_row(row + 1, 0, ["Предупреждения сборки"], h2)
+        ws.write_row(row + 1, 0, [tr("gp.warnings")], h2)
         row += 2
         for warning in warnings:
             ws.write_row(row, 0, [str(warning)], wrap)
@@ -2218,7 +2191,8 @@ def _build_gene_table_rows(selected, active_panel_ids, panel_categories,
 
 def _build_panel_outputs(*, root, out_dir, panel, selected, active_panel_ids,
                          membership_by_gene, selected_by_panel, loaded_models,
-                         families_info, options, input_records, base_warnings):
+                         families_info, options, input_records, base_warnings,
+                         locale="en"):
     pid = panel["id"]
     created = _now_iso()
     warnings = list(base_warnings)
@@ -2345,7 +2319,8 @@ def _build_panel_outputs(*, root, out_dir, panel, selected, active_panel_ids,
             "author": "RTrans",
             "comments": "Generated from manifest-declared RTrans results",
         })
-        _write_readme_sheet(wb, panel, meta, [w["message"] for w in warnings])
+        _write_readme_sheet(wb, panel, meta, [w["message"] for w in warnings],
+                            locale=locale)
         # Genes (small table).
         _write_table_sheet(wb, "Genes", gene_columns, gene_rows)
         # DE_significant: table if small, streaming otherwise.
@@ -2403,7 +2378,7 @@ def generate_gene_panels(root, results_dir, *, out_dir=None, config=None,
                          config_path=None, options=None, models=None,
                          panel_ids=None, extra_panels=None,
                          annotation_path=None, go_tsv=None, interpro_tsv=None,
-                         clean=True):
+                         clean=True, locale=None):
     """Generate gene-panel workbooks/TSVs/manifest and return (manifest, out_dir)."""
     root = Path(root).resolve()
     results_dir = Path(results_dir)
@@ -2417,6 +2392,7 @@ def generate_gene_panels(root, results_dir, *, out_dir=None, config=None,
     cfg = dict(config) if isinstance(config, dict) else (
         load_config_yaml(config_path) if config_path else {}
     )
+    locale = resolve_locale(cfg, explicit=locale)
     raw_options = dict(cfg.get("gene_panels") or {}) if isinstance(cfg.get("gene_panels"), dict) else {}
     if options:
         if not isinstance(options, dict):
@@ -2566,6 +2542,7 @@ def generate_gene_panels(root, results_dir, *, out_dir=None, config=None,
             options=panel_options,
             input_records=input_records,
             base_warnings=[],
+            locale=locale,
         )
         panels_manifest[pid] = info
         warnings.extend(pwarn)
@@ -2626,10 +2603,15 @@ def generate_gene_panels(root, results_dir, *, out_dir=None, config=None,
             file_sizes[rel] = fp.stat().st_size
         else:
             warn("output_missing", f"expected output not found after generation: {rel}")
+    locale_meta = locale_metadata(locale)
     manifest = {
         "schema_version": SCHEMA_VERSION,
         "step": STEP_NAME,
         "status": "ok",
+        "locale": locale_meta["locale"],
+        "locale_version": locale_meta["locale_version"],
+        "locale_catalog": locale_meta["locale_catalog"],
+        "localization": locale_meta,
         "status_detail": "ok",
         "created": _now_iso(),
         "organism": cfg.get("organism") if isinstance(cfg.get("organism"), dict) else {},
@@ -2718,6 +2700,8 @@ def _cli_parser():
     ap.add_argument("--no-full-matrix", action="store_true",
                     help="omit DE_full Excel sheet (TSV.gz is always written)")
     ap.add_argument("--models", default=None, help="comma-separated model slugs to include")
+    ap.add_argument("--locale", default=None,
+                    help="UI/report language: en (default) or ru")
     return ap
 
 
@@ -2800,6 +2784,7 @@ def _main(argv=None):
             go_tsv=args.go_tsv,
             interpro_tsv=args.interpro_tsv,
             clean=True,
+            locale=args.locale,
         )
     except Exception as exc:
         print(f"error: {exc}", file=sys.stderr)

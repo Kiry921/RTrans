@@ -13,6 +13,7 @@ manifest, _payload = generate_overview(
     html_path=params.html_path,
     config=params.config,
     plan=params.plan,
+    locale=params.locale,
 )
 log_file = params.log_file
 os.makedirs(os.path.dirname(log_file), exist_ok=True)

@@ -1,5 +1,6 @@
 ---
-title: "RTrans: отчёт по модели"
+title: "RTrans: model report"
+# localization keys: de_excel.xlsx descriptive; no p-values qmd.m63 qmd.m65
 format:
   html:
     toc: true
@@ -58,6 +59,7 @@ read_model_report_params <- function(path) {
     slug = s1(payload$slug, "slug"),
     model = s1(payload$model, "model"),
     organism = s1(payload$organism, "organism", allow_empty = TRUE),
+    locale = if (!is.null(payload$locale)) as.character(payload$locale)[1] else "en",
     manifests = list()
   )
   if (!grepl("^[a-z0-9_]+$", out$slug)) stop("Report parameter file ", path, ": invalid slug")
@@ -102,6 +104,20 @@ organism_cfg <- if (!is.null(organism_input) && length(organism_input) &&
                     nzchar(as.character(organism_input)[1])) as.character(organism_input)[1] else
   (if (!is.null(cfg$species)) as.character(cfg$species) else "")
 
+i18n_file <- file.path(root, "workflow", "scripts", "i18n.R")
+if (!exists("rtrans_t", mode = "function")) {
+  if (!file.exists(i18n_file)) stop("Localization helper not found: ", i18n_file)
+  source(i18n_file)
+}
+locale <- rtrans_normalize_locale(if (!is.null(report_params) && !is.null(report_params$locale)) {
+  report_params$locale
+} else if (is.list(cfg)) {
+  rtrans_resolve_locale(cfg)
+} else {
+  "en"
+})
+locale_meta <- rtrans_locale_metadata(locale)
+
 read_tsv_safe <- function(path) {
   if (!file.exists(path)) return(NULL)
   tryCatch(data.table::fread(path, data.table = FALSE, check.names = FALSE),
@@ -128,7 +144,7 @@ format_cell_column <- function(x, name, digits = 4) {
 }
 prep_table <- function(df, cols = names(df), n = 15, digits = 4) {
   if (is.null(df) || !nrow(df)) {
-    return(data.frame(Сообщение = "Нет данных", check.names = FALSE))
+    return(data.frame(Message = rtrans_t("qmd.m02", locale = locale), check.names = FALSE))
   }
   cols <- intersect(cols, names(df))
   if (!length(cols)) cols <- names(df)[seq_len(min(6, ncol(df)))]
@@ -255,56 +271,64 @@ val_or <- function(x, default = "—") {
 }
 ```
 
-## Модель: `r model`
+```{r rtrans-locale-meta, echo=FALSE, results='asis'}
+cat(sprintf(
+  paste0('<div id="rtrans-locale-meta" hidden data-locale="%s" ',
+         'data-locale-version="%s" data-locale-catalog="%s"></div>\n'),
+  locale_meta$locale, locale_meta$locale_version, locale_meta$locale_catalog
+))
+```
+
+## `r rtrans_t("qmd.m.head_model", locale = locale)`: `r model`
 
 ```{r availability, results='asis'}
 files_modern <- mfiles("modern")
 legacy_keys <- setdiff(names(minfo), c("modern", "enrichplot", "de_comparison", "de_excel"))
 legacy_files_count <- sum(vapply(legacy_keys, function(k) length(mfiles(k)), integer(1)))
 avail <- data.frame(
-  Компонент = c("Legacy DE (edgeR/DESeq2)", "Modern DE (DESeq2/limma)",
-                "enrichplot_viz", "Legacy-шаги (канонические файлы)"),
-  Доступно = c("de_results.tsv" %in% mfiles("de"), length(files_modern) > 0,
+  Component = c("Legacy DE (edgeR/DESeq2)", "Modern DE (DESeq2/limma)",
+                "enrichplot_viz", rtrans_t("qmd.m03", locale = locale)),
+  Available = c("de_results.tsv" %in% mfiles("de"), length(files_modern) > 0,
                !is.null(ep_info) && length(ep_info$files) > 0,
                any(vapply(legacy_keys, function(k) length(mfiles(k)) > 0, logical(1)))),
-  Файлов = c(length(mfiles("de")), length(files_modern),
+  Files = c(length(mfiles("de")), length(files_modern),
              if (!is.null(ep_info)) length(ep_info$files) else 0,
              legacy_files_count),
   check.names = FALSE
 )
 if (nzchar(organism_cfg)) {
-  cat(sprintf("Организм: `%s`.\n\n", organism_cfg))
+  cat(sprintf(rtrans_t("qmd.m04", locale = locale), organism_cfg))
 }
 if (!is.null(report_params) && !is.null(report_params$analysis_plan)) {
   pl <- report_params$analysis_plan
   en <- unlist(pl$enabled_steps, use.names = FALSE)
   if (is.null(en)) en <- character()
   sk <- pl$skipped_steps
-  cat(sprintf("\nПлан анализа (`analysis_plan`, schema v%s): включено шагов — %d; пропущено — %d. Включённые шаги: %s.\n\n",
+  cat(sprintf(rtrans_t("qmd.m05", locale = locale),
               if (!is.null(pl$schema_version)) as.character(pl$schema_version) else "?",
               length(en), if (is.null(sk)) 0L else length(sk),
               if (length(en)) paste(en, collapse = ", ") else "-"))
   if (!is.null(sk) && length(sk)) {
     ptab <- do.call(rbind, lapply(sk, function(x) data.frame(
-      `Шаг` = if (!is.null(x$step)) as.character(x$step) else "",
-      `Причина` = if (!is.null(x$code)) as.character(x$code) else "",
-      `Детали` = if (!is.null(x$detail)) as.character(x$detail) else "",
+      `Step` = if (!is.null(x$step)) as.character(x$step) else "",
+      `Reason` = if (!is.null(x$code)) as.character(x$code) else "",
+      `Details` = if (!is.null(x$detail)) as.character(x$detail) else "",
       check.names = FALSE)))
-    show_table(ptab, caption = "Шаги, пропущенные планом анализа (skip reasons)")
+    show_table(ptab, caption = rtrans_t("qmd.m06", locale = locale))
   }
 }
-show_table(avail, caption = "Доступные результаты (только шаги текущей конфигурации; файлы из манифестов)")
+show_table(avail, caption = rtrans_t("qmd.m07", locale = locale))
 
 invalid_rows <- list()
 for (k in names(minfo)) {
   mi <- minfo[[k]]
   if (length(mi$invalid)) {
-    invalid_rows[[length(invalid_rows) + 1]] <- data.frame(Шаг = k, Файл = mi$invalid, check.names = FALSE)
+    invalid_rows[[length(invalid_rows) + 1]] <- data.frame(Step = k, File = mi$invalid, check.names = FALSE)
   }
 }
 if (length(invalid_rows)) {
-  cat("\n**Внимание:** часть файлов из манифестов отсутствует на диске или изменилась по размеру; они исключены из отчёта:\n\n")
-  show_table(do.call(rbind, invalid_rows), caption = "Недоступные/повреждённые файлы манифестов")
+  cat(rtrans_t("qmd.m08", locale = locale))
+  show_table(do.call(rbind, invalid_rows), caption = rtrans_t("qmd.m09", locale = locale))
 }
 
 if (!is.null(modern_info)) {
@@ -320,7 +344,7 @@ if (!is.null(modern_info)) {
   two_sample <- identical(val_or(m$method, ""), "two_sample_log2fc_only")
   deseq_shrink_manifest <- if (is.list(m$deseq2_shrinkage)) m$deseq2_shrinkage else NULL
   deseq_shrink_txt <- if (is.null(deseq_shrink_manifest)) {
-    if (two_sample) "— (DESeq2 не выполнялся: 2 образца)" else "—"
+    if (two_sample) rtrans_t("qmd.m10", locale = locale) else "—"
   } else {
     sprintf("requested=%s; actual=%s (%s)%s",
             val_or(deseq_shrink_manifest$requested),
@@ -331,14 +355,14 @@ if (!is.null(modern_info)) {
               paste0("; reason: ", as.character(deseq_shrink_manifest$reason)) else "")
   }
   design_rows <- data.frame(
-    Параметр = c("Формула дизайна", "Проверяемый эффект", "Коэффициент (limma)", "Коэффициент DESeq2",
-                 "Контраст", "LFC shrinkage DESeq2", "Референсные уровни", "Использовано образцов", "Метод",
-                 "Признаки (features)", "Генные наборы", "Источник counts"),
-    Значение = c(
+    Parameter = c(rtrans_t("qmd.m11", locale = locale), rtrans_t("qmd.m12", locale = locale), rtrans_t("qmd.m13", locale = locale), rtrans_t("qmd.m14", locale = locale),
+                 rtrans_t("qmd.m15", locale = locale), "LFC shrinkage DESeq2", rtrans_t("qmd.m16", locale = locale), rtrans_t("qmd.m17", locale = locale), rtrans_t("qmd.m18", locale = locale),
+                 rtrans_t("qmd.m19", locale = locale), rtrans_t("qmd.m20", locale = locale), rtrans_t("qmd.m21", locale = locale)),
+    Value = c(
       val_or(m$design_formula),
       val_or(m$effect_description),
-      if (two_sample) "— (limma не выполнялся: 2 образца)" else val_or(m$limma_effect),
-      if (two_sample) "— (DESeq2 не выполнялся: 2 образца)" else val_or(m$deseq2_coefficient),
+      if (two_sample) rtrans_t("qmd.m22", locale = locale) else val_or(m$limma_effect),
+      if (two_sample) rtrans_t("qmd.m10", locale = locale) else val_or(m$deseq2_coefficient),
       contrast_txt,
       deseq_shrink_txt,
       ref_txt,
@@ -372,24 +396,24 @@ if (!is.null(modern_info)) {
       val_or(m$paired$effect_estimable)
     )
     design_rows <- rbind(design_rows, data.frame(
-      Параметр = "Paired/repeated-measures дизайн",
-      Значение = paired_txt,
+      Parameter = rtrans_t("qmd.m23", locale = locale),
+      Value = paired_txt,
       check.names = FALSE
     ))
     if (!is.null(m$paired$notes) && nzchar(as.character(m$paired$notes))) {
       design_rows <- rbind(design_rows, data.frame(
-        Параметр = "Paired diagnostics notes",
-        Значение = as.character(m$paired$notes),
+        Parameter = "Paired diagnostics notes",
+        Value = as.character(m$paired$notes),
         check.names = FALSE
       ))
     }
   }
-  cat("\n### Дизайн модели и проверяемый эффект\n\n")
-  show_table(design_rows, caption = "Параметры дизайна из modern_de.manifest.json")
+  cat(rtrans_t("qmd.m24", locale = locale))
+  show_table(design_rows, caption = rtrans_t("qmd.m25", locale = locale))
 }
 ```
 
-## Современный дифференциальный анализ (modern_de)
+## `r rtrans_t("qmd.m.head_modern", locale = locale)`
 
 ```{r modern-de, results='asis'}
 read_modern <- function(fn) {
@@ -430,45 +454,45 @@ if (!is.null(deseq_shrink) && !isTRUE(deseq_shrink$applied)) {
 summary_rows <- list()
 if (!is.null(de_deseq)) {
   summary_rows[[length(summary_rows) + 1]] <- data.frame(
-    Метод = deseq_label,
-    Генов = nrow(de_deseq),
+    Method = deseq_label,
+    Genes = nrow(de_deseq),
     `FDR < 0.05` = sum(de_deseq$padj < 0.05, na.rm = TRUE),
-    `FDR < 0.05 и |log2FC| >= 1` = sum(de_deseq$padj < 0.05 & abs(de_deseq$log2FoldChange) >= 1, na.rm = TRUE),
+    `FDR < 0.05 and |log2FC| >= 1` = sum(de_deseq$padj < 0.05 & abs(de_deseq$log2FoldChange) >= 1, na.rm = TRUE),
     check.names = FALSE)
 }
 if (!is.null(de_voom)) {
   summary_rows[[length(summary_rows) + 1]] <- data.frame(
-    Метод = "limma-voom",
-    Генов = nrow(de_voom),
+    Method = "limma-voom",
+    Genes = nrow(de_voom),
     `FDR < 0.05` = sum(de_voom$padj < 0.05, na.rm = TRUE),
-    `FDR < 0.05 и |log2FC| >= 1` = sum(de_voom$padj < 0.05 & abs(de_voom$logFC) >= 1, na.rm = TRUE),
+    `FDR < 0.05 and |log2FC| >= 1` = sum(de_voom$padj < 0.05 & abs(de_voom$logFC) >= 1, na.rm = TRUE),
     check.names = FALSE)
 }
 if (!is.null(de_trend)) {
   summary_rows[[length(summary_rows) + 1]] <- data.frame(
-    Метод = "limma-trend",
-    Генов = nrow(de_trend),
+    Method = "limma-trend",
+    Genes = nrow(de_trend),
     `FDR < 0.05` = sum(de_trend$padj < 0.05, na.rm = TRUE),
-    `FDR < 0.05 и |log2FC| >= 1` = sum(de_trend$padj < 0.05 & abs(de_trend$logFC) >= 1, na.rm = TRUE),
+    `FDR < 0.05 and |log2FC| >= 1` = sum(de_trend$padj < 0.05 & abs(de_trend$logFC) >= 1, na.rm = TRUE),
     check.names = FALSE)
 }
 if (length(summary_rows)) {
-  show_table(do.call(rbind, summary_rows), caption = "Сводка modern_de")
+  show_table(do.call(rbind, summary_rows), caption = rtrans_t("qmd.m26", locale = locale))
 } else if (!is.null(de_lfc)) {
   show_table(data.frame(
-    Метод = "log2FC only (2 образца, 1 vs 1)",
-    Генов = nrow(de_lfc),
-    Примечание = "p-value/FDR не вычислялись: в модели нет репликат",
-    check.names = FALSE), caption = "Сводка modern_de")
+    Method = rtrans_t("qmd.m27", locale = locale),
+    Genes = nrow(de_lfc),
+    Note = rtrans_t("qmd.m28", locale = locale),
+    check.names = FALSE), caption = rtrans_t("qmd.m26", locale = locale))
 } else {
-  cat("Результаты modern_de для этой модели ещё не рассчитаны.\n")
+  cat(rtrans_t("qmd.m29", locale = locale))
 }
 if (!is.null(de_deseq)) {
-  cat(sprintf("\n### Топ-15 генов (%s)\n\n", deseq_label))
+  cat(sprintf(rtrans_t("qmd.m30", locale = locale), deseq_label))
   show_table(de_deseq, c("gene_id", "symbol", "baseMean", "log2FoldChange", "lfcSE", "pvalue", "padj"), n = 15)
 }
 if (!is.null(de_lfc)) {
-  cat("\n### Топ-15 генов по |log2FC| (2 образца, 1 vs 1; без p-value)\n\n")
+  cat(rtrans_t("qmd.m31", locale = locale))
   show_table(de_lfc, c("gene_id", "symbol", "baseMean", "log2FoldChange"), n = 15)
 }
 ```
@@ -483,19 +507,19 @@ modern_plot <- function(fn) {
 }
 p_volcano <- modern_plot("volcano_deseq2.png")
 if (nzchar(p_volcano)) {
-  cat(sprintf("\n### Volcano и MA (%s)\n\n", deseq_label))
+  cat(sprintf(rtrans_t("qmd.m32", locale = locale), deseq_label))
   cat(img_b64_tag(p_volcano), "\n")
   p_ma <- modern_plot("ma_deseq2.png")
   if (nzchar(p_ma)) cat(img_b64_tag(p_ma), "\n")
 }
 p_lfc <- modern_plot("log2fc_only.png")
 if (nzchar(p_lfc)) {
-  cat("\n### log2FC (2 образца, без p-value)\n\n")
+  cat(rtrans_t("qmd.m33", locale = locale))
   cat(img_b64_tag(p_lfc), "\n")
 }
 ```
 
-## Генные наборы (fgsea)
+## `r rtrans_t("qmd.m.head_fgsea", locale = locale)`
 
 ```{r fgsea, results='asis'}
 fg_files <- file.path(modern_dir, mfiles("modern", "^fgsea_.*\\.tsv$"))
@@ -504,12 +528,12 @@ if (length(fg_files)) {
     fg <- read_tsv_safe(f)
     if (is.null(fg) || !nrow(fg)) next
     coll <- sub("^fgsea_(.*)\\.tsv$", "\\1", basename(f))
-    cat(sprintf("\n### Коллекция %s\n\n", coll))
-    cat(sprintf("Наборов проверено: %d; FDR < 0.25: %d; FDR < 0.05: %d.\n\n",
+    cat(sprintf(rtrans_t("qmd.m34", locale = locale), coll))
+    cat(sprintf(rtrans_t("qmd.m35", locale = locale),
                 nrow(fg), sum(fg$padj < 0.25, na.rm = TRUE), sum(fg$padj < 0.05, na.rm = TRUE)))
     top <- utils::head(fg[order(fg$padj), , drop = FALSE], 15)
     cols <- intersect(c("pathway", "pathway_name", "pval", "padj", "ES", "NES", "size"), names(top))
-    show_table(top, cols, n = 15, caption = "Топ-15 наборов по padj")
+    show_table(top, cols, n = 15, caption = rtrans_t("qmd.m36", locale = locale))
 
     if (requireNamespace("ggplot2", quietly = TRUE) && nrow(fg) > 0) {
       tp <- utils::head(fg[order(fg$padj), , drop = FALSE], 20)
@@ -526,10 +550,10 @@ if (length(fg_files)) {
                                             fill = NES > 0)) +
         ggplot2::geom_col(width = 0.7) +
         ggplot2::scale_fill_manual(values = c(`TRUE` = "#d62728", `FALSE` = "#1f77b4"),
-                                   labels = c(`TRUE` = "положительный NES", `FALSE` = "отрицательный NES")) +
+                                   labels = c(`TRUE` = rtrans_t("qmd.m37", locale = locale), `FALSE` = rtrans_t("qmd.m38", locale = locale))) +
         ggplot2::coord_flip() +
-        ggplot2::labs(x = NULL, y = "NES", fill = "Направление",
-                      title = sprintf("Топ-20 наборов fgsea (%s)", coll)) +
+        ggplot2::labs(x = NULL, y = "NES", fill = rtrans_t("qmd.m39", locale = locale),
+                      title = sprintf(rtrans_t("qmd.m40", locale = locale), coll)) +
         ggplot2::theme_bw(base_size = 9) +
         ggplot2::theme(legend.position = "bottom",
                        axis.text.y = ggplot2::element_text(size = 7.5),
@@ -538,7 +562,7 @@ if (length(fg_files)) {
     }
   }
 } else {
-  cat("Результаты fgsea отсутствуют (для данного организма используются коллекции из кэша аннотаций).\n")
+  cat(rtrans_t("qmd.m41", locale = locale))
 }
 ```
 
@@ -567,11 +591,11 @@ if (length(gs_files)) {
     summ <- summ[order(-summ$range), , drop = FALSE]
     top_n <- min(15, nrow(mat))
     cat(sprintf("\n### %s\n\n", basename(f)))
-    cat(sprintf(paste0("Наборов: %d; образцов: %d. Показаны %d наборов с наибольшим разбросом ",
-                       "оценок; полная таблица: [`../modern/%s`](../modern/%s).\n\n"),
+    cat(sprintf(paste0(rtrans_t("qmd.m42", locale = locale),
+                       rtrans_t("qmd.m43", locale = locale)),
                 nrow(mat), ncol(mat), top_n, basename(f), basename(f)))
     show_table(summ, c("gene_set", "mean", "median", "min", "max", "range"),
-               n = top_n, digits = 3, caption = "Сводка по наборам (топ-15 по range)")
+               n = top_n, digits = 3, caption = rtrans_t("qmd.m44", locale = locale))
 
     if (requireNamespace("ggplot2", quietly = TRUE) && nrow(mat) > 0 && ncol(mat) > 0) {
       top_sets <- rownames(summ)[seq_len(top_n)]
@@ -593,7 +617,7 @@ if (length(gs_files)) {
         ggplot2::scale_fill_gradient2(low = "#2166ac", mid = "white", high = "#b2182b",
                                       midpoint = 0, limits = c(-lim, lim), name = "z-score") +
         ggplot2::labs(x = NULL, y = NULL,
-                      title = sprintf("Топ-%d наборов по разбросу (%s)", top_n, basename(f))) +
+                      title = sprintf(rtrans_t("qmd.m45", locale = locale), top_n, basename(f))) +
         ggplot2::theme_bw(base_size = 9) +
         ggplot2::theme(axis.text.x = ggplot2::element_text(angle = 90, hjust = 1, vjust = 0.5,
                                                            size = if (ncol(z) > 24) 5.5 else 7),
@@ -603,11 +627,11 @@ if (length(gs_files)) {
     }
   }
 } else {
-  cat("Результаты GSVA/ssGSEA отсутствуют.\n")
+  cat(rtrans_t("qmd.m46", locale = locale))
 }
 ```
 
-## Legacy-анализ: edgeR и обогащение
+## `r rtrans_t("qmd.m.head_legacy", locale = locale)`
 
 ```{r legacy, results='asis'}
 de_legacy_path <- if (!is.null(de_info) && ("de_results.tsv" %in% mfiles("de"))) {
@@ -618,15 +642,15 @@ if (!is.null(de_legacy)) {
   fdr_col <- grep("^FDR", names(de_legacy), value = TRUE)[1]
   lfc_col <- grep("^(LogFC|logFC)", names(de_legacy), value = TRUE)[1]
   score_col <- grep("^Score$", names(de_legacy), value = TRUE)[1]
-  cat(sprintf("\nLegacy DE: генов %d; FDR < 0.05: %d; |LogFC| >= 1 и FDR < 0.05: %d.\n\n",
+  cat(sprintf(rtrans_t("qmd.m47", locale = locale),
               nrow(de_legacy),
               sum(de_legacy[[fdr_col]] < 0.05, na.rm = TRUE),
               sum(de_legacy[[fdr_col]] < 0.05 & abs(de_legacy[[lfc_col]]) >= 1, na.rm = TRUE)))
   cols <- intersect(c("Symbol", "Biotype", "Score", "LogFC", "LogCPM", fdr_col), names(de_legacy))
   ord <- if (!is.na(score_col)) order(-de_legacy[[score_col]]) else order(de_legacy[[fdr_col]])
-  show_table(de_legacy[ord, , drop = FALSE], cols, n = 10, caption = "Топ-10 генов legacy DE")
+  show_table(de_legacy[ord, , drop = FALSE], cols, n = 10, caption = rtrans_t("qmd.m48", locale = locale))
 } else {
-  cat("Legacy DE не выполнялся для этой модели (не применимо для организма или шаг отключён).\n")
+  cat(rtrans_t("qmd.m49", locale = locale))
 }
 
 legacy_keys <- setdiff(names(minfo), c("modern", "enrichplot", "de", "de_comparison", "de_excel"))
@@ -634,16 +658,16 @@ legacy_rows <- list()
 for (k in legacy_keys) {
   mi <- minfo[[k]]
   legacy_rows[[length(legacy_rows) + 1]] <- data.frame(
-    Шаг = k,
-    Файлов_в_манифесте = length(mi$all_files),
-    Валидных_файлов = length(mi$files),
-    Отсутствует_или_изменено = length(mi$invalid),
-    Статус = if (nzchar(mi$status)) mi$status else if (length(mi$files)) "ok" else "empty",
+    Step = k,
+    Files_in_manifest = length(mi$all_files),
+    Valid_files = length(mi$files),
+    Missing_or_changed = length(mi$invalid),
+    Status = if (nzchar(mi$status)) mi$status else if (length(mi$files)) "ok" else "empty",
     check.names = FALSE, stringsAsFactors = FALSE)
 }
 if (length(legacy_rows)) {
-  cat("\n### Доступные legacy-шаги (по манифестам)\n\n")
-  show_table(do.call(rbind, legacy_rows), caption = "Канонические папки legacy-шагов")
+  cat(rtrans_t("qmd.m50", locale = locale))
+  show_table(do.call(rbind, legacy_rows), caption = rtrans_t("qmd.m51", locale = locale))
 }
 
 go_info <- minfo[["enrichment_go_classic"]]
@@ -661,7 +685,7 @@ if (!is.null(go_info) && length(go_info$files)) {
 }
 ```
 
-## Современные визуализации обогащения (enrichplot)
+## `r rtrans_t("qmd.m.head_enrichplot", locale = locale)`
 
 ```{r enrichplot, results='asis'}
 ep_files <- if (!is.null(ep_info)) ep_info$files else character()
@@ -674,7 +698,7 @@ if (!is.null(ep_summary) && nrow(ep_summary)) {
   ep_show$database_label <- vapply(as.character(ep_show$database), db_label, character(1))
   ep_show <- ep_show[, intersect(c("database", "database_label", "n_sig_input", "n_universe",
                                    "n_terms", "status"), names(ep_show)), drop = FALSE]
-  show_table(ep_show, caption = "Статус ORA по базам (включая пропущенные)")
+  show_table(ep_show, caption = rtrans_t("qmd.m52", locale = locale))
 
   ep_png_paths <- ep_files[grepl("^plots/.*\\.png$", ep_files)]
   ep_rel <- stats::setNames(ep_png_paths, basename(ep_png_paths))
@@ -706,7 +730,7 @@ if (!is.null(ep_summary) && nrow(ep_summary)) {
     show_img(sprintf("%s: dotplot", lbl), file.path(ep_dir, ep_rel[non_gsea[dot_i[1]]]))
     extra_i <- setdiff(idx, dot_i[1])
     if (length(extra_i)) {
-      cat("<details><summary>Дополнительные графики</summary>\n\n")
+      cat(rtrans_t("qmd.m53", locale = locale))
       for (j in extra_i) {
         show_img(sprintf("%s: %s", lbl, plot_kind[j]), file.path(ep_dir, ep_rel[non_gsea[j]]))
       }
@@ -721,13 +745,13 @@ if (!is.null(ep_summary) && nrow(ep_summary)) {
     }
   }
 } else if (nzchar(ep_status) && grepl("^skipped", ep_status)) {
-  cat(sprintf("Результаты enrichplot_viz пропущены: %s.\n", ep_status))
+  cat(sprintf(rtrans_t("qmd.m54", locale = locale), ep_status))
 } else {
-  cat("Результаты enrichplot_viz отсутствуют.\n")
+  cat(rtrans_t("qmd.m55", locale = locale))
 }
 ```
 
-## Сравнение DE-методов (de_comparison)
+## `r rtrans_t("qmd.m.head_decomp", locale = locale)`
 
 ```{r de-comparison, results='asis'}
 dc_info <- minfo[["de_comparison"]]
@@ -735,9 +759,9 @@ if (!is.null(dc_info)) {
   dc_manifest <- dc_info$manifest
   dc_dir <- dc_info$dir
   dc_status <- if (!is.null(dc_manifest$status)) as.character(dc_manifest$status)[1] else ""
-  cat("Сравнение оценок DE (DESeq2 MLE/apeglm, limma-voom, limma-trend) для одного эффекта/модели; пороги и определения: `de_comparison_thresholds.tsv`, полный отчёт: `de_comparison.html`.\n\n")
-  if (nzchar(dc_status)) cat(sprintf("Статус: `%s`.\n\n", dc_status))
-  cat("**Важно:** согласие методов на одних и тех же образцах не является независимой валидацией — все методы используют одни и те же counts, образцы, дизайн и проверяемый эффект и различаются только оценщиком/моделью дисперсии. MLE и shrunken (apeglm) оценки DESeq2 различаются явно (`is_shrunken`); shrinkage не добавляет независимых доказательств.\n\n")
+  cat(rtrans_t("qmd.m56", locale = locale))
+  if (nzchar(dc_status)) cat(sprintf(rtrans_t("qmd.m57", locale = locale), dc_status))
+  cat(rtrans_t("qmd.m58", locale = locale))
   pairs_file <- if ("de_method_pairs.tsv" %in% dc_info$files) file.path(dc_dir, "de_method_pairs.tsv") else NULL
   if (!is.null(pairs_file)) {
     pairs <- read_tsv_safe(pairs_file)
@@ -749,7 +773,7 @@ if (!is.null(dc_info)) {
                           "n_both_significant", "jaccard_significant",
                           "n_both_significant_opposite_direction"), names(pairs))
       show_table(pairs[, cols, drop = FALSE], n = 20, digits = 4,
-                 caption = "Попарное сравнение методов DE (de_method_pairs.tsv)")
+                 caption = rtrans_t("qmd.m59", locale = locale))
     }
   }
   overview_file <- if ("de_method_overview.tsv" %in% dc_info$files) file.path(dc_dir, "de_method_overview.tsv") else NULL
@@ -759,16 +783,16 @@ if (!is.null(dc_info)) {
       cols <- intersect(c("method_key", "method_label", "estimate_type", "is_shrunken",
                           "status", "n_significant", "status_reason"), names(ov))
       show_table(ov[, cols, drop = FALSE], n = 10, digits = 4,
-                 caption = "Методы и статусы (de_method_overview.tsv; missing => NA)")
+                 caption = rtrans_t("qmd.m60", locale = locale))
     }
   }
-  cat("Пересечения значимых генов: `de_upset_intersections.tsv`; несогласия знаков: `de_sign_disagreements.tsv`.\n\n")
+  cat(rtrans_t("qmd.m61", locale = locale))
 } else {
-  cat("Шаг de_comparison не включён/не выполнялся для этой модели.\n")
+  cat(rtrans_t("qmd.m62", locale = locale))
 }
 ```
 
-## Excel-книги DE и профилей экспрессии (de_excel)
+## `r rtrans_t("qmd.m.head_excel", locale = locale)`
 
 ```{r de-excel, results='asis'}
 xe_info <- minfo[["de_excel"]]
@@ -776,38 +800,38 @@ if (!is.null(xe_info)) {
   xe_manifest <- xe_info$manifest
   xe_status <- if (!is.null(xe_manifest$status)) as.character(xe_manifest$status)[1] else ""
   xe_detail <- if (!is.null(xe_manifest$status_detail)) as.character(xe_manifest$status_detail)[1] else ""
-  cat("Современная Excel-книга (`de_excel.xlsx`, Python/xlsxwriter, без R): листы по активным DE-методам, CPM/log2CPM и метаданные образцов; отсутствующие значения — явные `NA`. ")
-  cat("Описательные two-sample модели помечены `descriptive; no p-values` и не ранжируются как значимые. ")
-  cat("Пороги значимости и определение ранжирования записаны в `Summary` и `de_excel.manifest.json`.\n\n")
-  if (nzchar(xe_status)) cat(sprintf("Статус: `%s`%s.\n\n", xe_status,
+  cat(rtrans_t("qmd.m63", locale = locale))
+  cat(rtrans_t("qmd.m64", locale = locale))
+  cat(rtrans_t("qmd.m65", locale = locale))
+  if (nzchar(xe_status)) cat(sprintf(rtrans_t("qmd.m66", locale = locale), xe_status,
                                      if (nzchar(xe_detail)) paste0(" (", xe_detail, ")") else ""))
-  cat(sprintf("Файлы книги: %s.\n\n", paste(xe_info$files, collapse = ", ")))
+  cat(sprintf(rtrans_t("qmd.m67", locale = locale), paste(xe_info$files, collapse = ", ")))
 } else {
-  cat("Шаг de_excel не включён/не выполнялся для этой модели.\n")
+  cat(rtrans_t("qmd.m68", locale = locale))
 }
 ```
 
-## Файлы
+## `r rtrans_t("qmd.m.head_files", locale = locale)`
 
 ```{r files, results='asis'}
 if (length(minfo)) {
   cat("\n\n```\n")
   for (k in names(minfo)) {
     mi <- minfo[[k]]
-    cat(sprintf("%-28s %d файлов%s\n", paste0(k, "/"), length(mi$files),
-                if (length(mi$invalid)) sprintf(" (%d недоступно/изменено)", length(mi$invalid)) else ""))
+    cat(sprintf(rtrans_t("qmd.m69", locale = locale), paste0(k, "/"), length(mi$files),
+                if (length(mi$invalid)) sprintf(rtrans_t("qmd.m70", locale = locale), length(mi$invalid)) else ""))
   }
   cat("```\n\n")
-  cat("<details><summary>Полный список файлов по манифестам</summary>\n\n")
+  cat(rtrans_t("qmd.m71", locale = locale))
   for (k in names(minfo)) {
     mi <- minfo[[k]]
-    fs <- c(mi$files, if (length(mi$invalid)) paste0(mi$invalid, "  [отсутствует/изменён]"))
+    fs <- c(mi$files, if (length(mi$invalid)) paste0(mi$invalid, rtrans_t("qmd.m72", locale = locale)))
     if (!length(fs)) next
-    cat(sprintf("\n**%s/** (%d файлов)\n\n", k, length(fs)))
+    cat(sprintf(rtrans_t("qmd.m73", locale = locale), k, length(fs)))
     show_fs <- utils::head(fs, 300)
     cat("<pre class=\"file-list\">", paste(show_fs, collapse = "\n"), "</pre>\n")
     if (length(fs) > length(show_fs)) {
-      cat(sprintf("\n... и ещё %d файлов (см. папку `results/models/%s/%s/`).\n", length(fs) - length(show_fs), slug, k))
+      cat(sprintf(rtrans_t("qmd.m74", locale = locale), length(fs) - length(show_fs), slug, k))
     }
   }
   cat("\n</details>\n")

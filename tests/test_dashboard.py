@@ -970,7 +970,7 @@ assert(out2[0] === "Atlant.gene.101" && out2[1] === "Atlant.gene.1" && out2[2] =
         self.assertIn("descriptive two-sample", fallback)
         self.assertIn("<table>", fallback)
         self.assertIn("dashboard_data.json", fallback)
-        self.assertIn("Глобальный поиск генов", fallback)
+        self.assertIn("Global gene search", fallback)
         self.assertIn("gene_lookup.html", fallback)
 
         # JS syntax check with node when available (skipped otherwise).
@@ -1196,7 +1196,7 @@ class DashboardSplitStagingTests(unittest.TestCase):
                 'id="volcano-zoom-in"', 'id="heatmap-zoom-in"',
                 'id="overview-truncation"', "overview-truncation",
                 'id="static-truncation-note"',
-                "Явные ограничения данных", "Показано", "static-fallback",
+                "Explicit data limitations", "Shown", "static-fallback",
             ):
                 self.assertIn(needle, html)
 
@@ -1241,7 +1241,7 @@ class DashboardSplitStagingTests(unittest.TestCase):
             ))
             self.assertTrue(trunc["n_truncated_volcano"] >= 1)
             self.assertEqual(manifest["data_caps"]["max_table_rows"], 10)
-            self.assertIn("усечённых таблиц", html)
+            self.assertIn("truncated tables", html)
             self.assertIn("static-truncation-note", html)
 
     def test_split_files_default_mode_unchanged_contract(self):

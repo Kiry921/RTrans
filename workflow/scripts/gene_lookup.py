@@ -49,6 +49,15 @@ from rtrans_core.io import (
     write_tsv as _core_write_tsv,
 )
 from rtrans_core.text import html_escape as _core_html_escape
+from i18n import (
+    catalog_relpath,
+    catalog_version,
+    format_datetime,
+    locale_metadata,
+    normalize_locale,
+    resolve_locale,
+    t as _tr,
+)
 
 GENE_LOOKUP_SCHEMA_VERSION = 1
 DEFAULT_MAX_EMBEDDED_EXPRESSION_VALUES = 500_000
@@ -2142,13 +2151,14 @@ def _compact_gene_chunks(data, chunk_size=_EMBEDDED_CHUNK_GENES):
 
 
 def render_gene_lookup_html(data, manifest, max_static_rows=DEFAULT_MAX_STATIC_TABLE_ROWS,
-                            out_dir=None, split_files=False):
+                            out_dir=None, split_files=False, locale=None):
     """Render a self-contained offline HTML page (inline CSS/JS, no CDN).
 
     ``split_files=True`` writes the gzip+base64 embedded payload and per-gene
     detail chunks to separate ``.js`` files (loaded via relative classic
     ``<script src>`` so file:// still works) instead of inlining them in HTML.
     """
+    locale = normalize_locale(locale)
     genes = data.get("genes") or []
     org = data.get("organism") or {}
     org_label = org.get("name") or org.get("profile_key") or org.get("code") or "unknown organism"
@@ -2193,7 +2203,7 @@ def render_gene_lookup_html(data, manifest, max_static_rows=DEFAULT_MAX_STATIC_T
             "</li>"
         )
     if not model_rows:
-        model_rows.append("<li>No models configured.</li>")
+        model_rows.append(f"<li>{_html_escape(_tr(locale, 'gl.no_models'))}</li>")
 
     source_rows = "".join(
         "<tr>"
@@ -2214,9 +2224,11 @@ def render_gene_lookup_html(data, manifest, max_static_rows=DEFAULT_MAX_STATIC_T
 
     static_header = (
         "<tr>"
-        "<th scope=\"col\">gene_id</th><th scope=\"col\">symbol</th>"
-        "<th scope=\"col\">biotype</th><th scope=\"col\">description</th>"
-        "<th scope=\"col\">models with DE</th></tr>"
+        f"<th scope=\"col\">{_html_escape(_tr(locale, 'gl.gene_id'))}</th>"
+        f"<th scope=\"col\">{_html_escape(_tr(locale, 'gl.symbol'))}</th>"
+        f"<th scope=\"col\">{_html_escape(_tr(locale, 'gl.biotype'))}</th>"
+        f"<th scope=\"col\">{_html_escape(_tr(locale, 'gl.description'))}</th>"
+        f"<th scope=\"col\">{_html_escape(_tr(locale, 'gl.models_with_de'))}</th></tr>"
     )
     static_rows = []
     for g in static_genes:
@@ -2235,13 +2247,14 @@ def render_gene_lookup_html(data, manifest, max_static_rows=DEFAULT_MAX_STATIC_T
         )
     if not static_rows:
         static_rows.append(
-            '<tr><td colspan="5">No genes available in the current annotation/DE index.</td></tr>'
+            f'<tr><td colspan="5">{_html_escape(_tr(locale, "gl.no_genes"))}</td></tr>'
         )
     static_note = (
-        f"Showing first {len(static_genes)} of {len(genes)} genes in the static table; "
-        "the complete list is in <a href=\"gene_index.tsv\">gene_index.tsv</a>."
+        _tr(locale, "gl.static_note_truncated",
+            shown=len(static_genes), total=len(genes))
+        .replace("gene_index.tsv", '<a href="gene_index.tsv">gene_index.tsv</a>')
         if truncated
-        else f"Static table lists all {len(genes)} genes."
+        else _tr(locale, "gl.static_note_all", total=len(genes))
     )
 
     families_meta = data.get("families") if isinstance(data.get("families"), dict) else {}
@@ -2273,32 +2286,37 @@ def render_gene_lookup_html(data, manifest, max_static_rows=DEFAULT_MAX_STATIC_T
                 )
     if not fam_available:
         static_families_html = (
-            "<details><summary>Gene family memberships (not available)</summary>"
+            f"<details><summary>{_html_escape(_tr(locale, 'gl.families_unavailable'))}</summary>"
             f'<p class="missing">{_html_escape(fam_status)}</p>'
             + (
-                f'<p class="hint">manifest: <code>{_html_escape(fam_manifest)}</code></p>'
+                f'<p class="hint">{_html_escape(_tr(locale, "gl.manifest"))}: '
+                f'<code>{_html_escape(fam_manifest)}</code></p>'
                 if fam_manifest else ""
             )
             + "</details>"
         )
     elif static_family_rows:
         static_families_html = (
-            "<details open><summary>Gene family memberships in the static gene table "
-            f"({len(static_family_rows)} memberships; links open ../index.html "
-            "family anchors)</summary>"
-            '<div class="table-wrap"><table><caption>Gene family memberships '
-            "(static fallback; complete list in gene_families.tsv)</caption>"
-            '<thead><tr><th scope="col">gene_id</th><th scope="col">symbol</th>'
-            '<th scope="col">source</th><th scope="col">family</th>'
-            '<th scope="col">family id</th><th scope="col">source version</th>'
+            "<details open><summary>"
+            f"{_html_escape(_tr(locale, 'gl.families'))}: "
+            f"{len(static_family_rows)}"
+            "</summary>"
+            '<div class="table-wrap"><table><caption>'
+            f"{_html_escape(_tr(locale, 'gl.families'))} "
+            "(gene_families.tsv)</caption>"
+            f'<thead><tr><th scope="col">{_html_escape(_tr(locale, "gl.gene_id"))}</th>'
+            f'<th scope="col">{_html_escape(_tr(locale, "gl.symbol"))}</th>'
+            f'<th scope="col">{_html_escape(_tr(locale, "gl.role"))}</th>'
+            f'<th scope="col">{_html_escape(_tr(locale, "gl.description"))}</th>'
+            f'<th scope="col">id</th><th scope="col">version</th>'
             f'</tr></thead><tbody>{"".join(static_family_rows)}</tbody></table></div>'
             "</details>"
         )
     else:
         static_families_html = (
-            "<details><summary>Gene family memberships</summary>"
-            "<p class=\"hint\">No family membership for genes in this static gene table "
-            f"(gene_families status: {_html_escape(fam_status)}).</p></details>"
+            f"<details><summary>{_html_escape(_tr(locale, 'gl.families'))}</summary>"
+            f'<p class="hint">{_html_escape(_tr(locale, "gl.families_no_members", status=fam_status))}'
+            "</p></details>"
         )
 
     css = """
@@ -3544,7 +3562,9 @@ h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
 })();
 """
 
-    model_filter_options = ['<option value="">All models</option>'] + [
+    model_filter_options = [
+        f'<option value="">{_html_escape(_tr(locale, "gl.all_models"))}</option>'
+    ] + [
         f'<option value="{_html_escape(m.get("slug"))}">{_html_escape(m.get("name"))} '
         f'({_html_escape(m.get("slug"))})</option>'
         for m in (data.get("models") or [])
@@ -3554,11 +3574,16 @@ h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
     summary_html = data.get("summary_report_url")
     if summary_html:
         head_links.append(
-            f'<a href="{_html_escape(summary_html)}">Summary report</a>'
+            f'<a href="{_html_escape(summary_html)}">'
+            f'{_html_escape(_tr(locale, "gl.summary_report"))}</a>'
         )
     head_links.append('<a href="gene_index.tsv">gene_index.tsv</a>')
-    head_links.append('<a href="gene_lookup.manifest.json">manifest</a>')
-    head_links.append('<a href="gene_lookup_data.json">structured JSON</a>')
+    head_links.append(
+        f'<a href="gene_lookup.manifest.json">{_html_escape(_tr(locale, "gl.manifest"))}</a>'
+    )
+    head_links.append(
+        f'<a href="gene_lookup_data.json">{_html_escape(_tr(locale, "gl.structured_json"))}</a>'
+    )
 
     embedded_main, embedded_chunks = _compact_gene_chunks(data)
     embedded_main_b64 = _compressed_data_for_html(embedded_main)
@@ -3611,84 +3636,81 @@ h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
             )
     embedded_chunks_html = "\n".join(chunk_scripts)
     limits_manifest = manifest.get("limits") if isinstance(manifest.get("limits"), dict) else {}
-    static_limit_note = (
-        f"Static gene table and embedding limits: showing {len(static_genes)} of {len(genes)} "
-        f"genes (max_static_table_rows={max_static_rows}); sample-level expression values cap "
-        f"{limits_manifest.get('max_embedded_expression_values', 'NA')}; numeric values rounded "
-        f"to {_EMBEDDED_SIG_DIGITS} significant digits; payload mode: {payload_mode} "
-        f"({len(embedded_chunks)} gene-detail chunk(s)). "
-        "Full exact data: gene_lookup_data.json and TSV files."
+    static_limit_note = _tr(
+        locale, "gl.static_limit_note",
+        shown=len(static_genes), total=len(genes), max_rows=max_static_rows,
+        cap=limits_manifest.get("max_embedded_expression_values", "NA"),
+        digits=_EMBEDDED_SIG_DIGITS, mode=payload_mode,
+        chunks=len(embedded_chunks),
     )
+    generated_display = format_datetime(manifest.get("created"), locale)
+    locale_meta = locale_metadata(locale)
+    locale_note = _tr(locale, "gl.locale_note", lang=locale,
+                      version=locale_meta["locale_version"])
 
     html_doc = f"""<!DOCTYPE html>
-<html lang="en">
+<html lang="{locale}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>RTrans gene lookup — {_html_escape(org_label)}</title>
+<meta name="rtrans-locale" content="{_html_escape(locale)}">
+<meta name="rtrans-locale-version" content="{_html_escape(catalog_version(locale))}">
+<title>{_html_escape(_tr(locale, "gl.title", org=org_label))}</title>
 <style>{css}</style>
 </head>
 <body>
-<a class="skip-link" href="#main">Skip to content</a>
+<a class="skip-link" href="#main">{_html_escape(_tr(locale, "gl.skip"))}</a>
 <header>
-<h1>RTrans experiment-wide gene lookup</h1>
-<p>Organism: <strong>{_html_escape(org_label)}</strong>
+<h1>{_html_escape(_tr(locale, "gl.h1"))}</h1>
+<p>{_html_escape(_tr(locale, "gl.organism"))}<strong>{_html_escape(org_label)}</strong>
 (<code>{_html_escape(org.get('code') or 'NA')}</code>).
-Status: <strong>{_html_escape(status)}</strong>.
-Genes indexed: <strong>{len(genes)}</strong>; models: <strong>{len(data.get('models') or [])}</strong>.
-Generated: <span class="mono">{_html_escape(manifest.get('created'))}</span>.</p>
+{_html_escape(_tr(locale, "gl.status"))}<strong>{_html_escape(status)}</strong>.
+{_html_escape(_tr(locale, "gl.genes_indexed"))}<strong>{len(genes)}</strong>; {_html_escape(_tr(locale, "gl.models"))}<strong>{len(data.get('models') or [])}</strong>.
+{_html_escape(_tr(locale, "gl.generated"))}<span class="mono">{_html_escape(generated_display)}</span>.
+<span class="hint">{_html_escape(locale_note)}</span></p>
 <p>{' · '.join(head_links)}</p>
-<p class="hint">Offline self-contained view (no CDN/external scripts). Search by stable gene ID,
-symbol, alias, or Entrez ID. Ambiguous symbols/aliases show every candidate; unknown queries
-report an explicit “not found” result. Descriptive two-sample results never show padj as
-inferential statistics. Gene detail data are embedded in compact chunks and decoded on
-demand; displayed numeric values are rounded to {_EMBEDDED_SIG_DIGITS} significant digits
-(exact values: <a href="gene_lookup_data.json">gene_lookup_data.json</a> / TSV tables).</p>
+<p class="hint">{_html_escape(_tr(locale, "gl.hint", digits=_EMBEDDED_SIG_DIGITS))}</p>
 <p class="hint" id="payload-limits">{_html_escape(static_limit_note)}</p>
 </header>
 <main id="main">
 <section aria-labelledby="search-heading">
-<h2 id="search-heading">Search genes</h2>
+<h2 id="search-heading">{_html_escape(_tr(locale, "gl.search"))}</h2>
 <div class="search-bar">
 <div>
-<label for="gene-search">Gene ID, symbol, alias, or Entrez ID</label>
+<label for="gene-search">{_html_escape(_tr(locale, "gl.search_label"))}</label>
 <input id="gene-search" name="gene-search" type="search" role="combobox"
   aria-autocomplete="list" aria-controls="search-results" aria-expanded="false"
   aria-describedby="search-help" autocomplete="off" spellcheck="false"
-  placeholder="e.g. ENSG00000141510 or TP53">
-<span id="search-help" class="hint">Press ArrowDown/ArrowUp to navigate candidates,
-Enter to open the selected candidate, Escape to clear.</span>
+  placeholder="{_html_escape(_tr(locale, "gl.search_placeholder"))}">
+<span id="search-help" class="hint">{_html_escape(_tr(locale, "gl.search_help"))}</span>
 </div>
 <div>
-<label for="filter-model">Filter by model with DE</label>
+<label for="filter-model">{_html_escape(_tr(locale, "gl.filter_model"))}</label>
 <select id="filter-model">{''.join(model_filter_options)}</select>
 </div>
 <div>
-<label><input id="filter-only-de" type="checkbox"> Only genes with DE estimates</label>
+<label><input id="filter-only-de" type="checkbox"> {_html_escape(_tr(locale, "gl.only_de"))}</label>
 </div>
-<button type="button" id="export-candidates">Export candidate list (TSV)</button>
+<button type="button" id="export-candidates">{_html_escape(_tr(locale, "gl.export_candidates"))}</button>
 </div>
 <div id="search-status" class="message" role="status" aria-live="polite"></div>
-<ul id="search-results" class="results" role="listbox" aria-label="Gene search candidates"></ul>
+<ul id="search-results" class="results" role="listbox" aria-label="{_html_escape(_tr(locale, "gl.search"))}"></ul>
 </section>
 <section id="gene-detail" aria-labelledby="gene-detail-heading" aria-live="polite">
-<h2 id="gene-detail-heading">Gene detail</h2>
-<p>Search for a gene to see its expression, DE estimates across models and methods,
-method agreement, WGCNA membership, gene family memberships, annotation, external links,
-and links back to source models.</p>
+<h2 id="gene-detail-heading">{_html_escape(_tr(locale, "gl.gene_detail"))}</h2>
+<p>{_html_escape(_tr(locale, "gl.gene_detail_intro"))}</p>
 </section>
 <section aria-labelledby="models-overview-heading">
-<h2 id="models-overview-heading">Models in this experiment</h2>
+<h2 id="models-overview-heading">{_html_escape(_tr(locale, "gl.models_overview"))}</h2>
 <ul>{''.join(model_rows)}</ul>
 </section>
 <section aria-labelledby="static-heading">
-<h2 id="static-heading">Static gene index (no-JavaScript fallback)</h2>
-<noscript><p class="message error">JavaScript is disabled: interactive search and gene
-detail cards are unavailable. The static gene table below and the TSV/JSON files remain usable.</p></noscript>
+<h2 id="static-heading">{_html_escape(_tr(locale, "gl.static_heading"))}</h2>
+<noscript><p class="message error">{_html_escape(_tr(locale, "gl.noscript"))}</p></noscript>
 <p class="hint">{_html_escape(static_note)}</p>
 <div class="table-wrap">
 <table id="static-gene-table">
-<caption>Pre-rendered gene list from annotation, active DE tables, CPM matrices and WGCNA</caption>
+<caption>{_html_escape(_tr(locale, "gl.caption"))}</caption>
 <thead>{static_header}</thead>
 <tbody>{''.join(static_rows)}</tbody>
 </table>
@@ -3696,13 +3718,15 @@ detail cards are unavailable. The static gene table below and the TSV/JSON files
 {static_families_html}
 </section>
 <section aria-labelledby="sources-heading">
-<h2 id="sources-heading">Source files and provenance</h2>
+<h2 id="sources-heading">{_html_escape(_tr(locale, "gl.sources"))}</h2>
 <div class="table-wrap"><table>
-<thead><tr><th scope="col">role</th><th scope="col">path</th>
-<th scope="col">status</th><th scope="col">reason</th></tr></thead>
-<tbody>{source_rows or '<tr><td colspan="4">No source records.</td></tr>'}</tbody>
+<thead><tr><th scope="col">{_html_escape(_tr(locale, "gl.role"))}</th>
+<th scope="col">{_html_escape(_tr(locale, "gl.path"))}</th>
+<th scope="col">status</th>
+<th scope="col">{_html_escape(_tr(locale, "gl.reason"))}</th></tr></thead>
+<tbody>{source_rows or f'<tr><td colspan="4">{_html_escape(_tr(locale, "gl.no_sources"))}</td></tr>'}</tbody>
 </table></div>
-{f'<h3>Warnings</h3><ul>{warning_rows}</ul>' if warning_rows else ''}
+{f'<h3>{_html_escape(_tr(locale, "gl.warnings"))}</h3><ul>{warning_rows}</ul>' if warning_rows else ''}
 </section>
 </main>
 {main_script}
@@ -3741,6 +3765,7 @@ def generate_gene_lookup(
     max_embedded_expression_values=DEFAULT_MAX_EMBEDDED_EXPRESSION_VALUES,
     max_static_table_rows=DEFAULT_MAX_STATIC_TABLE_ROWS,
     split_files=False,
+    locale=None,
 ):
     """Collect all gene lookup data and write the canonical output directory.
 
@@ -3757,6 +3782,7 @@ def generate_gene_lookup(
     _clean_output_dir(out_abs)
 
     config = config if isinstance(config, dict) else {}
+    locale = resolve_locale(config, explicit=locale)
     organism = organism if isinstance(organism, dict) else {}
     if models is None:
         models = config.get("models") or []
@@ -4490,6 +4516,7 @@ def generate_gene_lookup(
         embed_state=embed_state,
         max_static_table_rows=max_static_table_rows,
         split_files=split_files,
+        locale=locale,
     )
 
 
@@ -4501,7 +4528,9 @@ def _finish_gene_lookup(
     gene_wgcna_rows, gene_families_rows, external_link_rows, ann, ann_cov,
     wgcna_info, families_info, source_files,
     warnings, created, embed_state, max_static_table_rows, split_files=False,
+    locale=None,
 ):
+    locale = resolve_locale(config if isinstance(config, dict) else None, explicit=locale)
     # Build disagreement lookup from model comparison data.  We need the raw
     # disagreement rows per model/gene; reload from manifest-declared files only
     # if present (already validated once; this is a cheap in-memory re-read of
@@ -4692,6 +4721,10 @@ def _finish_gene_lookup(
             ) + ")"
         ),
         "created": created,
+        "locale": locale,
+        "locale_version": catalog_version(locale),
+        "locale_catalog": catalog_relpath(locale),
+        "localization": locale_metadata(locale),
         "organism": organism.get("code"),
         "organism_profile_key": organism.get("profile_key"),
         "organism_name": organism.get("name"),
@@ -4853,7 +4886,7 @@ def _finish_gene_lookup(
     manifest["files"] = output_files + ["gene_lookup.html"] + external_files
     html_doc = render_gene_lookup_html(
         data, manifest, max_static_rows=max_static_table_rows,
-        out_dir=out_abs, split_files=split_files,
+        out_dir=out_abs, split_files=split_files, locale=locale,
     )
     _atomic_write_text(out_abs / "gene_lookup.html", html_doc)
     sizes = {}
@@ -4889,6 +4922,8 @@ def main(argv=None):
         help="Stage embedded payload/chunks as separate gene_lookup*.js files "
              "(file:// compatible) instead of inlining them in HTML",
     )
+    parser.add_argument("--locale", default=None,
+                        help="UI/report language: en (default) or ru")
     args = parser.parse_args(argv)
     root = Path(args.root).resolve()
     config_path = Path(args.config) if args.config else root / "config" / "config.yaml"
@@ -4933,6 +4968,7 @@ def main(argv=None):
         models=models,
         max_embedded_expression_values=args.max_embedded_expression_values,
         split_files=args.split_files,
+        locale=resolve_locale(cfg, args.locale),
     )
     print(
         f"Gene lookup: status={manifest['status']}; genes={manifest['n_genes']}; "
