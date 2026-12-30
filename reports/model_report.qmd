@@ -81,6 +81,10 @@ read_model_report_params <- function(path) {
     if (!is.list(plan_summary)) stop("Report parameter file ", path, ": analysis_plan must be an object")
     out$analysis_plan <- plan_summary
   }
+  if (!is.null(payload$redaction)) {
+    if (!is.list(payload$redaction)) stop("Report parameter file ", path, ": redaction must be an object")
+    out$redaction <- payload$redaction
+  }
   out
 }
 
@@ -118,6 +122,20 @@ locale <- rtrans_normalize_locale(if (!is.null(report_params) && !is.null(report
 })
 locale_meta <- rtrans_locale_metadata(locale)
 
+redaction_ctx <- NULL
+redaction_helper <- file.path(root, "workflow", "scripts", "report_redaction.R")
+if (file.exists(redaction_helper)) {
+  if (!exists("rtrans_redaction_from_report_params", mode = "function")) {
+    source(redaction_helper)
+  }
+  redaction_ctx <- rtrans_redaction_from_report_params(report_params, root)
+}
+redact_report_df <- function(d) {
+  if (!is.null(redaction_ctx) && exists("rtrans_redaction_data_frame", mode = "function")) {
+    rtrans_redaction_data_frame(redaction_ctx, d)
+  } else d
+}
+
 read_tsv_safe <- function(path) {
   if (!file.exists(path)) return(NULL)
   tryCatch(data.table::fread(path, data.table = FALSE, check.names = FALSE),
@@ -150,7 +168,7 @@ prep_table <- function(df, cols = names(df), n = 15, digits = 4) {
   if (!length(cols)) cols <- names(df)[seq_len(min(6, ncol(df)))]
   d <- utils::head(df[, cols, drop = FALSE], n)
   for (cn in names(d)) d[[cn]] <- format_cell_column(d[[cn]], cn, digits = digits)
-  d
+  redact_report_df(d)
 }
 show_table <- function(df, cols = names(df), n = 15, digits = 4, caption = NULL) {
   d <- prep_table(df, cols = cols, n = n, digits = digits)
@@ -277,6 +295,14 @@ cat(sprintf(
          'data-locale-version="%s" data-locale-catalog="%s"></div>\n'),
   locale_meta$locale, locale_meta$locale_version, locale_meta$locale_catalog
 ))
+if (!is.null(redaction_ctx) && exists("rtrans_redaction_metadata", mode = "function")) {
+  rmeta <- rtrans_redaction_metadata(redaction_ctx)
+  cat(sprintf(
+    paste0('<div id="rtrans-redaction-meta" hidden data-redaction-status="%s" ',
+           'data-redaction-mode="%s"></div>\n'),
+    rmeta$redaction_status, rmeta$mode
+  ))
+}
 ```
 
 ## `r rtrans_t("qmd.m.head_model", locale = locale)`: `r model`

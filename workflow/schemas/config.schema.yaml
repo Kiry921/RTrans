@@ -187,6 +187,106 @@ properties:
         enum: [en, ru]
         default: en
         description: Report language (`en` default, `ru` translation).
+  reporting:
+    type: object
+    additionalProperties: false
+    description: >-
+      Reporting/export presentation options (issue #52). `reporting.redaction`
+      (or shorthand `reporting.share_mode` + `sensitive_columns` /
+      `identifier_columns` / `mask_columns`) controls sensitive-metadata
+      redaction of generated report copies (HTML, embedded JSON/chunks,
+      publication copies). Local raw machine-readable results under
+      `results/` are never modified. Default mode is local/disabled. Redaction
+      is not a substitute for access control; see docs/report_redaction.md.
+    properties:
+      redaction:
+        type: object
+        additionalProperties: false
+        description: Sensitive-metadata redaction policy for report outputs.
+        properties:
+          enabled:
+            type: boolean
+            default: false
+            description: >-
+              Enable redaction of generated report copies. Default false
+              (local reports unchanged). `mode: share` also enables redaction.
+          mode:
+            type: string
+            enum: [local, share]
+            default: local
+            description: >-
+              `local` (default; no redaction) or `share` (redact sample IDs and
+              selected sensitive metadata from report copies).
+          share_mode:
+            type: boolean
+            default: false
+            description: Shorthand alias that forces share mode (`mode` set to `share`).
+          sensitive_columns:
+            type: array
+            uniqueItems: true
+            items: {type: string, minLength: 1}
+            default: []
+            description: >-
+              Explicit sample-metadata/table columns whose values are masked
+              with `mask_value` in report copies (e.g. clinical/phenotype
+              fields such as patient status).
+          mask_columns:
+            type: array
+            uniqueItems: true
+            items: {type: string, minLength: 1}
+            default: []
+            description: Alias merged into `sensitive_columns`.
+          identifier_columns:
+            type: array
+            uniqueItems: true
+            items: {type: string, minLength: 1}
+            default: []
+            description: >-
+              Explicit identifier columns whose values are consistently
+              replaced by stable pseudonyms (`REDACTED_<COLUMN>_001`, ...).
+          auto_identifiers:
+            type: boolean
+            default: true
+            description: >-
+              In share mode, also detect sample identifiers and safe default
+              sensitive metadata columns (subject/patient/donor/individual/
+              participant/clinical/phenotype/diagnosis/disease/medical/health/
+              sex/gender/age/bmi/race/ethnicity and *_id columns) while keeping
+              analysis fields such as Condition/Batch/gene_id/model/method.
+          mask_value:
+            type: string
+            minLength: 1
+            default: "[REDACTED]"
+            description: Replacement text for masked sensitive cell values.
+      share_mode:
+        type: boolean
+        default: false
+        description: Shorthand forcing share mode in `reporting.redaction`.
+      enabled:
+        type: boolean
+        description: Shorthand for `reporting.redaction.enabled`.
+      mode:
+        type: string
+        enum: [local, share]
+        description: Shorthand for `reporting.redaction.mode`.
+      sensitive_columns:
+        type: array
+        uniqueItems: true
+        items: {type: string, minLength: 1}
+        description: Shorthand merged into `reporting.redaction.sensitive_columns`.
+      identifier_columns:
+        type: array
+        uniqueItems: true
+        items: {type: string, minLength: 1}
+        description: Shorthand merged into `reporting.redaction.identifier_columns`.
+      mask_columns:
+        type: array
+        uniqueItems: true
+        items: {type: string, minLength: 1}
+        description: Shorthand merged into `reporting.redaction.mask_columns`.
+      auto_identifiers:
+        type: boolean
+        description: Shorthand for `reporting.redaction.auto_identifiers`.
   merge_samples_separator:
     type: [string, "null"]
     description: >-

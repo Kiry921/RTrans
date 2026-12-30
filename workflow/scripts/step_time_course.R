@@ -32,6 +32,9 @@ source(file.path(root, "workflow", "scripts", "common.R"))
 source(file.path(root, "workflow", "scripts", "count_io.R"))
 source(file.path(root, "workflow", "scripts", "time_course.R"))
 args <- parse_cli(.argv)
+redaction_ctx <- if (exists("rtrans_redaction_from_args", mode = "function")) {
+  rtrans_redaction_from_args(args, root)
+} else NULL
 
 if (!requireNamespace("jsonlite", quietly = TRUE)) {
   stop("R package 'jsonlite' is required for the time_course step")
@@ -384,6 +387,9 @@ html <- tc_render_html(
   cfg, summary, timepoints_df, design_df, genes_df, trajectories, issues,
   methods_df, html_files_preview, analysis_status, sensitivity_df
 )
+if (exists("rtrans_redaction_html", mode = "function")) {
+  html <- rtrans_redaction_html(redaction_ctx, html)
+}
 writeLines(html, file.path(out_dir, "time_course_trajectories.html"), useBytes = TRUE)
 writeLines(html, file.path(out_dir, "time_course.html"), useBytes = TRUE)
 written <- unique(c(written, "time_course_trajectories.html", "time_course.html"))
@@ -432,6 +438,7 @@ manifest_extra <- list(
   methods_file = "time_course_methods.tsv",
   design_file = "time_course_design.tsv",
   sensitivity_file = "time_course_sensitivity.tsv",
+  redaction = rtrans_redaction_metadata(redaction_ctx),
   provenance = list(
     samples = basename(samples_path),
     counts_dir = counts_dir,

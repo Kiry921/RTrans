@@ -24,6 +24,7 @@ rule cross_model:
         organism_b64 = ORGANISM_B64,
         models_b64 = cross_model_models_b64(),
         cross_model_b64 = cross_model_config_b64(),
+        redaction_b64 = reporting_redaction_b64(),
         tmpdir = os.path.join(ROOT, "resources", "tmp"),
         logs = LOGS,
     threads: 1
@@ -36,5 +37,5 @@ rule cross_model:
     shell:
         """
         mkdir -p {params.tmpdir:q} {params.logs:q}
-        TMPDIR={params.tmpdir:q} {params.cmd} --results-dir {params.results_dir:q} --species {params.species:q} --organism-profile-b64 {params.organism_b64:q} --models-b64 {params.models_b64:q} --cross-model-b64 {params.cross_model_b64:q} > {log:q} 2>&1
+        TMPDIR={params.tmpdir:q} {params.cmd} --results-dir {params.results_dir:q} --species {params.species:q} --organism-profile-b64 {params.organism_b64:q} --models-b64 {params.models_b64:q} --cross-model-b64 {params.cross_model_b64:q} --redaction-b64 {params.redaction_b64:q} > {log:q} 2>&1
         """

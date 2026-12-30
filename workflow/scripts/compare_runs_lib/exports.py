@@ -6,6 +6,8 @@ from pathlib import Path
 
 from rtrans_core.hashing import sha256_file
 
+from report_redaction import RedactionContext, normalize_redaction_config
+
 from .constants import (
     COMPARE_EXPORT_MANIFEST_KIND,
     DEFAULT_HTML_GENE_LIST_ROWS,
@@ -461,6 +463,49 @@ def _build_gene_rows(meta_rows: list) -> list:
     return [{col: row.get(col) for col in GENE_COLUMNS} for row in meta_rows]
 
 
+def _redact_compare_report(report, ctx):
+    """Redact sample/clinical fields in a comparison report (returns copy)."""
+    if not ctx.enabled:
+        return report
+    out = ctx.redact_obj(report)
+    diffs = out.get("differences") if isinstance(out, dict) else None
+    samples = (diffs or {}).get("samples") if isinstance(diffs, dict) else None
+    content = (samples or {}).get("content") if isinstance(samples, dict) else None
+    if isinstance(content, dict):
+        for key in (
+            "added_samples",
+            "removed_samples",
+            "common_samples",
+            "sample_ids_a",
+            "sample_ids_b",
+            "only_in_a",
+            "only_in_b",
+        ):
+            val = content.get(key)
+            if isinstance(val, list):
+                content[key] = [
+                    ctx.redact_column_value(v, "Sample names") if isinstance(v, str) else v
+                    for v in val
+                ]
+        cc = content.get("changed_cells")
+        if isinstance(cc, dict) and isinstance(cc.get("cells"), list):
+            for cell in cc["cells"]:
+                if not isinstance(cell, dict):
+                    continue
+                col = cell.get("column")
+                if col is None:
+                    continue
+                if ctx.column_mode(col) is not None:
+                    cell["a"] = ctx.redact_column_value(cell.get("a"), col)
+                    cell["b"] = ctx.redact_column_value(cell.get("b"), col)
+                else:
+                    if isinstance(cell.get("a"), str):
+                        cell["a"] = ctx.redact_free_text_scalar(cell["a"])
+                    if isinstance(cell.get("b"), str):
+                        cell["b"] = ctx.redact_free_text_scalar(cell["b"])
+    return out
+
+
 def write_comparison_outputs(
     result: dict,
     out_dir,
@@ -470,6 +515,9 @@ def write_comparison_outputs(
     html_max_gene_list: int = DEFAULT_HTML_GENE_LIST_ROWS,
     html_max_problem_rows: int = DEFAULT_HTML_PROBLEM_ROWS,
     max_gene_rows: int | None = None,
+    redaction: dict | None = None,
+    redact: bool = False,
+    share: bool = False,
 ) -> dict:
     """Write JSON/TSV/HTML/manifest exports to out_dir and return file info.
 
@@ -479,6 +527,8 @@ def write_comparison_outputs(
     the manifest, report limits and visible HTML notes.
     """
     report = result["report"]
+    policy = normalize_redaction_config(redaction or {}, share=share, redact=redact)
+    redaction_ctx = RedactionContext(policy)
     out = Path(out_dir).expanduser()
     if not out.is_absolute():
         out = Path.cwd() / out
@@ -493,9 +543,15 @@ def write_comparison_outputs(
     if max_gene_rows is not None and int(max_gene_rows) < 0:
         raise CompareError("max_gene_rows must be >= 0 or None")
 
-    metadata_rows = result["metadata_rows"]
-    effect_rows = result["effect_rows"]
-    gene_rows_source = result.get("gene_rows") or []
+    if redaction_ctx.enabled:
+        report = _redact_compare_report(report, redaction_ctx)
+        metadata_rows = redaction_ctx.redact_obj(_build_metadata_rows(report))
+        effect_rows = redaction_ctx.redact_obj(_build_effect_rows(report))
+        gene_rows_source = redaction_ctx.redact_obj(result.get("gene_rows") or [])
+    else:
+        metadata_rows = result["metadata_rows"]
+        effect_rows = result["effect_rows"]
+        gene_rows_source = result.get("gene_rows") or []
     gene_total = len(gene_rows_source)
     gene_limit = None if max_gene_rows is None else int(max_gene_rows)
     gene_written = gene_total if gene_limit is None else min(gene_total, gene_limit)
@@ -514,6 +570,8 @@ def write_comparison_outputs(
 
     export_report = dict(report)
     export_limits = dict(report.get("limits") or {})
+    if redaction_ctx.enabled:
+        export_report["redaction"] = redaction_ctx.metadata()
     export_limits.update(
         {
             "html_diff_table_max_rows": int(html_max_rows),
@@ -548,6 +606,8 @@ def write_comparison_outputs(
                 "full_file": "source DE tables",
             }
         )
+    if redaction_ctx.enabled:
+        export_report["redaction"] = redaction_ctx.metadata()
     html_text = render_html(
         export_report,
         max_rows=html_max_rows,
@@ -555,6 +615,9 @@ def write_comparison_outputs(
         max_problem_rows=html_max_problem_rows,
         truncation_log=html_truncations,
     )
+    if redaction_ctx.enabled:
+        html_text = redaction_ctx.redact_html(html_text)
+        export_report["redaction"] = redaction_ctx.metadata()
     _write_json_stream_atomic(out / "compare_report.json", export_report)
     _write_text_atomic(out / "compare_report.html", html_text)
 
@@ -601,6 +664,7 @@ def write_comparison_outputs(
         "files": listed,
         "file_sizes": file_sizes,
         "file_sha256": file_sha,
+        "redaction": redaction_ctx.metadata(),
         "limits": {
             "html_diff_table_max_rows": int(html_max_rows),
             "html_gene_list_max_rows": int(html_max_gene_list),

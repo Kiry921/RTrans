@@ -35,6 +35,7 @@ if str(_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_DIR))
 
 from publication_docx import write_docx  # noqa: E402
+from report_redaction import RedactionContext, redact_columns  # noqa: E402
 
 from publication_lib.constants import (  # noqa: E402,F401
     PUBLICATION_OUTPUTS,
@@ -829,12 +830,77 @@ def _manifest_inputs(facts):
     return entries
 
 
+def _redact_publication_facts(facts, ctx):
+    if not ctx.enabled:
+        return
+    samples = facts.get("samples") if isinstance(facts.get("samples"), dict) else None
+    if samples and samples.get("available"):
+        if isinstance(samples.get("sample_ids"), list):
+            samples["sample_ids"] = [
+                ctx.redact_column_value(v, "Sample names") for v in samples["sample_ids"]
+            ]
+        if isinstance(samples.get("rows"), list):
+            samples["rows"] = [
+                ctx.redact_row_dict(r) if isinstance(r, dict) else r for r in samples["rows"]
+            ]
+    for row in facts.get("sample_groups") or []:
+        if not isinstance(row, dict):
+            continue
+        predictor = row.get("predictor")
+        if ctx.column_mode(predictor) is None:
+            continue
+        for key in (
+            "level",
+            "configured_reference_level",
+            "contrast_numerator",
+            "contrast_denominator",
+        ):
+            val = row.get(key)
+            if val is None or str(val).strip() in ("", "NA", "not configured"):
+                continue
+            row[key] = ctx.redact_column_value(val, predictor)
+    for key in ("warnings", "fallbacks", "skipped"):
+        if key in facts and facts[key] is not None:
+            facts[key] = ctx.redact_obj(facts[key])
+
+
+def _redact_publication_blocks(blocks, ctx):
+    if not ctx.enabled:
+        return blocks
+    out = []
+    for block in blocks or []:
+        if not isinstance(block, dict):
+            out.append(ctx.redact_obj(block))
+            continue
+        if block.get("type") == "table":
+            headers = list(block.get("headers") or [])
+            rows = [
+                list(r) if isinstance(r, (list, tuple)) else [r] for r in block.get("rows") or []
+            ]
+            redacted_rows = redact_columns(headers, rows, ctx)
+            out.append({**block, "rows": redacted_rows})
+        else:
+            out.append(ctx.redact_obj(block))
+    return out
+
+
 def write_publication_outputs(
-    root, config=None, results_dir=None, out_dir=None, plan=None, config_path=None
+    root,
+    config=None,
+    results_dir=None,
+    out_dir=None,
+    plan=None,
+    config_path=None,
+    redaction=None,
+    share=False,
+    redact=False,
 ):
     """Generate all publication outputs + manifest. Returns manifest dict."""
     root = Path(root).resolve()
     config = config if isinstance(config, dict) else {}
+    redaction_ctx = RedactionContext.from_config(
+        root, config, explicit=redaction, share=share, redact=redact
+    )
     if results_dir is None:
         results_dir = config.get("results_dir", "results") or "results"
     results_abs = _resolve(root, results_dir)
@@ -880,9 +946,12 @@ def write_publication_outputs(
         cp = Path(config_path)
         if cp.exists() and cp.is_file():
             facts.setdefault("input_files", []).append(cp)
+    _redact_publication_facts(facts, redaction_ctx)
 
-    blocks = build_methods_blocks(facts)
+    blocks = _redact_publication_blocks(build_methods_blocks(facts), redaction_ctx)
     methods_md = render_markdown(blocks)
+    if redaction_ctx.enabled:
+        methods_md = redaction_ctx.redact_free_text_scalar(methods_md)
     _write_text(out_abs / "methods.md", methods_md)
     write_docx(out_abs / "methods.docx", blocks)
 
@@ -908,6 +977,8 @@ def write_publication_outputs(
 
     tables = _supplementary_tables(facts)
     for rel, (headers, rows) in tables.items():
+        if redaction_ctx.enabled:
+            rows = redact_columns(list(headers), [list(r) for r in rows], redaction_ctx)
         _write_tsv(out_abs / rel, headers, rows)
 
     # Manifest file list excludes the manifest itself (check_results contract).
@@ -938,6 +1009,7 @@ def write_publication_outputs(
         "status": "ok",
         "files": files,
         "file_sizes": file_sizes,
+        "redaction": redaction_ctx.metadata(),
         "inputs": _manifest_inputs(facts),
         "facts": {
             "organism": {

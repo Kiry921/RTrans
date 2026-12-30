@@ -30,6 +30,9 @@ source(file.path(root, "workflow", "scripts", "common.R"))
 source(file.path(root, "workflow", "scripts", "count_io.R"))
 source(file.path(root, "workflow", "scripts", "survival.R"))
 args <- parse_cli(.argv)
+redaction_ctx <- if (exists("rtrans_redaction_from_args", mode = "function")) {
+  rtrans_redaction_from_args(args, root)
+} else NULL
 
 if (!requireNamespace("survival", quietly = TRUE)) {
   stop("R package 'survival' is required for the survival step (issue #24)")
@@ -363,6 +366,9 @@ manifest_info <- list(status = analysis_status, files = html_files)
 html <- sv_render_html(cfg, list(summary = summary, issues = issues), issues,
                        assoc, top, ph, cov_list$specs, group_res, methods_df,
                        manifest_info)
+if (exists("rtrans_redaction_html", mode = "function")) {
+  html <- rtrans_redaction_html(redaction_ctx, html)
+}
 writeLines(html, file.path(out_dir, "survival.html"), useBytes = TRUE)
 written <- unique(c(written, "survival.html"))
 
@@ -389,6 +395,7 @@ manifest_extra <- list(
   warning_count = length(warn_list),
   counts_validation = counts_validation,
   methods_file = "survival_methods.tsv",
+  redaction = rtrans_redaction_metadata(redaction_ctx),
   event_inference = "none: event status is derived only from explicit event_codes/censor_codes"
 )
 manifest_path <- file.path(out_dir, "survival.manifest.json")

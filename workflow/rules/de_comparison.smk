@@ -21,7 +21,7 @@ def de_comparison_inputs(wildcards):
         "config": os.path.join(ROOT, "config", "config.yaml"),
         "modern": os.path.join(RESULTS, "models", slug, "modern", "modern_de.manifest.json"),
         "scripts": script_list("step_de_comparison.R", "de_comparison.R",
-                               "common.R", "analysis_plan.py"),
+                               "common.R", "analysis_plan.py", "report_redaction.R"),
     }
 
 
@@ -40,6 +40,7 @@ rule de_comparison:
         model_name = lambda wildcards: SLUG_TO_MODEL[wildcards.model],
         thresholds_b64 = de_comparison_config_b64(),
         locale = report_locale(),
+        redaction_b64 = reporting_redaction_b64(),
         logs = os.path.join(LOGS, "models", "{model}"),
     threads: 1
     resources:
@@ -51,5 +52,5 @@ rule de_comparison:
     shell:
         """
         mkdir -p {params.logs:q}
-        {params.cmd} --results-dir {params.results_dir:q} --species {params.species:q} --organism-profile-b64 {params.organism_b64:q} --model {params.model_name:q} --slug {wildcards.model:q} --thresholds-b64 {params.thresholds_b64:q} --locale {params.locale:q} > {log:q} 2>&1
+        {params.cmd} --results-dir {params.results_dir:q} --species {params.species:q} --organism-profile-b64 {params.organism_b64:q} --model {params.model_name:q} --slug {wildcards.model:q} --thresholds-b64 {params.thresholds_b64:q} --locale {params.locale:q} --redaction-b64 {params.redaction_b64:q} > {log:q} 2>&1
         """

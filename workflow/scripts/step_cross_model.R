@@ -31,6 +31,9 @@ root <- normalizePath(.argv[.root_idx + 1L], winslash = "/", mustWork = TRUE)
 source(file.path(root, "workflow", "scripts", "common.R"))
 source(file.path(root, "workflow", "scripts", "cross_model.R"))
 args <- parse_cli(.argv)
+redaction_ctx <- if (exists("rtrans_redaction_from_args", mode = "function")) {
+  rtrans_redaction_from_args(args, root)
+} else NULL
 
 if (!requireNamespace("jsonlite", quietly = TRUE)) {
   stop("Package jsonlite is required for cross_model")
@@ -569,6 +572,9 @@ report <- list(
   gene_cluster_preview = cluster_preview(gene_cl$cluster_df)
 )
 html_lines <- cm_render_report(report, out_dir)
+if (exists("rtrans_redaction_html", mode = "function")) {
+  html_lines <- rtrans_redaction_html(redaction_ctx, paste(html_lines, collapse = "\n"))
+}
 html_path <- file.path(out_dir, "cross_model.html")
 writeLines(html_lines, html_path, useBytes = TRUE)
 register_out("cross_model.html")
@@ -654,6 +660,7 @@ manifest_extra <- list(
   intersection_status = intres$status,
   gene_cluster_status = gene_cl$status,
   warnings = warnings_json,
+  redaction = rtrans_redaction_metadata(redaction_ctx),
   created_files = as.list(produced)
 )
 write_manifest(

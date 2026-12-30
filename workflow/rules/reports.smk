@@ -33,7 +33,9 @@ def report_inputs(wildcards):
         "config": os.path.join(ROOT, "config", "config.yaml"),
         "template": os.path.join(ROOT, "reports", "model_report.qmd"),
         "params_file": report_params_path(wildcards.model),
-        "scripts": script_list("report_params.py", "analysis_plan.py"),
+        "scripts": script_list(
+            "report_params.py", "analysis_plan.py", "report_redaction.py"
+        ),
     }
     for i, (key, path) in enumerate(model_manifests_map(wildcards.model).items()):
         inputs[f"manifest_{i}_{key}"] = path
@@ -49,7 +51,9 @@ def summary_report_inputs(wildcards=None):
         "config": os.path.join(ROOT, "config", "config.yaml"),
         "template": os.path.join(ROOT, "reports", "summary_report.qmd"),
         "params_file": summary_params_path(),
-        "scripts": script_list("analysis_plan.py", "report_params.py"),
+        "scripts": script_list(
+            "analysis_plan.py", "report_params.py", "report_redaction.py"
+        ),
     }
     for m in MODELS:
         for key, path in model_manifests_map(m["slug"]).items():
@@ -98,6 +102,7 @@ rule report_params:
         manifests = lambda wildcards: model_manifests_map(wildcards.model),
         analysis_plan = lambda wildcards: plan_report_summary(ANALYSIS_PLAN, slug=wildcards.model),
         locale = lambda wildcards: report_locale(),
+        redaction = reporting_redaction_config(),
     threads: 1
     resources:
         mem_mb = 200,
@@ -121,6 +126,7 @@ rule report:
         logs = os.path.join(LOGS, "models", "{model}"),
         log_abs = lambda wildcards: _abs_log(os.path.join(LOGS, "models", wildcards.model, "report.log")),
         root = ROOT,
+        redaction_b64 = reporting_redaction_b64(),
     threads: 1
     resources:
         mem_mb = config.get("resources", {}).get("report_mem_mb", 8000),
@@ -136,6 +142,7 @@ rule report:
         cd {params.workdir:q}
         TMPDIR={params.tmpdir:q} quarto render model_report.qmd -P params_file:{params.params_file:q} --output model_report.html > {params.log_abs:q} 2>&1
         mv -f model_report.html {params.outdir:q}/model_report.html
+        python3 {SCRIPTS_DIR}/report_redaction.py apply --input {params.outdir:q}/model_report.html --root {params.root:q} --redaction-b64 {params.redaction_b64:q} >> {params.log_abs:q} 2>&1
         cd {params.root:q} && rm -rf {params.workdir:q}
         test -s {params.outdir:q}/model_report.html
         """
@@ -156,6 +163,7 @@ rule summary_report_params:
         manifests = summary_manifests_map(),
         analysis_plan = plan_report_summary(ANALYSIS_PLAN),
         locale = report_locale(),
+        redaction = reporting_redaction_config(),
     threads: 1
     resources:
         mem_mb = 200,
@@ -179,6 +187,7 @@ rule summary_report:
         log_abs = _abs_log(os.path.join(LOGS, "summary_report.log")),
         logs = LOGS,
         root = ROOT,
+        redaction_b64 = reporting_redaction_b64(),
     threads: 1
     resources:
         mem_mb = config.get("resources", {}).get("report_mem_mb", 8000),
@@ -194,6 +203,7 @@ rule summary_report:
         cd {params.workdir:q}
         TMPDIR={params.tmpdir:q} quarto render summary_report.qmd -P params_file:{params.params_file:q} --output summary_report.html > {params.log_abs:q} 2>&1
         mv -f summary_report.html {params.outdir:q}/summary_report.html
+        python3 {SCRIPTS_DIR}/report_redaction.py apply --input {params.outdir:q}/summary_report.html --root {params.root:q} --redaction-b64 {params.redaction_b64:q} >> {params.log_abs:q} 2>&1
         cd {params.root:q} && rm -rf {params.workdir:q}
         test -s {params.outdir:q}/summary_report.html
         """

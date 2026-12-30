@@ -33,6 +33,19 @@ if (!exists("rtrans_t", mode = "function")) {
   rm(.i18n_path)
 }
 
+# Shared sensitive-metadata redaction helper (issue #52).
+if (!exists("rtrans_redaction_from_args", mode = "function")) {
+  .redaction_path <- if (exists("root", inherits = TRUE)) {
+    file.path(root, "workflow", "scripts", "report_redaction.R")
+  } else {
+    file.path("workflow", "scripts", "report_redaction.R")
+  }
+  if (file.exists(.redaction_path)) {
+    source(.redaction_path, local = FALSE)
+  }
+  rm(.redaction_path)
+}
+
 parse_cli <- function(argv = commandArgs(trailingOnly = TRUE)) {
   out <- list()
   i <- 1L

@@ -34,6 +34,7 @@ rule time_course:
         merge_sep = merge_samples_separator() or "none",
         fractional_policy = config.get("counts", {}).get("fractional_policy", "reject"),
         time_course_b64 = time_course_config_b64(),
+        redaction_b64 = reporting_redaction_b64(),
         tmpdir = os.path.join(ROOT, "resources", "tmp"),
         logs = LOGS,
     threads: 1
@@ -46,5 +47,5 @@ rule time_course:
     shell:
         """
         mkdir -p {params.tmpdir:q} {params.logs:q}
-        TMPDIR={params.tmpdir:q} {params.cmd} --results-dir {params.results_dir:q} --out-dir {params.out_dir:q} --samples {params.samples:q} --counts-dir {params.counts_dir:q} --counts-suffix {params.counts_suffix:q} --counts-table {params.counts_table:q} --merge-separator {params.merge_sep:q} --fractional-policy {params.fractional_policy:q} --time-course-b64 {params.time_course_b64:q} > {log:q} 2>&1
+        TMPDIR={params.tmpdir:q} {params.cmd} --results-dir {params.results_dir:q} --out-dir {params.out_dir:q} --samples {params.samples:q} --counts-dir {params.counts_dir:q} --counts-suffix {params.counts_suffix:q} --counts-table {params.counts_table:q} --merge-separator {params.merge_sep:q} --fractional-policy {params.fractional_policy:q} --time-course-b64 {params.time_course_b64:q} --redaction-b64 {params.redaction_b64:q} > {log:q} 2>&1
         """

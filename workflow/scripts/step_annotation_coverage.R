@@ -27,6 +27,9 @@ root <- normalizePath(.argv[.root_idx + 1L], winslash = "/", mustWork = TRUE)
 source(file.path(root, "workflow", "scripts", "common.R"))
 source(file.path(root, "workflow", "scripts", "annotation_coverage.R"))
 args <- parse_cli(.argv)
+redaction_ctx <- if (exists("rtrans_redaction_from_args", mode = "function")) {
+  rtrans_redaction_from_args(args, root)
+} else NULL
 
 locale <- "en"
 if (!is.null(args[["locale"]]) && nzchar(as.character(args[["locale"]])[1])) {
@@ -183,7 +186,10 @@ result <- compute_annotation_coverage(
 
 clean_output_dir(out_dir)
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
-out <- write_annotation_coverage_outputs(result, out_dir, root = root, locale = locale)
+out <- write_annotation_coverage_outputs(
+  result, out_dir, root = root, locale = locale,
+  redaction_ctx = redaction_ctx
+)
 
 n_unav <- sum(!is.na(result$coverage$status) & !startsWith(result$coverage$status, "ok"))
 log_msg("annotation_coverage", sprintf(

@@ -16,4 +16,5 @@ write_summary_report_params(
     manifests=snakemake.params.manifests,
     analysis_plan=snakemake.params.analysis_plan,
     locale=snakemake.params.locale,
+    redaction=getattr(snakemake.params, "redaction", None),
 )

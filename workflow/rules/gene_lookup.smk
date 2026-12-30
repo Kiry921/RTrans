@@ -22,7 +22,8 @@ def gene_lookup_inputs(wildcards=None):
     inputs = {
         "config": norm_smk_path(os.path.join(ROOT, "config", "config.yaml")),
         "scripts": norm_smk_paths(script_list(
-            "step_gene_lookup.py", "gene_lookup.py", "analysis_plan.py"
+            "step_gene_lookup.py", "gene_lookup.py", "analysis_plan.py",
+            "report_redaction.py"
         )),
     }
     for m in MODELS:
@@ -67,6 +68,7 @@ rule gene_lookup:
         organism_b64 = ORGANISM_B64,
         models_b64 = gene_lookup_models_b64(),
         locale = report_locale(),
+        redaction_b64 = reporting_redaction_b64(),
         logs = LOGS,
     threads: 1
     resources:
@@ -78,7 +80,7 @@ rule gene_lookup:
     shell:
         """
         mkdir -p {params.logs:q}
-        python3 {params.script:q} --root {params.root:q} --config {params.config:q} --results-dir {params.results_dir:q} --out-dir {params.out_dir:q} --organism-b64 {params.organism_b64:q} --models-b64 {params.models_b64:q} --locale {params.locale:q} > {log:q} 2>&1
+        python3 {params.script:q} --root {params.root:q} --config {params.config:q} --results-dir {params.results_dir:q} --out-dir {params.out_dir:q} --organism-b64 {params.organism_b64:q} --models-b64 {params.models_b64:q} --locale {params.locale:q} --redaction-b64 {params.redaction_b64:q} > {log:q} 2>&1
         test -s {output.manifest:q}
         test -s {output.html:q}
         """

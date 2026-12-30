@@ -52,6 +52,7 @@ from i18n import (  # noqa: E402
     normalize_locale,
     resolve_locale,
 )
+from report_redaction import RedactionContext  # noqa: E402
 
 DASHBOARD_SCHEMA_VERSION = 1
 DASHBOARD_DIRNAME = "dashboard"
@@ -2693,7 +2694,8 @@ def _resolve_dashboard_locale(plan, options=None, explicit=None):
 
 
 def build_dashboard_payload(root, results_dir, plan, options=None, created=None,
-                            locale=None):
+                            locale=None, redaction=None, config=None, share=False,
+                            redact=False, _redaction_ctx=None):
     root = _default_root(root)
     results_path = Path(str(results_dir))
     results_abs = results_path if results_path.is_absolute() else root / results_path
@@ -2704,9 +2706,17 @@ def build_dashboard_payload(root, results_dir, plan, options=None, created=None,
         raw_opts = ((plan.get("inputs") or {}).get("dashboard") or {})
     resolved_locale = _resolve_dashboard_locale(plan, raw_opts, locale)
     opts = normalize_dashboard_options(raw_opts)
+    ctx = _redaction_ctx
+    if ctx is None:
+        ctx = RedactionContext.from_config(
+            root, config, explicit=redaction, share=share, redact=redact
+        )
     with locale_context(resolved_locale):
         builder = DashboardBuilder(root, results_abs, plan, opts, created=created)
         payload = builder.build()
+        if ctx.enabled:
+            payload = ctx.redact_obj(payload)
+            payload["redaction"] = ctx.metadata()
         meta = locale_metadata(resolved_locale)
         payload.update(meta)
         payload["localization"] = meta
@@ -2727,6 +2737,10 @@ def write_dashboard(
     split_files=False,
     chunk_min_chars=None,
     locale=None,
+    redaction=None,
+    config=None,
+    share=False,
+    redact=False,
 ):
     """Generate dashboard.html/data.json/manifest atomically.
 
@@ -2754,9 +2768,12 @@ def write_dashboard(
             raise ValueError(f"cannot load analysis plan {plan_file}: {err or 'not an object'}")
         plan = plan_obj
     resolved_locale = _resolve_dashboard_locale(plan, options, locale)
+    redaction_ctx = RedactionContext.from_config(
+        root, config, explicit=redaction, share=share, redact=redact
+    )
     payload = build_dashboard_payload(
         root, results_abs, plan, options=options, created=created,
-        locale=resolved_locale,
+        locale=resolved_locale, _redaction_ctx=redaction_ctx,
     )
     template = Path(template_path) if template_path is not None else (
         _SCRIPTS_DIR / DASHBOARD_TEMPLATE_NAME
@@ -2839,6 +2856,8 @@ def write_dashboard(
         lambda m: values[m.group(1)],
         template_text,
     )
+    if redaction_ctx.enabled:
+        html_text = redaction_ctx.redact_html(html_text)
 
     if split:
         staged_tables = {}
@@ -2894,6 +2913,7 @@ def write_dashboard(
         "locale_version": catalog_version(resolved_locale),
         "locale_catalog": catalog_relpath(resolved_locale),
         "localization": locale_metadata(resolved_locale),
+        "redaction": redaction_ctx.metadata(),
         "status": payload["overview"]["status"],
         "files": files,
         "file_sizes": file_sizes,
@@ -2972,11 +2992,16 @@ def main(argv=None):
                          "dashboard_data.json)")
     ap.add_argument("--locale", default=None,
                     help="UI language: en (default) or ru")
+    ap.add_argument("--redact", action="store_true",
+                    help="Enable sensitive-metadata redaction for report copies")
+    ap.add_argument("--share", action="store_true",
+                    help="Alias for --redact (shareable report mode)")
     args = ap.parse_args(argv)
     root = Path(args.root).resolve() if args.root else _default_root()
     plan = None
     results_dir = args.results_dir
     locale = normalize_locale(args.locale) if args.locale else None
+    cfg = {}
     if args.config:
         try:
             import yaml
@@ -3004,6 +3029,7 @@ def main(argv=None):
             print(f"error: cannot load analysis plan {plan_path}: {err}", file=sys.stderr)
             return 1
         results_dir = results_dir or plan.get("results_dir", "results")
+        cfg = {"samples": (plan.get("inputs") or {}).get("samples")}
     rdir = Path(str(results_dir or "results"))
     results_abs = rdir if rdir.is_absolute() else root / rdir
     out_dir = Path(args.out_dir) if args.out_dir else results_abs / DASHBOARD_DIRNAME
@@ -3018,6 +3044,9 @@ def main(argv=None):
             created=args.created,
             split_files=args.split_files,
             locale=locale,
+            config=cfg,
+            redact=args.redact,
+            share=args.share,
         )
     except Exception as exc:
         print(f"error: dashboard generation failed: {exc}", file=sys.stderr)

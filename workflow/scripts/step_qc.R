@@ -31,6 +31,9 @@ source(file.path(root, "workflow", "scripts", "common.R"))
 source(file.path(root, "workflow", "scripts", "count_io.R"))
 source(file.path(root, "workflow", "scripts", "count_cache.R"))
 args <- parse_cli(.argv)
+redaction_ctx <- if (exists("rtrans_redaction_from_args", mode = "function")) {
+  rtrans_redaction_from_args(args, root)
+} else NULL
 
 results_dir <- if (is.null(args[["results-dir"]])) "results" else as.character(args[["results-dir"]])[1]
 results_abs <- if (grepl("^(/|[A-Za-z]:)", results_dir)) norm_path(results_dir) else norm_path(root, results_dir)
@@ -2515,7 +2518,11 @@ report_lines <- c(
   "</body></html>"
 )
 report_path <- out_file("qc_report.html")
-writeLines(report_lines, report_path, useBytes = TRUE)
+report_text <- paste(report_lines, collapse = "\n")
+if (exists("rtrans_redaction_html", mode = "function")) {
+  report_text <- rtrans_redaction_html(redaction_ctx, report_text)
+}
+writeLines(report_text, report_path, useBytes = TRUE)
 if (!file.exists(report_path) || file.info(report_path)$size <= 0) {
   stop("Failed to write QC report: ", report_path)
 }
@@ -2695,6 +2702,7 @@ write_manifest(
     warning_count = as.integer(nrow(warnings_df)),
     warnings_by_code = warnings_by_code,
     thresholds = thresholds_list,
+    redaction = rtrans_redaction_metadata(redaction_ctx),
     created_files = as.list(produced)
   )
 )

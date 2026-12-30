@@ -32,6 +32,9 @@ source(file.path(root, "workflow", "scripts", "common.R"))
 source(file.path(root, "workflow", "scripts", "count_io.R"))
 source(file.path(root, "workflow", "scripts", "batch_sensitivity.R"))
 args <- parse_cli(.argv)
+redaction_ctx <- if (exists("rtrans_redaction_from_args", mode = "function")) {
+  rtrans_redaction_from_args(args, root)
+} else NULL
 
 if (!requireNamespace("jsonlite", quietly = TRUE)) {
   stop("R package 'jsonlite' is required for the batch_sensitivity step")
@@ -701,6 +704,9 @@ html <- bs_render_html(
   surrogates_long, sensitivity_df, diagnostics_df, methods_df,
   genes_preview, analysis_status, warnings_list
 )
+if (exists("rtrans_redaction_html", mode = "function")) {
+  html <- rtrans_redaction_html(redaction_ctx, html)
+}
 
 # ---- write outputs (only after successful computation) ----------------------
 clean_output_dir(out_dir)
@@ -819,6 +825,7 @@ manifest_extra <- list(
   confounding_file = "batch_sensitivity_confounding.tsv",
   diagnostics_file = "batch_sensitivity_diagnostics.tsv",
   html_file = "batch_sensitivity.html",
+  redaction = rtrans_redaction_metadata(redaction_ctx),
   counts_validation = counts_validation,
   provenance = list(
     samples = basename(samples_path),

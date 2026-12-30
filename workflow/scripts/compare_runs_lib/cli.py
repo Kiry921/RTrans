@@ -95,6 +95,28 @@ def add_compare_arguments(ap: argparse.ArgumentParser) -> argparse.ArgumentParse
         default=DEFAULT_HTML_MAX_ROWS,
         help=f"Maximum rows per table in compare_report.html (default: {DEFAULT_HTML_MAX_ROWS})",
     )
+    ap.add_argument(
+        "--redact",
+        action="store_true",
+        help="Redact sensitive sample/clinical metadata from comparison report exports",
+    )
+    ap.add_argument(
+        "--share",
+        action="store_true",
+        help="Alias for --redact (shareable comparison report mode)",
+    )
+    ap.add_argument(
+        "--sensitive-column",
+        action="append",
+        default=[],
+        help="Additional sensitive column name to mask (repeatable)",
+    )
+    ap.add_argument(
+        "--identifier-column",
+        action="append",
+        default=[],
+        help="Additional identifier column name to pseudonymize (repeatable)",
+    )
     return ap
 
 
@@ -136,12 +158,19 @@ def compare_command_main(argv=None, *, prog: str = "rtrans compare") -> int:
                 f"compare_{_safe_name(report['runs']['a']['run_id'])}"
                 f"_vs_{_safe_name(report['runs']['b']['run_id'])}"
             )
+        redaction_policy = {
+            "sensitive_columns": list(args.sensitive_column or []),
+            "identifier_columns": list(args.identifier_column or []),
+        }
         exported = write_comparison_outputs(
             result,
             out_dir,
             overwrite=args.overwrite,
             html_max_rows=args.html_max_rows,
             max_gene_rows=args.max_gene_rows,
+            redaction=redaction_policy,
+            redact=args.redact,
+            share=args.share,
         )
         status = report["status"]
         exit_code = 2 if status == "incompatible" and not args.allow_incompatible else 0

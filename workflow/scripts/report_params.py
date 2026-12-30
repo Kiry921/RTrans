@@ -13,6 +13,7 @@ import re
 
 from rtrans_core.io import atomic_write_json as _atomic_write_json_core
 from i18n import catalog_relpath, catalog_version, normalize_locale
+from report_redaction import normalize_redaction_config
 
 SCHEMA_VERSION = 1
 SLUG_RE = re.compile(r"^[a-z0-9_]+$")
@@ -133,6 +134,57 @@ def _validate_locale_fields(obj, path=""):
     return obj
 
 
+def _redaction_metadata(redaction=None):
+    policy = normalize_redaction_config(redaction or {})
+    return {
+        "status": "enabled" if policy["enabled"] else "disabled",
+        "enabled": bool(policy["enabled"]),
+        "mode": policy["mode"],
+        "mask_value": policy["mask_value"],
+        "sensitive_columns": list(policy["sensitive_columns"]),
+        "identifier_columns": list(policy["identifier_columns"]),
+        "mask_columns": list(policy["mask_columns"]),
+        "auto_identifiers": bool(policy["auto_identifiers"]),
+        "samples_path": policy.get("samples_path"),
+    }
+
+
+def _validate_redaction_field(obj, path=""):
+    if "redaction" not in obj:
+        return
+    red = obj.get("redaction")
+    if red is None:
+        return
+    if not isinstance(red, dict):
+        raise ValueError(f"Report params {path}: redaction must be an object")
+    allowed = {
+        "status",
+        "enabled",
+        "mode",
+        "mask_value",
+        "sensitive_columns",
+        "identifier_columns",
+        "mask_columns",
+        "auto_identifiers",
+        "samples_path",
+    }
+    for key in red:
+        if key not in allowed:
+            raise ValueError(f"Report params {path}: unknown redaction field {key!r}")
+    if "status" in red and red["status"] not in ("enabled", "disabled", "redacted"):
+        raise ValueError(f"Report params {path}: redaction.status must be 'enabled' or 'disabled'")
+    if "samples_path" in red and red["samples_path"] is not None:
+        val = red["samples_path"]
+        if not isinstance(val, str) or not val.strip() or _CONTROL_RE.search(val):
+            raise ValueError(
+                f"Report params {path}: redaction.samples_path must be a valid path string"
+            )
+    try:
+        normalize_redaction_config(red)
+    except ValueError as exc:
+        raise ValueError(f"Report params {path}: {exc}") from exc
+
+
 def validate_model_params(obj):
     if not isinstance(obj, dict):
         raise ValueError("Report params: model params must be a JSON object")
@@ -157,6 +209,7 @@ def validate_model_params(obj):
         _validate_manifest_path(path, f"manifests.{step}")
     _validate_analysis_plan_summary(obj.get("analysis_plan"), kind="model")
     _validate_locale_fields(obj, "model")
+    _validate_redaction_field(obj, "model")
     return obj
 
 
@@ -200,6 +253,7 @@ def validate_summary_params(obj):
             _validate_manifest_path(path, f"manifests.{slug}.{step}")
     _validate_analysis_plan_summary(obj.get("analysis_plan"), kind="summary")
     _validate_locale_fields(obj, "summary")
+    _validate_redaction_field(obj, "summary")
     return obj
 
 
@@ -230,7 +284,17 @@ def _locale_metadata(locale):
 
 
 def write_model_report_params(
-    path, *, root, results_dir, slug, model, organism, manifests, analysis_plan=None, locale=None
+    path,
+    *,
+    root,
+    results_dir,
+    slug,
+    model,
+    organism,
+    manifests,
+    analysis_plan=None,
+    locale=None,
+    redaction=None,
 ):
     payload = {
         "schema_version": SCHEMA_VERSION,
@@ -240,6 +304,7 @@ def write_model_report_params(
         "model": str(model),
         "organism": str(organism),
         "manifests": {str(k): str(v) for k, v in dict(manifests).items()},
+        "redaction": _redaction_metadata(redaction),
     }
     payload.update(_locale_metadata(locale if locale is not None else "en"))
     if analysis_plan is not None:
@@ -249,7 +314,7 @@ def write_model_report_params(
 
 
 def write_summary_report_params(
-    path, *, root, results_dir, models, manifests, analysis_plan=None, locale=None
+    path, *, root, results_dir, models, manifests, analysis_plan=None, locale=None, redaction=None
 ):
     model_entries = [{"name": str(m["name"]), "slug": str(m["slug"])} for m in models]
     manifest_map = {
@@ -262,6 +327,7 @@ def write_summary_report_params(
         "results_dir": str(results_dir),
         "models": model_entries,
         "manifests": manifest_map,
+        "redaction": _redaction_metadata(redaction),
     }
     payload.update(_locale_metadata(locale if locale is not None else "en"))
     if analysis_plan is not None:

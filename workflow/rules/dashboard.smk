@@ -21,6 +21,7 @@ rule dashboard:
         plan = ANALYSIS_PLAN,
         options = dashboard_config(),
         locale = report_locale(),
+        redaction = reporting_redaction_config(),
         log_file = os.path.join(ROOT, LOGS, "dashboard.log"),
     threads: 1
     resources:

@@ -30,6 +30,7 @@ rule batch_sensitivity:
         merge_sep = merge_samples_separator() or "none",
         fractional_policy = config.get("counts", {}).get("fractional_policy", "reject"),
         batch_sensitivity_b64 = batch_sensitivity_config_b64(),
+        redaction_b64 = reporting_redaction_b64(),
         tmpdir = os.path.join(ROOT, "resources", "tmp"),
         logs = LOGS,
     threads: 1
@@ -42,5 +43,5 @@ rule batch_sensitivity:
     shell:
         """
         mkdir -p {params.tmpdir:q} {params.logs:q}
-        TMPDIR={params.tmpdir:q} {params.cmd} --results-dir {params.results_dir:q} --out-dir {params.out_dir:q} --samples {params.samples:q} --counts-dir {params.counts_dir:q} --counts-suffix {params.counts_suffix:q} --counts-table {params.counts_table:q} --merge-separator {params.merge_sep:q} --fractional-policy {params.fractional_policy:q} --batch-sensitivity-b64 {params.batch_sensitivity_b64:q} > {log:q} 2>&1
+        TMPDIR={params.tmpdir:q} {params.cmd} --results-dir {params.results_dir:q} --out-dir {params.out_dir:q} --samples {params.samples:q} --counts-dir {params.counts_dir:q} --counts-suffix {params.counts_suffix:q} --counts-table {params.counts_table:q} --merge-separator {params.merge_sep:q} --fractional-policy {params.fractional_policy:q} --batch-sensitivity-b64 {params.batch_sensitivity_b64:q} --redaction-b64 {params.redaction_b64:q} > {log:q} 2>&1
         """

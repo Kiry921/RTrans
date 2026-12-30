@@ -32,6 +32,16 @@ def main(argv=None):
         "--out-dir", default=None, help="Output directory (default: <results_dir>/publication)"
     )
     ap.add_argument("--plan", default=None, help="Optional analysis_plan.json path")
+    ap.add_argument(
+        "--redact",
+        action="store_true",
+        help="Enable sensitive-metadata redaction for publication copies",
+    )
+    ap.add_argument(
+        "--share",
+        action="store_true",
+        help="Alias for --redact (shareable publication mode)",
+    )
     args = ap.parse_args(argv)
 
     root = Path(args.root).resolve() if args.root else Path(__file__).resolve().parents[2]
@@ -81,6 +91,8 @@ def main(argv=None):
             out_dir=args.out_dir,
             plan=plan,
             config_path=config_path,
+            redact=args.redact,
+            share=args.share,
         )
     except Exception as exc:
         print(f"error: {exc}", file=sys.stderr)

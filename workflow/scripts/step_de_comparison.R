@@ -34,6 +34,9 @@ for (pkg in c("data.table", "jsonlite", "yaml", "base64enc")) {
 source(file.path(root, "workflow", "scripts", "common.R"))
 source(file.path(root, "workflow", "scripts", "de_comparison.R"))
 args <- parse_cli(.argv)
+redaction_ctx <- if (exists("rtrans_redaction_from_args", mode = "function")) {
+  rtrans_redaction_from_args(args, root)
+} else NULL
 
 locale <- "en"
 if (!is.null(args[["locale"]]) && nzchar(as.character(args[["locale"]])[1])) {
@@ -232,6 +235,9 @@ meta <- list(
 )
 html_lines <- dc_html_report(result, meta, out_dir = out_dir, plot_rel = plot_png_rel,
                              locale = locale)
+if (exists("rtrans_redaction_html", mode = "function")) {
+  html_lines <- rtrans_redaction_html(redaction_ctx, paste(html_lines, collapse = "\n"))
+}
 html_path <- out_file("de_comparison.html")
 writeLines(html_lines, html_path, useBytes = TRUE)
 if (!file.exists(html_path) || is.na(file.info(html_path)$size) ||
@@ -330,6 +336,7 @@ write_manifest(
     caveat = DC_CAVEAT,
     shrinkage_note = DC_SHRINKAGE_NOTE,
     modern_de_manifest = manifest_path,
+    redaction = rtrans_redaction_metadata(redaction_ctx),
     created_files = as.list(produced)
   )
 )

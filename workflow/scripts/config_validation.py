@@ -821,6 +821,80 @@ def _validate_locale_config(config):
     return errors
 
 
+def _validate_reporting_config(config):
+    """Validate optional `reporting.redaction` config (issue #52)."""
+    errors = []
+    if "reporting" not in config:
+        return errors
+    rep = config.get("reporting")
+    if rep is None:
+        return errors
+    if not isinstance(rep, dict):
+        errors.append("`reporting` must be a mapping")
+        return errors
+    allowed_rep = {
+        "redaction", "share_mode", "enabled", "mode",
+        "sensitive_columns", "identifier_columns", "mask_columns", "auto_identifiers",
+    }
+    for key in rep:
+        if key not in allowed_rep:
+            errors.append(f"unknown `reporting` configuration key: {key!r}")
+    allowed_red = {
+        "enabled", "mode", "share_mode", "sensitive_columns", "identifier_columns",
+        "mask_columns", "auto_identifiers", "mask_value",
+    }
+    red = rep.get("redaction")
+    if red is not None:
+        if not isinstance(red, dict):
+            errors.append("`reporting.redaction` must be a mapping")
+            red = {}
+        else:
+            for key in red:
+                if key not in allowed_red:
+                    errors.append(f"unknown `reporting.redaction` configuration key: {key!r}")
+
+    def check_policy(policy, prefix):
+        for key in ("enabled", "share_mode", "auto_identifiers"):
+            if key in policy and policy[key] is not None and not isinstance(policy[key], bool):
+                errors.append(f"`{prefix}.{key}` must be true or false")
+        if "mode" in policy and policy["mode"] is not None:
+            mode = policy["mode"]
+            if not isinstance(mode, str) or mode.strip().lower() not in ("local", "share"):
+                errors.append(f"`{prefix}.mode` must be 'local' or 'share'")
+        for key in ("sensitive_columns", "identifier_columns", "mask_columns"):
+            if key not in policy or policy[key] is None:
+                continue
+            val = policy[key]
+            if not isinstance(val, list) or any(
+                not isinstance(x, str) or not x.strip() for x in val
+            ):
+                errors.append(f"`{prefix}.{key}` must be a list of non-empty strings")
+        if "mask_value" in policy and policy["mask_value"] is not None:
+            mv = policy["mask_value"]
+            if not isinstance(mv, str) or not mv.strip():
+                errors.append(f"`{prefix}.mask_value` must be a non-empty string")
+        enabled_val = policy.get("enabled")
+        mode_val = policy.get("mode")
+        share_val = policy.get("share_mode")
+        share_effective = (
+            (isinstance(mode_val, str) and mode_val.strip().lower() == "share")
+            or share_val is True
+        )
+        if enabled_val is False and share_effective:
+            errors.append(f"`{prefix}.enabled=false` conflicts with share mode")
+
+    check_policy(rep, "reporting")
+    if isinstance(red, dict):
+        check_policy(red, "reporting.redaction")
+    try:
+        from report_redaction import normalize_redaction_config
+        normalize_redaction_config(config)
+    except ValueError as exc:
+        if str(exc) not in "\n".join(errors):
+            errors.append(str(exc))
+    return errors
+
+
 def _validate_dashboard_config(config):
     """Validate optional `dashboard:` options and steps.dashboard flag.
 
@@ -3454,6 +3528,12 @@ def validate_workflow_config(
     checks.append({
         "name": "locale_config",
         "status": "failed" if len(errors) > locale_before else "passed",
+    })
+    reporting_before = len(errors)
+    errors.extend(_validate_reporting_config(config))
+    checks.append({
+        "name": "reporting_config",
+        "status": "failed" if len(errors) > reporting_before else "passed",
     })
     dash_before = len(errors)
     errors.extend(_validate_dashboard_config(config))

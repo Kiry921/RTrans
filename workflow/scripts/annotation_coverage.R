@@ -1253,7 +1253,8 @@ render_annotation_coverage_html <- function(cov, ids, versions, summary, locale 
 
 write_annotation_coverage_outputs <- function(result, out_dir, root = NULL,
                                               extra_manifest = list(),
-                                              locale = "en") {
+                                              locale = "en",
+                                              redaction_ctx = NULL) {
   locale <- rtrans_normalize_locale(locale)
   loc_meta <- rtrans_locale_metadata(locale)
   dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
@@ -1268,6 +1269,9 @@ write_annotation_coverage_outputs <- function(result, out_dir, root = NULL,
   data.table::fwrite(ids, tsv_ids, sep = "\t", na = "NA", quote = FALSE)
   data.table::fwrite(ver, tsv_ver, sep = "\t", na = "NA", quote = FALSE)
   html <- render_annotation_coverage_html(cov, ids, ver, result$summary, locale = locale)
+  if (exists("rtrans_redaction_html", mode = "function")) {
+    html <- rtrans_redaction_html(redaction_ctx, html)
+  }
   writeLines(html, html_path, useBytes = TRUE)
   produced <- c("annotation_coverage.tsv", "identifier_mapping.tsv",
                 "resource_versions.tsv", "annotation_coverage.html")
@@ -1297,7 +1301,10 @@ write_annotation_coverage_outputs <- function(result, out_dir, root = NULL,
         locale = loc_meta$locale,
         locale_version = loc_meta$locale_version,
         locale_catalog = loc_meta$locale_catalog,
-        localization = loc_meta$localization
+        localization = loc_meta$localization,
+        redaction = if (exists("rtrans_redaction_metadata", mode = "function")) {
+          rtrans_redaction_metadata(redaction_ctx)
+        } else NULL
       ), extra_manifest)
     )
   } else {
@@ -1319,7 +1326,10 @@ write_annotation_coverage_outputs <- function(result, out_dir, root = NULL,
       locale = loc_meta$locale,
       locale_version = loc_meta$locale_version,
       locale_catalog = loc_meta$locale_catalog,
-      localization = loc_meta$localization
+      localization = loc_meta$localization,
+      redaction = if (exists("rtrans_redaction_metadata", mode = "function")) {
+        rtrans_redaction_metadata(redaction_ctx)
+      } else NULL
     ), extra_manifest)
     jsonlite::write_json(payload, manifest_path, auto_unbox = TRUE, pretty = TRUE,
                          null = "null", na = "null")

@@ -70,6 +70,7 @@ from i18n import (  # noqa: E402
     localize_placeholders,
     resolve_locale,
 )
+from report_redaction import RedactionContext  # noqa: E402
 
 OVERVIEW_SCHEMA_VERSION = 1
 OVERVIEW_TEMPLATE_NAME = "overview_template.html"
@@ -598,7 +599,7 @@ def _normalize_family_sources(raw):
 class OverviewBuilder:
     def __init__(
         self, root, results_abs, out_abs, html_abs, config, plan_arg, options_arg, created,
-        locale=None,
+        locale=None, redaction=None, share=False, redact=False,
     ):
         self.root = root
         self.results_abs = results_abs
@@ -606,6 +607,9 @@ class OverviewBuilder:
         self.html_abs = html_abs
         self.config = config if isinstance(config, dict) else {}
         self.locale = resolve_locale(self.config, explicit=locale)
+        self.redaction = RedactionContext.from_config(
+            root, self.config, explicit=redaction, share=share, redact=redact
+        )
         self.plan_arg = plan_arg
         self.options_arg = options_arg
         self.created = created or datetime.now(timezone.utc).replace(microsecond=0).isoformat()
@@ -4710,7 +4714,13 @@ class OverviewBuilder:
         meta = locale_metadata(self.locale)
         payload.update(meta)
         payload["localization"] = meta
+        if self.redaction.enabled:
+            payload = self.redaction.redact_obj(payload)
+            self.findings = payload.get("findings") or []
+            payload["redaction"] = self.redaction.metadata()
         html_text = self._render_html(payload)
+        if self.redaction.enabled:
+            html_text = self.redaction.redact_html(html_text)
 
         self.out_abs.mkdir(parents=True, exist_ok=True)
         _clean_output_dir(self.out_abs)
@@ -4718,23 +4728,32 @@ class OverviewBuilder:
         self.html_abs.parent.mkdir(parents=True, exist_ok=True)
 
         _atomic_write_json(self.out_abs / "overview_data.json", payload, compact=True)
+        findings_payload = {
+            "schema_version": OVERVIEW_SCHEMA_VERSION,
+            "generated_at": self.created,
+            "n_findings": len(self.findings),
+            "summary": self.findings_summary,
+            "counts": self.findings_summary,
+            "findings": self.findings,
+        }
+        if self.redaction.enabled:
+            findings_payload = self.redaction.redact_obj(findings_payload)
         _atomic_write_json(
             self.out_abs / "findings.json",
-            {
-                "schema_version": OVERVIEW_SCHEMA_VERSION,
-                "generated_at": self.created,
-                "n_findings": len(self.findings),
-                "summary": self.findings_summary,
-                "counts": self.findings_summary,
-                "findings": self.findings,
-            },
+            findings_payload,
             compact=True,
         )
-        _write_tsv(self.out_abs / "findings.tsv", FINDINGS_TSV_COLUMNS, self._build_finding_rows())
+        finding_rows = self._build_finding_rows()
+        if self.redaction.enabled:
+            finding_rows = self.redaction.redact_obj(finding_rows)
+        _write_tsv(self.out_abs / "findings.tsv", FINDINGS_TSV_COLUMNS, finding_rows)
+        family_rows = self._build_family_summary_rows()
+        if self.redaction.enabled:
+            family_rows = self.redaction.redact_obj(family_rows)
         _write_tsv(
             self.out_abs / "family_summary.tsv",
             FAMILY_SUMMARY_COLUMNS,
-            self._build_family_summary_rows(),
+            family_rows,
         )
         _atomic_write_text(self.html_abs, html_text)
 
@@ -4772,6 +4791,7 @@ class OverviewBuilder:
             "locale_version": catalog_version(self.locale),
             "locale_catalog": catalog_relpath(self.locale),
             "localization": locale_metadata(self.locale),
+            "redaction": self.redaction.metadata(),
             "organism": organism_code,
             "organism_name": self.organism.get("name"),
             "organism_profile_key": self.organism.get("profile_key"),
@@ -4861,6 +4881,9 @@ def generate_overview(
     options=None,
     created=None,
     locale=None,
+    redaction=None,
+    share=False,
+    redact=False,
 ):
     """Generate the offline overview report and return ``(manifest, payload)``."""
     root = Path(root).resolve()
@@ -4884,6 +4907,9 @@ def generate_overview(
         options_arg=options,
         created=created,
         locale=locale,
+        redaction=redaction,
+        share=share,
+        redact=redact,
     )
     with locale_context(builder.locale):
         return builder.build()
@@ -4916,6 +4942,14 @@ def main(argv=None):
     parser.add_argument(
         "--locale", default=None, help="UI/report language: en (default) or ru"
     )
+    parser.add_argument(
+        "--redact", action="store_true",
+        help="Enable sensitive-metadata redaction for report copies",
+    )
+    parser.add_argument(
+        "--share", action="store_true",
+        help="Alias for --redact (shareable report mode)",
+    )
     args = parser.parse_args(argv)
     root = Path(args.root).resolve()
     config = None
@@ -4947,6 +4981,8 @@ def main(argv=None):
             config=config,
             created=args.created,
             locale=locale,
+            redact=args.redact,
+            share=args.share,
         )
     except Exception as exc:
         print(f"error: overview generation failed: {exc}", file=sys.stderr)

@@ -20,6 +20,7 @@ result = write_dashboard(
     plan=params.plan,
     options=params.options,
     locale=params.locale,
+    redaction=getattr(params, "redaction", None),
 )
 os.makedirs(os.path.dirname(params.log_file), exist_ok=True)
 with open(params.log_file, "w", encoding="utf-8", newline="\n") as _fh:

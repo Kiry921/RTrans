@@ -58,6 +58,7 @@ from i18n import (
     resolve_locale,
     t as _tr,
 )
+from report_redaction import RedactionContext
 
 GENE_LOOKUP_SCHEMA_VERSION = 1
 DEFAULT_MAX_EMBEDDED_EXPRESSION_VALUES = 500_000
@@ -3766,6 +3767,9 @@ def generate_gene_lookup(
     max_static_table_rows=DEFAULT_MAX_STATIC_TABLE_ROWS,
     split_files=False,
     locale=None,
+    redaction=None,
+    share=False,
+    redact=False,
 ):
     """Collect all gene lookup data and write the canonical output directory.
 
@@ -3782,6 +3786,9 @@ def generate_gene_lookup(
     _clean_output_dir(out_abs)
 
     config = config if isinstance(config, dict) else {}
+    redaction_ctx = RedactionContext.from_config(
+        root, config, explicit=redaction, share=share, redact=redact
+    )
     locale = resolve_locale(config, explicit=locale)
     organism = organism if isinstance(organism, dict) else {}
     if models is None:
@@ -4517,6 +4524,7 @@ def generate_gene_lookup(
         max_static_table_rows=max_static_table_rows,
         split_files=split_files,
         locale=locale,
+        redaction_ctx=redaction_ctx,
     )
 
 
@@ -4528,9 +4536,11 @@ def _finish_gene_lookup(
     gene_wgcna_rows, gene_families_rows, external_link_rows, ann, ann_cov,
     wgcna_info, families_info, source_files,
     warnings, created, embed_state, max_static_table_rows, split_files=False,
-    locale=None,
+    locale=None, redaction_ctx=None,
 ):
     locale = resolve_locale(config if isinstance(config, dict) else None, explicit=locale)
+    if redaction_ctx is None:
+        redaction_ctx = RedactionContext.from_config(root, config)
     # Build disagreement lookup from model comparison data.  We need the raw
     # disagreement rows per model/gene; reload from manifest-declared files only
     # if present (already validated once; this is a cheap in-memory re-read of
@@ -4675,18 +4685,25 @@ def _finish_gene_lookup(
     }
 
     # ---- write structured outputs -------------------------------------------
-    _write_tsv(out_abs / "gene_index.tsv", GENE_INDEX_COLUMNS, gene_index_rows)
-    _write_tsv(out_abs / "gene_aliases.tsv", GENE_ALIAS_COLUMNS, alias_rows)
-    _write_tsv(out_abs / "gene_annotations.tsv", GENE_ANNOTATION_COLUMNS, gene_annotation_rows)
-    _write_tsv(out_abs / "gene_de.tsv", GENE_DE_COLUMNS, de_rows)
-    _write_tsv(out_abs / "gene_method_agreement.tsv", GENE_AGREEMENT_COLUMNS, method_agreement_rows)
-    _write_tsv(out_abs / "method_agreement_overview.tsv", METHOD_AGREEMENT_COLUMNS, comparison_overview_rows)
-    _write_tsv(out_abs / "gene_model_status.tsv", MODEL_STATUS_COLUMNS, model_status_rows)
-    _write_tsv(out_abs / "de_method_status.tsv", DE_METHOD_STATUS_COLUMNS, de_method_status_rows)
-    _write_tsv(out_abs / "gene_expression_summary.tsv", EXPRESSION_SUMMARY_COLUMNS, expression_summary_rows)
-    _write_tsv(out_abs / "gene_wgcna.tsv", WGCNA_COLUMNS, gene_wgcna_rows)
-    _write_tsv(out_abs / "gene_families.tsv", GENE_FAMILY_COLUMNS, gene_families_rows)
-    _write_tsv(out_abs / "gene_external_links.tsv", EXTERNAL_LINK_COLUMNS, external_link_rows)
+    def _write_report_tsv(path, columns, rows):
+        if redaction_ctx.enabled:
+            rows = redaction_ctx.redact_obj(rows)
+        return _write_tsv(path, columns, rows)
+
+    _write_report_tsv(out_abs / "gene_index.tsv", GENE_INDEX_COLUMNS, gene_index_rows)
+    _write_report_tsv(out_abs / "gene_aliases.tsv", GENE_ALIAS_COLUMNS, alias_rows)
+    _write_report_tsv(out_abs / "gene_annotations.tsv", GENE_ANNOTATION_COLUMNS, gene_annotation_rows)
+    _write_report_tsv(out_abs / "gene_de.tsv", GENE_DE_COLUMNS, de_rows)
+    _write_report_tsv(out_abs / "gene_method_agreement.tsv", GENE_AGREEMENT_COLUMNS, method_agreement_rows)
+    _write_report_tsv(out_abs / "method_agreement_overview.tsv", METHOD_AGREEMENT_COLUMNS, comparison_overview_rows)
+    _write_report_tsv(out_abs / "gene_model_status.tsv", MODEL_STATUS_COLUMNS, model_status_rows)
+    _write_report_tsv(out_abs / "de_method_status.tsv", DE_METHOD_STATUS_COLUMNS, de_method_status_rows)
+    _write_report_tsv(out_abs / "gene_expression_summary.tsv", EXPRESSION_SUMMARY_COLUMNS, expression_summary_rows)
+    _write_report_tsv(out_abs / "gene_wgcna.tsv", WGCNA_COLUMNS, gene_wgcna_rows)
+    _write_report_tsv(out_abs / "gene_families.tsv", GENE_FAMILY_COLUMNS, gene_families_rows)
+    _write_report_tsv(out_abs / "gene_external_links.tsv", EXTERNAL_LINK_COLUMNS, external_link_rows)
+    if redaction_ctx.enabled:
+        data = redaction_ctx.redact_obj(data)
     _atomic_write_json(out_abs / "gene_lookup_data.json", data)
 
     output_files = [
@@ -4884,16 +4901,21 @@ def _finish_gene_lookup(
     }
     # Render HTML after manifest summary exists (it embeds status/provenance).
     manifest["files"] = output_files + ["gene_lookup.html"] + external_files
+    if redaction_ctx.enabled:
+        manifest = redaction_ctx.redact_obj(manifest)
     html_doc = render_gene_lookup_html(
         data, manifest, max_static_rows=max_static_table_rows,
         out_dir=out_abs, split_files=split_files, locale=locale,
     )
+    if redaction_ctx.enabled:
+        html_doc = redaction_ctx.redact_html(html_doc)
     _atomic_write_text(out_abs / "gene_lookup.html", html_doc)
     sizes = {}
     for rel in manifest["files"]:
         fp = out_abs / rel
         sizes[rel] = fp.stat().st_size
     manifest["file_sizes"] = sizes
+    manifest["redaction"] = redaction_ctx.metadata()
     _atomic_write_json(out_abs / "gene_lookup.manifest.json", manifest)
     return manifest, data
 
@@ -4924,6 +4946,12 @@ def main(argv=None):
     )
     parser.add_argument("--locale", default=None,
                         help="UI/report language: en (default) or ru")
+    parser.add_argument("--redaction-b64", default=None,
+                        help="Base64 JSON redaction config wrapper (from Snakemake)")
+    parser.add_argument("--redact", action="store_true",
+                        help="Enable sensitive-metadata redaction for report copies")
+    parser.add_argument("--share", action="store_true",
+                        help="Alias for --redact (shareable report mode)")
     args = parser.parse_args(argv)
     root = Path(args.root).resolve()
     config_path = Path(args.config) if args.config else root / "config" / "config.yaml"
@@ -4959,6 +4987,15 @@ def main(argv=None):
         if not results_abs.is_absolute():
             results_abs = root / results_abs
         out_dir = results_abs / "gene_lookup"
+    redaction_wrapper = None
+    if args.redaction_b64:
+        try:
+            redaction_wrapper = json.loads(
+                base64.b64decode(args.redaction_b64.encode("ascii")).decode("utf-8")
+            )
+        except Exception as exc:
+            print(f"error: cannot decode --redaction-b64: {exc}", file=sys.stderr)
+            return 1
     manifest, _data = generate_gene_lookup(
         root=root,
         results_dir=results_dir,
@@ -4969,6 +5006,9 @@ def main(argv=None):
         max_embedded_expression_values=args.max_embedded_expression_values,
         split_files=args.split_files,
         locale=resolve_locale(cfg, args.locale),
+        redaction=redaction_wrapper,
+        redact=args.redact,
+        share=args.share,
     )
     print(
         f"Gene lookup: status={manifest['status']}; genes={manifest['n_genes']}; "

@@ -864,6 +864,38 @@ def collect_warnings_and_fallbacks(root, config: dict, plan: dict,
     fallbacks: list = []
     plan = plan or {}
 
+    # Reporting redaction awareness (issue #52): explicit configured policy
+    # that is not enabled leaves local reports unredacted; warn in run manifest.
+    reporting = config.get("reporting") if isinstance(config.get("reporting"), dict) else {}
+    redaction_cfg = reporting.get("redaction") if isinstance(
+        reporting.get("redaction"), dict
+    ) else {}
+    redaction_keys = [
+        k for k in (
+            "sensitive_columns", "mask_columns", "identifier_columns",
+            "enabled", "mode", "share_mode",
+        )
+        if k in reporting or k in redaction_cfg
+    ]
+    if redaction_keys:
+        mode_val = redaction_cfg.get("mode", reporting.get("mode", "local"))
+        enabled_val = redaction_cfg.get("enabled", reporting.get("enabled"))
+        share_flag = bool(
+            (isinstance(mode_val, str) and str(mode_val).strip().lower() == "share")
+            or redaction_cfg.get("share_mode") is True
+            or reporting.get("share_mode") is True
+            or enabled_val is True
+        )
+        if not share_flag:
+            _add_warning(
+                warnings, "reporting_redaction_disabled", "reporting",
+                "reporting.redaction is configured but disabled (local mode): "
+                "generated reports remain unredacted; enable mode: share or "
+                "enabled: true before sharing report copies",
+                severity="warning",
+                mode=mode_val if isinstance(mode_val, str) else "local",
+            )
+
     # Analysis plan skip reasons.
     for sid, reason in sorted((plan.get("skip_reasons") or {}).items()):
         if isinstance(reason, dict):

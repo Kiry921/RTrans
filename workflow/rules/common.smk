@@ -35,6 +35,27 @@ def report_locale():
     """Effective UI/report locale from config (`ui.locale`/`reports.locale`/`locale`)."""
     return _resolve_locale(config)
 
+
+def reporting_redaction_config():
+    """Effective reporting/redaction policy wrapper (issue #52).
+
+    Includes the configured samples path so report generators can resolve
+    sample identifiers/sensitive metadata columns without scanning inputs.
+    """
+    reporting = config.get("reporting")
+    if not isinstance(reporting, dict):
+        reporting = {}
+    return {"reporting": reporting, "samples": config.get("samples")}
+
+
+def reporting_redaction_b64():
+    """Base64 JSON wrapper for R report scripts (`--redaction-b64`)."""
+    return base64.b64encode(
+        json.dumps(
+            reporting_redaction_config(), ensure_ascii=False, default=str
+        ).encode("utf-8")
+    ).decode("ascii")
+
 try:
     from snakemake.exceptions import WorkflowError
 except Exception:  # pragma: no cover - standalone parsing
@@ -421,7 +442,10 @@ def qc_inputs(wildcards=None):
     return {
         "samples": os.path.join(ROOT, config["samples"]),
         "config": os.path.join(ROOT, "config", "config.yaml"),
-        "scripts": script_list("step_qc.R", "common.R", "count_io.R", "count_cache.R"),
+        "scripts": script_list(
+            "step_qc.R", "common.R", "count_io.R", "count_cache.R",
+            "report_redaction.R"
+        ),
     }
 
 
@@ -458,7 +482,7 @@ def cross_model_inputs(wildcards=None):
     inputs = {
         "config": os.path.join(ROOT, "config", "config.yaml"),
         "scripts": script_list("step_cross_model.R", "cross_model.R", "common.R",
-                               "analysis_plan.py"),
+                               "analysis_plan.py", "report_redaction.R"),
     }
     for m in MODELS:
         inputs["modern_" + m["slug"]] = os.path.join(
@@ -752,7 +776,7 @@ def overview_inputs(wildcards=None):
         "plan": norm_smk_path(os.path.join(RESULTS, "analysis_plan.json")),
         "scripts": norm_smk_paths(script_list(
             "rule_overview.py", "overview.py", "overview_template.html",
-            "analysis_plan.py"
+            "analysis_plan.py", "report_redaction.py"
         )),
     }
     for m in MODELS:
@@ -796,7 +820,7 @@ def dashboard_inputs(wildcards=None):
         "config": os.path.join(ROOT, "config", "config.yaml"),
         "scripts": script_list(
             "dashboard.py", "dashboard_template.html", "analysis_plan.py",
-            "rule_dashboard.py"
+            "rule_dashboard.py", "report_redaction.py"
         ),
     }
     samples = config.get("samples")
@@ -847,7 +871,8 @@ def survival_inputs(wildcards=None):
         "config": os.path.join(ROOT, "config", "config.yaml"),
         "samples": os.path.join(ROOT, config["samples"]),
         "scripts": script_list(
-            "step_survival.R", "survival.R", "survival_metadata.py", "common.R", "count_io.R"
+            "step_survival.R", "survival.R", "survival_metadata.py", "common.R",
+            "count_io.R", "report_redaction.R"
         ),
     }
 
@@ -887,7 +912,7 @@ def time_course_inputs(wildcards=None):
         "samples": os.path.join(ROOT, config["samples"]),
         "scripts": script_list(
             "step_time_course.R", "time_course.R", "time_course_metadata.py",
-            "common.R", "count_io.R"
+            "common.R", "count_io.R", "report_redaction.R"
         ),
     }
 
@@ -924,6 +949,7 @@ def batch_sensitivity_inputs(wildcards=None):
         "scripts": norm_smk_paths(script_list(
             "step_batch_sensitivity.R", "batch_sensitivity.R",
             "batch_sensitivity_metadata.py", "common.R", "count_io.R",
+            "report_redaction.R",
         )),
     }
 
@@ -981,7 +1007,10 @@ def annotation_coverage_inputs(wildcards=None):
         "config": os.path.join(ROOT, "config", "config.yaml"),
         "organisms": os.path.join(ROOT, "workflow", "organisms.yaml"),
         "manifest": ANNOTATION_MANIFEST,
-        "scripts": script_list("step_annotation_coverage.R", "annotation_coverage.R", "common.R"),
+        "scripts": script_list(
+            "step_annotation_coverage.R", "annotation_coverage.R", "common.R",
+            "report_redaction.R"
+        ),
     }
     try:
         samples = config.get("samples")
@@ -1052,7 +1081,8 @@ def publication_inputs(wildcards=None):
     inputs = {
         "config": os.path.join(ROOT, "config", "config.yaml"),
         "scripts": norm_smk_paths(script_list(
-            "publication.py", "publication_docx.py", "analysis_plan.py"
+            "publication.py", "publication_docx.py", "analysis_plan.py",
+            "report_redaction.py"
         )),
     }
     profile_file = (ANALYSIS_PLAN.get("profile_source") or {}).get("path") or os.path.join(
