@@ -68,7 +68,17 @@ ENRICHMENT_DBS = (
 )
 ENRICHMENT_KINDS = ("classic", "trends")
 PROFILE_DBS = ("go", "kegg", "reactome", "topgo", "topgo_enriched")
-_NON_DE_MODERN_FEATURES = ("fgsea", "gsva", "ssgsea", "camera", "fry", "roast", "kegga", "goana", "plots")
+_NON_DE_MODERN_FEATURES = (
+    "fgsea",
+    "gsva",
+    "ssgsea",
+    "camera",
+    "fry",
+    "roast",
+    "kegga",
+    "goana",
+    "plots",
+)
 
 
 def _registry_de_features() -> tuple[str, ...]:
