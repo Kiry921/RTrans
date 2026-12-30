@@ -1,9 +1,11 @@
 name: rtrans-bioc-ci
 # Dedicated pinned Linux environment for the issue #8 Bioconductor
 # integration / numerical regression job (separate from the lightweight
-# r-tests environment).  Bioconductor 3.22 packages are pinned to their
-# Bioconda builds for R 4.5; update these pins deliberately and refresh
-# tests/reference/bioc/baseline.json after review.
+# r-tests environment).  Bioconductor packages are pinned to the Bioconda
+# builds for R 4.5; edgeR/limma match workflow/envs/rtrans.yaml and the
+# production lockfile (issue #74: edgeR 4.10.7 + limma 3.68.5).  Update these
+# pins deliberately, rebuild the production lockfile and refresh
+# tests/reference/bioc/baseline.json after review (docs/environment_upgrade.md).
 #
 # Quarto is pinned together with its Dart Sass/Deno/Pandoc/esbuild runtime:
 # Quarto 1.9.x themes fail with dart-sass >= 2.0 (`color.red()` removed), so
@@ -26,7 +28,7 @@ dependencies:
   - deno=2.9.8
   - pandoc=3.10
   - esbuild=0.28.1
-  # --- R / Bioconductor 3.22 (R 4.5) ----------------------------------------
+  # --- R / Bioconductor (R 4.5) ---------------------------------------------
   - r-base=4.5.3
   - r-data.table
   - r-ggplot2
@@ -42,6 +44,6 @@ dependencies:
   # DESeq2 + apeglm, limma/edgeR, WGCNA (r-wgcna is the Bioconda package name)
   - bioconductor-deseq2=1.50.2
   - bioconductor-apeglm=1.32.0
-  - bioconductor-limma=3.66.0
-  - bioconductor-edger=4.8.2
+  - bioconductor-limma=3.68.5
+  - bioconductor-edger=4.10.7
   - r-wgcna=1.74

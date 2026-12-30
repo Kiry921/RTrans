@@ -26,7 +26,7 @@ RTrans runs on Linux (Snakemake is not natively supported on Windows). Use
 
 | Environment | Purpose | File |
 | --- | --- | --- |
-| Production | R 4.5 / Bioconductor 3.22 / Snakemake 9 workflow | `workflow/envs/rtrans.yaml` with explicit linux-64 lockfile `workflow/envs/rtrans.lock.linux-64.txt` |
+| Production | R 4.5 / edgeR 4.10.7 + limma 3.68.5 / Snakemake 9 workflow | `workflow/envs/rtrans.yaml` with explicit linux-64 lockfile `workflow/envs/rtrans.lock.linux-64.txt` |
 | Bioconductor CI | pinned integration tests, DESeq2/apeglm, WGCNA, Quarto | `workflow/envs/rtrans-bioc-ci.yaml` |
 | Offline e2e CI | minimal pinned environment for the offline `ci_smoke` fixture | `workflow/envs/rtrans-e2e-ci.yaml` |
 
@@ -42,7 +42,9 @@ export PATH="$HOME/envs/rtrans/bin:$PATH"
 lockfile agree; CI also runs a lockfile-based offline e2e job. If access to
 `bioconductor.org` is slow, create the environment from the specification with
 `BIOCONDUCTOR_MIRROR=https://bioconductor.posit.co` and rebuild the lockfile
-only after an intentional dependency change. Python utilities require Python
+only after an intentional dependency change. The supported edgeR/limma pair,
+clean lockfile rebuild and baseline-refresh procedure are documented in
+[docs/environment_upgrade.md](environment_upgrade.md) (#74). Python utilities require Python
 3.12 with `pyyaml`, `openpyxl`, `pandas`, `jsonschema`, `xlsxwriter` (plus
 `ruff`, `mypy`, `coverage` for local checks).
 

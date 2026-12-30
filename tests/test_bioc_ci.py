@@ -109,8 +109,8 @@ class BiocCiWiringTests(unittest.TestCase):
             "r-base=4.5.3",
             "bioconductor-deseq2=1.50.2",
             "bioconductor-apeglm=1.32.0",
-            "bioconductor-limma=3.66.0",
-            "bioconductor-edger=4.8.2",
+            "bioconductor-limma=3.68.5",
+            "bioconductor-edger=4.10.7",
             "r-wgcna=1.74",
             "quarto=1.11.9",
             "dart-sass=1.101.0",
@@ -118,6 +118,28 @@ class BiocCiWiringTests(unittest.TestCase):
             "r-rmarkdown=2.32",
         ):
             self.assertIn(pin, joined)
+
+    def test_production_env_and_lockfile_share_edgeR_limma_pair(self):
+        """Issue #74: production spec, lockfile and Bioc CI pin the same pair."""
+        prod = yaml.safe_load(
+            (ROOT / "workflow" / "envs" / "rtrans.yaml").read_text(encoding="utf-8")
+        )
+        prod_joined = "\n".join(map(str, prod["dependencies"]))
+        self.assertIn("bioconductor-edger=4.10.7", prod_joined)
+        self.assertIn("bioconductor-limma=3.68.5", prod_joined)
+        lock_text = (
+            ROOT / "workflow" / "envs" / "rtrans.lock.linux-64.txt"
+        ).read_text(encoding="utf-8")
+        self.assertIn("bioconductor-edger-4.10.7-", lock_text)
+        self.assertIn("bioconductor-limma-3.68.5-", lock_text)
+        # Compatibility wrapper documents/uses normLibSizes with an explicit
+        # guarded fallback for older edgeR builds.
+        shared = (ROOT / "workflow" / "scripts" / "modern_de_shared.R").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("modern_de_norm_lib_sizes", shared)
+        self.assertIn("normLibSizes", shared)
+        self.assertIn("calcNormFactors", shared)
 
 
 class BiocFixtureAndBaselineTests(unittest.TestCase):

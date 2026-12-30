@@ -155,7 +155,8 @@ simulated blocks; `enrichplot` `gsea_status` is the explicit label
 `skipped (not applicable for organism)`; model and summary HTML reports
 contain `DESeq2 + apeglm`, `limma-voom` and `limma-trend` and no fallback note.
 
-The CI lockfile pins slightly different patch versions (`edgeR 4.8.2`,
-`limma 3.66.0`); the pinned CI job must confirm the same verifier contract on
-GitHub Actions (no timing numbers are fabricated here).  These synthetic
-fixture timings do not change scheduling resource defaults.
+The production spec/lockfile and `rtrans-bioc-ci.yaml` now pin the same
+edgeR 4.10.7 / limma 3.68.5 pair (issue #74; see
+`docs/environment_upgrade.md`), so the pinned CI job tests the same estimator
+stack; timing numbers are not fabricated here.  These synthetic fixture timings
+do not change scheduling resource defaults.

@@ -64,9 +64,11 @@ dependencies:
   - r-knitr
   - r-chemometrics
   # --- Bioconductor ----------------------------------------------------------
-  - bioconductor-edger
+  # edgeR/limma are explicitly paired so a lockfile rebuild cannot silently
+  # select an older edgeR (see docs/environment_upgrade.md and issue #74).
+  - bioconductor-edger=4.10.7
   - bioconductor-deseq2
-  - bioconductor-limma
+  - bioconductor-limma=3.68.5
   - bioconductor-apeglm
   - bioconductor-clusterprofiler
   - bioconductor-enrichplot

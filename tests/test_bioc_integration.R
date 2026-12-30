@@ -444,6 +444,24 @@ run_suite <- function() {
   assert_true(identical(sh$output_file, "de_deseq2_apeglm.tsv"), "apeglm output file recorded")
   assert_true(identical(m$deseq2_output_file, "de_deseq2_apeglm.tsv"), "deseq2_output_file recorded")
   assert_true(as.numeric(sh$coefficient_sign) == 1, "forward coefficient sign is +1")
+  # Issue #74: edgeR/limma versions and normalization API recorded accurately.
+  expected_edge_version <- as.character(utils::packageVersion("edgeR"))
+  expected_limma_version <- as.character(utils::packageVersion("limma"))
+  assert_true(is.list(m$software_versions), "modern_de manifest records software_versions")
+  assert_true(identical(as.character(m$software_versions$edgeR$version), expected_edge_version),
+              "manifest records installed edgeR version")
+  assert_true(identical(as.character(m$software_versions$limma$version), expected_limma_version),
+              "manifest records installed limma version")
+  norm_info <- m$limma_normalization
+  expected_norm_fn <- if ("normLibSizes" %in% getNamespaceExports("edgeR")) {
+    "normLibSizes"
+  } else {
+    "calcNormFactors"
+  }
+  assert_true(is.list(norm_info), "manifest records limma/edgeR normalization metadata")
+  assert_true(identical(norm_info$method, "TMM"), "normalization method TMM recorded")
+  assert_true(identical(norm_info$function_name, expected_norm_fn),
+              "normalization function matches installed edgeR API")
   assert_manifest_files(manifest_path, m, "forward modern_de")
 
   de_d <- read_tsv(file.path(modern_dir, "de_deseq2_apeglm.tsv"))

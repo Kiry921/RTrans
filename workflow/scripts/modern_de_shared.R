@@ -119,6 +119,39 @@ modern_de_require_stage_packages <- function(pkgs, stage) {
   invisible(TRUE)
 }
 
+# Package provenance recorded in modern_de stage/final manifests (issue #74).
+modern_de_package_info <- function(pkg) {
+  if (!requireNamespace(pkg, quietly = TRUE)) {
+    return(list(status = "not_installed", version = NA_character_))
+  }
+  list(status = "available",
+       version = as.character(utils::packageVersion(pkg)))
+}
+
+modern_de_package_versions <- function(
+    pkgs = c("edgeR", "limma", "DESeq2", "apeglm", "fgsea", "GSVA")) {
+  out <- lapply(unique(as.character(pkgs)), modern_de_package_info)
+  names(out) <- unique(as.character(pkgs))
+  out
+}
+
+# edgeR 4.10 renamed calcNormFactors() to normLibSizes(); keep a guarded
+# fallback for older supported edgeR builds (issue #74).
+modern_de_edger_norm_function <- function() {
+  if (!requireNamespace("edgeR", quietly = TRUE)) {
+    stop("Package edgeR is required for modern_de normalization", call. = FALSE)
+  }
+  if ("normLibSizes" %in% getNamespaceExports("edgeR")) "normLibSizes" else "calcNormFactors"
+}
+
+modern_de_norm_lib_sizes <- function(dge, method = "TMM") {
+  if (identical(modern_de_edger_norm_function(), "normLibSizes")) {
+    edgeR::normLibSizes(dge, method = method)
+  } else {
+    edgeR::calcNormFactors(dge, method = method)
+  }
+}
+
 modern_de_save_state <- function(state_dir, stage, state) {
   dir.create(state_dir, recursive = TRUE, showWarnings = FALSE)
   saveRDS(state, modern_de_state_path(state_dir, stage))

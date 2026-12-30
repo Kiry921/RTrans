@@ -30,6 +30,7 @@ pipeline (kept in `legacy/` as a reference implementation).
 | [docs/qc_sex_swap.md](docs/qc_sex_swap.md) | users | opt-in sex-marker and sample-identity/duplicate-expression QC diagnostics (#46) |
 | [docs/architecture_refactor.md](docs/architecture_refactor.md) | developers | package decomposition, shared cache adapter parity and ratchet policy (#57) |
 | [docs/power_validation.md](docs/power_validation.md), [docs/featurecounts_validation.md](docs/featurecounts_validation.md) | reviewers | realistic/offline validation for power analysis and featureCounts import (#58); see also `docs/validation/` |
+| [docs/environment_upgrade.md](docs/environment_upgrade.md) | developers | pinned edgeR 4.10.7 / limma 3.68.5 pair, clean lockfile rebuild and baseline refresh procedure (#74) |
 | [docs/developer_architecture.md](docs/developer_architecture.md) | developers | architecture, contracts, testing/CI and migration summary (English) |
 | [docs/architecture.md](docs/architecture.md) | developers (RU) | detailed Russian migration journal, audits and implementation evidence |
 | [docs/feasibility/README.md](docs/feasibility/README.md) | reviewers | feasibility-only scoping notes for alternative splicing (#25) and multi-omics (#26) |

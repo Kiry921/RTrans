@@ -45,6 +45,9 @@ modern_de_de_stage <- function(ctx, design_state) {
   deseq2_shrinkage <- NULL
   deseq2_output_file <- NULL
   two_sample_groups <- NULL
+  limma_normalization <- NULL
+  software_versions <- modern_de_package_versions(
+    c("DESeq2", "apeglm", "limma", "edgeR", "fgsea", "GSVA"))
 
   # ---- two-sample descriptive log2FC (no replicates: no p-values) -------------
   two_sample_de <- NULL
@@ -291,7 +294,15 @@ modern_de_de_stage <- function(ctx, design_state) {
   if ((has_feature("limma_voom") || has_feature("limma_trend")) && !two_sample_mode) {
     suppressPackageStartupMessages({ library(limma); library(edgeR) })
     dge <- DGEList(counts = counts_nz)
-    dge <- calcNormFactors(dge, method = "TMM")
+    norm_fn <- modern_de_edger_norm_function()
+    dge <- modern_de_norm_lib_sizes(dge, method = "TMM")
+    limma_normalization <- list(
+      method = "TMM",
+      function_name = norm_fn,
+      edgeR_version = software_versions$edgeR$version,
+      limma_version = software_versions$limma$version,
+      legacy_fallback = !identical(norm_fn, "normLibSizes")
+    )
     limma_effect_label <- if (!is.null(contrast_info)) {
       paste0(contrast_info$factor, ":", contrast_info$numerator, "_vs_", contrast_info$denominator)
     } else coef_col
@@ -350,6 +361,8 @@ modern_de_de_stage <- function(ctx, design_state) {
     deseq2_contrast_used = deseq2_contrast_used,
     deseq2_shrinkage = deseq2_shrinkage,
     deseq2_output_file = deseq2_output_file,
+    limma_normalization = limma_normalization,
+    software_versions = software_versions,
     two_sample_groups = two_sample_groups,
     effect_description = effect_description,
     status = status
@@ -367,6 +380,8 @@ modern_de_de_stage <- function(ctx, design_state) {
       deseq2_contrast = if (!is.null(deseq2_contrast_used)) as.list(deseq2_contrast_used) else NA_character_,
       deseq2_output_file = if (!is.null(deseq2_output_file)) deseq2_output_file else NA_character_,
       deseq2_shrinkage = if (!is.null(deseq2_shrinkage)) deseq2_shrinkage else NA_character_,
+      limma_normalization = if (!is.null(limma_normalization)) limma_normalization else NA_character_,
+      software_versions = software_versions,
       two_sample_groups = if (!is.null(two_sample_groups)) two_sample_groups else NA_character_
     )
   )

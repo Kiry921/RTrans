@@ -243,6 +243,7 @@ of issues and outcomes:
 | #57 | Shared `rtrans_core.cache` adapter for `bin/rtrans.py cache`, decomposition into `rtrans_cli/` + `*_lib/` packages with shims, expanded mypy/coverage/format ratchets | `docs/architecture_refactor.md`, `tests/test_cache_parity.py` |
 | #58 | Realistic/offline validation artifacts for time-course vs limma-trend, power vs independent references, and featureCounts adapter edge cases (experimental/pending review) | `docs/power_validation.md`, `docs/featurecounts_validation.md`, `docs/validation/` |
 | #59 | Adaptive `counts.cache: auto` policy (below `counts.cache_auto_max_bytes` direct validated read with `bypassed`/`auto_policy`), benchmarks and migration guidance preserving explicit `on`/`off`/locks/integrity | `docs/cache_management.md`, `benchmarks/baselines/counts_cache_auto_policy.yaml` |
+| #74 | Synchronized edgeR 4.10.7 / limma 3.68.5 pins across production spec, clean explicit lockfile and Bioc CI; `normLibSizes()` with guarded `calcNormFactors()` fallback; recorded package/normalization provenance in manifests | `docs/environment_upgrade.md`, `tests/test_bioc_ci.py`, `tests/test_bioc_integration.R` |
 
 Where a journal entry is not present in `docs/architecture.md`, the issue
 implementation and tests in the repository are authoritative; the journal is

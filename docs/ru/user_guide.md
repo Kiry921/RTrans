@@ -29,7 +29,7 @@ Snakemake и современный стек R/Bioconductor.
 - Linux (разработка и запуск — на сервере `eimb2`; Snakemake под Windows нативно
   не работает).
 - [micromamba](https://mamba.readthedocs.io/) или conda/mamba для окружения из
-  `workflow/envs/rtrans.yaml` (R 4.5, Bioconductor 3.22, Snakemake 9);
+  `workflow/envs/rtrans.yaml` (R 4.5, edgeR 4.10.7 + limma 3.68.5, Snakemake 9);
   точные linux-64 сборки закреплены explicit-lockfile
   `workflow/envs/rtrans.lock.linux-64.txt` (проверяется
   `python bin/check_env_lock.py`, используется в CI-джобе `lockfile-e2e` и
@@ -56,7 +56,7 @@ micromamba create -y -p /local/klimovKA/envs/rtrans -f workflow/envs/rtrans.lock
 python bin/check_env_lock.py
 # Обновление lockfile после намеренного изменения workflow/envs/rtrans.yaml:
 #   micromamba create -y -p /tmp/rtrans-lock -f workflow/envs/rtrans.yaml
-#   micromamba list -p /tmp/rtrans-lock --explicit > workflow/envs/rtrans.lock.linux-64.txt
+#   { printf '# platform: linux-64\n@EXPLICIT\n'; micromamba list -p /tmp/rtrans-lock --explicit | grep '^https://'; } > workflow/envs/rtrans.lock.linux-64.txt
 #   python bin/check_env_lock.py
 # При медленном доступе к bioconductor.org:
 #   BIOCONDUCTOR_MIRROR=https://bioconductor.posit.co micromamba create ...
