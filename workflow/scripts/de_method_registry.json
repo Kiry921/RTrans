@@ -16,7 +16,8 @@
     "de_uncertainty": [
       "deseq2_apeglm",
       "limma_voom",
-      "limma_trend"
+      "limma_trend",
+      "edger_ql"
     ]
   },
   "methods": {

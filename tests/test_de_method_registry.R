@@ -85,7 +85,7 @@ assert_equal(de_registry_consumer_keys("gene_panels", root = root),
              c("deseq2_apeglm", "limma_voom", "limma_trend"),
              "gene_panels consumer subset")
 assert_equal(de_registry_consumer_keys("de_uncertainty", root = root),
-             c("deseq2_apeglm", "limma_voom", "limma_trend"),
+             c("deseq2_apeglm", "limma_voom", "limma_trend", "edger_ql"),
              "de_uncertainty consumer subset")
 
 # ---- R consumer: de_comparison.R ------------------------------------------

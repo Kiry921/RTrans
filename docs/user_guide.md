@@ -332,10 +332,13 @@ models:
   paired: true
 ```
 
-Subjects are categorical **fixed effects** (blocking); random effects and
-correlated blocking (e.g. limma `duplicateCorrelation`, mixed models) are not
-implemented and rejected. Paired contrasts estimate within-subject effects;
-subject terms cannot be the tested coefficient/contrast. Unbalanced/missing
+Subjects are categorical **fixed effects** (blocking) in the primary models;
+random/mixed effects are not part of `modern_de` and `subject_effect` other than
+`fixed` is rejected. An opt-in `robustness.correlated_subject_sensitivity: true`
+path provides an explicitly labelled limma `duplicateCorrelation` +
+correlated-block sensitivity diagnostic alongside fixed effects (with guards and
+a documented different, population-level estimand). Paired contrasts estimate
+within-subject effects; subject terms cannot be the tested coefficient/contrast. Unbalanced/missing
 pairs are handled on complete predictor rows, duplicates in a subject ×
 condition cell are preserved and flagged, and rank-deficient/non-estimable
 designs fail explicitly. `paired: true` requires the subject column in the

@@ -575,7 +575,12 @@ def _validate_advanced_steps_config(config):
             "min_targets", "top_targets", "min_correlation",
         },
         "contrast_meta": {"contrast_groups", "padj_threshold", "lfc_threshold"},
-        "robustness": {"models", "padj_threshold", "lfc_threshold", "surrogate_pcs", "max_models"},
+        "robustness": {
+            "models", "padj_threshold", "lfc_threshold", "surrogate_pcs",
+            "max_models", "edger_ql_loo", "edger_ql_max_loo_samples",
+            "voom_sample_weights", "correlated_subject_sensitivity",
+            "paired_correlated_min_subjects",
+        },
         "isoform_dtu": {"transcript_counts", "bam_dir", "annotation_gff3", "cores", "models", "padj_threshold", "lfc_threshold"},
         "external_validation": {"shared_db", "reference_species", "replication_tables"},
         "reporting_checklist": set(),
@@ -599,11 +604,20 @@ def _validate_advanced_steps_config(config):
                     errors.append(f"`{sid}.{key}` must be between 0 and 1")
                 elif key == "lfc_threshold" and val < 0:
                     errors.append(f"`{sid}.{key}` must be >= 0")
-        for key in ("max_terms", "min_leading_edge", "min_targets", "top_targets", "surrogate_pcs", "max_models", "cores"):
+        for key in ("max_terms", "min_leading_edge", "min_targets", "top_targets", "surrogate_pcs", "max_models", "cores",
+                    "edger_ql_max_loo_samples", "paired_correlated_min_subjects"):
             if key in sec:
                 val = sec[key]
-                if isinstance(val, bool) or not isinstance(val, int) or val < 0:
-                    errors.append(f"`{sid}.{key}` must be an integer >= 0")
+                min_val = 0
+                if key == "edger_ql_max_loo_samples":
+                    min_val = 4
+                elif key == "paired_correlated_min_subjects":
+                    min_val = 2
+                if isinstance(val, bool) or not isinstance(val, int) or val < min_val:
+                    errors.append(f"`{sid}.{key}` must be an integer >= {min_val}")
+        for key in ("edger_ql_loo", "voom_sample_weights", "correlated_subject_sensitivity"):
+            if key in sec and not isinstance(sec[key], bool):
+                errors.append(f"`{sid}.{key}` must be a boolean")
         for key in ("padj_thresholds", "lfc_thresholds"):
             if key in sec:
                 val = sec[key]

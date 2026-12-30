@@ -117,6 +117,11 @@ class AdvancedPythonStepsTests(unittest.TestCase):
             self.assertTrue(rows)
             self.assertTrue(any(r["ci_primary_low"] != "NA" for r in rows))
             self.assertTrue(any(r["consensus"] == "all3" for r in rows))
+            self.assertIn("n_methods_available", rows[0])
+            self.assertEqual(rows[0]["n_methods_available"], "3")
+            self.assertIn("edger_ql", m["method_keys"])
+            self.assertEqual(m["method_uncertainty"]["edger_ql"]["ci_computed"], False)
+            self.assertTrue(any("edgeR QL CI is not computed" in note for note in m["notes"]))
 
             m, out = adv.generate_enrichment_modules(root, results, config=cfg)
             self.assertEqual(m["step"], "enrichment_modules")
@@ -295,6 +300,91 @@ class AdvancedPythonStepsTests(unittest.TestCase):
                 "evidence_level",
             ):
                 self.assertIn(col, header)
+
+    def test_de_uncertainty_edger_ql_columns_na_ci_and_dynamic_consensus(self):
+        with tempfile.TemporaryDirectory() as td:
+            root, config_path, results = _add_advanced_fixture(td)
+            cfg = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+            slug = "org_a_vs_control"
+            mdir = results / "models" / slug / "modern"
+            with open(mdir / "de_limma_voom.tsv", encoding="utf-8") as fh:
+                voom_rows = list(csv.DictReader(fh, delimiter="\t"))
+            header = ["gene_id", "logFC", "logCPM", "F", "pvalue", "padj", "symbol"]
+            out_rows = []
+            for r in voom_rows:
+                padj = float(r["padj"])
+                # explicit one-method disagreement for G1 (edger non-significant
+                # while the other three are significant) -> 3 of 4 majority.
+                if r["gene_id"] == "G1":
+                    padj = 0.5
+                out_rows.append([
+                    r["gene_id"], r["logFC"], "5.0", "12.5",
+                    str(min(1.0, padj * 2)), str(padj), r.get("symbol", r["gene_id"]),
+                ])
+            _write(mdir / "de_edger_ql.tsv", _tsv(header, out_rows))
+            man_path = mdir / "modern_de.manifest.json"
+            man = json.loads(man_path.read_text(encoding="utf-8"))
+            files = list(man.get("files") or [])
+            if "de_edger_ql.tsv" not in files:
+                files.append("de_edger_ql.tsv")
+            man["files"] = files
+            man["de_methods_run"] = ["deseq2", "limma_voom", "limma_trend", "edger_ql"]
+            man["n_samples_used"] = 6
+            man["design_columns"] = ["(Intercept)", "ConditionA"]
+            _write(man_path, json.dumps(man))
+
+            m, out = adv.generate_de_uncertainty(root, results, config=cfg)
+            self.assertEqual(m["status"], "ok", m["status_detail"])
+            self.assertIn("edger_ql", m["method_keys"])
+            self.assertEqual(m["method_uncertainty"]["edger_ql"]["ci_computed"], False)
+            by_model = {b["model_slug"]: b for b in m["methods_by_model"]}
+            self.assertEqual(by_model[slug]["n_available"], 4)
+            self.assertIn("edger_ql", by_model[slug]["available"])
+            self.assertEqual(by_model["org_b_vs_control"]["n_available"], 3)
+            missing_b = {
+                item["method"]: item
+                for item in by_model["org_b_vs_control"]["missing_or_skipped"]
+            }
+            self.assertEqual(missing_b["edger_ql"]["status"], "not_declared")
+            self.assertIn("reason", missing_b["edger_ql"])
+            with gzip.open(out / "de_uncertainty.tsv.gz", "rt", encoding="utf-8") as fh:
+                reader = csv.DictReader(fh, delimiter="\t")
+                header_row = reader.fieldnames
+                rows = list(reader)
+            for col in (
+                "log2FC_edger_ql", "ci_low_edger_ql", "ci_high_edger_ql",
+                "padj_edger_ql", "sig_edger_ql", "pvalue_edger_ql",
+                "stat_edger_ql", "F_edger_ql", "logCPM_edger_ql",
+                "n_methods_available", "methods_available", "ci_primary_method",
+            ):
+                self.assertIn(col, header_row)
+            org_a = [r for r in rows if r["model_slug"] == slug]
+            self.assertTrue(org_a)
+            self.assertTrue(all(r["n_methods_available"] == "4" for r in org_a))
+            self.assertTrue(all(r["methods_available"].endswith("edger_ql") for r in org_a))
+            self.assertTrue(all(r["ci_low_edger_ql"] == "NA" for r in org_a))
+            self.assertTrue(all(r["ci_high_edger_ql"] == "NA" for r in org_a))
+            self.assertTrue(all(r["F_edger_ql"] != "NA" for r in org_a))
+            self.assertTrue(all(r["logCPM_edger_ql"] != "NA" for r in org_a))
+            self.assertTrue(any(r["consensus"] == "all4" for r in org_a))
+            self.assertTrue(any(r["consensus"] == "majority3" for r in org_a))
+            org_b = [r for r in rows if r["model_slug"] == "org_b_vs_control"]
+            self.assertTrue(org_b)
+            self.assertTrue(all(r["n_methods_available"] == "3" for r in org_b))
+            self.assertTrue(
+                any(r["consensus"] in ("all3", "majority2", "any", "none") for r in org_b)
+            )
+            with open(out / "de_uncertainty_summary.tsv", encoding="utf-8") as fh:
+                summary = list(csv.DictReader(fh, delimiter="\t"))
+            methods_a = {r["method"] for r in summary if r["model_slug"] == slug}
+            self.assertIn("edger_ql", methods_a)
+            self.assertIn("deseq2_apeglm", methods_a)
+            self.assertIn("all4", methods_a)
+            self.assertIn("majority3", methods_a)
+            self.assertTrue(any(
+                r["method"] == "majority3" and int(r["n_significant"]) >= 1
+                for r in summary if r["model_slug"] == slug
+            ))
 
     def test_derive_status_precedence_and_warning_severity(self):
         info = adv._warn("note", "info only", severity="info")

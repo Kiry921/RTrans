@@ -97,7 +97,15 @@ class AdvancedStepsWiringTests(unittest.TestCase):
             "max_targets_per_tf": 500,
         }
         cfg_ok["contrast_meta"] = {"contrast_groups": {"org": ["m1c_vs_m1b"]}}
-        cfg_ok["robustness"] = {"models": "all", "surrogate_pcs": 2}
+        cfg_ok["robustness"] = {
+            "models": "all",
+            "surrogate_pcs": 2,
+            "edger_ql_loo": True,
+            "edger_ql_max_loo_samples": 12,
+            "voom_sample_weights": False,
+            "correlated_subject_sensitivity": True,
+            "paired_correlated_min_subjects": 3,
+        }
         cfg_ok["isoform_dtu"] = {"transcript_counts": None, "models": ["m1c_vs_m1b"]}
         cfg_ok["external_validation"] = {"reference_species": ["medicago", "arabidopsis"]}
         cfg_ok["reporting_checklist"] = {}
@@ -111,6 +119,14 @@ class AdvancedStepsWiringTests(unittest.TestCase):
         with self.assertRaises(ValueError) as ctx:
             validate_workflow_config(bad, ROOT)
         self.assertIn("steps.de_uncertainty", str(ctx.exception))
+        bad = copy.deepcopy(cfg)
+        bad["robustness"] = {"edger_ql_loo": "yes"}
+        with self.assertRaises(ValueError):
+            validate_workflow_config(bad, ROOT)
+        bad = copy.deepcopy(cfg)
+        bad["robustness"] = {"edger_ql_max_loo_samples": 2}
+        with self.assertRaises(ValueError):
+            validate_workflow_config(bad, ROOT)
         snake = (ROOT / "Snakefile").read_text(encoding="utf-8")
         self.assertIn('workflow", "rules", "advanced_steps.smk"', snake)
         self.assertIn("rule advanced_all:", snake)

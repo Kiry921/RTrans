@@ -88,6 +88,10 @@ assert_true(identical(res_ok$cfg$effect$factor, "Condition"), "effect factor par
 assert_true(identical(res_ok$cfg$batch_columns, "Batch"), "batch columns parsed")
 assert_true(isFALSE(res_ok$cfg$surrogates$enabled), "surrogates disabled by default")
 assert_true(res_ok$cfg$min_samples == 6L, "min_samples default/override")
+assert_true(identical(res_ok$cfg$count_model, "none"), "count_model disabled by default")
+res_cm <- bs_resolve_config(modifyList(cfg_ok, list(count_model = "edgeR_ql")))
+assert_true(isTRUE(res_cm$ok), paste("valid count_model rejected:", paste(res_cm$errors, collapse = "; ")))
+assert_true(identical(res_cm$cfg$count_model, "edgeR_ql"), "count_model edgeR_ql parsed")
 
 bad_cfg <- function(mut) {
   mut(cfg_ok)
@@ -104,7 +108,8 @@ cases <- list(
   same_num_den = list(bad_cfg(function(x) { x$effect$denominator <- "treatment"; x }), "must differ"),
   padj_zero = list(bad_cfg(function(x) { x$padj_threshold <- 0; x }), "padj_threshold"),
   min_samples_low = list(bad_cfg(function(x) { x$min_samples <- 2L; x }), "min_samples"),
-  missing_frac_one = list(bad_cfg(function(x) { x$max_missing_fraction <- 1; x }), "max_missing_fraction")
+  missing_frac_one = list(bad_cfg(function(x) { x$max_missing_fraction <- 1; x }), "max_missing_fraction"),
+  invalid_count_model = list(bad_cfg(function(x) { x$count_model <- "magic"; x }), "count_model")
 )
 for (nm in names(cases)) {
   res <- bs_resolve_config(cases[[nm]][[1]])
@@ -457,6 +462,102 @@ if (requireNamespace("sva", quietly = TRUE)) {
   sv2 <- read_tsv(file.path(run_sva2$out, "batch_sensitivity_surrogates.tsv"))
   assert_true(nrow(sv1) == nrow(sv2) && max(abs(sv1$loading - sv2$loading)) < 1e-8,
               "sva surrogate loadings reproducible with fixed seed")
+}
+
+# ---- 8. opt-in count/QL (edgeR QL) sensitivity model (issue #80) -----------
+bs_count <- modifyList(bs_unconf, list(count_model = "edgeR_ql"))
+run_count <- run_batch(work, "count_ql", unconf_samples_file, counts_unconf, bs_count)
+assert_true(run_count$status == 0, paste("count model run failed:", run_count$log))
+man_cnt <- read_manifest(run_count)
+assert_true(identical(man_cnt$count_model$requested, "edgeR_ql"),
+            "manifest records count_model requested=edgeR_ql")
+assert_true(isTRUE(man_cnt$count_model$exploratory), "count model marked exploratory")
+assert_true(isFALSE(man_cnt$counts_modified), "count model never modifies counts")
+for (f in c("batch_sensitivity_count_design.tsv",
+            "batch_sensitivity_count_summary.tsv",
+            "batch_sensitivity_count_genes.tsv")) {
+  assert_true(file.exists(file.path(run_count$out, f)),
+              paste("missing count model output:", f))
+}
+# OLS outputs preserved unchanged alongside separate count outputs
+genes_ols_cnt <- read_tsv(file.path(run_count$out, "batch_sensitivity_genes.tsv"))
+assert_true(setequal(unique(genes_ols_cnt$model),
+                     c("unadjusted", "known_batch", "surrogate", "batch_surrogate")),
+            "OLS gene models preserved with count_model enabled")
+summary_ols_cnt <- read_tsv(file.path(run_count$out, "batch_sensitivity_summary.tsv"))
+assert_true(nrow(summary_ols_cnt) == 4L, "OLS summary unchanged with count_model enabled")
+cnt_design <- read_tsv(file.path(run_count$out, "batch_sensitivity_count_design.tsv"))
+assert_true(identical(cnt_design$model,
+                      c("unadjusted", "known_batch", "surrogate", "batch_surrogate")),
+            "count design has same four models")
+cnt_summary <- read_tsv(file.path(run_count$out, "batch_sensitivity_count_summary.tsv"))
+assert_true(nrow(cnt_summary) == 4L, "count summary has four model rows")
+diag_cnt <- read_tsv(file.path(run_count$out, "batch_sensitivity_diagnostics.tsv"))
+methods_cnt <- read_tsv(file.path(run_count$out, "batch_sensitivity_methods.tsv"))
+assert_true(any(methods_cnt$key == "count_model"), "methods table documents count_model")
+html_cnt <- paste(readLines(file.path(run_count$out, "batch_sensitivity.html"), warn = FALSE),
+                  collapse = "\n")
+assert_true(grepl("Count/QL sensitivity model", html_cnt, fixed = TRUE),
+            "HTML includes count/QL sensitivity section")
+assert_true(grepl("batch_sensitivity_count_genes.tsv", html_cnt, fixed = TRUE),
+            "HTML references count genes TSV")
+if (requireNamespace("edgeR", quietly = TRUE)) {
+  assert_true(identical(man_cnt$count_model$status, "ok"),
+              paste("count model status ok:", man_cnt$count_model$status))
+  assert_true(nzchar(man_cnt$count_model$package_version),
+              "edgeR version recorded in count_model manifest")
+  assert_true(as.integer(man_cnt$count_model$n_models_fitted) == 4L,
+              "all four count models fitted")
+  assert_true(all(cnt_design$status == "ok"),
+              paste("count designs ok:", paste(cnt_design$status, collapse = ",")))
+  assert_true(all(cnt_design$n_genes_tested == n_genes),
+              "count model tests all genes")
+  cnt_genes <- read_tsv(file.path(run_count$out, "batch_sensitivity_count_genes.tsv"))
+  assert_true(all(c("model", "gene_id", "log2FC", "logCPM", "F", "pvalue",
+                    "padj", "significant", "status", "note") %in% names(cnt_genes)),
+              "count genes table columns")
+  assert_true(setequal(unique(cnt_genes$model),
+                       c("unadjusted", "known_batch", "surrogate", "batch_surrogate")),
+              "count genes table covers four models")
+  assert_true(any(cnt_genes$significant %in% TRUE),
+              "edgeR QL count sensitivity finds significant genes")
+  row_c <- cnt_genes[cnt_genes$model == "unadjusted" & cnt_genes$gene_id == genes[1], ,
+                     drop = FALSE]
+  assert_true(nrow(row_c) == 1L && row_c$log2FC > 0.5,
+              "edgeR QL recovers true positive effect direction")
+  kb_c <- cnt_summary[cnt_summary$model == "known_batch", , drop = FALSE]
+  assert_true(identical(kb_c$status, "ok") && is.finite(kb_c$lfc_pearson),
+              "count summary compares known_batch vs unadjusted baseline")
+  assert_true(any(diag_cnt$code == "count_model_edgeR_ql"),
+              "count model diagnostic recorded")
+  # confounded design: known_batch not estimable -> explicit rank_deficient, no fallback
+  run_count_conf <- run_batch(work, "count_conf", conf_samples_file, counts_conf,
+                              modifyList(bs_conf, list(count_model = "edgeR_ql")))
+  assert_true(run_count_conf$status == 0, paste("count conf run failed:", run_count_conf$log))
+  man_cc <- read_manifest(run_count_conf)
+  cd_cc <- read_tsv(file.path(run_count_conf$out, "batch_sensitivity_count_design.tsv"))
+  assert_true(identical(cd_cc$status[cd_cc$model == "known_batch"], "rank_deficient"),
+              "confounded count model known_batch explicitly rank_deficient")
+  assert_true(as.integer(cd_cc$n_genes_tested[cd_cc$model == "known_batch"]) == 0L,
+              "confounded count model known_batch not fitted")
+  assert_true(identical(man_cc$count_model$status, "partial"),
+              paste("confounded count model status partial:", man_cc$count_model$status))
+  diag_cc <- read_tsv(file.path(run_count_conf$out, "batch_sensitivity_diagnostics.tsv"))
+  assert_true(any(diag_cc$code == "count_model_rank_deficient"),
+              "confounded count model explicit diagnostic")
+  cnt_genes_cc <- read_tsv(file.path(run_count_conf$out, "batch_sensitivity_count_genes.tsv"))
+  assert_true(identical(unique(cnt_genes_cc$model), "unadjusted"),
+              "confounded count model only unadjusted fitted (no silent fallback)")
+} else {
+  assert_true(identical(man_cnt$count_model$status, "unavailable_package"),
+              paste("missing edgeR explicit status:", man_cnt$count_model$status))
+  assert_true(all(cnt_design$status == "unavailable_package"),
+              "missing edgeR marks count designs unavailable_package")
+  assert_true(any(diag_cnt$code == "count_model_unavailable_package"),
+              "missing edgeR explicit diagnostic")
+  assert_true(any(vapply(man_cnt$warnings, function(w) identical(w$code, "count_model_unavailable_package"),
+                         logical(1))),
+              "missing edgeR warning in manifest")
 }
 
 cat("OK: R batch_sensitivity tests passed\n")

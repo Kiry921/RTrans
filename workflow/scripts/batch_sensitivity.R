@@ -33,7 +33,10 @@
 # * Every adjustment, estimated factor, guard status and limitation is written
 #   to TSV tables, the standalone offline HTML report and the manifest.
 
+`%||%` <- function(a, b) if (is.null(a)) b else a
+
 BS_METHODS <- c("residual_svd", "sva")
+BS_COUNT_MODELS <- c("none", "edgeR_ql")
 BS_DEFAULTS <- list(
   effect = list(factor = NULL, numerator = NULL, denominator = NULL),
   batch_columns = character(),
@@ -51,7 +54,8 @@ BS_DEFAULTS <- list(
   min_samples = 6L,
   min_residual_df = 3L,
   max_missing_fraction = 0.2,
-  confounding_threshold = 0.8
+  confounding_threshold = 0.8,
+  count_model = "none"
 )
 BS_EXPRESSION_SCALE <- paste(
   "log2(CPM + 1); CPM = count / library_size * 1e6;",
@@ -130,7 +134,7 @@ bs_resolve_config <- function(raw) {
   allowed <- c(
     "effect", "batch_columns", "reference_levels", "surrogates",
     "padj_threshold", "lfc_threshold", "min_samples", "min_residual_df",
-    "max_missing_fraction", "confounding_threshold"
+    "max_missing_fraction", "confounding_threshold", "count_model"
   )
   unknown <- setdiff(names(raw), allowed)
   if (length(unknown)) {
@@ -351,6 +355,18 @@ bs_resolve_config <- function(raw) {
     errors <- c(errors, "`batch_sensitivity.max_missing_fraction` must be < 1")
   }
   num_opt("confounding_threshold", lower = 0, upper = 1)
+
+  count_model <- raw$count_model
+  if (is.null(count_model)) count_model <- BS_DEFAULTS$count_model
+  if (!is.character(count_model) || length(count_model) != 1L ||
+      !(count_model %in% BS_COUNT_MODELS)) {
+    errors <- c(errors, sprintf(
+      "`batch_sensitivity.count_model` must be one of %s, got '%s'",
+      paste(BS_COUNT_MODELS, collapse = ", "), bs_chr1(count_model)
+    ))
+  } else {
+    cfg$count_model <- count_model
+  }
 
   if (!length(cfg$batch_columns) && !isTRUE(cfg$surrogates$enabled)) {
     errors <- c(errors, paste(
@@ -1352,6 +1368,127 @@ bs_fit_genes <- function(expr, complete_samples, built, model_name, cfg) {
 }
 
 # ---------------------------------------------------------------------------
+# Gene-level edgeR QL count model fits (opt-in; counts never modified)
+# ---------------------------------------------------------------------------
+bs_count_empty_table <- function() {
+  data.frame(
+    model = character(), gene_id = character(), log2FC = numeric(),
+    logCPM = numeric(), F = numeric(), pvalue = numeric(), padj = numeric(),
+    significant = logical(), status = character(), note = character(),
+    stringsAsFactors = FALSE
+  )
+}
+
+bs_fit_count_genes_edger <- function(counts, complete_samples, built, model_name, cfg) {
+  empty <- bs_count_empty_table()
+  fail <- function(status, note) {
+    list(table = empty, status = status, note = note, reason = note,
+         n_tested = 0L, n_constant = 0L, n_significant = 0L,
+         normalization = NA_character_, package_version = NA_character_)
+  }
+  if (is.null(built) || !isTRUE(built$ok)) {
+    return(fail(
+      if (is.null(built)) "not_evaluated" else built$status,
+      if (is.null(built)) "design not built" else built$note
+    ))
+  }
+  if (!requireNamespace("edgeR", quietly = TRUE)) {
+    return(fail("unavailable_package",
+                "R package edgeR is not installed; count/QL sensitivity model skipped (no silent fallback to OLS)"))
+  }
+  design <- built$design
+  samples <- rownames(design)
+  if (is.null(samples)) samples <- complete_samples
+  if (length(samples) != nrow(design) || !all(samples %in% colnames(counts))) {
+    return(fail("sample_mismatch", "design samples cannot be aligned to the validated counts matrix"))
+  }
+  df_res <- nrow(design) - ncol(design)
+  if (!is.finite(df_res) || df_res < cfg$min_residual_df) {
+    return(fail(
+      "insufficient_residual_df",
+      sprintf("residual df=%d < min_residual_df=%d; edgeR QL count model skipped",
+              as.integer(df_res), as.integer(cfg$min_residual_df))
+    ))
+  }
+  cv <- built$cvec[colnames(design)]
+  if (length(cv) != ncol(design) || anyNA(cv) || any(!is.finite(cv))) {
+    return(fail("invalid_contrast", "tested effect contrast cannot be aligned to design columns"))
+  }
+  counts_sub <- as.matrix(counts[, samples, drop = FALSE])
+  storage.mode(counts_sub) <- "double"
+  if (any(!is.finite(counts_sub)) || any(counts_sub < 0)) {
+    return(fail("invalid_counts", "validated counts contain non-finite or negative values"))
+  }
+  pkg_version <- as.character(utils::packageVersion("edgeR"))
+  norm_fallback <- FALSE
+  norm_reason <- ""
+  norm_fn <- "edgeR::normLibSizes"
+  res <- tryCatch({
+    dge <- edgeR::DGEList(counts = counts_sub)
+    if ("normLibSizes" %in% getNamespaceExports("edgeR")) {
+      dge <- edgeR::normLibSizes(dge, method = "TMM")
+    } else {
+      norm_fn <- "edgeR::calcNormFactors"
+      norm_fallback <- TRUE
+      norm_reason <- "edgeR::normLibSizes is not exported; explicit calcNormFactors(method='TMM') compatibility fallback"
+      dge <- edgeR::calcNormFactors(dge, method = "TMM")
+    }
+    dge <- edgeR::estimateDisp(dge, design, robust = TRUE)
+    qlfit <- edgeR::glmQLFit(dge, design, robust = TRUE, legacy = FALSE)
+    qlftest <- edgeR::glmQLFTest(qlfit, contrast = as.numeric(cv))
+    tt <- edgeR::topTags(qlftest, n = Inf, adjust.method = "BH", sort.by = "none")$table
+    req <- c("logFC", "logCPM", "F", "PValue", "FDR")
+    miss <- setdiff(req, colnames(tt))
+    if (length(miss)) {
+      stop("edgeR topTags output lacks columns: ", paste(miss, collapse = ", "))
+    }
+    tt <- tt[rownames(counts_sub), , drop = FALSE]
+    list(table = tt)
+  }, error = function(e) e)
+  if (inherits(res, "error")) {
+    return(fail("fit_error", paste0("edgeR QL count model failed: ", conditionMessage(res))))
+  }
+  tt <- res$table
+  genes <- rownames(counts_sub)
+  if (is.null(genes)) genes <- rownames(counts)
+  lfc <- as.numeric(tt$logFC)
+  logcpm <- as.numeric(tt$logCPM)
+  fstat <- as.numeric(tt$F)
+  pvalue <- as.numeric(tt$PValue)
+  padj <- as.numeric(tt$FDR)
+  status <- rep("ok", length(genes))
+  note <- rep("", length(genes))
+  bad <- !is.finite(lfc) | !is.finite(pvalue) | !is.finite(padj)
+  status[bad] <- "na_fit"
+  note[bad] <- "non-finite edgeR QL effect/p-value/padj (e.g. zero counts or failed dispersion)"
+  pvalue[bad] <- NA_real_
+  padj[bad] <- NA_real_
+  significant <- !bad & padj <= cfg$padj_threshold & abs(lfc) >= cfg$lfc_threshold
+  tab <- data.frame(
+    model = rep(model_name, length(genes)),
+    gene_id = genes,
+    log2FC = lfc,
+    logCPM = logcpm,
+    F = fstat,
+    pvalue = pvalue,
+    padj = padj,
+    significant = as.logical(significant),
+    status = status,
+    note = note,
+    stringsAsFactors = FALSE
+  )
+  list(
+    table = tab, status = "ok", note = "",
+    reason = if (nzchar(norm_reason)) norm_reason else "",
+    n_tested = sum(status == "ok"), n_constant = sum(status != "ok"),
+    n_significant = sum(significant, na.rm = TRUE),
+    normalization = norm_fn, norm_fallback = norm_fallback,
+    normalization_fallback_reason = norm_reason,
+    package_version = pkg_version
+  )
+}
+
+# ---------------------------------------------------------------------------
 # Side-by-side sensitivity summary
 # ---------------------------------------------------------------------------
 bs_interpret_sensitivity <- function(status, n_compared, lfc_pearson, sign_agreement,
@@ -1399,7 +1536,7 @@ bs_sensitivity_summary <- function(design_df, gene_tables, cfg, effect_desc,
     med_diff <- NA_real_; max_diff <- NA_real_
     n_shared <- NA_integer_; n_gained <- NA_integer_; n_lost <- NA_integer_
     jaccard <- NA_real_
-    if (identical(model, base_model)) {
+    if (identical(model, base_model) && identical(status, "ok")) {
       interpretation <- "unadjusted baseline: no batch/surrogate adjustment (reference for sensitivity comparison)"
       n_compared <- n_tested
       if (n_tested > 0L) {
@@ -1523,7 +1660,9 @@ bs_html_table <- function(df, caption, max_rows = NULL) {
 
 bs_render_html <- function(cfg, summary, design_df, confounding_df, components_df,
                            surrogates_df, sensitivity_df, diagnostics_df, methods_df,
-                           genes_preview, status, warnings_list) {
+                           genes_preview, status, warnings_list,
+                           count_meta = NULL, count_design_df = NULL,
+                           count_summary_df = NULL, count_genes_preview = NULL) {
   css <- paste(
     "body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;margin:1.5rem auto;max-width:1400px;padding:0 1rem;color:#1b1b1b;line-height:1.45}",
     "h1{font-size:1.6rem}h2{font-size:1.25rem;margin-top:1.8rem;border-bottom:2px solid #e2e2e2;padding-bottom:.25rem}",
@@ -1591,6 +1730,27 @@ bs_render_html <- function(cfg, summary, design_df, confounding_df, components_d
     bs_html_table(diagnostics_df, "batch_sensitivity_diagnostics.tsv", max_rows = 200L),
     "<h2>Methods and limitations</h2>",
     bs_html_table(methods_df, "batch_sensitivity_methods.tsv", max_rows = 100L),
+    if (!is.null(count_meta) && !identical(as.character(count_meta$requested %||% cfg$count_model), "none")) {
+      c(
+        "<h2>Count/QL sensitivity model (exploratory; opt-in)</h2>",
+        sprintf(paste(
+          "<p>Count model: <code>%s</code> (requested <code>%s</code>), status <code>%s</code>.",
+          "Counts are used as validated raw counts without modification; TMM normalization,",
+          "estimateDisp(robust=TRUE), glmQLFit(robust=TRUE, legacy=FALSE) and glmQLFTest are",
+          "fitted per design on the same complete samples. Separate outputs preserve the OLS tables.</p>"
+        ), bs_html_escape(count_meta$model %||% ""),
+           bs_html_escape(count_meta$requested %||% ""),
+           bs_html_escape(count_meta$status %||% "")),
+        bs_html_table(count_design_df, "batch_sensitivity_count_design.tsv", max_rows = 50L),
+        bs_html_table(count_summary_df, "batch_sensitivity_count_summary.tsv", max_rows = 50L),
+        bs_html_table(count_genes_preview, "batch_sensitivity_count_genes.tsv (preview)", max_rows = 200L),
+        paste0("<p>Files: <code>batch_sensitivity_count_design.tsv</code>, ",
+               "<code>batch_sensitivity_count_summary.tsv</code>, ",
+               "<code>batch_sensitivity_count_genes.tsv</code>.</p>")
+      )
+    }
+  )
+  lines <- c(lines,
     "<h2>Files</h2>",
     paste0("<p>Tables are exported as TSV in <code>batch_sensitivity/</code> and listed in ",
            "<code>batch_sensitivity.manifest.json</code>: batch_sensitivity_samples.tsv, ",
@@ -1598,7 +1758,8 @@ bs_render_html <- function(cfg, summary, design_df, confounding_df, components_d
            "batch_sensitivity_confounding.tsv, batch_sensitivity_design.tsv, ",
            "batch_sensitivity_surrogate_components.tsv, batch_sensitivity_surrogates.tsv, ",
            "batch_sensitivity_genes.tsv, batch_sensitivity_summary.tsv, ",
-           "batch_sensitivity_methods.tsv.</p>"),
+           "batch_sensitivity_methods.tsv, plus opt-in batch_sensitivity_count_*.tsv when ",
+           "count_model: edgeR_ql.</p>"),
     "</body></html>"
   )
   paste(lines, collapse = "\n")

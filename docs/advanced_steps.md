@@ -11,13 +11,13 @@
 
 | Шаг | Что делает | Основные выходы |
 |---|---|---|
-| `de_uncertainty` | Приближённые 95% CI для log2FC (DESeq2 по `lfcSE`, limma по `logFC/t` и остаточной df), консенсус методов, чувствительность к сетке порогов `padj` × `|LFC|` | `de_uncertainty.tsv.gz`, `de_uncertainty_summary.tsv` |
+| `de_uncertainty` | Приближённые 95% CI для log2FC (DESeq2 по `lfcSE`, limma по `logFC/t` и остаточной df; для edgeR QL CI явно `NA` — см. ограничения), консенсус методов из реестра (включая `edger_ql`, если таблица объявлена), чувствительность к сетке порогов `padj` × `|LFC|` | `de_uncertainty.tsv.gz`, `de_uncertainty_summary.tsv` |
 | `enrichment_modules` | Кластеризация избыточных FGSEA/ORA-терминов по Jaccard перекрытию leading-edge генов; representative term, состав темы, направление | `enrichment_modules.tsv`, `enrichment_modules_terms.tsv` |
 | `pathway_activity_de` | limma по GSVA/ssGSEA-матрицам с дизайном/контрастом модели | `pathway_activity_de.tsv.gz`, `pathway_activity_de_summary.tsv` |
 | `plant_annotation` | Exploratory rule-based (эвристические) TF-семейства, CAZy-семейства, функциональные классы; PlantTFDB TF-семейства через общую OrthoFinder-ортологию; опционально внешние mapping-таблицы. В манифесте и таблице помечается `evidence_level=exploratory`, `method_class=exploratory` | `functional_annotations.tsv`, `functional_annotation_summary.tsv` |
 | `regulator_activity` | Exploratory эвристика активности TF (`method_class=exploratory`, `evidence_level=exploratory`) по внешнему TF-target prior, PlantRegMap через общую OrthoFinder-ортологию (`plantregmap_orthology`) или явному co-expression proxy; это не валидированные ULM/AUCell | `regulator_activity.tsv.gz`, `regulator_activity_summary.tsv`, `tf_targets_used.tsv.gz` |
 | `contrast_meta` | Direction-aware сводка по группам контрастов (`contrast_groups` или авто по префиксу): n моделей, up/down, consistency, meta-score, rank | `contrast_meta_genes.tsv`, `contrast_meta_summary.tsv` |
-| `robustness` | Leave-one-sample-out чувствительность (быстрые OLS-обновления) и PCA surrogate-чувствительность на `log2(CPM+1)` | `robustness_genes.tsv.gz`, `robustness_summary.tsv` |
+| `robustness` | Leave-one-sample-out чувствительность (быстрые OLS-обновления) и PCA surrogate-чувствительность на `log2(CPM+1)`; опционально (opt-in): edgeR QL full fit + LOO sign stability, voom sample/quality weights и correlated-block (`duplicateCorrelation`) чувствительность для paired-дизайнов | `robustness_genes.tsv.gz`, `robustness_summary.tsv` |
 | `isoform_dtu` | Exploratory limma transcript-level DE и transcript-usage из декларированной матрицы транскриптов; sample-колонки ограничены declared sample IDs; NA-строки исключаются (не заменяются нулём); не DTU-тест (DRIMSeq/DEXSeq/stageR не реализованы); при отсутствии матрицы — явный `unavailable` | `isoform_dtu.tsv.gz`, `isoform_dtu_summary.tsv` или `isoform_dtu_status.tsv` |
 | `external_validation` | Ортологи из общей семейной БД (medicago/arabidopsis/linum/amaranthus) и опциональные внешние replication-таблицы | `external_validation_orthologs.tsv.gz`, `external_validation_replication.tsv`, `external_validation_summary.tsv` |
 | `reporting_checklist` | Автоаудит отчётности: образцы, модели, методы DE, shrinkage, FDR, статусы манифестов advanced-шагов (`status`/`status_detail`), provenance, ручные пункты | `reporting_checklist.tsv` |
@@ -67,6 +67,12 @@ contrast_meta:
 robustness:
   models: all          # или список slug-ов
   surrogate_pcs: 2
+  # opt-in sensitivity paths (по умолчанию false; основные OLS/PCA пути не меняются)
+  edger_ql_loo: false              # edgeR QL full fit + leave-one-sample-out sign stability
+  edger_ql_max_loo_samples: 24     # guard: при большем n оставить full fit, LOO пропустить явно
+  voom_sample_weights: false       # edgeR::voomLmFit(sample.weights=TRUE) / limma quality weights
+  correlated_subject_sensitivity: false  # paired: duplicateCorrelation + lmFit(block=subject)
+  paired_correlated_min_subjects: 3
 
 isoform_dtu:
   transcript_counts: null   # путь к TSV/GZ: transcript_id, gene_id + declared sample columns
@@ -135,8 +141,20 @@ PlantRegMap на гены организма через общие ортогр�
 
 ## Ограничения
 
-- `de_uncertainty`: для DESeq2 CI приближённый (MLE `lfcSE` при shrunken LFC);
-  для limma используется остаточная df из `design_columns`.
+- `de_uncertainty`: методы, столбцы и приоритет берутся из
+  `workflow/scripts/de_method_registry.json`; для DESeq2 CI приближённый (MLE
+  `lfcSE` при shrunken LFC); для limma используется остаточная df из
+  `design_columns`. Для `edger_ql` CI **не вычисляется** (`ci_low_edger_ql`/
+  `ci_high_edger_ql` = `NA`): в согласованном контракте `de_edger_ql.tsv`
+  (`logFC`, `logCPM`, `F`, `pvalue`, `padj`) нет per-gene SE/df.total, поэтому
+  интервал не придумывается; публикуются `F`, `pvalue`, `logCPM`, `padj`,
+  `sig`. Консенсус считается детерминированно по доступным методам модели:
+  для трёх методов сохранены `all3`/`majority2`/`any`/`none`, для четырёх —
+  `all4`/`majority3`/`split2`/`any`/`none` (и обобщение на N доступных методов);
+  `n_methods_available`, `methods_available` и `methods_by_model` в манифесте
+  записывают, какие методы присутствовали/отсутствовали и почему. Отсутствие
+  необъявленного опционального метода фиксируется info-предупреждением и не
+  понижает статус `ok`; объявленный, но отсутствующий файл — warning.
 - `enrichment_modules`: кластеризация по перекрытию leading edge, не
   семантическая онтологическая близость.
 - `pathway_activity_de`: pathway scores — сводка тех же данных, не независимая
@@ -167,7 +185,37 @@ PlantRegMap на гены организма через общие ортогр�
 - `contrast_meta`: образцы переиспользуются между контрастами; `meta_score` —
   сводка согласованности, а не независимый мета-анализ.
 - `robustness`: LOO-эффекты считаются по OLS на `log2(CPM+1)`, p-value
-  приближённые; PCA surrogate — чувствительность, не RUVSeq/SVA.
+  приближённые; PCA surrogate — чувствительность, не RUVSeq/SVA. Opt-in пути
+  (по умолчанию выключены) пишут статусы в `robustness_summary.tsv` и
+  `sensitivity_paths` манифеста, не меняя основной модель:
+  - `edger_ql_loo`: edgeR QL (`DGEList` -> TMM `normLibSizes` с записанным
+    `calcNormFactors` fallback -> `estimateDisp(robust=TRUE)` ->
+    `glmQLFit(robust=TRUE, legacy=FALSE)` -> `glmQLFTest` для того же
+    дизайна/контраста) на raw counts из `design.rds` (`counts_nz`/`counts_mat`);
+    LOO sign stability и max |logFC change| пересчитывают edgeR QL без каждого
+    образца. При `n_samples > edger_ql_max_loo_samples` full fit сохраняется,
+    LOO пропускается с явным info-предупреждением. При отсутствии edgeR, counts
+    или при ошибке — явный `unavailable_package`/`skipped_no_counts`/`fit_error`
+    warning, без подмены чисел и без CI (SE/df QL F-теста не определены).
+  - `voom_sample_weights`: `edgeR::voomLmFit(sample.weights=TRUE)` (или явно
+    записанный `limma::voomWithQualityWeights`, если edgeR API недоступен) на
+    том же дизайне/контрасте; колонки `voom_weights_logFC`/`padj`/
+    `significant`/`sign_agree`, диапазон sample weights и sign agreement в
+    summary. Default `limma-voom` в `modern_de` не меняется.
+  - `correlated_subject_sensitivity`: для paired/repeated моделей
+    (`paired_info$paired_model`) — `limma::duplicateCorrelation` +
+    `lmFit(block=subject, correlation=consensus)` на сокращённом дизайне без
+    subject dummy-колонок; колонки `paired_correlated_logFC`/`padj`/
+    `significant`/`sign_agree`, consensus correlation, n_subjects и
+    sign agreement в summary. Guards: отсутствие subject-метаданных, <2
+    субъектов (single-subject), < `paired_correlated_min_subjects`, дубли
+    subject × condition, отсутствие within-subject контраста, вырожденный
+    сокращённый дизайн, ошибка `duplicateCorrelation`/fit — явный guarded
+    статус/warning. **Различие estimand:** fixed subject effects оценивают
+    условный within-subject контраст для наблюдённых субъектов; correlated
+    block — exchangeable population-level random subject effects; основной
+    `modern_de` остаётся fixed-subject, молчаливой замены нет. Валидация и
+    обоснование: `docs/validation/paired_random_effects_assessment.md`.
 - `isoform_dtu`: exploratory limma transcript-level DE и transcript-usage
   (доля транскрипта внутри гена), не DTU-тест: DRIMSeq/DEXSeq/stageR
   не реализованы, нужны transcript-level quantification и формальная модель

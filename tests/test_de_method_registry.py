@@ -138,8 +138,16 @@ class DeMethodRegistrySchemaTests(unittest.TestCase):
             for key in keys:
                 self.assertIn(key, reg.method_specs())
         self.assertEqual(
-            reg.consumer_method_keys("gene_panels"),
             reg.consumer_method_keys("de_uncertainty"),
+            ["deseq2_apeglm", "limma_voom", "limma_trend", "edger_ql"],
+        )
+        self.assertEqual(
+            reg.consumer_method_keys("gene_panels"),
+            ["deseq2_apeglm", "limma_voom", "limma_trend"],
+        )
+        self.assertTrue(
+            set(reg.consumer_method_keys("gene_panels"))
+            <= set(reg.consumer_method_keys("de_uncertainty"))
         )
 
 
@@ -204,6 +212,7 @@ class DeMethodRegistryConsumerDriftTests(unittest.TestCase):
 
         keys = tuple(reg.consumer_method_keys("de_uncertainty"))
         self.assertEqual(advanced_steps._DE_UNCERTAINTY_METHOD_KEYS, keys)
+        self.assertIn("edger_ql", keys)
         self.assertEqual(
             advanced_steps._SHRUNKEN_METHOD_KEY,
             next(k for k in reg.inferential_keys() if reg.get_method(k)["is_shrunken"]),

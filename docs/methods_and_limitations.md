@@ -447,10 +447,24 @@ change the default DAG or auto-correct counts.
   missing metadata/zero library are excluded explicitly in issue/sample tables,
   never imputed. Outputs include side-by-side sensitivity summary, per-gene
   effects, design/confounding/diagnostics tables, offline HTML and manifest.
+- **Count/QL sensitivity model (issue #80):** opt-in `count_model: edgeR_ql`
+  (default `none`) fits the same four designs on validated raw counts with
+  edgeR QL (`DGEList` -> TMM `normLibSizes` with recorded `calcNormFactors`
+  fallback -> `estimateDisp(robust=TRUE)` -> `glmQLFit(robust=TRUE,
+  legacy=FALSE)` -> `glmQLFTest`, BH FDR, `log2FC/logCPM/F/pvalue/padj`) and
+  writes separate exploratory `batch_sensitivity_count_genes.tsv` /
+  `_count_summary.tsv` / `_count_design.tsv` outputs, preserving OLS tables
+  exactly. Counts are never modified. Designs with residual df below
+  `min_residual_df` or rank-deficient/non-estimable designs are recorded
+  explicitly; missing edgeR or fit failures yield explicit
+  `unavailable_package`/`fit_error` statuses and diagnostics with no silent
+  fallback.
 - **Limitations:** this is a sensitivity screen, not a replacement for
-  DESeq2/limma inference; it does not select a "correct" adjustment
+  DESeq2/limma/edgeR inference; it does not select a "correct" adjustment
   automatically, does not over-correct, and should be used with known batch in
-  `modern_de` model formulas when design is known in advance. See
+  `modern_de` model formulas when design is known in advance. The opt-in count
+  model is exploratory and uses the same (possibly confounded) adjustment
+  designs; it is not a substitute for a pre-specified primary count model. See
   [batch_effects.md](batch_effects.md).
 
 ## WGCNA
@@ -480,10 +494,20 @@ subject IDs in all samples; never inferred from random metadata columns.
   cells (preserved as observations, flagged in QC/manifests). Missing pairs are
   not imputed; repeated observations do not receive a special within-subject
   covariance structure beyond fixed subject effects.
-- **Limitations:** random effects and correlated blocking (e.g. limma
-  `duplicateCorrelation`, mixed models) are **not implemented**; only
-  `subject_effect: fixed` is accepted. Inference is conditional on observed
-  subjects and does not generalize to new subjects. Observations are assumed
+- **Limitations:** `modern_de`/`qc` support only `subject_effect: fixed`
+  (random/mixed effects are not part of the primary DE path). As an **opt-in
+  sensitivity diagnostic**, issue #80 adds a correlated-block path in
+  `robustness.correlated_subject_sensitivity`: `limma::duplicateCorrelation` +
+  `lmFit(block=subject, correlation=consensus)` on the reduced non-subject
+  design, with explicit guards (missing subject metadata, single/too few
+  subjects, duplicate subject x condition cells, missing pairs, singular
+  design, fit errors) and recorded consensus correlation/sign agreement. This
+  changes the estimand from conditional fixed-subject contrasts to
+  population-level exchangeable subject random effects and never replaces the
+  fixed-subject primary model; see
+  [validation/paired_random_effects_assessment.md](validation/paired_random_effects_assessment.md).
+  Fixed-effects inference remains conditional on observed subjects and does not
+  generalize to new subjects. Observations are assumed
   independent conditional on subject fixed effects and covariates; between-
   subject covariates constant within subjects are non-estimable with subject
   fixed effects (flagged as confounding). Two-sample descriptive mode is
@@ -615,6 +639,24 @@ configuration, outputs and caveats are in
   columns are ignored and recorded. NA/non-finite transcript counts are not
   zero-imputed: rows are excluded (`na_policy=exclude_rows`) and counted in the
   manifest. Outputs/manifests carry exploratory labels and caveats.
+- **`de_uncertainty` (issue #80):** method keys/columns come from the canonical
+  DE method registry, including opt-in `edger_ql` when `de_edger_ql.tsv` is
+  declared. DESeq2/limma CIs retain their documented approximations; edgeR QL
+  CI is explicitly `NA` (the committed table has `logFC/logCPM/F/pvalue/padj`
+  but no per-gene SE/df.total, so no interval is invented; `F/pvalue/logCPM`
+  are reported instead). Consensus adapts deterministically to the available
+  method count (historical `all3/majority2/any/none` preserved for three
+  methods; generic `all<N>/majority<K>/split<K>/any/none` and cumulative
+  threshold summary rules for other N), with availability/missing reasons
+  recorded in the manifest.
+- **`robustness` opt-in sensitivity paths (issue #80):** `edger_ql_loo`
+  (edgeR QL full fit + guarded leave-one-sample-out sign stability on raw
+  counts), `voom_sample_weights` (`edgeR::voomLmFit(sample.weights=TRUE)` or
+  explicitly recorded `limma::voomWithQualityWeights`; default modern_de
+  limma-voom unchanged) and `correlated_subject_sensitivity` (paired
+  correlated-block sensitivity, see paired section). All are off by default,
+  record status/guards/warnings in summary and manifest, and never silently
+  substitute values for unavailable packages/inputs/designs.
 - **UI scope:** `overview`, gene cards and `dashboard` currently do not display
   `plant_annotation`, `regulator_activity` or `isoform_dtu` results; their
   exploratory labels/caveats live in the advanced manifests/tables and

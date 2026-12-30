@@ -135,10 +135,11 @@ fractional_policy <- as.character(arg_or_cfg(
 ))[1]
 
 log_msg("batch_sensitivity", sprintf(
-  "Explicit batch-effect sensitivity: effect=%s:%s_vs_%s batch_columns=%s surrogates=%s",
+  "Explicit batch-effect sensitivity: effect=%s:%s_vs_%s batch_columns=%s surrogates=%s count_model=%s",
   cfg$effect$factor, cfg$effect$numerator, cfg$effect$denominator,
   if (length(cfg$batch_columns)) paste(cfg$batch_columns, collapse = ",") else "<none>",
-  if (isTRUE(cfg$surrogates$enabled)) cfg$surrogates$method else "disabled"
+  if (isTRUE(cfg$surrogates$enabled)) cfg$surrogates$method else "disabled",
+  cfg$count_model
 ))
 
 # ---- read samples and validate metadata -------------------------------------
@@ -431,6 +432,92 @@ sensitivity_df <- bs_sensitivity_summary(
   design_df, gene_tables, cfg, effect_desc, NULL
 )
 
+# ---- opt-in count/QL (edgeR QL) sensitivity model ---------------------------
+count_model_requested <- identical(cfg$count_model, "edgeR_ql")
+edgeR_count_available <- requireNamespace("edgeR", quietly = TRUE)
+count_gene_tables <- list()
+count_fit_stats <- list()
+count_design_df <- NULL
+count_genes_df <- bs_count_empty_table()
+count_summary_df <- NULL
+count_model_status <- if (count_model_requested) "unavailable_package" else "disabled"
+count_model_package_version <- NA_character_
+count_model_normalization <- NA_character_
+count_model_normalization_fallback <- FALSE
+count_model_normalization_fallback_reason <- ""
+if (count_model_requested) {
+  count_design_rows <- list()
+  for (i in seq_len(nrow(design_df))) {
+    model_name <- design_df$model[i]
+    built <- built_models[[model_name]]
+    if (is.null(built) || !isTRUE(built$ok)) {
+      status_c <- if (is.null(built)) design_df$status[i] else built$status
+      note_c <- if (is.null(built)) design_df$note[i] else built$note
+      count_design_rows[[length(count_design_rows) + 1L]] <- data.frame(
+        model = model_name,
+        design_formula = design_df$design_formula[i],
+        n_samples = as.integer(design_df$n_samples[i]),
+        design_columns = as.integer(design_df$design_columns[i]),
+        design_rank = as.integer(design_df$design_rank[i]),
+        residual_df = as.integer(design_df$residual_df[i]),
+        status = status_c,
+        note = note_c,
+        warning_codes = design_df$warning_codes[i],
+        n_genes_tested = 0L,
+        n_genes_not_tested = 0L,
+        n_significant = 0L,
+        normalization = NA_character_,
+        package_version = NA_character_,
+        stringsAsFactors = FALSE
+      )
+      next
+    }
+    fitc <- bs_fit_count_genes_edger(counts, complete_samples, built, model_name, cfg)
+    count_fit_stats[[model_name]] <- fitc
+    if (identical(fitc$status, "ok")) {
+      count_gene_tables[[model_name]] <- fitc$table
+    }
+    if (!is.na(fitc$package_version)) count_model_package_version <- fitc$package_version
+    if (!is.na(fitc$normalization)) count_model_normalization <- fitc$normalization
+    if (isTRUE(fitc$norm_fallback)) {
+      count_model_normalization_fallback <- TRUE
+      count_model_normalization_fallback_reason <- fitc$normalization_fallback_reason %||% ""
+    }
+    count_design_rows[[length(count_design_rows) + 1L]] <- data.frame(
+      model = model_name,
+      design_formula = design_df$design_formula[i],
+      n_samples = as.integer(design_df$n_samples[i]),
+      design_columns = as.integer(design_df$design_columns[i]),
+      design_rank = as.integer(design_df$design_rank[i]),
+      residual_df = as.integer(design_df$residual_df[i]),
+      status = fitc$status,
+      note = fitc$note,
+      warning_codes = design_df$warning_codes[i],
+      n_genes_tested = as.integer(fitc$n_tested),
+      n_genes_not_tested = as.integer(fitc$n_constant),
+      n_significant = as.integer(fitc$n_significant),
+      normalization = if (is.na(fitc$normalization)) NA_character_ else fitc$normalization,
+      package_version = if (is.na(fitc$package_version)) NA_character_ else fitc$package_version,
+      stringsAsFactors = FALSE
+    )
+  }
+  count_design_df <- do.call(rbind, count_design_rows)
+  count_genes_df <- if (length(count_gene_tables)) do.call(rbind, count_gene_tables) else bs_count_empty_table()
+  rownames(count_genes_df) <- NULL
+  count_summary_df <- bs_sensitivity_summary(count_design_df, count_gene_tables, cfg, effect_desc, NULL)
+  if (!edgeR_count_available) {
+    count_model_status <- "unavailable_package"
+  } else if (any(count_design_df$status == "fit_error")) {
+    count_model_status <- "partial_fit_errors"
+  } else if (all(count_design_df$status %in% c("ok", "not_configured", "not_applicable_no_batch"))) {
+    count_model_status <- "ok"
+  } else if (any(count_design_df$status == "ok")) {
+    count_model_status <- "partial"
+  } else {
+    count_model_status <- "unavailable_package"
+  }
+}
+
 # ---- diagnostics, warnings and limitations ----------------------------------
 diag_rows <- list()
 add_diag <- function(code, severity, category, target = "", status = "", detail = "", action = "") {
@@ -545,6 +632,51 @@ for (i in seq_len(nrow(design_df))) {
     action = "comparison reported explicitly as not evaluated; no silent fallback to another adjustment"
   )
 }
+if (count_model_requested) {
+  if (!edgeR_count_available) {
+    add_diag(
+      "count_model_unavailable_package", "warning", "count_model",
+      target = "edgeR_ql", status = "unavailable_package",
+      detail = paste(
+        "batch_sensitivity.count_model=edgeR_ql requested but R package edgeR is not installed;",
+        "count/QL sensitivity model skipped explicitly (no silent fallback to OLS or another model)"
+      ),
+      action = "install edgeR or keep count_model: none; OLS sensitivity tables remain complete"
+    )
+  } else {
+    add_diag(
+      "count_model_edgeR_ql",
+      if (identical(count_model_status, "ok")) "info" else "warning",
+      "count_model", target = "edgeR_ql", status = count_model_status,
+      detail = sprintf(paste(
+        "exploratory edgeR QL count sensitivity model (TMM normLibSizes/calcNormFactors fallback,",
+        "estimateDisp(robust=TRUE), glmQLFit(robust=TRUE, legacy=FALSE), glmQLFTest): status=%s;",
+        "package_version=%s; %d model(s) fitted with n_significant>0"
+      ), count_model_status,
+      if (is.na(count_model_package_version)) "NA" else count_model_package_version,
+      sum(count_design_df$status == "ok")),
+      action = "interpret count/QL sensitivity side-by-side with OLS outputs; counts were not modified"
+    )
+    if (isTRUE(count_model_normalization_fallback)) {
+      add_diag(
+        "count_model_normalization_fallback", "info", "count_model",
+        target = "edgeR_ql", status = "fallback",
+        detail = count_model_normalization_fallback_reason,
+        action = "explicit compatibility fallback recorded in manifest"
+      )
+    }
+    for (i in seq_len(nrow(count_design_df))) {
+      row_c <- count_design_df[i, , drop = FALSE]
+      if (row_c$status %in% c("ok", "not_configured", "not_applicable_no_batch")) next
+      add_diag(
+        paste0("count_model_", row_c$status), "warning", "count_model",
+        target = row_c$model, status = row_c$status,
+        detail = sprintf("count/QL model '%s' not fitted: %s", row_c$model, row_c$note),
+        action = "count/QL sensitivity reported explicitly as not evaluated; OLS model table is unaffected; no silent fallback"
+      )
+    }
+  }
+}
 diagnostics_df <- if (length(diag_rows)) do.call(rbind, diag_rows) else data.frame(
   code = character(), severity = character(), category = character(),
   target = character(), status = character(), detail = character(),
@@ -646,6 +778,31 @@ methods_df <- data.frame(
   ),
   stringsAsFactors = FALSE
 )
+methods_df <- rbind(
+  methods_df,
+  data.frame(
+    key = c("count_model", "count_model_status"),
+    value = c(
+      paste(
+        "optional count/QL sensitivity model (exploratory, separate outputs):",
+        "count_model: edgeR_ql fits the same unadjusted/known_batch/surrogate/",
+        "batch_surrogate designs on validated raw counts with edgeR::DGEList ->",
+        "TMM normLibSizes (recorded calcNormFactors fallback) -> estimateDisp(robust=TRUE)",
+        "-> glmQLFit(robust=TRUE, legacy=FALSE) -> glmQLFTest for the tested contrast,",
+        "BH FDR; residual df must be >= min_residual_df; no silent fallback to OLS",
+        "and no counts modification. Default count_model: none preserves OLS-only outputs."
+      ),
+      sprintf(
+        "requested=%s; status=%s; package_version=%s; normalization=%s",
+        cfg$count_model,
+        if (count_model_requested) count_model_status else "disabled",
+        if (is.na(count_model_package_version)) "NA" else count_model_package_version,
+        if (is.na(count_model_normalization)) "NA" else count_model_normalization
+      )
+    ),
+    stringsAsFactors = FALSE
+  )
+)
 
 # ---- tables for output ------------------------------------------------------
 samples_out <- meta$records[, c("sample", "effect_value", "included",
@@ -699,10 +856,27 @@ if (nrow(genes_preview) > 0L) {
   genes_preview <- genes_preview[ord, , drop = FALSE]
   genes_preview <- utils::head(genes_preview, 200L)
 }
+count_genes_preview <- count_genes_df
+if (nrow(count_genes_preview) > 0L) {
+  ord_c <- order(count_genes_preview$model, is.na(count_genes_preview$padj),
+                 count_genes_preview$padj, -abs(count_genes_preview$log2FC),
+                 count_genes_preview$gene_id)
+  count_genes_preview <- count_genes_preview[ord_c, , drop = FALSE]
+  count_genes_preview <- utils::head(count_genes_preview, 200L)
+}
+count_model_meta_html <- list(
+  requested = cfg$count_model,
+  model = if (count_model_requested) "edgeR_ql" else "none",
+  status = if (count_model_requested) count_model_status else "disabled"
+)
 html <- bs_render_html(
   cfg, summary_for_html, design_df, confounding_df, components_df,
   surrogates_long, sensitivity_df, diagnostics_df, methods_df,
-  genes_preview, analysis_status, warnings_list
+  genes_preview, analysis_status, warnings_list,
+  count_meta = count_model_meta_html,
+  count_design_df = if (count_model_requested) count_design_df else NULL,
+  count_summary_df = if (count_model_requested) count_summary_df else NULL,
+  count_genes_preview = if (count_model_requested) count_genes_preview else NULL
 )
 if (exists("rtrans_redaction_html", mode = "function")) {
   html <- rtrans_redaction_html(redaction_ctx, html)
@@ -736,6 +910,11 @@ write_out(surrogates_long, "batch_sensitivity_surrogates.tsv")
 write_out(genes_df, "batch_sensitivity_genes.tsv")
 write_out(sensitivity_df, "batch_sensitivity_summary.tsv")
 write_out(methods_df, "batch_sensitivity_methods.tsv")
+if (count_model_requested) {
+  write_out(count_design_df, "batch_sensitivity_count_design.tsv")
+  write_out(count_summary_df, "batch_sensitivity_count_summary.tsv")
+  write_out(count_genes_df, "batch_sensitivity_count_genes.tsv")
+}
 writeLines(html, file.path(out_dir, "batch_sensitivity.html"), useBytes = TRUE)
 written <- c(written, "batch_sensitivity.html")
 
@@ -789,6 +968,31 @@ manifest_extra <- list(
     n_models = nrow(sensitivity_df),
     summary = df_to_rows(sensitivity_df)
   ),
+  count_model = list(
+    requested = cfg$count_model,
+    model = if (count_model_requested) "edgeR_ql" else "none",
+    status = if (count_model_requested) count_model_status else "disabled",
+    exploratory = TRUE,
+    package_version = if (is.na(count_model_package_version)) NULL else count_model_package_version,
+    normalization = if (is.na(count_model_normalization)) NULL else count_model_normalization,
+    normalization_fallback = isTRUE(count_model_normalization_fallback),
+    normalization_fallback_reason = if (nzchar(count_model_normalization_fallback_reason))
+      count_model_normalization_fallback_reason else NULL,
+    n_models_fitted = if (count_model_requested) sum(count_design_df$status == "ok") else 0L,
+    counts_modified_effect = "none",
+    files = if (count_model_requested) list(
+      design = "batch_sensitivity_count_design.tsv",
+      summary = "batch_sensitivity_count_summary.tsv",
+      genes = "batch_sensitivity_count_genes.tsv"
+    ) else list(),
+    design = if (count_model_requested) df_to_rows(count_design_df) else list(),
+    summary = if (count_model_requested) df_to_rows(count_summary_df) else list(),
+    note = if (count_model_requested) paste(
+      "Exploratory edgeR QL count sensitivity model on validated raw counts;",
+      "counts are never modified. Separate outputs preserve OLS tables. Guarded/",
+      "unavailable designs are reported explicitly without silent fallback."
+    ) else "count_model is opt-in (default none); OLS sensitivity outputs only."
+  ),
   confounding = list(
     file = "batch_sensitivity_confounding.tsv",
     n_batch_columns = nrow(confounding_df),
@@ -822,6 +1026,9 @@ manifest_extra <- list(
   design_file = "batch_sensitivity_design.tsv",
   genes_file = "batch_sensitivity_genes.tsv",
   summary_file = "batch_sensitivity_summary.tsv",
+  count_genes_file = if (count_model_requested) "batch_sensitivity_count_genes.tsv" else NULL,
+  count_summary_file = if (count_model_requested) "batch_sensitivity_count_summary.tsv" else NULL,
+  count_design_file = if (count_model_requested) "batch_sensitivity_count_design.tsv" else NULL,
   confounding_file = "batch_sensitivity_confounding.tsv",
   diagnostics_file = "batch_sensitivity_diagnostics.tsv",
   html_file = "batch_sensitivity.html",

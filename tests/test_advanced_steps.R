@@ -224,6 +224,227 @@ test_robustness <- function(work) {
 }
 
 # ---------------------------------------------------------------------------
+# robustness opt-in sensitivity paths (issue #80)
+# ---------------------------------------------------------------------------
+test_robustness_sensitivity_paths <- function(work) {
+  script <- file.path(root, "workflow", "scripts", "step_robustness.R")
+  rob_work <- file.path(work, "robustness_sensitivity")
+  dir.create(rob_work, recursive = TRUE, showWarnings = FALSE)
+  samples <- paste0("S", 1:6)
+  subjects <- c("Subj1", "Subj1", "Subj2", "Subj2", "Subj3", "Subj3")
+  cond <- c("A", "B", "A", "B", "A", "B")
+  df <- data.frame(
+    Subject = factor(subjects, levels = c("Subj1", "Subj2", "Subj3")),
+    Condition = factor(cond, levels = c("A", "B")),
+    row.names = samples
+  )
+  X <- model.matrix(~ Subject + Condition, data = df)
+  contrast <- setNames(rep(0, ncol(X)), colnames(X))
+  contrast["ConditionB"] <- 1
+  n_genes <- 60L
+  genes <- sprintf("G%03d", seq_len(n_genes))
+  base <- seq(40, 240, length.out = n_genes)
+  set.seed(42)
+  noise <- matrix(rnorm(n_genes * 6, 0, 0.04), nrow = n_genes)
+  mat <- matrix(0, nrow = n_genes, ncol = 6)
+  for (j in 1:6) {
+    cond_eff <- if (cond[j] == "B") ifelse(seq_len(n_genes) <= 12L, log2(2.2), 0) else 0
+    subj_eff <- (match(subjects[j], unique(subjects)) - 1) * 0.15
+    mat[, j] <- base * 2^(cond_eff + subj_eff + noise[, j])
+  }
+  rownames(mat) <- genes
+  colnames(mat) <- samples
+  counts <- round(mat)
+  storage.mode(counts) <- "double"
+  res <- file.path(rob_work, "res")
+  modern <- file.path(res, "models", "m_paired", "modern")
+  dir.create(modern, recursive = TRUE, showWarnings = FALSE)
+  write.table(
+    data.frame(gene_id = genes, as.data.frame(mat, check.names = FALSE),
+               check.names = FALSE),
+    file.path(modern, "cpm_matrix.tsv"), sep = "\t", quote = FALSE, row.names = FALSE
+  )
+  design_path <- file.path(res, ".modern_de_stages", "m_paired", "design.rds")
+  dir.create(dirname(design_path), recursive = TRUE, showWarnings = FALSE)
+  state <- list(
+    design = X, contrast_vec = contrast, sample_ids = samples,
+    counts_nz = counts, meta2 = df,
+    predictor_safe = c(Subject = "Subject", Condition = "Condition"),
+    paired_info = list(
+      configured = TRUE, paired_model = TRUE, subject_column = "Subject",
+      condition_column = "Condition", subject_effect = "fixed"
+    ),
+    contrast_info = list(factor = "Condition", numerator = "B", denominator = "A")
+  )
+  saveRDS(state, design_path)
+  mpath <- file.path(modern, "modern_de.manifest.json")
+  write_json_file(list(model = "paired_model", files = list("cpm_matrix.tsv")), mpath)
+
+  cfg <- cfg_path(file.path(rob_work, "cfg_sensitivity.yaml"), c(
+    "robustness:",
+    "  models: [m_paired]",
+    "  surrogate_pcs: 1",
+    "  padj_threshold: 0.05",
+    "  lfc_threshold: 1.0",
+    "  edger_ql_loo: true",
+    "  edger_ql_max_loo_samples: 6",
+    "  voom_sample_weights: true",
+    "  correlated_subject_sensitivity: true",
+    "  paired_correlated_min_subjects: 3"
+  ))
+  out <- file.path(rob_work, "out_sensitivity")
+  r <- run_step(script, c("--root", work, "--results-dir", res,
+                          "--config", cfg, "--out-dir", out),
+                file.path(rob_work, "sensitivity.log"))
+  assert_true(r$status == 0, paste("robustness sensitivity exit", r$log))
+  m <- read_manifest(file.path(out, "robustness.manifest.json"))
+  assert_true(m$status %in% c("ok", "partial"),
+              paste("robustness sensitivity status", m$status, m$status_detail))
+  assert_true(isTRUE(m$options$edger_ql_loo), "manifest records edger_ql_loo option")
+  assert_true(isTRUE(m$options$voom_sample_weights), "manifest records voom_sample_weights option")
+  assert_true(isTRUE(m$options$correlated_subject_sensitivity),
+              "manifest records correlated_subject_sensitivity option")
+  summary_df <- read.delim(file.path(out, "robustness_summary.tsv"),
+                           check.names = FALSE, stringsAsFactors = FALSE)
+  assert_true(nrow(summary_df) == 1L, "sensitivity summary has one model row")
+  assert_true(all(c("edger_ql_status", "voom_weights_status",
+                    "paired_correlated_status", "paired_consensus_correlation",
+                    "voom_weights_sample_weight_min", "voom_weights_sample_weight_max",
+                    "median_edger_ql_loo_sign_stability") %in% names(summary_df)),
+              "summary contains opt-in sensitivity columns")
+  genes_con <- gzfile(file.path(out, "robustness_genes.tsv.gz"), "rt")
+  genes_df <- read.delim(genes_con, check.names = FALSE, stringsAsFactors = FALSE)
+  close(genes_con)
+  assert_true(all(c("edger_ql_logFC", "edger_ql_F", "edger_ql_loo_sign_stability",
+                    "voom_weights_logFC", "voom_weights_sign_agree",
+                    "paired_correlated_logFC", "paired_correlated_sign_agree") %in%
+                    names(genes_df)),
+              "gene table contains opt-in sensitivity columns")
+  assert_true(length(m$sensitivity_paths) == 1L, "manifest records sensitivity_paths")
+  if (requireNamespace("edgeR", quietly = TRUE)) {
+    assert_true(identical(summary_df$edger_ql_status[1], "ok"),
+                paste("edgeR QL status ok:", summary_df$edger_ql_status[1]))
+    assert_true(identical(summary_df$edger_ql_loo_status[1], "ok"),
+                paste("edgeR QL LOO status ok:", summary_df$edger_ql_loo_status[1]))
+    assert_true(is.finite(summary_df$median_edger_ql_loo_sign_stability[1]),
+                "edgeR QL LOO sign stability computed")
+    assert_true(is.finite(summary_df$edger_ql_n_significant[1]) &&
+                  summary_df$edger_ql_n_significant[1] >= 1,
+                "edgeR QL finds synthetic condition effect")
+    # LOO sample guard: full fit retained, LOO explicitly skipped when n > cap
+    cfg_guard <- cfg_path(file.path(rob_work, "cfg_guard.yaml"), c(
+      "robustness:",
+      "  models: [m_paired]",
+      "  edger_ql_loo: true",
+      "  edger_ql_max_loo_samples: 4",
+      "  surrogate_pcs: 0"
+    ))
+    out_guard <- file.path(rob_work, "out_guard")
+    r2 <- run_step(script, c("--root", work, "--results-dir", res,
+                             "--config", cfg_guard, "--out-dir", out_guard),
+                   file.path(rob_work, "guard.log"))
+    assert_true(r2$status == 0, paste("robustness LOO guard exit", r2$log))
+    m_guard <- read_manifest(file.path(out_guard, "robustness.manifest.json"))
+    s_guard <- read.delim(file.path(out_guard, "robustness_summary.tsv"),
+                          check.names = FALSE, stringsAsFactors = FALSE)
+    assert_true(identical(s_guard$edger_ql_status[1], "ok"),
+                "guarded LOO keeps full edgeR QL fit")
+    assert_true(identical(s_guard$edger_ql_loo_status[1], "skipped_sample_guard"),
+                paste("LOO sample guard status:", s_guard$edger_ql_loo_status[1]))
+    assert_true("edger_ql_loo_skipped_sample_guard" %in% warning_codes(m_guard),
+                "LOO sample guard recorded in manifest warnings")
+  } else {
+    assert_true(identical(summary_df$edger_ql_status[1], "unavailable_package"),
+                "missing edgeR yields explicit unavailable_package status")
+    assert_true(identical(summary_df$edger_ql_loo_status[1], "unavailable_package"),
+                "missing edgeR yields explicit LOO unavailable status")
+  }
+  assert_true(identical(summary_df$voom_weights_status[1], "ok"),
+              paste("voom sample weights status ok:", summary_df$voom_weights_status[1]))
+  assert_true(is.finite(summary_df$voom_weights_sample_weight_min[1]) &&
+                is.finite(summary_df$voom_weights_sample_weight_max[1]),
+              "voom sample weight range recorded")
+  assert_true(identical(summary_df$paired_correlated_status[1], "ok"),
+              paste("paired correlated-block status ok:", summary_df$paired_correlated_status[1]))
+  assert_true(is.finite(summary_df$paired_consensus_correlation[1]),
+              "paired consensus correlation recorded")
+  assert_true(as.integer(summary_df$paired_n_subjects[1]) == 3L,
+              "paired n_subjects recorded")
+
+  # paired guard: missing subject metadata -> explicit guarded status/warning
+  res_guard <- file.path(rob_work, "res_guard")
+  modern_g <- file.path(res_guard, "models", "m_guard", "modern")
+  dir.create(modern_g, recursive = TRUE, showWarnings = FALSE)
+  file.copy(file.path(modern, "cpm_matrix.tsv"), file.path(modern_g, "cpm_matrix.tsv"))
+  write_json_file(list(model = "guard_model", files = list("cpm_matrix.tsv")),
+                  file.path(modern_g, "modern_de.manifest.json"))
+  state_g <- state
+  state_g$meta2 <- df[, "Condition", drop = FALSE]
+  state_g$paired_info$subject_column <- "SubjectMissing"
+  state_g$predictor_safe <- c(SubjectMissing = "SubjectMissing", Condition = "Condition")
+  dg <- file.path(res_guard, ".modern_de_stages", "m_guard", "design.rds")
+  dir.create(dirname(dg), recursive = TRUE, showWarnings = FALSE)
+  saveRDS(state_g, dg)
+  cfg_paired_guard <- cfg_path(file.path(rob_work, "cfg_paired_guard.yaml"), c(
+    "robustness:",
+    "  models: [m_guard]",
+    "  surrogate_pcs: 0",
+    "  correlated_subject_sensitivity: true"
+  ))
+  out_pg <- file.path(rob_work, "out_paired_guard")
+  r3 <- run_step(script, c("--root", work, "--results-dir", res_guard,
+                           "--config", cfg_paired_guard, "--out-dir", out_pg),
+                 file.path(rob_work, "paired_guard.log"))
+  assert_true(r3$status == 0, paste("robustness paired guard exit", r3$log))
+  m_pg <- read_manifest(file.path(out_pg, "robustness.manifest.json"))
+  s_pg <- read.delim(file.path(out_pg, "robustness_summary.tsv"),
+                     check.names = FALSE, stringsAsFactors = FALSE)
+  assert_true(identical(s_pg$paired_correlated_status[1], "guarded_missing_subject"),
+              paste("paired guard status:", s_pg$paired_correlated_status[1]))
+  assert_true("paired_correlated_missing_subject" %in% warning_codes(m_pg),
+              "paired guard warning recorded")
+
+  # missing raw counts -> explicit skipped_no_counts for edgeR QL and voom paths
+  res_nocounts <- file.path(rob_work, "res_nocounts")
+  modern_nc <- file.path(res_nocounts, "models", "m_nocounts", "modern")
+  dir.create(modern_nc, recursive = TRUE, showWarnings = FALSE)
+  file.copy(file.path(modern, "cpm_matrix.tsv"), file.path(modern_nc, "cpm_matrix.tsv"))
+  write_json_file(list(model = "nocounts_model", files = list("cpm_matrix.tsv")),
+                  file.path(modern_nc, "modern_de.manifest.json"))
+  state_nc <- state
+  state_nc$counts_nz <- NULL
+  state_nc$counts_mat <- NULL
+  dnc <- file.path(res_nocounts, ".modern_de_stages", "m_nocounts", "design.rds")
+  dir.create(dirname(dnc), recursive = TRUE, showWarnings = FALSE)
+  saveRDS(state_nc, dnc)
+  cfg_nc <- cfg_path(file.path(rob_work, "cfg_nocounts.yaml"), c(
+    "robustness:",
+    "  models: [m_nocounts]",
+    "  surrogate_pcs: 0",
+    "  edger_ql_loo: true",
+    "  voom_sample_weights: true"
+  ))
+  out_nc <- file.path(rob_work, "out_nocounts")
+  r4 <- run_step(script, c("--root", work, "--results-dir", res_nocounts,
+                           "--config", cfg_nc, "--out-dir", out_nc),
+                 file.path(rob_work, "nocounts.log"))
+  assert_true(r4$status == 0, paste("robustness nocounts exit", r4$log))
+  m_nc <- read_manifest(file.path(out_nc, "robustness.manifest.json"))
+  s_nc <- read.delim(file.path(out_nc, "robustness_summary.tsv"),
+                     check.names = FALSE, stringsAsFactors = FALSE)
+  assert_true(identical(s_nc$edger_ql_status[1], "skipped_no_counts"),
+              paste("missing counts edgeR QL status:", s_nc$edger_ql_status[1]))
+  assert_true(identical(s_nc$voom_weights_status[1], "skipped_no_counts"),
+              paste("missing counts voom status:", s_nc$voom_weights_status[1]))
+  assert_true("edger_ql_missing_counts" %in% warning_codes(m_nc),
+              "missing counts edgeR QL warning recorded")
+  assert_true("voom_sample_weights_missing_counts" %in% warning_codes(m_nc),
+              "missing counts voom warning recorded")
+  assert_true(identical(m_nc$status, "partial"),
+              paste("missing counts opt-in warnings -> partial:", m_nc$status))
+}
+
+# ---------------------------------------------------------------------------
 # isoform_dtu (issue #70: exploratory labels, sample columns, NA policy)
 # ---------------------------------------------------------------------------
 make_transcript_table <- function(n_signal = 20L, na_row = TRUE) {
@@ -429,5 +650,6 @@ on.exit(unlink(work, recursive = TRUE), add = TRUE)
 
 test_pathway_activity(work)
 test_robustness(work)
+test_robustness_sensitivity_paths(work)
 test_isoform_dtu(work)
 cat("OK: advanced R step status/exploratory tests passed\n")

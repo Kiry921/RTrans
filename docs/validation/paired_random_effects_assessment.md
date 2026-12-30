@@ -3,10 +3,53 @@
 ## Decision
 
 RTrans keeps **fixed subject effects** (categorical subject blocking dummies) as
-the supported paired/repeated-measures design in `qc`, `modern_de` and
-`time_course`. Random/mixed subject effects remain **not implemented**; this
-document records the feasibility assessment and the conditions under which a
-future opt-in option should be considered.
+the supported primary paired/repeated-measures design in `qc`, `modern_de` and
+`time_course`; `paired.subject_effect` validation still rejects anything other
+than `fixed`, and no default/primary model is silently changed.
+
+Issue #80 adds a narrow **opt-in sensitivity path only** in
+`robustness.correlated_subject_sensitivity` (default `false`): for paired models
+(`paired_info$paired_model`) `step_robustness.R` fits
+`limma::duplicateCorrelation` + `lmFit(block = subject, correlation = consensus)`
+on the reduced (non-subject-dummy) design alongside the existing fixed-subject
+limma baseline and records consensus correlation, side-by-side effects, sign
+agreement and estimand differences. This is an explicitly labelled sensitivity
+diagnostic, not a replacement for the fixed-effect primary analysis; see
+"Opt-in correlated-block sensitivity path" below.
+
+## Opt-in correlated-block sensitivity path (issue #80)
+
+- **Configuration:** `robustness.correlated_subject_sensitivity: true` (default
+  `false`), optional `robustness.paired_correlated_min_subjects` (default 3).
+- **Estimand difference:** fixed subject effects estimate within-subject
+  contrasts conditional on the observed subjects; the correlated-block model
+  treats subjects as exchangeable random blocks (one consensus correlation
+  across genes) and targets population-level inference. Results are reported
+  side-by-side with sign agreement and are never used to replace the fixed
+  primary model silently.
+- **Guards / explicit statuses:** not-paired (`not_applicable_unpaired`),
+  missing subject metadata (`guarded_missing_subject`), single subject
+  (`guarded_single_subject`), too few subjects
+  (`guarded_insufficient_subjects`), duplicate subject x condition cells
+  (`guarded_duplicate_subject_condition`), no within-subject contrast
+  (`guarded_no_within_subject_contrast`), singular reduced design
+  (`guarded_singular_reduced_design`), incorrect contrast
+  (`guarded_invalid_reduced_contrast`), insufficient residual df, and
+  `duplicateCorrelation`/fit errors. Guards produce explicit statuses/warnings
+  and NA columns, never invent numbers. Single-observation subjects and
+  near +/-1 consensus correlations are recorded explicitly.
+- **Outputs:** manifest `sensitivity_paths[[model]]$paired_correlated_sensitivity`
+  and `robustness_summary.tsv` columns (`paired_correlated_status`,
+  `paired_n_subjects`, `paired_n_incomplete_subjects`,
+  `paired_consensus_correlation`, `paired_correlated_n_significant`,
+  `paired_correlated_sign_agreement`), and per-gene columns
+  `paired_correlated_logFC`, `paired_correlated_padj`,
+  `paired_correlated_significant`, `paired_correlated_sign_agree`.
+- **Validation:** `tests/test_advanced_steps.R` (`test_robustness_sensitivity_paths`)
+  runs a 3-subject x 2-condition paired synthetic fixture on the server
+  environment (limma 3.68.5 / edgeR 4.10.7) and checks the fitted correlated
+  path and the missing-subject guard; CI r-tests without edgeR still exercise
+  the limma duplicateCorrelation path and guarded skips.
 
 ## Scaling measurements
 
@@ -77,8 +120,11 @@ within-subject correlation close to the simulated value. However:
   validation against the fixed-effect results before becoming supported.
 
 Therefore this issue publishes the assessment/decision note and keeps fixed
-effects as the only supported option; `paired.subject_effect` validation still
-rejects anything other than `fixed` explicitly.
+effects as the only supported primary option; `paired.subject_effect`
+validation still rejects anything other than `fixed` explicitly. The opt-in
+`robustness.correlated_subject_sensitivity` sensitivity path from issue #80
+uses `limma::duplicateCorrelation` + correlated-block `lmFit` only as a
+side-by-side diagnostic with explicit estimand documentation and guards.
 
 ## Inference scope
 
@@ -89,4 +135,6 @@ rejects anything other than `fixed` explicitly.
 - Between-subject covariates constant within a subject are confounded with
   subject dummies and are reported as rank-deficient.
 - Results remain associational; random-effects/correlated-block inference is a
-  separate estimand and requires its own assumptions and validation.
+  separate estimand and requires its own assumptions and validation. The
+  opt-in correlated-block sensitivity output carries those assumptions
+  explicitly and does not change the fixed-effect primary inference.

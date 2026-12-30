@@ -69,6 +69,33 @@ batch_sensitivity:
     seed: 1
 ```
 
+Optional count/QL sensitivity model (opt-in, separate outputs; issue #80):
+
+```yaml
+batch_sensitivity:
+  effect:
+    factor: Condition
+    numerator: treatment
+    denominator: control
+  batch_columns: [Batch]
+  count_model: edgeR_ql   # none (default) or edgeR_ql
+```
+
+`count_model: edgeR_ql` fits the same `unadjusted`, `known_batch`,
+`surrogate` and `batch_surrogate` designs on the validated raw counts with
+`edgeR::DGEList` -> TMM `normLibSizes` (recorded `calcNormFactors` fallback) ->
+`estimateDisp(robust=TRUE)` -> `glmQLFit(robust=TRUE, legacy=FALSE)` ->
+`glmQLFTest` for the tested contrast (BH FDR; `log2FC`, `logCPM`, `F`, `pvalue`,
+`padj`). It is exploratory and written to separate outputs
+(`batch_sensitivity_count_genes.tsv`, `batch_sensitivity_count_summary.tsv`,
+`batch_sensitivity_count_design.tsv`) so the OLS outputs/columns stay exactly
+unchanged. Residual df must be >= `min_residual_df`. If edgeR is unavailable,
+or a design is rank-deficient/non-estimable/too-low residual df, the count
+model records an explicit `unavailable_package`/`rank_deficient`/
+`insufficient_residual_df`/`fit_error` status, diagnostic and warning; it never
+silently falls back to OLS or another model. Default `count_model: none`
+preserves the OLS-only outputs.
+
 At least one adjustment source is required: a non-empty `batch_columns` list or
 `surrogates.enabled: true`. Missing keys, unknown keys, invalid thresholds,
 `n_surrogates > max_surrogates`, `batch_columns` containing the tested effect
@@ -188,6 +215,13 @@ All outputs live under `results/batch_sensitivity/`:
   p-values, BH q-values and statuses.
 - `batch_sensitivity_summary.tsv` — side-by-side sensitivity summary.
 - `batch_sensitivity_methods.tsv` — methods, thresholds and limitations.
+- Opt-in `count_model: edgeR_ql` only:
+  `batch_sensitivity_count_genes.tsv` (per-model/gene `log2FC`, `logCPM`, `F`,
+  `pvalue`, `padj`, `significant`, `status`, `note`),
+  `batch_sensitivity_count_summary.tsv` (comparison of count models against the
+  count `unadjusted` baseline) and `batch_sensitivity_count_design.tsv`
+  (per-model design/status/normalization/package version). The manifest records
+  `count_model` status, files, per-model rows and warnings.
 - `batch_sensitivity.html` — self-contained offline report.
 - `batch_sensitivity.manifest.json` — full manifest/provenance.
 
@@ -202,5 +236,6 @@ python bin/check_results.py --results results --config config/config.yaml
 Tests: Python metadata/validation/plan/check-results/wiring tests live in
 `tests/test_batch_sensitivity.py`; the synthetic confounded/unconfounded R
 integration tests (known batch, deterministic `residual_svd`, optional `sva`,
-guards, counts-never-modified assertions) live in
+guards, counts-never-modified assertions, and the opt-in `count_model:
+edgeR_ql` outputs/guards when edgeR is available) live in
 `tests/test_batch_sensitivity.R`.

@@ -287,6 +287,7 @@ def _read_de_full(path, method_key):
                 "lfcSE": _parse_float(row.get("lfcSE") or row.get("SE") or row.get("se")),
                 "stat": _parse_float(row.get(stat_col)) if stat_col else None,
                 "t": _parse_float(row.get("t")),
+                "logCPM": _parse_float(row.get("logCPM")),
                 "symbol": _clean_str(row.get("symbol")) or gid,
             }
             out[gid] = rec
@@ -332,11 +333,27 @@ def _tcrit95(df):
 
 
 def _ci_for(method_key, rec, df):
+    """Return (ci_low, ci_high, se_or_half_width_input) for a DE method.
+
+    Definitions are method-specific and never invented:
+    * DESeq2 (Wald): log2FoldChange +/- 1.959964*lfcSE (MLE SE with shrunken
+      LFC when apeglm is used; approximate);
+    * limma (moderated t): logFC +/- t(0.975, residual df)*SE with
+      SE=abs(logFC/t);
+    * edgeR QL F-test: no per-gene SE or df.total is part of the committed
+      ``de_edger_ql.tsv`` contract (logFC, logCPM, F, pvalue, padj), so a CI
+      cannot be derived and is returned as NA (explicitly documented in the
+      manifest; F/logCPM/pvalue are reported instead).
+    """
     lfc = rec.get("log2FC")
+    spec = _maybe_get_de_method(method_key) or {}
+    family = str(spec.get("family") or "").lower()
+    stat_col = spec.get("stat_column")
+    if family == "edger" or str(stat_col) in ("F", "LR"):
+        return None, None, None
     if lfc is None:
         return None, None, None
-    spec = _maybe_get_de_method(method_key) or {}
-    if spec.get("stat_column") == "stat":
+    if family == "deseq2" or stat_col == "stat":
         se = rec.get("lfcSE")
         if se is None and rec.get("stat") not in (None, 0):
             se = abs(lfc / rec["stat"])
@@ -350,6 +367,54 @@ def _ci_for(method_key, rec, df):
     se = abs(lfc / tval)
     half = _tcrit95(df) * se
     return lfc - half, lfc + half, se
+
+
+def _consensus_label(n_sig, n_available):
+    """Deterministic consensus label for an arbitrary number of methods.
+
+    Preserves the historical three-method categories: ``all3`` (3/3),
+    ``majority2`` (2/3), ``any`` (1/3) and ``none`` (0). For other available
+    method counts the categories are generic: ``all<N>`` (all available),
+    ``majority<K>`` (strict majority K of N when K > 1 and K < N),
+    ``split<K>`` (K of N without a strict majority), ``any`` (1) and ``none``.
+    """
+    n_sig = int(n_sig)
+    n_available = int(n_available)
+    if n_available <= 0 or n_sig <= 0:
+        return "none"
+    if n_available == 1:
+        return "all1"
+    if n_sig >= n_available:
+        return f"all{n_available}"
+    if n_sig == 1:
+        return "any"
+    if n_sig * 2 > n_available:
+        return f"majority{n_sig}"
+    return f"split{n_sig}"
+
+
+def _consensus_summary_rules(n_available):
+    """Return ordered (label, min_significant) rules for threshold summaries.
+
+    For three available methods the historical cumulative rules
+    (any>=1, majority2>=2, all3>=3) are preserved. Other N uses explicit
+    cumulative thresholds (any>=1, atleast<K>/majority<K>/all<N>), so counts
+    remain interpretable without pretending all3 for four methods.
+    """
+    n_available = int(n_available)
+    if n_available <= 0:
+        return []
+    if n_available == 3:
+        return [("any", 1), ("majority2", 2), ("all3", 3)]
+    rules = [("any", 1)]
+    for k in range(2, n_available + 1):
+        if k == n_available:
+            rules.append((f"all{n_available}", k))
+        elif k * 2 > n_available:
+            rules.append((f"majority{k}", k))
+        else:
+            rules.append((f"atleast{k}", k))
+    return rules
 
 
 def _bh_padj(pvals):
@@ -375,6 +440,54 @@ def _norm_cdf(z):
 # ---------------------------------------------------------------------------
 # 1. de_uncertainty
 # ---------------------------------------------------------------------------
+def _de_method_expected(manifest, key):
+    """Return True when the modern_de manifest declares that a method ran."""
+    spec = _get_de_method(key)
+    tokens = {
+        str(t).strip().lower()
+        for t in (key, spec.get("feature"), spec.get("run_token"))
+        if str(t or "").strip()
+    }
+    values = []
+    for field in ("de_methods_run", "features"):
+        raw = manifest.get(field) if isinstance(manifest, dict) else None
+        if isinstance(raw, list):
+            values.extend(raw)
+        elif isinstance(raw, str):
+            values.append(raw)
+    declared = {str(v).strip().lower() for v in values if str(v or "").strip()}
+    if tokens & declared:
+        return True
+    files = _manifest_files(manifest)
+    return spec.get("output_file") in files
+
+
+def _uncertainty_method_definition(key):
+    spec = _get_de_method(key)
+    family = str(spec.get("family") or "").lower()
+    label = str(spec.get("label") or key)
+    if family == "deseq2":
+        return {
+            "key": key, "label": label, "output_file": spec.get("output_file"),
+            "ci": "log2FoldChange +/- 1.959964*lfcSE (Wald normal approximation; MLE SE, shrunken LFC when apeglm is applied)",
+            "ci_computed": True,
+        }
+    if family == "edger":
+        return {
+            "key": key, "label": label, "output_file": spec.get("output_file"),
+            "ci": ("not computed (NA): per-gene SE/df.total are not present in the committed "
+                   "de_edger_ql.tsv contract (logFC, logCPM, F, pvalue, padj); F/pvalue/logCPM "
+                   "are reported instead and no CI is invented"),
+            "ci_computed": False,
+        }
+    return {
+        "key": key, "label": label, "output_file": spec.get("output_file"),
+        "ci": ("logFC +/- t(0.975, residual df)*SE with SE=abs(logFC/t); residual df = "
+               "n_samples_used - length(design_columns)"),
+        "ci_computed": True,
+    }
+
+
 def generate_de_uncertainty(root, results_dir, config=None, config_path=None,
                             models=None, out_dir=None):
     root = Path(root).resolve()
@@ -394,6 +507,7 @@ def generate_de_uncertainty(root, results_dir, config=None, config_path=None,
     model_list = resolve_models(results, cfg, models)
     warnings = []
     summary_rows = []
+    methods_by_model = []
     detail_path = out / "de_uncertainty.tsv.gz"
     n_detail = 0
     models_with_manifest = 0
@@ -403,14 +517,22 @@ def generate_de_uncertainty(root, results_dir, config=None, config_path=None,
     detail_cols = [
         "model_slug", "model_name", "group", "gene_id", "symbol",
         "direction_primary", "consensus", "direction", "n_methods_sig",
+        "n_methods_available", "methods_available",
     ]
     for mk in _DE_UNCERTAINTY_METHOD_KEYS:
         spec = _get_de_method(mk)
         detail_cols.append(f"log2FC_{mk}")
         if spec.get("family") == "deseq2":
             detail_cols.append(f"lfcSE_{mk}")
-        detail_cols.extend([f"ci_low_{mk}", f"ci_high_{mk}", f"padj_{mk}", f"sig_{mk}"])
-    detail_cols.extend(["ci_primary_low", "ci_primary_high"])
+        detail_cols.extend([
+            f"ci_low_{mk}", f"ci_high_{mk}", f"padj_{mk}", f"sig_{mk}",
+            f"pvalue_{mk}", f"stat_{mk}",
+        ])
+        if str(spec.get("stat_column") or "") == "F":
+            detail_cols.append(f"F_{mk}")
+        if str(spec.get("family") or "").lower() == "edger":
+            detail_cols.append(f"logCPM_{mk}")
+    detail_cols.extend(["ci_primary_low", "ci_primary_high", "ci_primary_method"])
     with gzip.open(detail_path, "wt", encoding="utf-8", newline="\n") as fh:
         writer = csv.writer(fh, delimiter="\t", lineterminator="\n")
         writer.writerow(detail_cols)
@@ -424,32 +546,81 @@ def generate_de_uncertainty(root, results_dir, config=None, config_path=None,
             modern_dir = results / "models" / slug / "modern"
             paths = _de_paths(manifest, modern_dir)
             tables = {}
+            available_keys = []
+            missing_info = []
             for mk in _DE_UNCERTAINTY_METHOD_KEYS:
                 p = paths.get(mk)
                 if not p:
-                    warnings.append(_warn("missing_method", f"{slug}: method {mk} not declared"))
+                    expected = _de_method_expected(manifest, mk)
+                    reason = "declared in manifest but output file not found" if expected else "not declared in manifest"
+                    if expected:
+                        warnings.append(_warn("missing_method", f"{slug}: method {mk} not declared"))
+                    else:
+                        warnings.append(_warn(
+                            "method_not_declared",
+                            f"{slug}: optional method {mk} not declared in manifest",
+                            severity="info",
+                        ))
                     tables[mk] = {}
+                    missing_info.append({"method": mk, "status": "not_declared" if not expected else "missing_file",
+                                         "reason": reason})
                     continue
-                if Path(p).is_file():
-                    de_tables_found += 1
+                p = Path(p)
+                if not p.is_file():
+                    # _read_de_full reports "declared DE table missing" as warning.
+                    data, w = _read_de_full(p, mk)
+                    for msg in w:
+                        warnings.append(_warn("de_read", f"{slug}: {msg}"))
+                    tables[mk] = {}
+                    missing_info.append({"method": mk, "status": "missing_file",
+                                         "reason": "declared table missing on disk"})
+                    continue
+                de_tables_found += 1
                 data, w = _read_de_full(p, mk)
+                read_error = any(
+                    ("missing" in msg or "no gene_id" in msg or "no log2FC" in msg)
+                    for msg in w
+                )
                 for msg in w:
                     warnings.append(_warn("de_read", f"{slug}: {msg}"))
                 tables[mk] = data
+                if read_error:
+                    missing_info.append({"method": mk, "status": "unreadable",
+                                         "reason": "; ".join(w)})
+                else:
+                    available_keys.append(mk)
+            n_available = len(available_keys)
+            methods_by_model.append({
+                "model_slug": slug,
+                "available": available_keys,
+                "n_available": n_available,
+                "missing_or_skipped": missing_info,
+            })
             n_samples = int(_parse_float(manifest.get("n_samples_used")) or 0)
             design_cols = manifest.get("design_columns") or []
             df = max(1, n_samples - len(design_cols)) if n_samples and design_cols else max(1, n_samples - 2)
             all_genes = set()
-            for t in tables.values():
-                all_genes.update(t)
-            # threshold summary counters: (method, pthr, lthr) -> [n, up, down]
+            for mk in available_keys:
+                all_genes.update(tables[mk])
+            # threshold summary counters: (method/label, pthr, lthr) -> [n, up, down]
             counters = defaultdict(lambda: [0, 0, 0])
+            summary_method_keys = list(available_keys)
+            consensus_rules = _consensus_summary_rules(n_available)
+            for mk in summary_method_keys:
+                for pthr in padj_grid:
+                    for lthr in lfc_grid:
+                        counters[(mk, pthr, lthr)]  # ensure deterministic row exists
+            for label, _need in consensus_rules:
+                for pthr in padj_grid:
+                    for lthr in lfc_grid:
+                        counters[(label, pthr, lthr)]
             for gid in all_genes:
-                recs = {mk: tables[mk].get(gid, {}) for mk in tables}
+                recs = {mk: tables.get(mk, {}).get(gid, {}) for mk in available_keys}
                 # main significance
                 sig_flags = {}
                 sig_lfcs = {}
-                for mk, rec in recs.items():
+                for mk in available_keys:
+                    rec = recs.get(mk, {})
                     lfc = rec.get("log2FC")
                     padj = rec.get("padj")
                     sig = (lfc is not None and padj is not None and
@@ -458,23 +629,23 @@ def generate_de_uncertainty(root, results_dir, config=None, config_path=None,
                     if sig:
                         sig_lfcs[mk] = lfc
                 n_sig = sum(1 for v in sig_flags.values() if v)
-                consensus = "all3" if n_sig == 3 else ("majority2" if n_sig == 2 else ("any" if n_sig == 1 else "none"))
+                consensus = _consensus_label(n_sig, n_available)
                 if n_sig:
                     up = sum(1 for val in sig_lfcs.values() if val > 0)
                     down = sum(1 for val in sig_lfcs.values() if val < 0)
                     direction = "up" if up > down else ("down" if down > up else "mixed")
                 else:
                     direction = "none"
-                # primary direction (registry priority order)
-                prim = recs.get(_DE_UNCERTAINTY_PRIMARY_KEY, {}).get("log2FC")
-                if prim is None:
-                    for mk in _DE_UNCERTAINTY_METHOD_KEYS[1:]:
-                        prim = recs.get(mk, {}).get("log2FC")
-                        if prim is not None:
-                            break
+                # primary direction (registry priority order among available methods)
+                prim = None
+                for mk in available_keys:
+                    prim = recs.get(mk, {}).get("log2FC")
+                    if prim is not None:
+                        break
                 direction_primary = "up" if (prim or 0) > 0 else ("down" if (prim or 0) < 0 else "none")
-                # threshold grid
-                for mk, rec in recs.items():
+                # threshold grid per method
+                for mk in available_keys:
+                    rec = recs.get(mk, {})
                     lfc = rec.get("log2FC")
                     padj = rec.get("padj")
                     if lfc is None or padj is None:
@@ -488,23 +659,20 @@ def generate_de_uncertainty(root, results_dir, config=None, config_path=None,
                                     c[1] += 1
                                 elif lfc < 0:
                                     c[2] += 1
-                    for pthr in padj_grid:
-                        for lthr in lfc_grid:
-                            if padj < pthr and abs(lfc) >= lthr:
-                                pass
-                # consensus counters at grid (requires all 3 methods availability)
+                # consensus counters at grid over available methods
                 for pthr in padj_grid:
                     for lthr in lfc_grid:
                         flags = []
-                        for mk, rec in recs.items():
+                        for mk in available_keys:
+                            rec = recs.get(mk, {})
                             lfc = rec.get("log2FC")
                             padj = rec.get("padj")
                             flags.append(lfc is not None and padj is not None and padj < pthr and abs(lfc) >= lthr)
-                        for label, need in (("any", 1), ("majority2", 2), ("all3", 3)):
-                            if sum(flags) >= need:
+                        n_sig_grid = sum(flags)
+                        for label, need in consensus_rules:
+                            if n_sig_grid >= need:
                                 c = counters[(label, pthr, lthr)]
                                 c[0] += 1
-                                # direction from primary lfc
                                 if prim is not None:
                                     if prim > 0:
                                         c[1] += 1
@@ -518,35 +686,52 @@ def generate_de_uncertainty(root, results_dir, config=None, config_path=None,
                 )
                 if not loose_any:
                     continue
+                primary_symbol = None
+                for mk in available_keys:
+                    primary_symbol = recs.get(mk, {}).get("symbol")
+                    if primary_symbol:
+                        break
                 row = {
                     "model_slug": slug,
                     "model_name": model["name"],
                     "group": model.get("group") or "",
                     "gene_id": gid,
-                    "symbol": recs.get(_DE_UNCERTAINTY_PRIMARY_KEY, {}).get("symbol") or gid,
+                    "symbol": primary_symbol or gid,
                     "direction_primary": direction_primary,
                     "consensus": consensus,
                     "direction": direction,
                     "n_methods_sig": n_sig,
+                    "n_methods_available": n_available,
+                    "methods_available": ";".join(available_keys),
                 }
                 for mk in _DE_UNCERTAINTY_METHOD_KEYS:
                     rec = recs.get(mk, {})
+                    spec = _get_de_method(mk)
                     lfc = rec.get("log2FC")
                     padj = rec.get("padj")
                     lo, hi, se = _ci_for(mk, rec, df)
                     row[f"log2FC_{mk}"] = lfc
-                    if _get_de_method(mk).get("family") == "deseq2":
+                    if spec.get("family") == "deseq2":
                         row[f"lfcSE_{mk}"] = se
                     row[f"ci_low_{mk}"] = lo
                     row[f"ci_high_{mk}"] = hi
                     row[f"padj_{mk}"] = padj
                     row[f"sig_{mk}"] = bool(sig_flags.get(mk))
-                # primary CI: registry priority order
+                    row[f"pvalue_{mk}"] = rec.get("pvalue")
+                    row[f"stat_{mk}"] = rec.get("stat")
+                    if str(spec.get("stat_column") or "") == "F":
+                        row[f"F_{mk}"] = rec.get("stat")
+                    if str(spec.get("family") or "").lower() == "edger":
+                        row[f"logCPM_{mk}"] = rec.get("logCPM")
+                # primary CI: registry priority order among methods with a CI
+                primary_ci_method = None
                 for mk in _DE_UNCERTAINTY_METHOD_KEYS:
                     if row.get(f"ci_low_{mk}") is not None:
                         row["ci_primary_low"] = row.get(f"ci_low_{mk}")
                         row["ci_primary_high"] = row.get(f"ci_high_{mk}")
+                        primary_ci_method = mk
                         break
+                row["ci_primary_method"] = primary_ci_method
                 writer.writerow([_tsv_cell(row.get(c)) for c in detail_cols])
                 n_detail += 1
             for (label, pthr, lthr), (n, up, down) in sorted(counters.items()):
@@ -577,6 +762,7 @@ def generate_de_uncertainty(root, results_dir, config=None, config_path=None,
         n_results=n_detail if model_list and de_tables_found else None,
         empty_detail="no gene passed the uncertainty threshold grid",
     )
+    method_defs = {mk: _uncertainty_method_definition(mk) for mk in _DE_UNCERTAINTY_METHOD_KEYS}
     manifest = _finish_manifest(
         "de_uncertainty", out,
         [detail_path.name, summary_path.name],
@@ -586,9 +772,27 @@ def generate_de_uncertainty(root, results_dir, config=None, config_path=None,
             "n_models": len(model_list),
             "n_detail_rows": n_detail,
             "n_summary_rows": len(summary_rows),
+            "method_keys": list(_DE_UNCERTAINTY_METHOD_KEYS),
+            "method_labels": {mk: _get_de_method(mk).get("label", mk)
+                              for mk in _DE_UNCERTAINTY_METHOD_KEYS},
+            "method_uncertainty": method_defs,
+            "methods_by_model": methods_by_model,
+            "consensus": {
+                "definition": (
+                    "Consensus is computed deterministically over the methods available "
+                    "for each model (n_methods_available recorded per row): all<N> = all "
+                    "available methods significant, majority<K> = strict majority K>N/2, "
+                    "split<K> = K significant without strict majority, any = exactly 1, "
+                    "none = 0. Historical three-method labels all3/majority2/any/none are "
+                    "preserved when exactly three methods are available."
+                ),
+                "threshold_grid_rules": "three available methods: any>=1, majority2>=2, all3>=3; other N: cumulative any>=1, atleast<K>, majority<K>, all<N>",
+            },
             "notes": [
                 "DESeq2 CI uses log2FoldChange +/- 1.959964*lfcSE (MLE SE with shrunken LFC; approximate).",
                 "limma CI uses logFC +/- t(0.975, residual df)*SE with SE=abs(logFC/t); residual df = n_samples_used - length(design_columns).",
+                "edgeR QL CI is not computed (NA): the committed de_edger_ql.tsv contract provides logFC, logCPM, F, pvalue and padj but no per-gene SE/df.total; no CI is invented. F, pvalue and logCPM are reported instead.",
+                "Method keys, output files and stat columns are derived from workflow/scripts/de_method_registry.json; missing optional methods are recorded per model and consensus uses the available method count.",
             ],
         },
         warnings,

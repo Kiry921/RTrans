@@ -36,14 +36,18 @@ Each entry in `methods` declares:
 
 Top-level `priority_policy` documents selection rules. Top-level
 `consumer_method_keys` holds registry-defined method subsets where a consumer
-has an explicit fixed contract (currently the three-method consensus used by
-`gene_panels` and `de_uncertainty`).
+has an explicit fixed contract: `gene_panels` uses the three-method consensus
+(`deseq2_apeglm`, `limma_voom`, `limma_trend`), while `de_uncertainty` includes
+`edger_ql` (issue #80) in addition to those three methods when `de_edger_ql.tsv`
+is declared for a model.
 
-Prepared `edger_ql` definition (issue #73 will implement the algorithm and flip
-`implemented` to `true`): output `de_edger_ql.tsv`, effect `logFC` (log2),
-`padj`, statistic `F` (label `F`), label `edgeR QL F-test`, edgeR quasi-likelihood GLM
-F-test on TMM-normalized counts with empirical Bayes moderated quasi-dispersion
-and no LFC shrinkage.
+`edger_ql` (implemented by issue #73): output `de_edger_ql.tsv`, effect `logFC`
+(log2), `padj`, statistic `F` (label `F`), label `edgeR QL F-test`, edgeR
+quasi-likelihood GLM F-test on TMM-normalized counts with empirical Bayes
+moderated quasi-dispersion and no LFC shrinkage. The committed table contract
+has `logFC`, `logCPM`, `F`, `pvalue`, `padj` but no per-gene SE/df.total;
+`de_uncertainty` therefore reports CI as explicit `NA` for `edger_ql` instead
+of inventing an interval (issue #80).
 
 ## Consumers
 

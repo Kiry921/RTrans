@@ -34,6 +34,7 @@ import math
 from rtrans_core.metadata import parse_finite_number, parse_samples_tsv
 
 BS_METHODS = ("residual_svd", "sva")
+BS_COUNT_MODELS = ("none", "edgeR_ql")
 BS_ALLOWED_KEYS = {
     "effect",
     "batch_columns",
@@ -45,6 +46,7 @@ BS_ALLOWED_KEYS = {
     "min_residual_df",
     "max_missing_fraction",
     "confounding_threshold",
+    "count_model",
 }
 BS_REQUIRED_KEYS = ("effect",)
 BS_SURROGATE_ALLOWED_KEYS = {
@@ -73,6 +75,7 @@ BS_DEFAULTS = {
     "min_residual_df": 3,
     "max_missing_fraction": 0.2,
     "confounding_threshold": 0.8,
+    "count_model": "none",
 }
 _EFFECT_KEYS = ("factor", "numerator", "denominator")
 _RESERVED_SAMPLE_COLUMNS = ("Sample names", "File names")
@@ -358,6 +361,17 @@ def resolve_batch_sensitivity_config(raw):
     if _is_number(cfg.get("max_missing_fraction")) and float(cfg["max_missing_fraction"]) >= 1:
         errors.append("`batch_sensitivity.max_missing_fraction` must be < 1")
     _number("confounding_threshold", lower=0, upper=1)
+
+    count_model = raw.get("count_model", "none")
+    if count_model is None:
+        count_model = "none"
+    if not isinstance(count_model, str) or count_model not in BS_COUNT_MODELS:
+        errors.append(
+            "`batch_sensitivity.count_model` must be one of "
+            f"{list(BS_COUNT_MODELS)}, got {count_model!r}"
+        )
+    else:
+        cfg["count_model"] = count_model
 
     # at least one explicit adjustment source
     if not cfg["batch_columns"] and not surr.get("enabled"):

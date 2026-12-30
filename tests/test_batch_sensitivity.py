@@ -116,6 +116,10 @@ class BatchSensitivityMetadataTests(unittest.TestCase):
         self.assertEqual(cfg["min_samples"], 6)
         self.assertEqual(cfg["min_residual_df"], 2)
         self.assertEqual(cfg["max_missing_fraction"], 0.2)
+        self.assertEqual(cfg["count_model"], "none")
+        cfg_cm, errs_cm = resolve_batch_sensitivity_config(bs_base(count_model="edgeR_ql"))
+        self.assertEqual(errs_cm, [])
+        self.assertEqual(cfg_cm["count_model"], "edgeR_ql")
 
         # Surrogate-only configuration is a valid adjustment source.
         cfg_s, errs_s = resolve_batch_sensitivity_config(bs_base(
@@ -144,6 +148,8 @@ class BatchSensitivityMetadataTests(unittest.TestCase):
             ("variance_threshold_high", bs_base(surrogates={"enabled": True,
                                                             "variance_threshold": 1.5}),
              "variance_threshold"),
+            ("invalid_count_model", bs_base(count_model="magic"), "count_model"),
+            ("count_model_bool", bs_base(count_model=True), "count_model"),
         ]
         for label, raw, needle in cases:
             with self.subTest(case=label):
@@ -254,6 +260,11 @@ class BatchSensitivityConfigValidationTests(unittest.TestCase):
         self.assertEqual(checks["batch_sensitivity_metadata"], "passed")
         self.assertEqual(report["warnings"], [])
         self.assertIn("batch_sensitivity", report["effective_design"])
+        cfg_cm = minimal_cfg(self.samples, batch_sensitivity=bs_base(count_model="edgeR_ql"))
+        report_cm = validate_workflow_config(cfg_cm, ROOT)
+        checks_cm = {c["name"]: c["status"] for c in report_cm["checks"]}
+        self.assertEqual(checks_cm["batch_sensitivity_config"], "passed")
+        self.assertEqual(report_cm["warnings"], [])
 
     def test_repo_config_without_batch_remains_valid(self):
         base = yaml.safe_load((ROOT / "config" / "config.yaml").read_text(encoding="utf-8"))
@@ -292,6 +303,9 @@ class BatchSensitivityConfigValidationTests(unittest.TestCase):
              minimal_cfg(self.samples, batch_sensitivity=bs_base(),
                          steps={"batch_sensitivity": "yes"}),
              "steps.batch_sensitivity"),
+            ("invalid_count_model",
+             minimal_cfg(self.samples, batch_sensitivity=bs_base(count_model="magic")),
+             "count_model"),
         ]
         for label, cfg, needle in cases:
             with self.subTest(case=label):

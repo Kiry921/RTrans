@@ -1139,7 +1139,7 @@ Root schema constraints:
 - **Required:** no
 - **Type:** `object`
 - **Constraints:** additionalProperties: not allowed
-- **Description:** Opt-in DE uncertainty/sensitivity step: approximate 95% LFC CIs, method consensus and threshold sensitivity across padj/LFC grids.
+- **Description:** Opt-in DE uncertainty/sensitivity step: approximate 95% LFC CIs, method consensus and threshold sensitivity across padj/LFC grids. Method keys and columns are derived from de_method_registry.json (including edgeR QL when declared); edgeR QL CI is explicitly NA because per-gene SE/df are not part of de_edger_ql.tsv (F/pvalue/logCPM are reported instead).
 
 #### `de_uncertainty.padj_threshold`
 
@@ -1314,7 +1314,7 @@ Root schema constraints:
 - **Required:** no
 - **Type:** `object`
 - **Constraints:** additionalProperties: not allowed
-- **Description:** Opt-in leave-one-sample-out and PCA surrogate sensitivity diagnostics.
+- **Description:** Opt-in leave-one-sample-out and PCA surrogate sensitivity diagnostics, plus explicit opt-in sensitivity paths: edgeR QL full fit + LOO sign stability, voom sample/quality weights, and correlated-block (duplicateCorrelation) paired sensitivity. All new paths are off by default and never change the primary fixed-design limma/DESeq2/edgeR models; guarded/skipped/unavailable states are recorded in the manifest.
 
 #### `robustness.models`
 
@@ -1348,6 +1348,38 @@ Root schema constraints:
 - **Type:** `integer`
 - **Default:** `0`
 - **Constraints:** minimum: `0`
+
+#### `robustness.edger_ql_loo`
+
+- **Type:** `boolean`
+- **Default:** `false`
+- **Description:** Opt-in edgeR QL sensitivity path: full fit (DGEList -> TMM -> estimateDisp(robust=TRUE) -> glmQLFit(robust=TRUE, legacy=FALSE) -> glmQLFTest) on design-state raw counts plus leave-one-sample-out sign stability/max |logFC change| for the same design/contrast. No CI is computed (per-gene SE/df are not defined by the QL F-test table). Requires edgeR and raw counts; otherwise explicit skipped/unavailable status. Default false.
+
+#### `robustness.edger_ql_max_loo_samples`
+
+- **Type:** `integer`
+- **Default:** `24`
+- **Constraints:** minimum: `4`
+- **Description:** Performance guard for edgeR QL leave-one-sample-out sensitivity: if samples exceed this limit the full edgeR QL fit is kept but LOO is skipped with explicit status/info warning.
+
+#### `robustness.voom_sample_weights`
+
+- **Type:** `boolean`
+- **Default:** `false`
+- **Description:** Opt-in voom quality/sample-weight sensitivity: edgeR::voomLmFit( sample.weights=TRUE) when available, otherwise explicit recorded limma::voomWithQualityWeights path on design-state raw counts, using the same design/contrast. Default limma-voom in modern_de is unchanged; package/input/design guards yield explicit skip/error.
+
+#### `robustness.correlated_subject_sensitivity`
+
+- **Type:** `boolean`
+- **Default:** `false`
+- **Description:** Opt-in correlated-block sensitivity for paired/repeated designs: limma::duplicateCorrelation + lmFit(block=subject, correlation= consensus) on the reduced non-subject design alongside fixed subject effects. Records consensus correlation, side-by-side effects/sign agreement and estimand difference (fixed = conditional within observed subjects; correlated block = exchangeable population-level subject effects). Guards missing subject metadata, single/too few subjects, duplicate subject x condition cells, missing pairs, singular reduced design and non-estimable contrast. Primary modern_de models remain fixed-subject. Default false.
+
+#### `robustness.paired_correlated_min_subjects`
+
+- **Type:** `integer`
+- **Default:** `3`
+- **Constraints:** minimum: `2`
+- **Description:** Minimum number of subjects/blocks required for opt-in correlated_subject_sensitivity (fewer yields explicit guarded status).
 
 ### `isoform_dtu`
 
@@ -2071,7 +2103,7 @@ Root schema constraints:
 - **Required:** no
 - **Type:** `object`
 - **Constraints:** additionalProperties: not allowed; required: `"effect"`
-- **Description:** Opt-in explicit batch-effect modelling and sensitivity configuration (issue #45, step steps.batch_sensitivity / target batch_sensitivity_all). Declares the tested categorical effect (factor/numerator/denominator), known batch/technical covariates (batch_columns) and optional guarded surrogate-variable estimation (surrogates). Counts and expression values are never modified or batch-corrected: known batch columns and estimated surrogate factors are added as design covariates only in adjusted models, and every unadjusted vs adjusted comparison, guard status and limitation is recorded in results/batch_sensitivity/ (TSVs, standalone HTML report, manifest). Without a `batch_sensitivity:` block the step is skipped with skip reason `not_configured`.
+- **Description:** Opt-in explicit batch-effect modelling and sensitivity configuration (issue #45, step steps.batch_sensitivity / target batch_sensitivity_all). Declares the tested categorical effect (factor/numerator/denominator), known batch/technical covariates (batch_columns) and optional guarded surrogate-variable estimation (surrogates). Counts and expression values are never modified or batch-corrected: known batch columns and estimated surrogate factors are added as design covariates only in adjusted models, and every unadjusted vs adjusted comparison, guard status and limitation is recorded in results/batch_sensitivity/ (TSVs, standalone HTML report, manifest). Opt-in `count_model: edgeR_ql` (default none) additionally fits the same designs with edgeR QL on validated raw counts into separate exploratory count outputs with explicit guards; OLS outputs are preserved unchanged. Without a `batch_sensitivity:` block the step is skipped with skip reason `not_configured`.
 
 #### `batch_sensitivity.effect`
 
@@ -2202,6 +2234,14 @@ Root schema constraints:
 - **Default:** `0.8`
 - **Constraints:** minimum: `0`; maximum: `1`
 - **Description:** Association threshold (Cramer's V or eta^2) at which batch-effect association is flagged; complete confounding is flagged at >= 0.999 or deterministic/nested level mapping.
+
+#### `batch_sensitivity.count_model`
+
+- **Required:** no
+- **Type:** `string`
+- **Default:** `"none"`
+- **Constraints:** enum: `"none"`, `"edgeR_ql"`
+- **Description:** Optional count/QL sensitivity model (exploratory, separate outputs). none (default) preserves OLS-only outputs. edgeR_ql fits the same unadjusted/known_batch/surrogate/batch_surrogate designs on validated raw counts with edgeR::DGEList -> TMM normLibSizes (recorded calcNormFactors fallback) -> estimateDisp(robust=TRUE) -> glmQLFit(robust=TRUE, legacy=FALSE) -> glmQLFTest for the tested contrast, BH FDR, residual df >= min_residual_df. Counts are never modified; missing edgeR/guarded designs yield explicit skipped/unavailable/error statuses in separate batch_sensitivity_count_*.tsv outputs and manifest, never a silent fallback.
 
 ### `run_manifest`
 

@@ -43,6 +43,10 @@ This directory stores reproducible validation/benchmark reports produced on the
 - `real_atlant_baseline_refresh.md` — refreshed real-data Atlant baseline
   comparison (issue #56): same 184 samples/13 models and DE counts, added
   `gene_families`/`overview` outputs and manifest/metadata/artifact changes.
+- `robustness_batch_edger_sensitivity.md` — validation record for issue #80
+  (registry-driven `de_uncertainty` with edgeR QL explicit NA CI, opt-in
+  robustness edgeR QL LOO / voom sample weights / paired correlated-block
+  sensitivity, opt-in batch `count_model: edgeR_ql` separate outputs).
 
 These are reproducible benchmark artifacts, not analytical fixtures used by the
 pipeline; pipeline tests remain deterministic and lightweight. Issue #58
