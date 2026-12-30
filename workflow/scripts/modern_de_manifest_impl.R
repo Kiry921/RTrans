@@ -59,6 +59,14 @@ modern_de_manifest_stage <- function(ctx, design_state, de_state, genesets_state
 
   two_sample_groups <- de_state$two_sample_groups
   deseq2_shrinkage <- de_state$deseq2_shrinkage
+  de_methods_run <- as.character(unlist(de_state$de_methods_run, use.names = FALSE))
+  denull <- function(x) if (is.null(x)) NA_character_ else x
+  edger_ql_info <- de_state$edger_ql
+  edger_ql_version <- de_state$edger_ql_version
+  edger_ql_output_file <- de_state$edger_ql_output_file
+  edger_ql_effect <- de_state$edger_ql_effect
+  edger_ql_coefficient <- de_state$edger_ql_coefficient
+  edger_ql_contrast <- de_state$edger_ql_contrast
   msigdb_state <- genesets_state$msigdb
   msigdb_species <- if (!is.null(genesets_state$msigdb_species)) {
     genesets_state$msigdb_species
@@ -93,6 +101,7 @@ modern_de_manifest_stage <- function(ctx, design_state, de_state, genesets_state
       method = if (isTRUE(two_sample_mode)) "two_sample_log2fc_only" else "deseq2/limma",
       n_samples_used = nrow(meta2),
       features = as.list(de_state$features),
+      de_methods_run = as.list(de_methods_run),
       gene_sets = as.list(genesets_state$gene_set_collections),
       design_formula = design_formula_str,
       design_formula_used = design_formula_used,
@@ -113,6 +122,12 @@ modern_de_manifest_stage <- function(ctx, design_state, de_state, genesets_state
       de_methods_run = as.list(if (!is.null(de_state$de_methods_run)) de_state$de_methods_run else character()),
       limma_normalization = if (!is.null(de_state$limma_normalization)) de_state$limma_normalization else NA_character_,
       software_versions = if (!is.null(de_state$software_versions)) de_state$software_versions else list(),
+      edger_ql = denull(edger_ql_info),
+      edger_ql_version = denull(edger_ql_version),
+      edger_ql_output_file = denull(edger_ql_output_file),
+      edger_ql_effect = denull(edger_ql_effect),
+      edger_ql_coefficient = denull(edger_ql_coefficient),
+      edger_ql_contrast = denull(edger_ql_contrast),
       counts_validation = counts_validation,
       counts_cache = if (!is.null(counts_cache)) counts_cache else NA_character_,
       legacy_cpm_alignment = if (!is.null(legacy_cpm_alignment)) legacy_cpm_alignment else NA_character_,

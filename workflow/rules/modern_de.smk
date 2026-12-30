@@ -6,7 +6,7 @@
 # Issue #9: the monolithic step is split into independently rerunnable stages:
 #   modern_de_design    design/data/counts/CPM + annotation
 #   modern_de_de        DE methods (DESeq2+apeglm, limma-voom, limma-trend,
-#                       two-sample descriptive log2FC table)
+#                       edgeR QL F-test, two-sample descriptive log2FC table)
 #   modern_de_genesets  fgsea / GSVA / ssGSEA
 #   modern_de_plots     volcano / MA / two-sample log2FC plots
 #   modern_de           final comparison/manifest aggregation (compatible

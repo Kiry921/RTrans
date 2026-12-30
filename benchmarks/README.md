@@ -125,7 +125,7 @@ workloads plus the tiny end-to-end CI smoke fixture:
 | `many_model` | 8 (4 vs 4) | 9 balanced predictors | same inferential stack per model, scaling with model count |
 | `representative` | 24 (12 vs 12) | 3 (`Condition`, `Batch`, `Group`) | representative scale (issue #34): 2000 synthetic genes, DESeq2 + limma-voom/limma-trend + plots |
 | `ci_smoke` | 2 (1 vs 1) | 2 (`Condition`, `Batch`) | offline CI smoke fixture: 80 genes, features `[plots]`, legacy-disabled custom organism |
-| `ci_inferential` | 8 (4 vs 4, balanced Batch) | 2 (`Condition`, `Batch`) | offline CI inferential fixture (issue #55): 100 genes, 3 aligned gene sets, DESeq2/apeglm + limma-voom/trend + fgsea/GSVA + plots |
+| `ci_inferential` | 8 (4 vs 4, balanced Batch) | 2 (`Condition`, `Batch`) | offline CI inferential fixture (issue #55): 100 genes, 3 aligned gene sets, DESeq2/apeglm + limma-voom/trend + edgeR QL + fgsea/GSVA + plots |
 
 `run_fixture.py` generates a temporary project directory by linking (or
 copying) the real `Snakefile`, `workflow/` and `reports/`, writing synthetic
@@ -219,7 +219,7 @@ The `ci_inferential` profile is a small deterministic offline fixture that
 runs the real inferential `modern_de` path through Snakemake: 8 samples
 (4v4 plus balanced `Batch`), 100 synthetic genes, 2 contrasts and 3 gene sets
 aligned to the simulated signal blocks, features
-`[deseq2, limma_voom, limma_trend, fgsea, gsva, plots]`, cached synthetic
+`[deseq2, limma_voom, limma_trend, edger_ql, fgsea, gsva, plots]`, cached synthetic
 annotation/gene sets and a legacy-disabled custom organism.  It runs in the
 pinned `workflow/envs/rtrans.lock.linux-64.txt` environment as an extra step
 of the `lockfile-e2e` CI job (`timeout-minutes: 25` for the run; artifacts
@@ -239,7 +239,7 @@ python bin/check_e2e_fixture.py --project /tmp/rtrans_inferential_e2e \
 ```
 
 `bin/check_e2e_fixture.py --profile ci_inferential` verifies DESeq2/apeglm,
-limma-voom and limma-trend outputs and effect directions, fgsea/GSVA
+limma-voom, limma-trend and edgeR QL outputs and effect directions, fgsea/GSVA
 directions, per-stage manifests, `de_comparison`, report rendering and
 explicit skipped/fallback labels (e.g. `de_deseq2_apeglm.tsv` with
 `fallback: false`, no descriptive `de_log2fc_only.tsv`, legacy

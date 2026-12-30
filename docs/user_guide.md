@@ -453,7 +453,7 @@ resources via `--configfile` (nested `resources:` cannot be set with
 | Stage | Rule | Inputs | Canonical outputs |
 | --- | --- | --- | --- |
 | design/data | `modern_de_design` | samples, counts, annotation, legacy `CPMs.tsv`/`Startup.Data.rds` | design validation, `cpm_matrix.tsv`, `stages/modern_de_design.manifest.json`, hidden `.modern_de_stages/<slug>/design.rds` |
-| DE methods | `modern_de_de` | design state | `de_deseq2_{apeglm,mle}.tsv`, `de_limma_voom.tsv`, `de_limma_trend.tsv`, `de_log2fc_only.tsv`, stage manifest |
+| DE methods | `modern_de_de` | design state | `de_deseq2_{apeglm,mle}.tsv`, `de_limma_voom.tsv`, `de_limma_trend.tsv`, `de_edger_ql.tsv`, `de_log2fc_only.tsv`, stage manifest |
 | gene sets | `modern_de_genesets` | design + DE state, annotation | `fgsea_*.tsv`, `gsva_*.tsv`, `ssgsea_*.tsv`, stage manifest |
 | plots | `modern_de_plots` | design + DE state | `plots/volcano_*`, `plots/ma_*`, `plots/log2fc_only.*`, stage manifest |
 | manifest | `modern_de` | stage states/manifests | `modern_de.manifest.json` (with `stages`) |

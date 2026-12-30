@@ -1,7 +1,8 @@
 #!/usr/bin/env Rscript
 # Rule: modern_de_de -- stage 2 of modern_de (issue #9).
-# Runs DESeq2/apeglm, limma-voom, limma-trend and the two-sample descriptive
-# log2FC table using the design state from modern_de_design.
+# Runs DESeq2/apeglm, limma-voom, limma-trend, edgeR QL F-test and the
+# two-sample descriptive log2FC table using the design state from
+# modern_de_design.
 
 .argv <- commandArgs(trailingOnly = TRUE)
 .root_idx <- which(.argv == "--root")
@@ -20,7 +21,7 @@ modern_de_assert_state(design_state, "design", ctx$model, ctx$slug)
 # manifest and the upstream manifest are untouched until commit (issue #63).
 tx <- stage_tx_begin(ctx$out_dir, state_dir = ctx$state_dir,
                      mode = "merge", state_mode = "merge",
-                     owned_patterns = "^de_(deseq2_(apeglm|mle)|limma_voom|limma_trend|log2fc_only)\\.tsv$")
+                     owned_patterns = "^de_(deseq2_(apeglm|mle)|limma_voom|limma_trend|edger_ql|log2fc_only)\\.tsv$")
 ctx_run <- ctx
 ctx_run$out_dir <- tx$staging_out_dir
 ctx_run$canonical_out_dir <- tx$out_dir

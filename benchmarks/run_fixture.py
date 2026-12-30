@@ -183,7 +183,10 @@ def validate_profile(profile, source="<profile>"):
                         f"n_genes={n_genes}"
                     )
     features = profile.get("features")
-    allowed_features = {"deseq2", "limma_voom", "limma_trend", "fgsea", "gsva", "ssgsea", "plots"}
+    allowed_features = {
+        "deseq2", "limma_voom", "limma_trend", "edger_ql",
+        "fgsea", "gsva", "ssgsea", "plots",
+    }
     if not isinstance(features, list) or not features:
         errors.append(f"{source}: `features` must be a non-empty list")
     else:

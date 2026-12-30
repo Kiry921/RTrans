@@ -2,8 +2,9 @@
 
 This document describes the small, deterministic, offline inferential fixture
 used to exercise the real RTrans Snakemake DAG through the inferential
-`modern_de` path (DESeq2 + apeglm, limma-voom, limma-trend, fgsea, GSVA and
-plots), and how to reproduce and verify it locally or on `eimb2-internal`.
+`modern_de` path (DESeq2 + apeglm, limma-voom, limma-trend, edgeR QL F-test,
+fgsea, GSVA and plots), and how to reproduce and verify it locally or on
+`eimb2-internal`.
 
 ## Fixture contract
 
@@ -22,7 +23,7 @@ Profile: `benchmarks/profiles/ci_inferential.yaml`
 - 3 explicit synthetic gene sets aligned to those signal blocks:
   `BENCH_SET_COND_UP` (genes 1-10), `BENCH_SET_COND_DOWN` (genes 11-20),
   `BENCH_SET_BATCH_UP` (genes 31-40).
-- Features: `[deseq2, limma_voom, limma_trend, fgsea, gsva, plots]`.
+- Features: `[deseq2, limma_voom, limma_trend, edger_ql, fgsea, gsva, plots]`.
 - Organism: custom non-legacy (`organism.code: bench`, `legacy: false`) with
   a synthetic cached annotation and cached `bench_sets` collection under
   `resources/annotation_cache/bench/`; no network access is needed.
@@ -82,14 +83,21 @@ python bin/check_e2e_fixture.py \
 - DESeq2 + apeglm shrinkage metadata (`applied: true`, `actual: apeglm`,
   `fallback: false`, `de_deseq2_apeglm.tsv`, no `de_deseq2_mle.tsv` or
   descriptive `de_log2fc_only.tsv` fallback);
+- edgeR QL (`de_edger_ql.tsv`) manifest metadata/settings (edgeR version and
+  provenance, TMM/`normLibSizes`, robust dispersion/QL fit, `glmQLFTest`,
+  BH/unsorted `topTags`, resolved effect/coefficient/contrast, `fallback:
+  false`, contract columns `gene_id, logFC, logCPM, F, pvalue, padj, symbol,
+  biotype`) and volcano/MA plots;
 - effect direction in `de_deseq2_apeglm.tsv` (both apeglm shrunken and MLE
-  log2FC), `de_limma_voom.tsv` and `de_limma_trend.tsv` for the expected
-  up/down signal blocks, with >=5 significant genes (`padj < 0.05`) per
-  method and >=100 shared DESeq2/limma-voom genes with >=80% sign agreement;
+  log2FC), `de_limma_voom.tsv`, `de_limma_trend.tsv` and `de_edger_ql.tsv` for
+  the expected up/down signal blocks, with >=5 significant genes (`padj <
+  0.05`) per method, >=100 shared genes and >=80% sign agreement across
+  DESeq2/limma-voom/limma-trend/edgeR QL pairs;
 - fgsea pathway NES signs and GSVA per-sample score direction (high vs low
   group means) for the aligned gene sets;
 - `de_comparison` ran with `status_code: ok`, direction check `ok`, all three
-  methods usable, no threshold-LFC fallback and no missing methods;
+  baseline methods usable (edgeR QL additionally checked when the consumer
+  registry exposes it), no threshold-LFC fallback and no missing methods;
 - `enrichplot` used the `deseq2_apeglm` source and declared
   `fgsea_bench_sets.tsv`, with explicit status labels (ORA `bench_sets` ok,
   non-applicable databases `skipped (not applicable for organism)`, and the
@@ -159,4 +167,6 @@ The production spec/lockfile and `rtrans-bioc-ci.yaml` now pin the same
 edgeR 4.10.7 / limma 3.68.5 pair (issue #74; see
 `docs/environment_upgrade.md`), so the pinned CI job tests the same estimator
 stack; timing numbers are not fabricated here.  These synthetic fixture timings
-do not change scheduling resource defaults.
+do not change scheduling resource defaults.  EdgeR QL agreement with
+DESeq2/limma on this fixture is estimator sensitivity, not independent
+validation.

@@ -515,7 +515,7 @@ properties:
         type: array
         items:
           type: string
-          enum: [deseq2, limma_voom, limma_trend, fgsea, gsva, ssgsea, plots]
+          enum: [deseq2, limma_voom, limma_trend, edger_ql, fgsea, gsva, ssgsea, plots]
       gene_sets:
         oneOf:
           - type: string

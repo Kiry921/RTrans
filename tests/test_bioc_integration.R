@@ -160,11 +160,11 @@ run_python <- function(args, log_file, label) {
 
 run_modern <- function(name, results_dir, model, slug, features, model_spec,
                        species = "arabidopsis", counts = counts_table,
-                       organism_profile = NULL) {
+                       organism_profile = NULL, samples = samples_file) {
   args <- c(
     script_modern, "--root", root, "--results-dir", results_dir,
     "--species", species, "--model", model, "--slug", slug,
-    "--samples", samples_file, "--counts-table", counts,
+    "--samples", samples, "--counts-table", counts,
     "--features", features, "--gene-sets", "none",
     "--counts-cache-auto-max-bytes", "0",
     "--model-spec-b64", spec_b64(model_spec)
@@ -414,9 +414,10 @@ run_suite <- function() {
     contrast = list(factor = "Condition", numerator = "treatment", denominator = "control"),
     reference_levels = list(Condition = "control")
   )
-  features_all <- "deseq2,limma_voom,limma_trend,plots"
+  edger_version <- as.character(utils::packageVersion("edgeR"))
+  features_all <- "deseq2,limma_voom,limma_trend,edger_ql,plots"
 
-  # ---- 1. forward DESeq2 + apeglm and limma-voom/trend -----------------------
+  # ---- 1. forward DESeq2 + apeglm, limma-voom/trend and edgeR QL -------------
   res_fwd <- file.path(work, "results_forward")
   run <- run_modern("forward", res_fwd, model_name, slug, features_all, forward_spec)
   assert_true(run$status == 0, paste("forward modern_de failed:", run$log))
@@ -462,11 +463,59 @@ run_suite <- function() {
   assert_true(identical(norm_info$method, "TMM"), "normalization method TMM recorded")
   assert_true(identical(norm_info$function_name, expected_norm_fn),
               "normalization function matches installed edgeR API")
+  assert_true("edger_ql" %in% as_chr(m$de_methods_run),
+              "forward manifest de_methods_run includes edger_ql")
+  assert_true(identical(as.character(m$edger_ql_version), edger_version),
+              "forward manifest records installed edgeR version")
+  assert_true(identical(as.character(m$edger_ql_output_file), "de_edger_ql.tsv"),
+              "forward manifest records edger_ql output file")
+  assert_true(identical(as.character(m$edger_ql_effect), baseline$labels$edger_ql_effect),
+              "forward edger_ql effect label has requested contrast direction")
+  assert_true(identical(as.character(m$edger_ql$method_label), baseline$labels$edger_ql_method_label),
+              "edgeR QL method label matches reviewed label")
+  assert_true(identical(as.character(m$edger_ql$package), "edgeR"),
+              "edgeR package recorded")
+  assert_true(identical(as.character(m$edger_ql$package_version), edger_version),
+              "edgeR package version recorded")
+  assert_true(identical(as.character(m$edger_ql$package_provenance$edgeR), edger_version),
+              "edgeR package provenance recorded")
+  assert_true(is.list(m$edger_ql$normalization) &&
+                identical(as.character(m$edger_ql$normalization$method), "TMM"),
+              "edgeR TMM normalization recorded")
+  assert_true(identical(as.character(m$edger_ql$normalization$function_name),
+                        "edgeR::normLibSizes"),
+              "edgeR normLibSizes recorded (edgeR >= 4.10 capability)")
+  assert_true(isFALSE(m$edger_ql$normalization$fallback),
+              "normLibSizes compatibility fallback not used when exported")
+  assert_true(isTRUE(m$edger_ql$robust) && isFALSE(m$edger_ql$legacy),
+              "edgeR robust=TRUE legacy=FALSE recorded")
+  assert_true(isFALSE(m$edger_ql$fallback), "no edgeR QL fallback recorded")
+  assert_true(identical(as.character(m$edger_ql$dispersion$method), "estimateDisp") &&
+                isTRUE(m$edger_ql$dispersion$robust),
+              "edgeR estimateDisp(robust=TRUE) recorded")
+  assert_true(identical(as.character(m$edger_ql$ql_fit$method), "glmQLFit") &&
+                isTRUE(m$edger_ql$ql_fit$robust) && isFALSE(m$edger_ql$ql_fit$legacy),
+              "edgeR glmQLFit(robust=TRUE, legacy=FALSE) recorded")
+  assert_true(identical(as.character(m$edger_ql$test$method), "glmQLFTest") &&
+                identical(as.character(m$edger_ql$test$statistic), "F") &&
+                identical(as.character(m$edger_ql$test$adjust_method), "BH") &&
+                identical(as.character(m$edger_ql$test$sort_by), "none"),
+              "edgeR glmQLFTest topTags settings recorded")
+  assert_true(identical(as.character(m$edger_ql$effect$mode), "contrast") &&
+                identical(as.character(m$edger_ql$effect$label), baseline$labels$edger_ql_effect),
+              "edgeR QL effect mode/label recorded")
+  assert_true(identical(as.character(m$edger_ql$contrast$factor), "Condition") &&
+                identical(as.character(m$edger_ql$contrast$numerator), "treatment") &&
+                identical(as.character(m$edger_ql$contrast$denominator), "control"),
+              "edgeR QL contrast metadata recorded")
+  assert_true(identical(as.character(m$edger_ql$effect$logfc_scale), "log2"),
+              "edgeR logFC scale recorded as log2")
   assert_manifest_files(manifest_path, m, "forward modern_de")
 
   de_d <- read_tsv(file.path(modern_dir, "de_deseq2_apeglm.tsv"))
   de_v <- read_tsv(file.path(modern_dir, "de_limma_voom.tsv"))
   de_t <- read_tsv(file.path(modern_dir, "de_limma_trend.tsv"))
+  de_e <- read_tsv(file.path(modern_dir, "de_edger_ql.tsv"))
   assert_true(!file.exists(file.path(modern_dir, "de_deseq2_mle.tsv")),
               "no MLE fallback file when apeglm applied")
   assert_true(nrow(de_d) >= thresholds$wgcna_min_selected_genes, "enough DE genes tested")
@@ -474,14 +523,20 @@ run_suite <- function() {
               "DESeq2 output columns")
   assert_true(all(c("gene_id", "logFC", "padj") %in% names(de_v)), "limma-voom output columns")
   assert_true(all(c("gene_id", "logFC", "padj") %in% names(de_t)), "limma-trend output columns")
+  assert_true(all(c("gene_id", "logFC", "logCPM", "F", "pvalue", "padj",
+                    "symbol", "biotype") %in% names(de_e)),
+              "edgeR QL output contract columns")
+  assert_true(nrow(de_e) == nrow(de_d), "edgeR QL tests the same gene universe")
+  assert_true(!any(is.na(de_e$padj) & !is.na(de_e$pvalue)),
+              "edgeR QL padj derived from pvalue (BH)")
   assert_true(any(abs(de_d$log2FoldChange - de_d$log2FoldChange_MLE) > 1e-8, na.rm = TRUE),
               "apeglm actually changed at least some DESeq2 log2FC values")
-  assert_true(file.exists(file.path(modern_dir, "plots", "volcano_deseq2.png")),
-              "DESeq2 volcano plot produced")
-  assert_true(file.exists(file.path(modern_dir, "plots", "volcano_limma_voom.png")),
-              "limma-voom volcano plot produced")
-  assert_true(file.exists(file.path(modern_dir, "plots", "volcano_limma_trend.png")),
-              "limma-trend volcano plot produced")
+  for (method in c("deseq2", "limma_voom", "limma_trend", "edger_ql")) {
+    assert_true(file.exists(file.path(modern_dir, "plots", paste0("volcano_", method, ".png"))),
+                paste(method, "volcano plot produced"))
+    assert_true(file.exists(file.path(modern_dir, "plots", paste0("ma_", method, ".png"))),
+                paste(method, "MA plot produced"))
+  }
 
   chk_d <- check_effect(de_d, "log2FoldChange", "padj", "DESeq2 forward", 1, -1,
                         thresholds$deseq2_min_sig_up, thresholds$deseq2_min_sig_down)
@@ -495,11 +550,19 @@ run_suite <- function() {
                         thresholds$limma_trend_min_sig_up, thresholds$limma_trend_min_sig_down)
   record_expected("limma_trend_median_up_logfc", chk_t$up_median)
   record_expected("limma_trend_median_down_logfc", chk_t$down_median)
+  chk_e <- check_effect(de_e, "logFC", "padj", "edgeR QL forward", 1, -1,
+                        thresholds$edger_ql_min_sig_up, thresholds$edger_ql_min_sig_down)
+  record_expected("edger_ql_median_up_logfc", chk_e$up_median)
+  record_expected("edger_ql_median_down_logfc", chk_e$down_median)
   cross_tol <- as.numeric(baseline$tolerances$cross_method_abs)
   assert_true(abs(chk_d$up_median - chk_v$up_median) <= cross_tol,
               "DESeq2 vs limma-voom up median within cross-method tolerance")
   assert_true(abs(chk_v$up_median - chk_t$up_median) <= cross_tol,
               "limma-voom vs limma-trend up median within cross-method tolerance")
+  assert_true(abs(chk_v$up_median - chk_e$up_median) <= cross_tol,
+              "limma-voom vs edgeR QL up median within cross-method tolerance")
+  assert_true(abs(chk_d$down_median - chk_e$down_median) <= cross_tol,
+              "DESeq2 vs edgeR QL down median within cross-method tolerance")
 
   # ---- 2. reversed contrast direction ---------------------------------------
   res_rev <- file.path(work, "results_reverse")
@@ -508,7 +571,7 @@ run_suite <- function() {
     contrast = list(factor = "Condition", numerator = "control", denominator = "treatment"),
     reference_levels = list(Condition = "control")
   )
-  run <- run_modern("reverse", res_rev, model_name, slug, "deseq2,limma_voom", reverse_spec)
+  run <- run_modern("reverse", res_rev, model_name, slug, "deseq2,limma_voom,edger_ql", reverse_spec)
   assert_true(run$status == 0, paste("reverse modern_de failed:", run$log))
   modern_rev <- file.path(res_rev, "models", slug, "modern")
   manifest_rev_path <- file.path(modern_rev, "modern_de.manifest.json")
@@ -517,6 +580,13 @@ run_suite <- function() {
   assert_true(identical(m_rev$contrast$denominator, "treatment"), "reverse contrast denominator recorded")
   assert_true(identical(m_rev$limma_effect, baseline$labels$reverse_limma_effect),
               "reverse limma effect label recorded")
+  assert_true(identical(as.character(m_rev$edger_ql_effect),
+                        baseline$labels$reverse_edger_ql_effect),
+              "reverse edgeR QL effect label recorded")
+  assert_true(identical(as.character(m_rev$edger_ql$effect$mode), "contrast") &&
+                identical(as.character(m_rev$edger_ql$contrast$numerator), "control") &&
+                identical(as.character(m_rev$edger_ql$contrast$denominator), "treatment"),
+              "reverse edgeR QL contrast metadata recorded")
   assert_true(is.list(m_rev$deseq2_shrinkage) && isTRUE(m_rev$deseq2_shrinkage$applied),
               "reverse apeglm applied")
   assert_true(as.numeric(m_rev$deseq2_shrinkage$coefficient_sign) == -1,
@@ -530,18 +600,163 @@ run_suite <- function() {
               "unrequested limma_trend output absent in reverse/skipped run")
   de_rev_d <- read_tsv(file.path(modern_rev, "de_deseq2_apeglm.tsv"))
   de_rev_v <- read_tsv(file.path(modern_rev, "de_limma_voom.tsv"))
+  de_rev_e <- read_tsv(file.path(modern_rev, "de_edger_ql.tsv"))
   chk_rd <- check_effect(de_rev_d, "log2FoldChange", "padj", "DESeq2 reverse", -1, 1,
                          thresholds$deseq2_min_sig_up, thresholds$deseq2_min_sig_down)
   record_expected("deseq2_reverse_median_up_log2fc", chk_rd$up_median)
   record_expected("deseq2_reverse_median_down_log2fc", chk_rd$down_median)
   chk_rv <- check_effect(de_rev_v, "logFC", "padj", "limma-voom reverse", -1, 1,
                          thresholds$limma_voom_min_sig_up, thresholds$limma_voom_min_sig_down)
+  chk_re <- check_effect(de_rev_e, "logFC", "padj", "edgeR QL reverse", -1, 1,
+                         thresholds$edger_ql_min_sig_up, thresholds$edger_ql_min_sig_down)
+  record_expected("edger_ql_reverse_median_up_logfc", chk_re$up_median)
+  record_expected("edger_ql_reverse_median_down_logfc", chk_re$down_median)
   assert_true(sign(chk_rd$up_median) == -sign(chk_d$up_median) &&
                 sign(chk_rd$down_median) == -sign(chk_d$down_median),
               "reverse contrast flips DESeq2 effect direction")
   assert_true(sign(chk_rv$up_median) == -sign(chk_v$up_median) &&
                 sign(chk_rv$down_median) == -sign(chk_v$down_median),
               "reverse contrast flips limma-voom effect direction")
+  assert_true(sign(chk_re$up_median) == -sign(chk_e$up_median) &&
+                sign(chk_re$down_median) == -sign(chk_e$down_median),
+              "reverse contrast flips edgeR QL effect direction")
+  assert_true(max(abs(de_rev_e$logFC + de_e$logFC[match(de_rev_e$gene_id, de_e$gene_id)]),
+                  na.rm = TRUE) <= as.numeric(baseline$tolerances$repeated_run_abs),
+              "reverse edgeR QL table logFC equals -forward logFC per gene")
+
+  # ---- 2b. edger_ql explicit coefficient mapping (no other DE method) -------
+  coef_spec <- list(
+    name = model_name, slug = slug, formula = "~ Condition",
+    coefficient = "Conditiontreatment",
+    reference_levels = list(Condition = "control")
+  )
+  res_coef <- file.path(work, "results_edger_coef")
+  run <- run_modern("edger_coef", res_coef, model_name, slug, "edger_ql,plots",
+                    coef_spec)
+  assert_true(run$status == 0, paste("edgeR QL coefficient run failed:", run$log))
+  modern_coef <- file.path(res_coef, "models", slug, "modern")
+  manifest_coef_path <- file.path(modern_coef, "modern_de.manifest.json")
+  m_coef <- read_manifest(manifest_coef_path)
+  assert_true(identical(as_chr(m_coef$de_methods_run), "edger_ql"),
+              "edgeR-only run records only edger_ql in de_methods_run")
+  assert_true(identical(as.character(m_coef$edger_ql$effect$mode), "coefficient"),
+              "explicit coefficient effect mode recorded")
+  assert_true(identical(as.character(m_coef$edger_ql$coefficient), "Conditiontreatment") &&
+                identical(as.character(m_coef$edger_ql_effect), "Conditiontreatment") &&
+                identical(as.character(m_coef$edger_ql_coefficient), "Conditiontreatment"),
+              "explicit coefficient mapped and recorded for edgeR QL")
+  assert_true(identical(as.character(m_coef$edger_ql_output_file), "de_edger_ql.tsv"),
+              "edgeR-only output file recorded")
+  assert_true(isFALSE(m_coef$edger_ql$fallback) &&
+                length(as_chr(m_coef$de_methods_run)) == 1L,
+              "edgeR-only run uses no fallback to DESeq2/limma")
+  assert_manifest_files(manifest_coef_path, m_coef, "edgeR coefficient modern_de")
+  for (absent in c("de_deseq2_apeglm.tsv", "de_deseq2_mle.tsv",
+                   "de_limma_voom.tsv", "de_limma_trend.tsv")) {
+    assert_true(!file.exists(file.path(modern_coef, absent)),
+                paste("unrequested DE output absent in edgeR-only run:", absent))
+  }
+  assert_true(file.exists(file.path(modern_coef, "plots", "volcano_edger_ql.png")),
+              "edgeR QL volcano plot produced without other DE methods")
+  assert_true(!file.exists(file.path(modern_coef, "plots", "volcano_deseq2.png")),
+              "no DESeq2 plot in edgeR-only run")
+  de_coef_e <- read_tsv(file.path(modern_coef, "de_edger_ql.tsv"))
+  chk_coef <- check_effect(de_coef_e, "logFC", "padj", "edgeR QL coefficient", 1, -1,
+                           thresholds$edger_ql_min_sig_up, thresholds$edger_ql_min_sig_down)
+  assert_true(abs(chk_coef$up_median - chk_e$up_median) <=
+                as.numeric(baseline$tolerances$repeated_run_abs),
+              "explicit coefficient and forward contrast agree numerically")
+
+  # ---- 2c. edger_ql interaction design with explicit interaction coefficient -
+  groups <- read_tsv(wgcna_groups)
+  samples_inter <- read_tsv(samples_file)
+  g_idx <- match(samples_inter[["Sample names"]], groups[["Sample names"]])
+  assert_true(all(!is.na(g_idx)), "WGCNA groups cover fixture samples for interaction design")
+  samples_inter$Batch <- as.character(groups$Batch[g_idx])
+  samples_inter_path <- file.path(work, "samples_interaction.tsv")
+  data.table::fwrite(samples_inter, samples_inter_path, sep = "\t")
+  inter_spec <- list(
+    name = "Condition * Batch", slug = slug, formula = "~ Condition * Batch",
+    coefficient = "Conditiontreatment:Batch1",
+    reference_levels = list(Condition = "control", Batch = "0")
+  )
+  res_inter <- file.path(work, "results_edger_interaction")
+  run <- run_modern("edger_interaction", res_inter, "Condition * Batch", slug,
+                    "edger_ql,plots", inter_spec, samples = samples_inter_path)
+  assert_true(run$status == 0, paste("edgeR QL interaction run failed:", run$log))
+  modern_inter <- file.path(res_inter, "models", slug, "modern")
+  manifest_inter_path <- file.path(modern_inter, "modern_de.manifest.json")
+  m_inter <- read_manifest(manifest_inter_path)
+  assert_true(identical(as.character(m_inter$edger_ql$effect$mode), "coefficient") &&
+                identical(as.character(m_inter$edger_ql$coefficient),
+                          "Conditiontreatment:Batch1") &&
+                identical(as.character(m_inter$edger_ql_effect),
+                          "Conditiontreatment:Batch1"),
+              "interaction coefficient mapped and recorded for edgeR QL")
+  assert_true("Conditiontreatment:Batch1" %in% as_chr(m_inter$design_columns),
+              "interaction design column present in manifest")
+  assert_manifest_files(manifest_inter_path, m_inter, "edgeR interaction modern_de")
+  de_inter_e <- read_tsv(file.path(modern_inter, "de_edger_ql.tsv"))
+  assert_true(nrow(de_inter_e) == 80L &&
+                all(c("gene_id", "logFC", "logCPM", "F", "pvalue", "padj") %in%
+                      names(de_inter_e)),
+              "interaction edgeR QL table has contract columns and full gene universe")
+  assert_true(any(is.finite(de_inter_e$logFC)) &&
+                sum(is.finite(de_inter_e$pvalue)) >= 60L,
+              "interaction edgeR QL test returned finite statistics")
+  assert_true(file.exists(file.path(modern_inter, "plots", "volcano_edger_ql.png")),
+              "interaction edgeR QL volcano plot produced")
+
+  res_ambig <- file.path(work, "results_edger_ambiguous")
+  ambig_spec <- list(name = "Condition + Batch", slug = slug,
+                     formula = "~ Condition + Batch")
+  run <- run_modern("edger_ambiguous", res_ambig, "Condition + Batch", slug,
+                    "edger_ql", ambig_spec, samples = samples_inter_path)
+  assert_true(run$status != 0, "ambiguous multi-coefficient model must fail for edger_ql")
+  assert_true(grepl("ambiguous", run$log, fixed = TRUE),
+              "ambiguous multi-coefficient edger_ql error is explicit")
+  assert_true(!file.exists(file.path(res_ambig, "models", slug, "modern",
+                                     "modern_de.manifest.json")),
+              "failed ambiguous edger_ql run writes no manifest")
+
+  # ---- 2d. no-signal fixture: edgeR QL produces no spurious strong signal ----
+  fixture_counts <- read_tsv(counts_table)
+  fixture_samples <- setdiff(names(fixture_counts), "gene_id")
+  fixture_genes <- as.character(fixture_counts$gene_id)
+  base_means <- rowMeans(as.matrix(fixture_counts[, fixture_samples, drop = FALSE]))
+  set.seed(20261230)
+  null_mat <- matrix(
+    stats::rnbinom(length(fixture_genes) * length(fixture_samples),
+                   size = 20, mu = rep(base_means, times = length(fixture_samples))),
+    nrow = length(fixture_genes),
+    dimnames = list(fixture_genes, fixture_samples)
+  )
+  null_counts_path <- file.path(work, "null_counts.tsv")
+  data.table::fwrite(
+    data.frame(gene_id = fixture_genes, null_mat, check.names = FALSE),
+    null_counts_path, sep = "\t"
+  )
+  res_null <- file.path(work, "results_edger_null")
+  run <- run_modern("edger_null", res_null, model_name, slug, "edger_ql,plots",
+                    forward_spec, counts = null_counts_path)
+  assert_true(run$status == 0, paste("edgeR QL no-signal run failed:", run$log))
+  modern_null <- file.path(res_null, "models", slug, "modern")
+  manifest_null_path <- file.path(modern_null, "modern_de.manifest.json")
+  m_null <- read_manifest(manifest_null_path)
+  assert_true(identical(as.character(m_null$edger_ql$effect$mode), "contrast") &&
+                isFALSE(m_null$edger_ql$fallback),
+              "no-signal run records contrast effect and no fallback")
+  assert_manifest_files(manifest_null_path, m_null, "no-signal modern_de")
+  de_null_e <- read_tsv(file.path(modern_null, "de_edger_ql.tsv"))
+  assert_true(nrow(de_null_e) == 80L, "no-signal run tests the full gene universe")
+  n_null_sig <- sum(!is.na(de_null_e$padj) & de_null_e$padj < 0.05)
+  assert_true(n_null_sig <= thresholds$edger_ql_null_max_sig,
+              sprintf("no-signal run has %d genes with padj < 0.05 (max %s)",
+                      n_null_sig, thresholds$edger_ql_null_max_sig))
+  null_med <- stats::median(de_null_e$logFC, na.rm = TRUE)
+  assert_true(abs(null_med) <= thresholds$edger_ql_null_max_abs_median_logfc,
+              sprintf("no-signal median logFC %.4f exceeds reviewed |max| %.4f",
+                      null_med, thresholds$edger_ql_null_max_abs_median_logfc))
 
   # ---- 3. clean + repeated run, stale cleanup, subset (skipped) steps --------
   snapshot_dir <- file.path(work, "snapshot_forward")
@@ -587,8 +802,16 @@ run_suite <- function() {
               "DESeq2 MLE output absent when DESeq2 feature is disabled")
   assert_true(!file.exists(file.path(skip_dir, "de_limma_trend.tsv")),
               "limma-trend output absent when feature is disabled")
+  assert_true(!file.exists(file.path(skip_dir, "de_edger_ql.tsv")),
+              "edgeR QL output absent when feature is disabled")
+  assert_true(is_null_or_na(m_skip$edger_ql),
+              "edger_ql metadata absent/null when edgeR QL skipped")
+  assert_true(is_null_or_na(m_skip$edger_ql_output_file),
+              "edger_ql_output_file null when edgeR QL skipped")
   assert_true(!file.exists(file.path(skip_dir, "plots", "volcano_deseq2.png")),
               "stale DESeq2 plot removed in subset run")
+  assert_true(!file.exists(file.path(skip_dir, "plots", "volcano_edger_ql.png")),
+              "stale edgeR QL plot removed in subset run")
   assert_true(file.exists(file.path(skip_dir, "de_limma_voom.tsv")),
               "requested limma-voom output produced in subset run")
   assert_manifest_files(skip_manifest_path, m_skip, "limma-only modern_de")
@@ -693,7 +916,7 @@ run_suite <- function() {
     profile_key = "human", code = "tst", name = "Synthetic legacy parity fixture",
     legacy = TRUE, msigdb = FALSE
   )
-  legacy_features <- "deseq2,limma_voom,limma_trend"
+  legacy_features <- "deseq2,limma_voom,limma_trend,edger_ql"
   res_legacy_plain <- file.path(work, "results_legacy_plain")
   run <- run_modern("legacy_plain", res_legacy_plain, model_name, slug,
                     legacy_features, forward_spec, species = "human",
@@ -726,7 +949,8 @@ run_suite <- function() {
   assert_true(as.integer(align$n_extra_raw_genes_filtered) == 0L,
               "no extra raw genes filtered with full fixture CPMs.tsv")
   assert_manifest_files(cpm_manifest_path, m_cpm, "legacy modern_de")
-  for (fn in c("de_deseq2_apeglm.tsv", "de_limma_voom.tsv", "de_limma_trend.tsv")) {
+  for (fn in c("de_deseq2_apeglm.tsv", "de_limma_voom.tsv", "de_limma_trend.tsv",
+               "de_edger_ql.tsv")) {
     compare_tsv(file.path(plain_dir, fn), file.path(cpm_dir, fn),
                 as.numeric(baseline$tolerances$legacy_parity_abs),
                 paste("legacy parity", fn))
@@ -755,6 +979,7 @@ run_suite <- function() {
                    "legacy_de", "not_applicable_for_organism")) {
     html_contains(model_html, needle, "model_report")
   }
+
   summary_html <- file.path(reports_out, "summary_report.html")
   render_quarto(file.path(root, "reports", "summary_report.qmd"), summary_params, summary_html,
                 file.path(work, "render_summary"),

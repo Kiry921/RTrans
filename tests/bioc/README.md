@@ -16,6 +16,13 @@ R 4.5 / Bioconductor 3.22).
 - **limma-voom / limma-trend**: output tables, contrast/effect label,
   significant up/down genes and effect direction agree with the fixture
   design and the reviewed baseline.
+- **edgeR QL F-test (`edger_ql`, issue #73)**: `de_edger_ql.tsv` contract
+  columns, forward/reverse contrast direction and exact sign flip, explicit
+  coefficient and interaction-design coefficient mapping, no-signal fixture
+  behaviour, no-silent-fallback manifest metadata (edgeR version/provenance,
+  TMM/`normLibSizes`, `estimateDisp(robust=TRUE)`,
+  `glmQLFit(robust=TRUE, legacy=FALSE)`, `glmQLFTest`, BH unsorted
+  `topTags`), volcano/MA plots and legacy CPM parity.
 - **WGCNA** (`step_wgcna.R`): module detection on the same validated counts,
   eigengenes, module-trait correlations (Condition/Batch) and module
   assignments are produced; repeated runs are deterministic within tolerance.
@@ -58,7 +65,7 @@ tolerances and structural thresholds:
 
 - `expected` — expected medians of the log2 effects for the synthetic
   4x up / 0.25x down design (DESeq2+apeglm forward/reverse, limma-voom,
-  limma-trend);
+  limma-trend, edgeR QL forward/reverse);
 - `tolerances` — `log2fc_abs`, `cross_method_abs`, `legacy_parity_abs`,
   `repeated_run_abs`;
 - `thresholds` — minimum direction fraction, significant gene counts, WGCNA

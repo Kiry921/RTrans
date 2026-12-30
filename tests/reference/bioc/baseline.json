@@ -1,10 +1,10 @@
 {
   "schema_version": 1,
   "fixture": "tests/fixtures/bioc",
-  "description": "Reviewed reference metrics for the deterministic 80-gene x 8-sample Bioconductor integration fixture. Expected log2 effects follow the synthetic 4x up / 0.25x down design (DESeq2+apeglm, limma-voom, limma-trend). Update only via tests/bioc/update_baselines.R after reviewing the diff.",
+  "description": "Reviewed reference metrics for the deterministic 80-gene x 8-sample Bioconductor integration fixture. Expected log2 effects follow the synthetic 4x up / 0.25x down design (DESeq2+apeglm, limma-voom, limma-trend, edgeR QL F-test). Update only via tests/bioc/update_baselines.R after reviewing the diff.",
   "reviewed": {
-    "date": "2026-12-18",
-    "note": "Updated by tests/bioc/update_baselines.R on 2026-12-18 - review diff before committing; tighten tolerances only with reviewed evidence."
+    "date": "2026-12-30",
+    "note": "Updated by tests/bioc/update_baselines.R on 2026-12-30 - review diff before committing; tighten tolerances only with reviewed evidence."
   },
   "fixture_design": {
     "samples": 8,
@@ -50,6 +50,10 @@
     "limma_voom_min_sig_down": 7,
     "limma_trend_min_sig_up": 7,
     "limma_trend_min_sig_down": 7,
+    "edger_ql_min_sig_up": 7,
+    "edger_ql_min_sig_down": 7,
+    "edger_ql_null_max_sig": 2,
+    "edger_ql_null_max_abs_median_logfc": 0.5,
     "wgcna_min_selected_genes": 60,
     "wgcna_min_modules": 2,
     "wgcna_max_modules": 12,
@@ -65,7 +69,11 @@
     "limma_voom_median_up_logfc": 1.94169414,
     "limma_voom_median_down_logfc": -2.01593612,
     "limma_trend_median_up_logfc": 1.94217857,
-    "limma_trend_median_down_logfc": -2.03756006
+    "limma_trend_median_down_logfc": -2.03756006,
+    "edger_ql_median_up_logfc": 1.93205774,
+    "edger_ql_median_down_logfc": -2.04993262,
+    "edger_ql_reverse_median_up_logfc": -1.93205774,
+    "edger_ql_reverse_median_down_logfc": 2.04993262
   },
   "labels": {
     "deseq2_method_label": "DESeq2 + apeglm",
@@ -74,6 +82,9 @@
     "limma_voom_effect": "Condition:treatment_vs_control",
     "limma_trend_effect": "Condition:treatment_vs_control",
     "reverse_limma_effect": "Condition:control_vs_treatment",
+    "edger_ql_method_label": "edgeR QL F-test",
+    "edger_ql_effect": "Condition:treatment_vs_control",
+    "reverse_edger_ql_effect": "Condition:control_vs_treatment",
     "wgcna_step": "wgcna"
   }
 }

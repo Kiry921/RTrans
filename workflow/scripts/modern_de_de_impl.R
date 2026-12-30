@@ -1,6 +1,7 @@
 # Stage 2 (modern_de_de): differential expression methods (DESeq2 + apeglm,
-# limma-voom, limma-trend) and two-sample descriptive log2FC tables.
-# Owns de_*.tsv tables and the DE stage state/manifest (issue #9).
+# limma-voom, limma-trend, edgeR quasi-likelihood F-test) and two-sample
+# descriptive log2FC tables.  Owns de_*.tsv tables and the DE stage
+# state/manifest (issue #9, issue #73).
 
 modern_de_add_annotation <- function(ann, df, gene_col = "gene_id") {
   if (is.null(ann) || !nrow(df)) return(df)
@@ -22,6 +23,7 @@ modern_de_de_stage <- function(ctx, design_state) {
   if (!two_sample_mode) {
     if (has_feature("deseq2")) pkgs <- c(pkgs, "DESeq2", "apeglm")
     if (has_feature("limma_voom") || has_feature("limma_trend")) pkgs <- c(pkgs, "limma", "edgeR")
+    if (has_feature("edger_ql")) pkgs <- c(pkgs, "edgeR")
   }
   modern_de_require_stage_packages(pkgs, "de")
   suppressPackageStartupMessages(library(data.table))
@@ -44,6 +46,12 @@ modern_de_de_stage <- function(ctx, design_state) {
   deseq2_effect_label <- NULL
   deseq2_shrinkage <- NULL
   deseq2_output_file <- NULL
+  edger_ql_info <- NULL
+  edger_ql_version <- NULL
+  edger_ql_output_file <- NULL
+  edger_ql_effect <- NULL
+  edger_ql_coefficient <- NULL
+  edger_ql_contrast <- NULL
   two_sample_groups <- NULL
   limma_normalization <- NULL
   software_versions <- modern_de_package_versions(
@@ -342,6 +350,212 @@ modern_de_de_stage <- function(ctx, design_state) {
     }
   }
 
+  # ---- edgeR quasi-likelihood GLM F-test (issue #73) -------------------------
+  if (has_feature("edger_ql") && !two_sample_mode) {
+    log_msg("modern_de", "Running edgeR quasi-likelihood GLM F-test (edger_ql) ...")
+    t0 <- Sys.time()
+    suppressPackageStartupMessages(library(edgeR))
+    edger_ql_version <- as.character(utils::packageVersion("edgeR"))
+
+    design_cols <- colnames(design)
+    effect_mode <- NULL
+    effect_coef <- NULL
+    effect_contrast <- NULL
+    effect_label <- NULL
+    effect_desc_local <- if (is.null(effect_description)) "" else as.character(effect_description)[1]
+    if (!is.null(contrast_vec)) {
+      if (is.null(names(contrast_vec)) || length(contrast_vec) != length(design_cols) ||
+          !all(design_cols %in% names(contrast_vec))) {
+        stop("edgeR QL: contrast vector is missing/ambiguous for the design columns (",
+             paste(design_cols, collapse = ", "), ")", call. = FALSE)
+      }
+      cv <- as.numeric(contrast_vec[design_cols])
+      names(cv) <- design_cols
+      if (anyNA(cv) || any(!is.finite(cv))) {
+        stop("edgeR QL: contrast vector contains non-finite values", call. = FALSE)
+      }
+      if (!isTRUE(design_effect_estimable(design, cv))) {
+        stop("edgeR QL: tested contrast is not estimable in the design matrix", call. = FALSE)
+      }
+      effect_mode <- "contrast"
+      effect_contrast <- cv
+      if (!is.null(contrast_info)) {
+        effect_label <- sprintf("%s:%s_vs_%s", contrast_info$factor,
+                                contrast_info$numerator, contrast_info$denominator)
+        if (!nzchar(effect_desc_local)) {
+          effect_desc_local <- sprintf("%s: %s vs %s", contrast_info$factor,
+                                       contrast_info$numerator, contrast_info$denominator)
+        }
+      } else {
+        if (!nzchar(effect_desc_local)) effect_desc_local <- "contrast"
+        effect_label <- effect_desc_local
+      }
+    } else if (!is.null(coef_col)) {
+      if (!(coef_col %in% design_cols)) {
+        stop("edgeR QL: coefficient '", coef_col, "' not found in design columns: ",
+             paste(design_cols, collapse = ", "), call. = FALSE)
+      }
+      cv <- design_coefficient_vector(design, coef_col)
+      if (is.null(cv) || !isTRUE(design_effect_estimable(design, cv))) {
+        stop("edgeR QL: coefficient '", coef_col, "' is not estimable in the design matrix",
+             call. = FALSE)
+      }
+      effect_mode <- "coefficient"
+      effect_coef <- coef_col
+      effect_label <- coef_col
+      if (!nzchar(effect_desc_local)) effect_desc_local <- sprintf("coefficient '%s'", coef_col)
+    } else {
+      stop("edgeR QL: tested effect is ambiguous (no coefficient or contrast resolved); ",
+           "specify `coefficient` or `contrast` in config", call. = FALSE)
+    }
+
+    dge <- edgeR::DGEList(counts = counts_nz)
+    norm_fallback <- FALSE
+    norm_fallback_reason <- NA_character_
+    if ("normLibSizes" %in% getNamespaceExports("edgeR")) {
+      norm_fn <- "edgeR::normLibSizes"
+      dge <- tryCatch(
+        edgeR::normLibSizes(dge, method = "TMM"),
+        error = function(e) {
+          stop("edgeR QL normalization edgeR::normLibSizes(method='TMM') failed: ",
+               conditionMessage(e), call. = FALSE)
+        }
+      )
+    } else {
+      norm_fn <- "edgeR::calcNormFactors"
+      norm_fallback <- TRUE
+      norm_fallback_reason <- paste0(
+        "edgeR::normLibSizes is not exported by installed edgeR ",
+        edger_ql_version, "; used edgeR::calcNormFactors(method='TMM') compatibility fallback"
+      )
+      dge <- tryCatch(
+        edgeR::calcNormFactors(dge, method = "TMM"),
+        error = function(e) {
+          stop("edgeR QL normalization edgeR::calcNormFactors(method='TMM') failed: ",
+               conditionMessage(e), call. = FALSE)
+        }
+      )
+      log_msg("modern_de", paste0("edgeR QL normalization fallback: ", norm_fallback_reason))
+    }
+
+    dge <- tryCatch(
+      edgeR::estimateDisp(dge, design, robust = TRUE),
+      error = function(e) stop("edgeR QL estimateDisp(robust=TRUE) failed: ",
+                               conditionMessage(e), call. = FALSE)
+    )
+    qlfit <- tryCatch(
+      edgeR::glmQLFit(dge, design, robust = TRUE, legacy = FALSE),
+      error = function(e) stop("edgeR QL glmQLFit(robust=TRUE, legacy=FALSE) failed: ",
+                               conditionMessage(e), call. = FALSE)
+    )
+    qlftest <- tryCatch(
+      if (identical(effect_mode, "contrast")) {
+        edgeR::glmQLFTest(qlfit, contrast = effect_contrast)
+      } else {
+        edgeR::glmQLFTest(qlfit, coef = effect_coef)
+      },
+      error = function(e) stop("edgeR QL glmQLFTest failed (effect ", effect_label, "): ",
+                               conditionMessage(e), call. = FALSE)
+    )
+    tt <- tryCatch(
+      edgeR::topTags(qlftest, n = Inf, adjust.method = "BH", sort.by = "none")$table,
+      error = function(e) stop("edgeR QL topTags failed: ", conditionMessage(e), call. = FALSE)
+    )
+    req_cols <- c("logFC", "logCPM", "F", "PValue", "FDR")
+    miss_cols <- setdiff(req_cols, colnames(tt))
+    if (length(miss_cols)) {
+      stop("edgeR QL topTags output lacks expected columns: ",
+           paste(miss_cols, collapse = ", "), call. = FALSE)
+    }
+    if (is.null(rownames(tt)) || nrow(tt) != nrow(counts_nz) ||
+        !setequal(rownames(tt), rownames(counts_nz))) {
+      stop("edgeR QL result does not cover the tested gene universe (", nrow(tt),
+           " rows vs ", nrow(counts_nz), " tested genes)", call. = FALSE)
+    }
+
+    de_edger_ql <- data.frame(
+      gene_id = rownames(tt),
+      logFC = as.numeric(tt$logFC),
+      logCPM = as.numeric(tt$logCPM),
+      F = as.numeric(tt$F),
+      pvalue = as.numeric(tt$PValue),
+      padj = as.numeric(tt$FDR),
+      stringsAsFactors = FALSE,
+      check.names = FALSE
+    )
+    de_edger_ql <- modern_de_add_annotation(ann, de_edger_ql)
+    # Harmonized contract always carries symbol/biotype columns; when no
+    # annotation table is available they remain explicit NA (never dropped).
+    if (!("symbol" %in% names(de_edger_ql))) de_edger_ql$symbol <- NA_character_
+    if (!("biotype" %in% names(de_edger_ql))) de_edger_ql$biotype <- NA_character_
+    de_edger_ql <- de_edger_ql[, c("gene_id", "logFC", "logCPM", "F",
+                                   "pvalue", "padj", "symbol", "biotype"),
+                               drop = FALSE]
+    de_edger_ql <- de_edger_ql[order(is.na(de_edger_ql$padj), de_edger_ql$padj), , drop = FALSE]
+    edger_ql_output_file <- "de_edger_ql.tsv"
+    fwrite(de_edger_ql, out_file(edger_ql_output_file), sep = "\t")
+    de_results_store[["edger_ql"]] <- de_edger_ql
+
+    edger_ql_effect <- effect_label
+    edger_ql_coefficient <- effect_coef
+    edger_ql_contrast <- contrast_info
+    effect_info <- list(
+      mode = effect_mode,
+      label = effect_label,
+      description = effect_desc_local,
+      logfc_scale = "log2"
+    )
+    if (!is.null(effect_coef)) effect_info$coefficient <- effect_coef
+    if (!is.null(contrast_info)) effect_info$contrast <- contrast_info
+    if (!is.null(effect_contrast)) effect_info$contrast_vector <- as.list(effect_contrast)
+    edger_ql_info <- list(
+      method = "edger_ql",
+      method_label = "edgeR QL F-test",
+      feature = "edger_ql",
+      package = "edgeR",
+      package_version = edger_ql_version,
+      package_provenance = list(
+        edgeR = edger_ql_version,
+        limma = tryCatch(as.character(utils::packageVersion("limma")),
+                         error = function(e) NA_character_),
+        R = as.character(getRversion()),
+        R_version = R.version.string,
+        platform = R.version$platform
+      ),
+      normalization = list(
+        method = "TMM",
+        function_name = norm_fn,
+        fallback = isTRUE(norm_fallback),
+        fallback_reason = norm_fallback_reason
+      ),
+      normalization_method = "TMM",
+      robust = TRUE,
+      legacy = FALSE,
+      dispersion = list(method = "estimateDisp", robust = TRUE),
+      ql_fit = list(method = "glmQLFit", robust = TRUE, legacy = FALSE),
+      test = list(
+        method = "glmQLFTest",
+        statistic = "F",
+        adjust_method = "BH",
+        sort_by = "none"
+      ),
+      coefficient = if (is.null(effect_coef)) NA_character_ else effect_coef,
+      contrast = if (is.null(contrast_info)) NA_character_ else contrast_info,
+      contrast_vector = if (is.null(effect_contrast)) NA_character_ else as.list(effect_contrast),
+      effect = effect_info,
+      logfc_scale = "log2",
+      pvalue_adjust = "BH",
+      output_file = edger_ql_output_file,
+      fallback = FALSE
+    )
+
+    log_msg("modern_de", sprintf(
+      "edgeR QL F-test done in %.1f sec (%d genes, %d padj<0.05; effect: %s; edgeR %s; normalization: %s)",
+      as.numeric(difftime(Sys.time(), t0, units = "secs")),
+      nrow(de_edger_ql), sum(de_edger_ql$padj < 0.05, na.rm = TRUE),
+      effect_label, edger_ql_version, norm_fn))
+  }
+
   status <- if (isTRUE(two_sample_mode)) {
     if ("de_log2fc_only.tsv" %in% produced) "ok (two-sample log2FC-only)" else "skipped (two-sample log2FC-only)"
   } else if (length(produced)) {
@@ -363,6 +577,12 @@ modern_de_de_stage <- function(ctx, design_state) {
     deseq2_output_file = deseq2_output_file,
     limma_normalization = limma_normalization,
     software_versions = software_versions,
+    edger_ql = edger_ql_info,
+    edger_ql_version = edger_ql_version,
+    edger_ql_output_file = edger_ql_output_file,
+    edger_ql_effect = edger_ql_effect,
+    edger_ql_coefficient = edger_ql_coefficient,
+    edger_ql_contrast = edger_ql_contrast,
     two_sample_groups = two_sample_groups,
     effect_description = effect_description,
     status = status
@@ -382,6 +602,12 @@ modern_de_de_stage <- function(ctx, design_state) {
       deseq2_shrinkage = if (!is.null(deseq2_shrinkage)) deseq2_shrinkage else NA_character_,
       limma_normalization = if (!is.null(limma_normalization)) limma_normalization else NA_character_,
       software_versions = software_versions,
+      edger_ql = if (!is.null(edger_ql_info)) edger_ql_info else NA_character_,
+      edger_ql_version = if (!is.null(edger_ql_version)) edger_ql_version else NA_character_,
+      edger_ql_output_file = if (!is.null(edger_ql_output_file)) edger_ql_output_file else NA_character_,
+      edger_ql_effect = if (!is.null(edger_ql_effect)) edger_ql_effect else NA_character_,
+      edger_ql_coefficient = if (!is.null(edger_ql_coefficient)) edger_ql_coefficient else NA_character_,
+      edger_ql_contrast = if (!is.null(edger_ql_contrast)) edger_ql_contrast else NA_character_,
       two_sample_groups = if (!is.null(two_sample_groups)) two_sample_groups else NA_character_
     )
   )

@@ -239,15 +239,25 @@ class BiocFixtureAndBaselineTests(unittest.TestCase):
         self.assertLess(expected["limma_voom_median_down_logfc"], 0)
         self.assertGreater(expected["limma_trend_median_up_logfc"], 0)
         self.assertLess(expected["limma_trend_median_down_logfc"], 0)
+        self.assertGreater(expected["edger_ql_median_up_logfc"], 0)
+        self.assertLess(expected["edger_ql_median_down_logfc"], 0)
+        self.assertLess(expected["edger_ql_reverse_median_up_logfc"], 0)
+        self.assertGreater(expected["edger_ql_reverse_median_down_logfc"], 0)
         thresholds = baseline["thresholds"]
         self.assertGreater(thresholds["min_direction_fraction"], 0.5)
         self.assertLessEqual(thresholds["min_direction_fraction"], 1.0)
         self.assertGreater(thresholds["deseq2_min_sig_up"], 0)
+        self.assertGreater(thresholds["edger_ql_min_sig_up"], 0)
+        self.assertGreaterEqual(thresholds["edger_ql_null_max_sig"], 0)
+        self.assertGreater(thresholds["edger_ql_null_max_abs_median_logfc"], 0)
         self.assertGreater(thresholds["wgcna_min_modules"], 0)
         labels = baseline["labels"]
         self.assertEqual(labels["deseq2_method_label"], "DESeq2 + apeglm")
         self.assertEqual(labels["limma_voom_effect"], "Condition:treatment_vs_control")
         self.assertEqual(labels["reverse_limma_effect"], "Condition:control_vs_treatment")
+        self.assertEqual(labels["edger_ql_method_label"], "edgeR QL F-test")
+        self.assertEqual(labels["edger_ql_effect"], "Condition:treatment_vs_control")
+        self.assertEqual(labels["reverse_edger_ql_effect"], "Condition:control_vs_treatment")
 
     def test_report_params_helper_roundtrip(self):
         with tempfile.TemporaryDirectory() as td:
@@ -285,8 +295,10 @@ class BiocFixtureAndBaselineTests(unittest.TestCase):
             "DESeq2", "apeglm", "limma", "WGCNA", "quarto", "knitr", "rmarkdown",
             "step_modern_de.R", "step_wgcna.R", "model_report.qmd", "summary_report.qmd",
             "check_results.py", "write_report_params.py",
-            "deseq2,limma_voom,limma_trend,plots",
+            "deseq2,limma_voom,limma_trend,edger_ql,plots",
             "deseq2_shrinkage", "method_label", "coefficient_sign",
+            "edger_ql", "glmQLFit", "glmQLFTest", "normLibSizes",
+            "Conditiontreatment:Batch1", "null_counts",
             "legacy_cpm_alignment", "legacy_parity_abs", "repeated_run_abs",
             "cross_method_abs", "baseline.json", "--update-baselines",
             "failure_diagnostics.txt", "observed_metrics.json", "session_info.txt",

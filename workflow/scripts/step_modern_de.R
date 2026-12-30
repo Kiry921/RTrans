@@ -19,6 +19,7 @@
 #   deseq2       DESeq2 + apeglm LFC shrinkage
 #   limma_voom   limma-voom
 #   limma_trend  limma-trend on log2-CPM
+#   edger_ql     edgeR quasi-likelihood GLM F-test (TMM + robust dispersion)
 #   fgsea        fast GSEA (MSigDB collections, default: H)
 #   gsva         GSVA scores (MSigDB collections)
 #   ssgsea       ssGSEA scores (MSigDB collections)

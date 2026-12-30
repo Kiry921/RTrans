@@ -2,7 +2,7 @@
 # 8 samples (4 control / 4 treatment, balanced Batch A/B), 2 inferential
 # contrasts (Condition, Batch), 100 synthetic genes, 3 synthetic gene sets
 # aligned to the simulated signals and the full inferential feature stack
-# (DESeq2 + apeglm, limma-voom, limma-trend, fgsea, GSVA, plots).
+# (DESeq2 + apeglm, limma-voom, limma-trend, edgeR QL F-test, fgsea, GSVA, plots).
 #
 # 100 genes is the smallest universe where the fgsea stage runs (it requires
 # at least 100 ranked statistics) and enrichplot's running-ES GSEA plots are
@@ -14,7 +14,7 @@ name: ci_inferential
 description: >-
   Offline CI inferential fixture: 8 samples (4v4), 2 contrasts
   (Condition, balanced Batch), 100 synthetic genes, 3 synthetic gene sets,
-  DESeq2/apeglm + limma-voom/trend + fgsea/GSVA + plots.
+  DESeq2/apeglm + limma-voom/trend + edgeR QL + fgsea/GSVA + plots.
 seed: 20261230
 n_genes: 100
 n_sets: 3
@@ -31,7 +31,7 @@ samples:
 models:
   - {name: Condition, slug: condition}
   - {name: Batch, slug: batch}
-features: [deseq2, limma_voom, limma_trend, fgsea, gsva, plots]
+features: [deseq2, limma_voom, limma_trend, edger_ql, fgsea, gsva, plots]
 # Explicit gene sets aligned to the deterministic simulate_counts() signal
 # blocks (0-based gene indices): 0-9 up under Condition treatment, 10-19 down
 # under Condition treatment, 30-39 up for Batch level B.  Without this block

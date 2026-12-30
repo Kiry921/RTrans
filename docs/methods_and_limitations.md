@@ -62,9 +62,11 @@ organism).
   `cpm_matrix.tsv`. Counts/CPM alignment is checked explicitly; genes present
   only in one source are logged or cause an error as specified.
 - **Models and effects:** design formulas/coefficients/contrasts/reference
-  levels are resolved consistently for DESeq2 and limma. The verified design
-  and effect (including `effect_description`, contrast/coefficient and the
-  gene-universe hash) are written to `modern_de.manifest.json`.
+  levels are resolved consistently for DESeq2, limma and edgeR QL. The verified
+  design and effect (including `effect_description`, contrast/coefficient and
+  the gene-universe hash) are written to `modern_de.manifest.json`; ambiguous
+  multi-coefficient designs require an explicit `coefficient`/`contrast`, and
+  non-estimable effects fail explicitly.
 - **DESeq2:** when the tested effect maps to a named DESeq2 coefficient,
   `apeglm` shrinkage is applied (`de_deseq2_apeglm.tsv`). A contrast without a
   single equivalent coefficient cannot use `apeglm`; the pipeline writes MLE
@@ -75,6 +77,23 @@ organism).
   effect. When the effect has multiple non-intercept coefficients it must be
   explicitly declared, and limma/Trend apply the same contrast mapping as
   DESeq2; non-estimable effects fail explicitly.
+- **edgeR QL (issue #73):** `modern_de.features: [edger_ql]` (opt-in) runs the
+  edgeR quasi-likelihood GLM F-test (`de_edger_ql.tsv`): the shared validated
+  counts are wrapped in `DGEList`, TMM-normalized (`normLibSizes`, with an
+  explicit recorded `calcNormFactors` compatibility fallback only when an older
+  edgeR lacks `normLibSizes`), then `estimateDisp(..., robust=TRUE)`,
+  `glmQLFit(..., robust=TRUE, legacy=FALSE)` and `glmQLFTest` for the resolved
+  coefficient or contrast (forward/reverse contrasts and interaction
+  coefficients use the same effect resolution as limma). `topTags(...,
+  n=Inf, adjust.method="BH", sort.by="none")` is written with harmonized
+  columns `gene_id, logFC, logCPM, F, pvalue, padj, symbol, biotype` (edgeR
+  `logFC` is log2; `FDR` maps to `padj`; rows ordered by `padj` with NA last).
+  Package version/provenance, TMM normalization, robust/legacy/dispersion/test
+  settings, effect/coefficient/contrast and output file are recorded in the DE
+  state, DE stage manifest and final `modern_de.manifest.json`. edgeR/QL
+  failures are explicit errors; there is no silent fallback to limma/DESeq2.
+  Agreement with DESeq2/limma on the same counts/design reflects estimator and
+  variance-model sensitivity, **not independent validation**.
 - **Two-sample descriptive mode:** when only two samples/one comparison are
   available, RTrans may produce an explicitly descriptive
   `two_sample_log2fc_only` table (`de_log2fc_only.tsv`) without p-values.
@@ -98,10 +117,13 @@ organism).
   recorded in the gene-set state, stage manifest and final `modern_de` manifest.
   `enrichplot_viz` uses the same resolver.
 - **Limitations:** statistical results are associations under the assumed
-  model (negative binomial for DESeq2, limma variance models); they are not
-  causal claims. Design/confounding limitations are diagnosed in QC but not
-  automatically corrected. The legacy `de` path (edgeR QLF) remains tied to
-  legacy organisms; the two stacks are not interchangeable validation.
+  model (negative binomial for DESeq2, quasi-likelihood negative binomial for
+  edgeR QL, limma variance models); they are not causal claims.
+  Design/confounding limitations are diagnosed in QC but not automatically
+  corrected. Agreement between DESeq2, limma and edgeR QL on the same counts,
+  samples, design and target effect is estimator/variance-model sensitivity,
+  not independent validation. The legacy `de` path (edgeR QLF) remains tied to
+  legacy organisms and is not interchangeable validation of `modern_de`.
 
 ## QC and design diagnostics (`qc`)
 
@@ -137,7 +159,8 @@ metadata profiles/pairing candidates are informational.
 **Status:** implemented (issue #16; `steps.de_comparison`, requires
 `modern_de`).
 
-- Compares DESeq2 (apeglm or explicit MLE), limma-voom and limma-trend on the
+- Compares DESeq2 (apeglm or explicit MLE), limma-voom and limma-trend (and
+  edgeR QL when the method registry/consumer integration is enabled) on the
   same active manifest-declared effect; genes are matched exactly by `gene_id`,
   and effect direction is verified from the manifest before comparison.
 - Metrics include Pearson/Spearman/Kendall correlations, sign disagreements,
@@ -166,10 +189,10 @@ metadata profiles/pairing candidates are informational.
 - Missing methods/genes are shown as explicit statuses/`NA`, not zero-filled.
 - **Offline inferential CI fixture (issue #55):** `benchmarks/profiles/ci_inferential.yaml`
   (8 samples, 100 genes, 2 contrasts, 3 gene sets) exercises DESeq2/apeglm,
-  limma-voom/trend, fgsea/GSVA, stage manifests, direction checks and reports
-  through real Snakemake rules in the pinned lockfile job; it is a synthetic
-  contract fixture, not biological validation, and production/CI package patch
-  versions can differ.
+  limma-voom/trend, edgeR QL F-test (issue #73), fgsea/GSVA, stage manifests,
+  direction checks and reports through real Snakemake rules in the pinned
+  lockfile job; it is a synthetic contract fixture, not biological validation,
+  and production/CI package patch versions can differ.
 
 ## Excel workbooks (`de_excel`)
 

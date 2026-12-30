@@ -97,6 +97,7 @@ modern_de_require_packages <- function(features, org) {
   need_pkgs <- c("data.table", "ggplot2", "ggrepel")
   if ("deseq2" %in% features) need_pkgs <- c(need_pkgs, "DESeq2", "apeglm")
   if (any(c("limma_voom", "limma_trend") %in% features)) need_pkgs <- c(need_pkgs, "limma", "edgeR")
+  if ("edger_ql" %in% features) need_pkgs <- c(need_pkgs, "edgeR")
   if (any(c("fgsea", "gsva", "ssgsea") %in% features) && isTRUE(org$msigdb)) {
     need_pkgs <- c(need_pkgs, "msigdbr")
   }

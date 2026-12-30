@@ -1,5 +1,6 @@
 import gzip
 import importlib.util
+import json
 import sys
 import tempfile
 import unittest
@@ -119,7 +120,7 @@ class InferentialFixtureProfileTests(unittest.TestCase):
         self.assertEqual([m["slug"] for m in profile["models"]], ["condition", "batch"])
         self.assertEqual(
             profile["features"],
-            ["deseq2", "limma_voom", "limma_trend", "fgsea", "gsva", "plots"],
+            ["deseq2", "limma_voom", "limma_trend", "edger_ql", "fgsea", "gsva", "plots"],
         )
         cond = [s["Condition"] for s in profile["samples"]]
         batch = [s["Batch"] for s in profile["samples"]]
@@ -155,7 +156,7 @@ class InferentialFixtureProfileTests(unittest.TestCase):
             self.assertEqual(cfg["organism"]["profile"], "custom")
             self.assertFalse(cfg["organism"]["legacy"])
             self.assertEqual(cfg["modern_de"]["features"], [
-                "deseq2", "limma_voom", "limma_trend", "fgsea", "gsva", "plots"
+                "deseq2", "limma_voom", "limma_trend", "edger_ql", "fgsea", "gsva", "plots"
             ])
             self.assertEqual([m["slug"] for m in cfg["models"]], ["condition", "batch"])
             validate_workflow_config(cfg, a)
@@ -258,6 +259,65 @@ class InferentialVerifierHelperTests(unittest.TestCase):
         problems = []
         self.mod.check_deseq2_apeglm_metadata({}, problems, "m")
         self.assertTrue(any("deseq2_shrinkage" in p for p in problems))
+
+    def test_edger_ql_metadata_accepts_valid_and_flags_missing_or_fallback(self):
+        good = {
+            "edger_ql_version": "4.10.7",
+            "edger_ql_output_file": "de_edger_ql.tsv",
+            "edger_ql_effect": "Conditiontreatment",
+            "edger_ql_coefficient": "Conditiontreatment",
+            "edger_ql": {
+                "method": "edger_ql",
+                "package": "edgeR",
+                "package_version": "4.10.7",
+                "package_provenance": {"edgeR": "4.10.7", "R": "4.5.3"},
+                "normalization": {
+                    "method": "TMM",
+                    "function_name": "edgeR::normLibSizes",
+                    "fallback": False,
+                },
+                "robust": True,
+                "legacy": False,
+                "fallback": False,
+                "dispersion": {"method": "estimateDisp", "robust": True},
+                "ql_fit": {"method": "glmQLFit", "robust": True, "legacy": False},
+                "test": {
+                    "method": "glmQLFTest",
+                    "statistic": "F",
+                    "adjust_method": "BH",
+                    "sort_by": "none",
+                },
+                "effect": {
+                    "mode": "coefficient",
+                    "label": "Conditiontreatment",
+                    "coefficient": "Conditiontreatment",
+                    "logfc_scale": "log2",
+                },
+                "output_file": "de_edger_ql.tsv",
+            },
+        }
+        problems = []
+        self.mod.check_edger_ql_metadata(
+            good, problems, "m", expected_effect="Conditiontreatment"
+        )
+        self.assertEqual(problems, [])
+
+        bad = json.loads(json.dumps(good))
+        bad["edger_ql"]["fallback"] = True
+        bad["edger_ql"]["legacy"] = True
+        bad["edger_ql"]["normalization"]["function_name"] = "edgeR::calcNormFactors"
+        bad["edger_ql"]["normalization"]["fallback"] = True
+        bad["edger_ql"]["normalization"]["fallback_reason"] = None
+        problems = []
+        self.mod.check_edger_ql_metadata(bad, problems, "m")
+        joined = "\n".join(problems)
+        for needle in ("fallback", "legacy", "normalization fallback"):
+            self.assertIn(needle, joined)
+
+        missing = {}
+        problems = []
+        self.mod.check_edger_ql_metadata(missing, problems, "m")
+        self.assertTrue(any("edger_ql" in p for p in problems))
 
     def test_effect_direction_rows_detects_reversed_direction(self):
         spec = self.mod.INFERENTIAL_MODEL_SPECS["condition"]

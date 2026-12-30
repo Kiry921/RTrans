@@ -784,7 +784,7 @@ Root schema constraints:
 #### `modern_de.features`
 
 - **Type:** `array`
-- **Array items:** `string` (enum: `"deseq2"`, `"limma_voom"`, `"limma_trend"`, `"fgsea"`, `"gsva"`, `"ssgsea"`, `"plots"`)
+- **Array items:** `string` (enum: `"deseq2"`, `"limma_voom"`, `"limma_trend"`, `"edger_ql"`, `"fgsea"`, `"gsva"`, `"ssgsea"`, `"plots"`)
 
 #### `modern_de.gene_sets`
 

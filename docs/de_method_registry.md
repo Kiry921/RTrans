@@ -41,7 +41,7 @@ has an explicit fixed contract (currently the three-method consensus used by
 
 Prepared `edger_ql` definition (issue #73 will implement the algorithm and flip
 `implemented` to `true`): output `de_edger_ql.tsv`, effect `logFC` (log2),
-`padj`, statistic `F` (label `F`), label `edgeR QL`, edgeR quasi-likelihood GLM
+`padj`, statistic `F` (label `F`), label `edgeR QL F-test`, edgeR quasi-likelihood GLM
 F-test on TMM-normalized counts with empirical Bayes moderated quasi-dispersion
 and no LFC shrinkage.
 

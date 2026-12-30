@@ -92,14 +92,23 @@ modern_de_plots_stage <- function(ctx, design_state, de_state) {
         ggsave(out_file(file.path("plots", fn)), p,
                width = 7.5, height = 6, dpi = if (ext == "png") 150 else 300)
       }
-      if ("baseMean" %in% names(df) || "AveExpr" %in% names(df)) {
-        xval <- if ("baseMean" %in% names(df)) log10(as.numeric(df$baseMean) + 1) else as.numeric(df$AveExpr)
+      if (any(c("baseMean", "AveExpr", "logCPM") %in% names(df))) {
+        if ("baseMean" %in% names(df)) {
+          xval <- log10(as.numeric(df$baseMean) + 1)
+          x_lab_ma <- "log10(baseMean + 1)"
+        } else if ("AveExpr" %in% names(df)) {
+          xval <- as.numeric(df$AveExpr)
+          x_lab_ma <- "AveExpr"
+        } else {
+          xval <- as.numeric(df$logCPM)
+          x_lab_ma <- "logCPM"
+        }
         d2 <- data.frame(x = xval, lfc = lfc_num)
         p2 <- ggplot(d2[is.finite(d2$x) & is.finite(d2$lfc), , drop = FALSE],
                      aes(x = x, y = lfc)) +
           geom_point(size = 0.7, alpha = 0.5, color = "grey30") +
           geom_hline(yintercept = 0, color = "red", linewidth = 0.4) +
-          labs(x = if ("baseMean" %in% names(df)) "log10(baseMean + 1)" else "AveExpr",
+          labs(x = x_lab_ma,
                y = x_lab, title = sprintf("%s: %s (MA)", model, method)) +
           theme_bw(base_size = 11)
         for (ext in c("png", "pdf")) {
@@ -127,6 +136,10 @@ modern_de_plots_stage <- function(ctx, design_state, de_state) {
     if ("limma_trend" %in% de_state$de_methods_run) {
       de_trend <- read_de("de_limma_trend.tsv")
       plot_one(de_trend, "logFC", "padj", "log2 fold change (limma-trend)", "limma_trend")
+    }
+    if ("edger_ql" %in% de_state$de_methods_run) {
+      de_edger <- read_de("de_edger_ql.tsv")
+      plot_one(de_edger, "logFC", "padj", "log2 fold change (edgeR QL)", "edger_ql")
     }
   }
 

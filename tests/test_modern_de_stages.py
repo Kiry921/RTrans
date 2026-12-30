@@ -10,6 +10,7 @@ from helpers import ROOT, load_repo_plan_fixture
 
 sys.path.insert(0, str(ROOT / "workflow" / "scripts"))
 from analysis_plan import build_analysis_plan  # noqa: E402
+from step_registry import MODERN_FEATURES  # noqa: E402
 
 SCRIPTS = ROOT / "workflow" / "scripts"
 CHECK = ROOT / "bin" / "check_results.py"
@@ -320,6 +321,57 @@ class ModernDeStageWiringTests(unittest.TestCase):
         manifest_impl = (SCRIPTS / "modern_de_manifest_impl.R").read_text(encoding="utf-8")
         self.assertIn("msigdb_species", manifest_impl)
         self.assertIn("msigdbr_database_mode", manifest_impl)
+
+    def test_edger_ql_feature_wiring_and_contract(self):
+        self.assertIn("edger_ql", MODERN_FEATURES)
+        registry_json = (SCRIPTS / "de_method_registry.json").read_text(encoding="utf-8")
+        self.assertIn('"edger_ql"', registry_json)
+        schema = (ROOT / "workflow" / "schemas" / "config.schema.yaml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("edger_ql", schema)
+        shared = (SCRIPTS / "modern_de_shared.R").read_text(encoding="utf-8")
+        self.assertIn('if ("edger_ql" %in% features) need_pkgs <- c(need_pkgs, "edgeR")', shared)
+        de_impl = (SCRIPTS / "modern_de_de_impl.R").read_text(encoding="utf-8")
+        for needle in (
+            "DGEList(counts = counts_nz)",
+            "normLibSizes",
+            "calcNormFactors",
+            "estimateDisp(dge, design, robust = TRUE)",
+            "glmQLFit(dge, design, robust = TRUE, legacy = FALSE)",
+            "glmQLFTest",
+            "topTags(qlftest, n = Inf, adjust.method = \"BH\", sort.by = \"none\")",
+            "de_edger_ql.tsv",
+            "edgeR QL F-test",
+        ):
+            self.assertIn(needle, de_impl, needle)
+        de_step = (SCRIPTS / "step_modern_de_de.R").read_text(encoding="utf-8")
+        self.assertIn("edger_ql", de_step)
+        self.assertIn("owned_patterns", de_step)
+        plots = (SCRIPTS / "modern_de_plots_impl.R").read_text(encoding="utf-8")
+        self.assertIn('read_de("de_edger_ql.tsv")', plots)
+        self.assertIn('"edger_ql"', plots)
+        manifest = (SCRIPTS / "modern_de_manifest_impl.R").read_text(encoding="utf-8")
+        for needle in (
+            "edger_ql",
+            "edger_ql_version",
+            "edger_ql_output_file",
+            "edger_ql_effect",
+            "de_methods_run",
+        ):
+            self.assertIn(needle, manifest, needle)
+
+        plan = build_analysis_plan(
+            {
+                "species": "human",
+                "organism": "human",
+                "results_dir": "results",
+                "models": [{"name": "M1", "slug": "m1"}],
+                "modern_de": {"features": ["edger_ql", "plots"]},
+            },
+            ROOT,
+        )
+        self.assertEqual(plan["inputs"]["modern_de"]["features"], ["edger_ql", "plots"])
 
     def test_legacy_code_declared_in_legacy_rules(self):
         self.assertEqual(
