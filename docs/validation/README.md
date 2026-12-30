@@ -40,6 +40,10 @@ This directory stores reproducible validation/benchmark reports produced on the
   cases (issue #58); reproduce with
   `python benchmarks/featurecounts_validation.py --out-dir <dir>`.
 
+- `real_atlant_baseline_refresh.md` — refreshed real-data Atlant baseline
+  comparison (issue #56): same 184 samples/13 models and DE counts, added
+  `gene_families`/`overview` outputs and manifest/metadata/artifact changes.
+
 These are reproducible benchmark artifacts, not analytical fixtures used by the
 pipeline; pipeline tests remain deterministic and lightweight. Issue #58
 validation reports are **experimental validation** artifacts pending review

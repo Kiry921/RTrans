@@ -40,7 +40,7 @@ DEFAULT_LOCK_REL = "workflow/envs/rtrans.lock.linux-64.txt"
 DEFAULT_LIMITATIONS = [
     "survival and time_course are opt-in and were not run: the reference sample sheet has no explicit event/censoring or numeric time columns; their contracts are covered by synthetic templates/fixtures.",
     "paired/repeated-measures models use fixed subject effects (one dummy per PairBlock); no random-effects or duplicateCorrelation model is fitted.",
-    "annotation cache was reused from the existing server cache; offline bundle/pinning is addressed separately by issue #37.",
+    "annotation cache was reused from the server cache for the reference run; per-collection provenance/pins are recorded in the annotation manifest and a checksummed offline bundle can be created with bin/rtrans-annotation-bundle.py (issue #37).",
 ]
 DEFAULT_REFRESH_POLICY = {
     "refresh_policy": (
@@ -210,14 +210,15 @@ def summarize_results(results: Path, config: dict[str, Any]) -> dict[str, Any]:
         }
     cm = _safe_manifest(results, "cross_model/cross_model.manifest.json")
     if cm is not None:
+        comp = cm.get("comparability") if isinstance(cm.get("comparability"), dict) else {}
         out["cross_model"] = {
             "status": cm.get("status"),
             "n_models_configured": cm.get("n_models_configured"),
             "n_models_inferential": cm.get("n_models_inferential"),
             "n_models_descriptive": cm.get("n_models_descriptive"),
             "n_models_unavailable": cm.get("n_models_unavailable"),
-            "comparability_policy": cm.get("comparability_policy"),
-            "comparability_schema": cm.get("comparability_schema"),
+            "comparability_policy": cm.get("comparability_policy") or comp.get("pair_policy"),
+            "comparability_schema": cm.get("comparability_schema") or comp.get("fingerprint_schema"),
         }
     dex = _safe_manifest(results, "de_excel/de_excel.manifest.json")
     if dex is not None:

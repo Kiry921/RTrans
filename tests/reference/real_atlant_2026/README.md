@@ -72,6 +72,14 @@ Regenerate after a deliberate workflow/config change only, review the diff and
 keep the raw-data note. Structural checks live in
 `tests/test_real_reference_run.py`.
 
+The current baseline was refreshed on the integrated workflow code at
+`fad2c668` (2026-12-30; 145/145 steps, 16m04s on `eimb2-internal`). Previous
+server outputs were archived as `results_issue42_archive/` and
+`logs_issue42_archive/`. The detailed comparison with the previous baseline
+(dataset/DE counts unchanged; new `gene_families`/`overview` outputs and
+metadata additions) is in
+[`docs/validation/real_atlant_baseline_refresh.md`](../../../docs/validation/real_atlant_baseline_refresh.md).
+
 ## Refresh policy and pre-release check
 
 `baseline.json` records `baseline_policy` (see `provenance` too): refresh on
@@ -122,6 +130,8 @@ behavior, refresh/comparison helpers and structural checks.
 - Paired models use fixed subject effects (one dummy per `PairBlock`); no
   random-effects or `limma::duplicateCorrelation` alternative is fitted
   (tracked by issue #41).
-- The annotation cache was reused instead of reconstructed from a pinned
-  offline bundle (tracked by issue #37); per-collection versions/hashes are
-  still recorded in the annotation manifest and run manifest.
+- The reference run reused the server annotation cache rather than
+  reconstructing it from a pinned offline bundle; per-collection
+  provenance/checksums are recorded in `annotation.manifest.json`, and issue
+  #37 provides `bin/rtrans-annotation-bundle.py` to export/import a checksummed
+  offline bundle from that cache.
