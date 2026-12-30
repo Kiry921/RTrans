@@ -8,7 +8,7 @@ and the compact baseline was regenerated from the server results.
 
 | Field | Previous baseline | Refreshed baseline |
 | --- | --- | --- |
-| Code commit | `1997732e9b94` | `fad2c668567bf74fd0dec5cbfbb00f0446b57b64` |
+| Code commit | `1997732e9b94` | `e3198291e93d` (run executed at `fad2c668`; subsequent reference commit only formats `overview.py`, bounds annotation network timeouts and adjusts CI checkout depth — no analytical changes) |
 | Generated (UTC) | `2026-12-20T11:19:55Z` | `2026-12-30T01:23:02Z` |
 | Config SHA-256 | `158bfe4c...` | unchanged (`tests/reference/real_atlant_2026/config.yaml`) |
 | Lockfile | `workflow/envs/rtrans.lock.linux-64.txt`, 588 packages | unchanged, SHA-256 `260ef4fd...` |

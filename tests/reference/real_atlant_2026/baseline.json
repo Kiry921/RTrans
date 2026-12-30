@@ -2872,7 +2872,7 @@
     }
   ],
   "provenance": {
-    "code_commit": "fad2c668567bf74fd0dec5cbfbb00f0446b57b64",
+    "code_commit": "e3198291e93d21f21c78591386c672b159443fa6",
     "config_path": "tests/reference/real_atlant_2026/config.yaml",
     "config_sha256": "158bfe4c1694e727a8a9c3ed243df9254b7cc833cedca80f7b13c7b10e507220",
     "generated_at_utc": "2026-12-30T01:23:02Z",

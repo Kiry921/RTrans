@@ -72,8 +72,9 @@ Regenerate after a deliberate workflow/config change only, review the diff and
 keep the raw-data note. Structural checks live in
 `tests/test_real_reference_run.py`.
 
-The current baseline was refreshed on the integrated workflow code at
-`fad2c668` (2026-12-30; 145/145 steps, 16m04s on `eimb2-internal`). Previous
+The current baseline was refreshed on the integrated workflow code
+(`fad2c668`, recorded as `e319829` after formatting/network-timeout/CI-only
+follow-up; 2026-12-30; 145/145 steps, 16m04s on `eimb2-internal`). Previous
 server outputs were archived as `results_issue42_archive/` and
 `logs_issue42_archive/`. The detailed comparison with the previous baseline
 (dataset/DE counts unchanged; new `gene_families`/`overview` outputs and
