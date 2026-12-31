@@ -55,8 +55,8 @@
   "environment": {
     "lockfile_package_count": 588,
     "lockfile_path": "workflow/envs/rtrans.lock.linux-64.txt",
-    "lockfile_sha256": "3c76a517484e1affee12b799bd5a2db6d563142a57564ab68d2ad466fb9ababc",
-    "lockfile_sha256_in_run_manifest": "3c76a517484e1affee12b799bd5a2db6d563142a57564ab68d2ad466fb9ababc",
+    "lockfile_sha256": "2bf147ac309e5cbb50b488beab7ec4f8c062f85fedb3d578811591d9979a3ff9",
+    "lockfile_sha256_in_run_manifest": "2bf147ac309e5cbb50b488beab7ec4f8c062f85fedb3d578811591d9979a3ff9",
     "platform": "Linux-7.0.0-44-generic-x86_64-with-glibc2.43",
     "python": "3.12.16",
     "r": "4.5.3"
@@ -630,7 +630,7 @@
     },
     {
       "path": "publication/publication.manifest.json",
-      "sha256": "6d1e051d47f3d2883bc1a3e5dfb52a05dfb0296d6179827e38c3fae9eda54505",
+      "sha256": "4090c7a2e4fa5675135f975a08312de0daef4708fd0d919ee3f4145eb5961a83",
       "size": 23314
     },
     {
@@ -645,13 +645,13 @@
     },
     {
       "path": "run_manifest.json",
-      "sha256": "267d53dccf86e1359148fa46642c8b2bba37da9d041c7a39d56ef2d8529c00fd",
-      "size": 1036652
+      "sha256": "cb6249c31460a131f0a97b3127c19034e6561fb2e2268b955009f3632024f869",
+      "size": 1036615
     },
     {
       "path": "runs/index.json",
-      "sha256": "456806dba298ffe2f027a2ca9cb2f01906420a84c67aee4cad1e617fe074b289",
-      "size": 1936
+      "sha256": "1abf37ce9a0eb30dbb3c41cf7d52e8bdeb8210b5f213ec8668d8fcb5db7936b1",
+      "size": 2901
     }
   ],
   "models": [
@@ -2872,17 +2872,17 @@
     }
   ],
   "provenance": {
-    "code_commit": "5073be52884ada5185642b648e32039766c2885d",
+    "code_commit": "b10ec211119dfd3e30100d1090c1b9735975c323",
     "config_path": "tests/reference/real_atlant_2026/config.yaml",
     "config_sha256": "158bfe4c1694e727a8a9c3ed243df9254b7cc833cedca80f7b13c7b10e507220",
-    "generated_at_utc": "2026-12-30T20:57:41Z",
+    "generated_at_utc": "2026-12-31T13:25:51Z",
     "server_project_dir": "/local/klimovKA/rtrans_trials/atlant_clean_2026_ref_issue42",
     "workflow_runner": "Snakemake all --cores 16 in clean pinned environment"
   },
   "run_manifest": {
     "analysis_plan_sha256": "2538440f3de17e6aa2ff6e3a9f5c7ffa80c8c761427989bf0d4e295c57a8d937",
     "artifact_count": 1375,
-    "experiment_fingerprint": "0dadf2e4cbbb379e9df6ccd389920c7ded7fb56c299c586a6040fdb4571072ab",
+    "experiment_fingerprint": "a60b324c825ed401878ea5bc14f2659266e6e2684604d18340a5be915bdf06c0",
     "fallback_count": 1,
     "resolved_config_sha256": "1287e64e5e26ad17ece6c223b7d9019e8f7f5dd1205dbbf5c4b10b38db15a374",
     "status": "completed",

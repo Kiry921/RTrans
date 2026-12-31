@@ -8,10 +8,10 @@ and the compact baseline was regenerated from the server results.
 
 | Field | Previous baseline | Refreshed baseline |
 | --- | --- | --- |
-| Code commit | `715da07b220c` (recorded) | `5073be5` (run started at `733b701`; reports re-rendered after the Quarto DE-registry path fix; no analytical changes) |
-| Generated (UTC) | `2026-12-30T01:23:02Z` | `2026-12-30T20:57:41Z` |
+| Code commit | `715da07b220c` (recorded) | `b10ec21` (analytical run at `5073be5`/`733b701`; formatting/CI follow-up restored consistent lockfile ordering and re-recorded `run_manifest`; no analytical changes) |
+| Generated (UTC) | `2026-12-30T01:23:02Z` | `2026-12-31T13:25:51Z` |
 | Config SHA-256 | `158bfe4c...` | unchanged (`tests/reference/real_atlant_2026/config.yaml`) |
-| Lockfile | `workflow/envs/rtrans.lock.linux-64.txt`, 588 packages, SHA-256 `260ef4fd...` | 588 packages, SHA-256 `3c76a517...` (edgeR 4.10.7 / limma 3.68.5 sync, #74) |
+| Lockfile | `workflow/envs/rtrans.lock.linux-64.txt`, 588 packages, SHA-256 `260ef4fd...` | 588 packages, SHA-256 `2bf147ac...` (edgeR 4.10.7 / limma 3.68.5 sync, #74; consistent ordering/deps restored after CI gtk3 post-link check) |
 | Server project | `/local/klimovKA/rtrans_trials/atlant_clean_2026_ref_issue42` | same path; previous outputs archived as `results_issue79_archive/` and `logs_issue79_archive/` (earlier `*_issue42_archive/` retained) |
 | Workflow run | 184 libraries, 13 models | `snakemake all --cores 16`, 145/145 steps total (initial 86 steps in 14m19s, then 64/64 remaining steps in 9m56s after the report fix) on `eimb2-internal` (R 4.5.3, Python 3.12.16, edgeR 4.10.7, limma 3.68.5) |
 | Checks | check_config/results/run rc 0 | all rc 0 / ok |
@@ -20,7 +20,10 @@ The rerun used the server annotation cache (same as the previous archive) and
 the production environment matching the pinned lockfile; raw counts/GTF/
 annotation tables remain outside git. The lockfile hash recorded in the
 baseline and in `run_manifest.json` matches the committed LF lockfile
-(`3c76a517...`). The first attempt failed only at Quarto report rendering
+(`2bf147ac...`; after CI exposed an inconsistent gtk3/glib order in the
+intermediate lockfile, the consistent 588-package lockfile with the same
+edgeR/limma pair was restored before the final `run_manifest` refresh). The
+first attempt failed only at Quarto report rendering
 because the new DE registry helper could not locate
 `workflow/scripts/de_method_registry.json` from the temporary render
 directory; setting `options(rtrans.de_method_registry=...)` in the model and

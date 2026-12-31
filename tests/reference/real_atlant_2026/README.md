@@ -73,11 +73,12 @@ keep the raw-data note. Structural checks live in
 `tests/test_real_reference_run.py`.
 
 The current baseline was refreshed on the integrated workflow code
-(`5073be5`, run started at `733b701` and reports re-rendered after the
-Quarto registry-path fix; no analytical changes; 2026-12-30; 145/145 steps
-total, resumed after the report fix: 64/64 remaining steps in 9m56s on
-`eimb2-internal`; R 4.5.3, edgeR 4.10.7/limma 3.68.5, lockfile SHA-256
-`3c76a517...`). Previous server outputs were archived as
+(`b10ec21`; analytical run executed at `5073be5`, then a formatting/CI
+follow-up restored the consistent lockfile ordering with the same 588
+packages and edgeR 4.10.7 / limma 3.68.5 and re-recorded `run_manifest`;
+no analytical changes; 2026-12-31; 145/145 steps total, resumed after the
+report fix: 64/64 remaining steps in 9m56s on `eimb2-internal`; R 4.5.3,
+lockfile SHA-256 `2bf147ac...`). Previous server outputs were archived as
 `results_issue79_archive/` and `logs_issue79_archive/` (earlier archives
 remain as `results_issue42_archive/` and `logs_issue42_archive/`). The
 detailed comparison with the previous baseline (dataset/design/DE counts
