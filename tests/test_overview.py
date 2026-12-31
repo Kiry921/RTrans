@@ -2097,14 +2097,10 @@ class OverviewTests(unittest.TestCase):
             manifest, payload = self._generate(fx["root"])
             html = (fx["results"] / "index.html").read_text(encoding="utf-8")
             gene_findings = [
-                f for f in payload["findings"]
-                if f["subject_type"] == "gene" and f.get("deep_link")
+                f for f in payload["findings"] if f["subject_type"] == "gene" and f.get("deep_link")
             ]
             self.assertTrue(gene_findings)
-            model_specific = [
-                f for f in gene_findings
-                if len(f.get("models") or []) == 1
-            ]
+            model_specific = [f for f in gene_findings if len(f.get("models") or []) == 1]
             self.assertTrue(model_specific)
             for f in model_specific:
                 self.assertIn("gene_lookup/gene_lookup.html?gene=", f["deep_link"])

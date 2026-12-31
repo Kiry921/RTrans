@@ -386,9 +386,7 @@ def check_edger_ql_metadata(manifest, problems, label, expected_effect=None):
                 "'edgeR::normLibSizes' (or recorded compatibility fallback)"
             )
         if norm.get("fallback") is True:
-            if fn != "edgeR::calcNormFactors" or not str(
-                norm.get("fallback_reason") or ""
-            ).strip():
+            if fn != "edgeR::calcNormFactors" or not str(norm.get("fallback_reason") or "").strip():
                 problems.append(
                     f"{label}: normalization fallback must be explicit "
                     "(calcNormFactors with fallback_reason)"
@@ -402,20 +400,32 @@ def check_edger_ql_metadata(manifest, problems, label, expected_effect=None):
         if info.get(key) is not expected:
             problems.append(f"{label}: edger_ql.{key}={info.get(key)!r}, expected {expected!r}")
     disp = info.get("dispersion")
-    if not isinstance(disp, dict) or str(disp.get("method") or "").strip() != "estimateDisp" \
-            or disp.get("robust") is not True:
-        problems.append(f"{label}: edger_ql.dispersion must record estimateDisp(robust=TRUE): {disp!r}")
+    if (
+        not isinstance(disp, dict)
+        or str(disp.get("method") or "").strip() != "estimateDisp"
+        or disp.get("robust") is not True
+    ):
+        problems.append(
+            f"{label}: edger_ql.dispersion must record estimateDisp(robust=TRUE): {disp!r}"
+        )
     qlfit = info.get("ql_fit")
-    if not isinstance(qlfit, dict) or str(qlfit.get("method") or "").strip() != "glmQLFit" \
-            or qlfit.get("robust") is not True or qlfit.get("legacy") is not False:
+    if (
+        not isinstance(qlfit, dict)
+        or str(qlfit.get("method") or "").strip() != "glmQLFit"
+        or qlfit.get("robust") is not True
+        or qlfit.get("legacy") is not False
+    ):
         problems.append(
             f"{label}: edger_ql.ql_fit must record glmQLFit(robust=TRUE, legacy=FALSE): {qlfit!r}"
         )
     test = info.get("test")
-    if not isinstance(test, dict) or str(test.get("method") or "").strip() != "glmQLFTest" \
-            or str(test.get("statistic") or "").strip() != "F" \
-            or str(test.get("adjust_method") or "").strip() != "BH" \
-            or str(test.get("sort_by") or "").strip() != "none":
+    if (
+        not isinstance(test, dict)
+        or str(test.get("method") or "").strip() != "glmQLFTest"
+        or str(test.get("statistic") or "").strip() != "F"
+        or str(test.get("adjust_method") or "").strip() != "BH"
+        or str(test.get("sort_by") or "").strip() != "none"
+    ):
         problems.append(
             f"{label}: edger_ql.test must record glmQLFTest/F/BH/sort.by=none: {test!r}"
         )
@@ -910,8 +920,16 @@ def _check_inferential_models(project, results, cfg, problems):
             check_effect_direction_rows(rows, lfc_cols, spec, f"{label} {method}", problems)
             if method == "edger_ql":
                 header = set(rows[0].keys())
-                required = {"gene_id", "logFC", "logCPM", "F", "pvalue", "padj",
-                            "symbol", "biotype"}
+                required = {
+                    "gene_id",
+                    "logFC",
+                    "logCPM",
+                    "F",
+                    "pvalue",
+                    "padj",
+                    "symbol",
+                    "biotype",
+                }
                 missing = sorted(required - header)
                 if missing:
                     problems.append(f"{label}: {rel} lacks contract columns: {missing}")
@@ -919,8 +937,7 @@ def _check_inferential_models(project, results, cfg, problems):
         for method, rows in de_tables.items():
             col = de_lfc_columns[method]
             lfc_maps[method] = {
-                str(r.get("gene_id") or "").strip(): _finite_float(r.get(col))
-                for r in rows
+                str(r.get("gene_id") or "").strip(): _finite_float(r.get(col)) for r in rows
             }
         comparison_pairs = []
         if "deseq2" in lfc_maps and "limma_voom" in lfc_maps:
@@ -947,8 +964,7 @@ def _check_inferential_models(project, results, cfg, problems):
             )
             if shared and agree / len(shared) < 0.8:
                 problems.append(
-                    f"{label}: {a_name} vs {b_name} sign agreement too low "
-                    f"({agree}/{len(shared)})"
+                    f"{label}: {a_name} vs {b_name} sign agreement too low ({agree}/{len(shared)})"
                 )
 
         # ---- gene-set outputs and direction ------------------------------
