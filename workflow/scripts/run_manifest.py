@@ -1069,6 +1069,67 @@ def collect_warnings_and_fallbacks(root, config: dict, plan: dict,
                 severity="warning",
             )
 
+    # Unwanted-variation factor correction warnings/guards (issue #81; canonical
+    # counts/default DE are never modified - corrected branch is isolated).
+    uv_manifest = _read_json_if_exists(
+        results_abs / "unwanted_variation" / "unwanted_variation.manifest.json"
+    )
+    if isinstance(uv_manifest, dict):
+        for item in uv_manifest.get("warnings") or []:
+            if isinstance(item, dict):
+                code = str(item.get("code") or "unwanted_variation_warning")
+                msg = str(item.get("message") or "")
+                sev = str(item.get("severity") or "warning")
+            else:
+                code, msg, sev = "unwanted_variation_warning", str(item), "warning"
+            _add_warning(warnings, code, "unwanted_variation", msg or code, severity=sev)
+        if (
+            uv_manifest.get("counts_modified") is True
+            or uv_manifest.get("canonical_de_modified") is True
+            or (uv_manifest.get("corrected_branch") or {}).get(
+                "canonical_counts_modified"
+            ) is True
+            or (uv_manifest.get("corrected_branch") or {}).get(
+                "canonical_de_modified"
+            ) is True
+        ):
+            _add_warning(
+                warnings, "unwanted_variation_canonical_modified", "unwanted_variation",
+                "unwanted_variation manifest reports canonical counts/default DE "
+                "modified; corrected outputs must stay isolated under "
+                "results/unwanted_variation/",
+                severity="warning",
+            )
+        uv_status = uv_manifest.get("status")
+        if uv_status not in (None, "ok"):
+            _add_warning(
+                warnings, "unwanted_variation_status", "unwanted_variation",
+                f"unwanted_variation status={uv_status}: "
+                f"{uv_manifest.get('status_detail') or 'no detail recorded'}",
+                severity="warning" if uv_status not in ("skipped",) else "info",
+                status=uv_status,
+            )
+        uv_de = uv_manifest.get("corrected_de")
+        if isinstance(uv_de, dict) and uv_de.get("enabled") is True:
+            de_status = uv_de.get("status")
+            if de_status not in (None, "ok"):
+                _add_warning(
+                    warnings, "unwanted_variation_corrected_de_not_applied",
+                    "unwanted_variation",
+                    f"unwanted_variation corrected DE status={de_status}: "
+                    f"{uv_de.get('status_detail') or uv_de.get('reason') or 'not applied'}",
+                    severity="warning", status=de_status,
+                )
+        if isinstance(uv_manifest.get("revert_count"), (int, float)) and int(
+            uv_manifest.get("revert_count") or 0
+        ) > 0:
+            _add_warning(
+                warnings, "unwanted_variation_reverted_genes", "unwanted_variation",
+                f"unwanted_variation reverted {int(uv_manifest.get('revert_count'))} "
+                "gene(s) under the revert-if-worse guard",
+                severity="info", revert_count=int(uv_manifest.get("revert_count")),
+            )
+
     # Annotation resource manifest statuses.
     ann = ((plan.get("resources") or {}).get("annotation") or {})
     ann_manifest = ann.get("manifest") if isinstance(ann.get("manifest"), dict) else None

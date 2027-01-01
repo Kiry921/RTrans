@@ -1021,6 +1021,14 @@ def advanced_clustering_config_b64():
     ).decode("ascii")
 
 
+def unwanted_variation_config_b64():
+    """Pass the explicit `unwanted_variation:` configuration to the step."""
+    return base64.b64encode(
+        json.dumps(config.get("unwanted_variation", {}) or {}, ensure_ascii=False,
+                   default=str).encode("utf-8")
+    ).decode("ascii")
+
+
 def advanced_clustering_targets():
     state = plan_step_state("advanced_clustering")
     if state is not None:
@@ -1048,6 +1056,53 @@ def advanced_clustering_inputs(wildcards=None):
             "report_redaction.R",
         )),
     }
+
+
+def unwanted_variation_factors_path():
+    """Resolved configured factors TSV path (declared Snakemake input)."""
+    uv = config.get("unwanted_variation")
+    if not isinstance(uv, dict):
+        return None
+    factors = uv.get("factors_file")
+    if not isinstance(factors, str) or not factors.strip():
+        return None
+    p = factors.strip()
+    if not os.path.isabs(p):
+        p = os.path.join(ROOT, p)
+    return norm_smk_path(p)
+
+
+def unwanted_variation_targets():
+    state = plan_step_state("unwanted_variation")
+    if state is not None:
+        if state.get("enabled"):
+            return [norm_smk_path(os.path.join(
+                RESULTS, "unwanted_variation", "unwanted_variation.manifest.json"
+            ))]
+        return []
+    if not step_enabled("unwanted_variation"):
+        return []
+    if not isinstance(config.get("unwanted_variation"), dict) or not config.get("unwanted_variation"):
+        return []
+    return [norm_smk_path(os.path.join(
+        RESULTS, "unwanted_variation", "unwanted_variation.manifest.json"
+    ))]
+
+
+def unwanted_variation_inputs(wildcards=None):
+    inputs = {
+        "config": norm_smk_path(os.path.join(ROOT, "config", "config.yaml")),
+        "samples": norm_smk_path(os.path.join(ROOT, config["samples"])),
+        "scripts": norm_smk_paths(script_list(
+            "step_unwanted_variation.R", "unwanted_variation.R",
+            "unwanted_variation_metadata.py", "common.R", "count_io.R",
+            "report_redaction.R",
+        )),
+    }
+    factors = unwanted_variation_factors_path()
+    if factors:
+        inputs["factors_file"] = factors
+    return inputs
 
 
 def report_targets():
@@ -1156,6 +1211,7 @@ def pipeline_output_targets():
         + time_course_targets()
         + batch_sensitivity_targets()
         + advanced_clustering_targets()
+        + unwanted_variation_targets()
         + report_targets()
         + publication_targets()
         + dashboard_targets()

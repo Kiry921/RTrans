@@ -901,6 +901,35 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
             )
         skip_reasons["advanced_clustering"] = _skip(_SKIP_NOT_CONFIGURED, detail)
 
+    # unwanted_variation (opt-in explicit unwanted-variation factor correction
+    # and diagnostics workflow; issue #81).  Requires an explicit
+    # `unwanted_variation:` block with a factors TSV; factors are never
+    # inferred and canonical counts/default DE are never modified.
+    flag_path, flag_val, flag_src = flags["unwanted_variation"]
+    uv_cfg = cfg.get("unwanted_variation")
+    has_uv_cfg = isinstance(uv_cfg, dict) and bool(uv_cfg)
+    if flag_src == "config" and not flag_val:
+        enabled["unwanted_variation"] = False
+        skip_reasons["unwanted_variation"] = _skip(
+            _SKIP_DISABLED, f"{flag_path}=false ({flag_src})"
+        )
+    elif has_uv_cfg:
+        enabled["unwanted_variation"] = True
+    else:
+        enabled["unwanted_variation"] = False
+        if flag_src == "config" and flag_val:
+            detail = (
+                "steps.unwanted_variation=true requires an explicit "
+                "`unwanted_variation:` configuration block (factors_file and "
+                "correction options)"
+            )
+        else:
+            detail = (
+                "no `unwanted_variation:` configuration block; unwanted-variation "
+                "factor correction is opt-in and never inferred automatically"
+            )
+        skip_reasons["unwanted_variation"] = _skip(_SKIP_NOT_CONFIGURED, detail)
+
     # run_manifest (versioned run provenance; organism-independent)
     flag_path, flag_val, flag_src = flags["run_manifest"]
     if flag_val:
@@ -978,6 +1007,12 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
     samples_in = cfg_input(cfg.get("samples"))
     params_in = cfg_input(cfg.get("parameters_file"))
     wgcna_groups_in = cfg_input(wgcna_groups_cfg) if has_wgcna_groups else None
+    uv_cfg_obj = cfg.get("unwanted_variation")
+    uv_factors_in = (
+        cfg_input(uv_cfg_obj.get("factors_file"))
+        if isinstance(uv_cfg_obj, dict) and uv_cfg_obj.get("factors_file")
+        else None
+    )
     counts = cfg.get("counts") if isinstance(cfg.get("counts"), dict) else {}
 
     def counts_inputs_list():
@@ -1343,6 +1378,38 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         inputs=advanced_clustering_inputs,
         outputs_results_rel=advanced_clustering_rels,
         outputs_root=[result_root(r) for r in advanced_clustering_rels],
+    )
+
+    # unwanted_variation (issue #81: opt-in unwanted-variation factor
+    # correction with before/after diagnostics; isolated corrected branch)
+    unwanted_variation_rels = [
+        "unwanted_variation/unwanted_variation.manifest.json",
+        "unwanted_variation/unwanted_variation.html",
+        "unwanted_variation/unwanted_variation_samples.tsv",
+        "unwanted_variation/unwanted_variation_factors.tsv",
+        "unwanted_variation/unwanted_variation_sample_associations.tsv",
+        "unwanted_variation/unwanted_variation_associations.tsv",
+        "unwanted_variation/unwanted_variation_gene_statistics.tsv",
+        "unwanted_variation/unwanted_variation_corrected_log_cpm.tsv",
+        "unwanted_variation/unwanted_variation_corrected_cpm.tsv",
+        "unwanted_variation/unwanted_variation_pca.tsv",
+        "unwanted_variation/unwanted_variation_pca_samples.tsv",
+        "unwanted_variation/unwanted_variation_mds.tsv",
+        "unwanted_variation/unwanted_variation_dimension_summary.tsv",
+        "unwanted_variation/unwanted_variation_methods.tsv",
+    ]
+    unwanted_variation_inputs = [samples_in, "config/config.yaml", *counts_inputs]
+    if uv_factors_in:
+        unwanted_variation_inputs.append(uv_factors_in)
+    add_step(
+        "unwanted_variation",
+        kind="analysis",
+        scope="global",
+        applicable=True,
+        depends_on=[],
+        inputs=unwanted_variation_inputs,
+        outputs_results_rel=unwanted_variation_rels,
+        outputs_root=[result_root(r) for r in unwanted_variation_rels],
     )
 
     # modern_de stages (issue #9): independently rerunnable design -> DE ->
@@ -1963,6 +2030,8 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         reports_inputs.append(
             result_root("advanced_clustering/advanced_clustering.manifest.json")
         )
+    if enabled.get("unwanted_variation"):
+        reports_inputs.append(result_root("unwanted_variation/unwanted_variation.manifest.json"))
     report_ids = []
     for sid in legacy_step_ids:
         sd = step_defs.get(sid)
@@ -1990,6 +2059,8 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         report_ids.append("batch_sensitivity")
     if enabled.get("advanced_clustering"):
         report_ids.append("advanced_clustering")
+    if enabled.get("unwanted_variation"):
+        report_ids.append("unwanted_variation")
     model_report_rels = [
         f"models/{slug}/report/model_report.html" for slug in slugs
     ]
@@ -2205,7 +2276,7 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
             "contrast_meta", "robustness", "isoform_dtu",
             "external_validation", "reporting_checklist", "wgcna",
             "survival", "time_course", "batch_sensitivity",
-            "advanced_clustering", "reports", "dashboard", "overview",
+            "advanced_clustering", "unwanted_variation", "reports", "dashboard", "overview",
         ]
     )
     run_manifest_deps = [
@@ -2308,6 +2379,7 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
             "time_course": copy.deepcopy(cfg.get("time_course") or {}),
             "batch_sensitivity": copy.deepcopy(cfg.get("batch_sensitivity") or {}),
             "advanced_clustering": copy.deepcopy(cfg.get("advanced_clustering") or {}),
+            "unwanted_variation": copy.deepcopy(cfg.get("unwanted_variation") or {}),
         },
         "expected_outputs": {
             "model_manifests": model_manifests,

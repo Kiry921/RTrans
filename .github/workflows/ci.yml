@@ -225,6 +225,8 @@ jobs:
         run: Rscript tests/test_batch_sensitivity.R
       - name: R advanced clustering tests
         run: Rscript tests/test_advanced_clustering.R
+      - name: R unwanted-variation factor correction tests
+        run: Rscript tests/test_unwanted_variation.R
       - name: R advanced step status/exploratory tests
         run: Rscript tests/test_advanced_steps.R
 

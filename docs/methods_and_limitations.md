@@ -634,6 +634,46 @@ expression and the sample table are read-only.
   and small subsets may legitimately be skipped; clustering does not alter or
   validate DE results.
 
+## Unwanted-variation factor correction (`unwanted_variation`, opt-in)
+
+**Status:** opt-in (issue #81); requires an explicit `unwanted_variation:`
+configuration block and factors TSV; does not change the default DAG and never
+modifies canonical raw counts, normalized expression or default DE.
+
+- **Method:** validated counts-derived CPM -> `log2(CPM + pseudo_count)` (or
+  linear CPM when `log2_pre_transform: false`); deterministic weighted
+  sequential factor correction in declared factor order with explicit
+  pseudo-count policy (`individual`/`average`/number), association metric
+  (`spearman`/`pearson`) and soft association-gated per-gene weights
+  (`min_abs_association`, `association_saturation`), optional per-sample weight
+  column or uniform weights, rounds/weight decay, maximum correction ratio
+  guard and revert-if-worse guard (total variance or maximum absolute factor
+  association worsened). No random seed is used.
+- **Diagnostics and guards:** strict factors TSV validation and exact sample
+  alignment (missing/extra/duplicate samples, non-numeric/missing factors,
+  invalid/non-positive weights and conflicting options are fatal errors);
+  constant factors excluded explicitly; per-gene/per-factor associations
+  before/after; sample factor-factor and factor-metadata confounding warnings;
+  zero-count/zero-variance/NA genes left uncorrected with explicit statuses;
+  clipped/reverted genes counted and listed; before/after PCA/MDS TSV
+  summaries; manifest records factors SHA-256, algorithm/version, parameters,
+  status/status_detail, warning/revert counts and provenance.
+- **Isolation:** corrected log-CPM/CPM and optional corrected DE
+  (`variant: uvf`, exploratory/adjusted, OLS or limma on corrected log-CPM,
+  explicit `unavailable_package` if limma is missing) live only under
+  `results/unwanted_variation/`; canonical counts and `models/<slug>/modern_de`
+  outputs are never overwritten. Disabled/absent config skip reason is
+  `not_configured`; manifest/component statuses include `ok`, `empty`,
+  `skipped`, `unavailable_package` and explicit error statuses.
+- **Limitations:** factors correlated with the biological design can remove
+  real biological signal; over-correction is possible with uniform weighting,
+  many rounds or loose thresholds/ratio; this is an exploratory adjusted
+  branch, not a validated replacement for canonical DE. Use
+  `batch_sensitivity` for design sensitivity without modifying data and include
+  known technical covariates in `modern_de` formulas when appropriate. See
+  [unwanted_variation.md](unwanted_variation.md) and
+  [batch_effects.md](batch_effects.md).
+
 ## WGCNA
 
 **Status:** implemented (enabled by `steps.wgcna: true` and `wgcna_groups`).

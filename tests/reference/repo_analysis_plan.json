@@ -2221,6 +2221,29 @@
         "detail": "no `advanced_clustering:` configuration block; advanced sample clustering is opt-in and default QC/DE inference is unchanged"
       }
     },
+    "unwanted_variation": {
+      "id": "unwanted_variation",
+      "kind": "analysis",
+      "scope": "global",
+      "applicable": true,
+      "enabled": false,
+      "flag": "unwanted_variation",
+      "flag_value": false,
+      "flag_source": "default",
+      "manifest_key": null,
+      "depends_on": [],
+      "inputs": [
+        "config/samples.tsv",
+        "config/config.yaml",
+        "counts_data/*.txt"
+      ],
+      "outputs": [],
+      "results_outputs": [],
+      "skip_reason": {
+        "code": "not_configured",
+        "detail": "no `unwanted_variation:` configuration block; unwanted-variation factor correction is opt-in and never inferred automatically"
+      }
+    },
     "reports": {
       "id": "reports",
       "kind": "reports",
@@ -2994,6 +3017,7 @@
     "time_course": [],
     "batch_sensitivity": [],
     "advanced_clustering": [],
+    "unwanted_variation": [],
     "reports": [
       "de",
       "heatmaps",
@@ -3208,6 +3232,10 @@
     "advanced_clustering": {
       "code": "not_configured",
       "detail": "no `advanced_clustering:` configuration block; advanced sample clustering is opt-in and default QC/DE inference is unchanged"
+    },
+    "unwanted_variation": {
+      "code": "not_configured",
+      "detail": "no `unwanted_variation:` configuration block; unwanted-variation factor correction is opt-in and never inferred automatically"
     }
   },
   "inputs": {
@@ -3292,7 +3320,8 @@
     "survival": {},
     "time_course": {},
     "batch_sensitivity": {},
-    "advanced_clustering": {}
+    "advanced_clustering": {},
+    "unwanted_variation": {}
   },
   "expected_outputs": {
     "model_manifests": {

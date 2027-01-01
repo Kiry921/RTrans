@@ -47,6 +47,7 @@ workflow/scripts/annotation_resources.R pin/provenance layer (#37)
 workflow/scripts/batch_sensitivity.R, batch_sensitivity_metadata.py  opt-in batch sensitivity (#45)
 workflow/scripts/advanced_clustering.R, step_advanced_clustering.R,
 workflow/scripts/advanced_clustering_metadata.py  opt-in advanced sample clustering (#84)
+workflow/scripts/unwanted_variation.R, unwanted_variation_metadata.py  opt-in UVF correction (#81)
 workflow/scripts/analysis_plan.py unified organism-aware plan (analysis_plan.json)
 workflow/scripts/gene_families.py external gene-family providers + cache/normalized tables (#60)
 workflow/scripts/overview.py, overview_template.html unified results/index.html overview + findings (#61)
@@ -245,12 +246,16 @@ developers:
   unadjusted/known-batch/surrogate sensitivity with guards, counts never
   modified; #45), `merged_models` (explicit declarative `merged_models:`
   groups with member model+method sources and `merging_method: min`;
-  compatibility guards and conservative consensus tables, #82), and
+  compatibility guards and conservative consensus tables, #82),
   `advanced_clustering` (explicit `advanced_clustering:` config; distance
   metrics, top-variable gene grid, hclust methods, deterministic
   mean-silhouette selection, bootstrap branch support BP measuring cluster
   stability not a p-value, manual k/gene_count overrides, per-model subsets and
-  explicit skipped/warning states; base R only, no new dependencies; #84). All
+  explicit skipped/warning states; base R only, no new dependencies; #84), and
+  `unwanted_variation` (explicit `unwanted_variation:` config and factors TSV;
+  deterministic weighted sequential log-CPM/CPM correction, max correction
+  ratio/revert-if-worse guards, before/after diagnostics, isolated exploratory
+  `variant: uvf` corrected branch; canonical counts/DE never modified; #81). All
   have schema blocks, validators, plan wiring, synthetic fixtures and tests;
   without their config blocks they are `not_configured`. Optional QC
   diagnostics (`qc.sex_check`, `qc.sample_identity`; #46) are off by default
@@ -284,7 +289,7 @@ developers:
 | Legacy steps | `prepare`, `de`, `enrichment`, `heatmaps`, `indetails`, `kegg_viz`, `profile`, `summaries` | only legacy organisms; scratch under hidden `results/.legacy/`, canonical links/copies |
 | Modern DE | `modern_de_design` → `modern_de_de` → `modern_de_genesets`/`modern_de_plots` → `modern_de`; monolithic `step_modern_de.R` kept compatible | DESeq2+apeglm/MLE, limma-voom/trend, edgeR QL F-test (`edger_ql`, #73), fgsea/GSVA/ssGSEA, plots; opt-in correlation-aware `camera`/`fry`/`roast` and ORA-like `kegga`/`goana` (#77, one shared TMM DGEList, separate tables/settings, explicit size/applicability/singular-design skips); per-stage manifests/state; transactional staging commits (#63); MSigDB species resolver/cache keys (#65) |
 | Counting | `workflow/scripts/count_io.R`, `count_cache.R`, `rtrans_core/cache.py`, `rtrans_core/cache_adapter.py` | strict validated raw counts; adaptive shared cache `auto`/`"on"`/`"off"` with `bypassed`/`auto_policy` below `counts.cache_auto_max_bytes` (#59); shared `rtrans_core.cache` CLI view (#57) |
-| Advanced (opt-in) | `advanced_steps.py`, `step_pathway_activity_de.R`, `step_isoform_dtu.R`, `batch_sensitivity.R`, `step_batch_sensitivity.R`, `step_robustness.R`, `merged_models.py`, `run_manifest.py` | explicit manifest status schema (#69), exploratory labels/caveats and declared-sample/NA policy for `isoform_dtu` (#70); batch-effect sensitivity workflow with counts untouched and surrogate guards (#45); edgeR/limma robustness and sensitivity extension (#80): registry-driven `de_uncertainty` incl. `edger_ql` with explicit NA CI and dynamic consensus, opt-in edgeR QL LOO/voom sample-weight/correlated-block paired sensitivity in `robustness`, opt-in separate `count_model: edgeR_ql` batch outputs; conservative `merged_models` consensus groups with compatibility guards, per-group/aggregate manifests and overview/run_manifest discovery (#82); `docs/advanced_steps.md`, `docs/batch_effects.md`, `docs/merged_models.md` |
+| Advanced (opt-in) | `advanced_steps.py`, `step_pathway_activity_de.R`, `step_isoform_dtu.R`, `batch_sensitivity.R`, `step_batch_sensitivity.R`, `step_robustness.R`, `merged_models.py`, `unwanted_variation.R`, `step_unwanted_variation.R`, `run_manifest.py` | explicit manifest status schema (#69), exploratory labels/caveats and declared-sample/NA policy for `isoform_dtu` (#70); batch-effect sensitivity workflow with counts untouched and surrogate guards (#45); edgeR/limma robustness and sensitivity extension (#80): registry-driven `de_uncertainty` incl. `edger_ql` with explicit NA CI and dynamic consensus, opt-in edgeR QL LOO/voom sample-weight/correlated-block paired sensitivity in `robustness`, opt-in separate `count_model: edgeR_ql` batch outputs; conservative `merged_models` consensus groups with compatibility guards, per-group/aggregate manifests and overview/run_manifest discovery (#82); unwanted-variation factor correction with isolated `variant: uvf` corrected branch and canonical counts/DE untouched (#81); `docs/advanced_steps.md`, `docs/batch_effects.md`, `docs/merged_models.md`, `docs/unwanted_variation.md` |
 | Downstream modern | `de_comparison`, `de_excel`, `enrichplot_viz`, `cross_model`, `gene_families`, `gene_lookup`, `qc`, `dashboard`, `overview`, `publication` | manifest-declared inputs only; explicit statuses/caveats; `gene_families` caches external providers with provenance; `overview` writes `results/index.html` and must run before `run_manifest`; `de_excel` (#27/#86) adds optional custom gene selection/order (`include_genes`/`exclude_genes`/`gene_order_file` with hash provenance and unmatched/excluded/capped ID accounting), descriptive `group_column` mean/median CPM/log2CPM sheets (no p-values/explicit NA policy) and off-by-default compact sparklines/micro-heatmaps with documented scales and row/column safeguards (see [docs/de_excel.md](de_excel.md)) |
 | Reports | `report_params`, `summary_report_params`, Quarto `reports/*.qmd`, `i18n.py`/`i18n.R`, `report_redaction.py`/`.R` | HTML per model and summary; English-default/Russian-selectable locale catalogs + locale metadata (#50); opt-in shareable-report redaction with manifest metadata (#52) |
 | Verification/CI | `benchmarks/profiles/ci_inferential.yaml`, `bin/check_e2e_fixture.py`, `tests/reference/real_atlant_2026/`, `bin/check_release_readiness.py`, `benchmarks/*_validation*` | offline inferential e2e fixture in pinned lock job (#55); refreshed Atlant baseline + freshness policy (#56); realistic validation artifacts for time-course/power/featureCounts (#58) |
@@ -325,6 +330,7 @@ of issues and outcomes:
 | #45 | Opt-in `batch_sensitivity` step: known-batch/surrogate side-by-side sensitivity summaries, confounding diagnostics, explicit guards, counts never modified | `docs/batch_effects.md`, `tests/test_batch_sensitivity.*` |
 | #80 | EdgeR/limma robustness & sensitivity extension: `edger_ql` in `de_uncertainty` (explicit NA CI, dynamic consensus), opt-in edgeR QL LOO/voom sample weights/correlated-block paired sensitivity, opt-in batch `count_model: edgeR_ql` separate outputs | `docs/advanced_steps.md`, `docs/batch_effects.md`, `docs/validation/paired_random_effects_assessment.md`, `tests/test_advanced_steps.*`, `tests/test_batch_sensitivity.*` |
 | #84 | Opt-in `advanced_clustering` step: distance metrics, top-variable gene grid, hclust methods, deterministic mean-silhouette parameter selection, bootstrap branch support BP (stability, not a p-value; deterministic seeds/threads), manual k/gene_count overrides with rationale, optional per-model subsets and MDS views, explicit skipped/warning edge states; base R only (no new dependencies) | `docs/advanced_clustering.md`, `tests/test_advanced_clustering.py`, `tests/test_advanced_clustering.R` |
+| #81 | Opt-in `unwanted_variation` UVF correction: explicit factors TSV/config validation and declared input, deterministic weighted sequential log-CPM/CPM correction (pseudo-count, association weighting, rounds/decay, max ratio, revert-if-worse), before/after PCA/MDS diagnostics, isolated `variant: uvf` corrected branch (canonical counts/DE untouched), manifest provenance/statuses and optional corrected DE | `docs/unwanted_variation.md`, `tests/test_unwanted_variation.*` |
 | #46 | Opt-in `qc.sex_check` (validated human/mouse markers, explicit not_applicable elsewhere) and `qc.sample_identity` duplicate-expression diagnostics; no sample removal/default change | `docs/qc_sex_swap.md`, `tests/test_qc_sex_swap.R` |
 | #50 | Locale/catalog mechanism (English default, Russian selectable), localized dashboard/overview/gene-lookup/coverage/de_comparison/Quarto/CLI metadata and locale-safe formatting | `docs/localization.md`, `tests/test_i18n.py`, `tests/test_localization.R` |
 | #52 | Opt-in `reporting.redaction` share mode masking sensitive identifiers/phenotype fields in report copies/HTML/embedded data while preserving local raw results; manifest redaction metadata | `docs/report_redaction.md`, `tests/test_report_redaction.*` |
@@ -391,6 +397,7 @@ Rscript tests/test_report_redaction.R
 Rscript tests/test_advanced_steps.R
 Rscript tests/test_batch_sensitivity.R
 Rscript tests/test_advanced_clustering.R
+Rscript tests/test_unwanted_variation.R
 Rscript tests/test_cross_model.R
 Rscript tests/test_paired_designs.R
 Rscript tests/test_survival.R

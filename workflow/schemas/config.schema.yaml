@@ -520,6 +520,7 @@ properties:
       batch_sensitivity: {type: boolean}
       merged_models: {type: boolean}
       advanced_clustering: {type: boolean}
+      unwanted_variation: {type: boolean}
       run_manifest: {type: boolean}
       reports: {type: boolean}
       publication: {type: boolean}
@@ -2081,6 +2082,227 @@ properties:
               type: array
               items: {type: [string, number]}
               description: Allowed values of `column` (non-empty list).
+
+  unwanted_variation:
+    type: object
+    additionalProperties: false
+    description: >-
+      Opt-in unwanted-variation factor (UVF) correction and diagnostics
+      (issue #81, step steps.unwanted_variation / target
+      unwanted_variation_all). Requires an explicit factors TSV
+      (sample identifier column, numeric factor columns, optional weight
+      column). Correction is applied only to an isolated exploratory branch
+      under results/unwanted_variation/: canonical raw counts, normalized
+      expression and default DE outputs are never overwritten or modified.
+      Every parameter, input SHA-256, sample alignment, per-gene
+      warning/revert/clipping statistic and status is recorded in the
+      manifest. Without an `unwanted_variation:` block the step is skipped
+      with skip reason `not_configured`.
+    required: [factors_file]
+    properties:
+      factors_file:
+        type: string
+        minLength: 1
+        description: >-
+          Path (relative to the project root or absolute) to the factors TSV:
+          sample ID column (sample_column, a documented `sample_id` column or
+          the first column) + numeric factor columns + optional weight column.
+      sample_column:
+        type: [string, "null"]
+        minLength: 1
+        description: >-
+          Explicit sample identifier column name in the factors TSV. When null
+          (default), a column literally named `sample_id` is preferred and
+          otherwise the first column is used; the resolved source is recorded
+          in the manifest.
+      factor_columns:
+        type: array
+        items: {type: string, minLength: 1}
+        uniqueItems: true
+        default: []
+        description: >-
+          Explicit numeric factor column names to correct. When empty
+          (default), all columns other than the sample ID and resolved weight
+          column are used. Every value must be a finite number; constant
+          columns are excluded explicitly and reported. Must not include the
+          sample ID or weight column.
+      weight_column:
+        type: [string, "null"]
+        minLength: 1
+        description: >-
+          Optional per-sample weight column in the factors TSV. Must contain
+          finite numbers > 0. When null and `sample_weighting: file`, a column
+          literally named `weight` is auto-detected (unless explicitly listed
+          in factor_columns); the source is recorded. Setting weight_column
+          together with `sample_weighting: uniform` is a conflicting-options
+          error.
+      log2_pre_transform:
+        type: boolean
+        default: true
+        description: >-
+          When true (default), validated raw counts are converted to CPM and
+          log2(CPM + pseudo_count) before association/correction. When false,
+          association/correction are applied directly on the linear CPM scale
+          (pseudo_count must be omitted; setting it is a conflicting-options
+          error). Corrected log-CPM outputs are still derived and documented.
+      pseudo_count:
+        oneOf:
+          - type: string
+            enum: [individual, average]
+          - type: number
+            exclusiveMinimum: 0
+        default: individual
+        description: >-
+          Pseudo-count policy (in CPM units) for log2 pre-transform:
+          `individual` uses the per-gene minimum positive CPM (zero genes fall
+          back to the global minimum positive CPM, recorded explicitly),
+          `average` uses the mean of per-gene minimum positive CPMs, and an
+          explicit positive number is applied uniformly. Only valid when
+          `log2_pre_transform: true`.
+      association_metric:
+        type: string
+        enum: [spearman, pearson]
+        default: spearman
+        description: >-
+          Association metric used for per-gene factor associations (pre/post
+          diagnostics) and per-gene association weighting. Sample weights are
+          incorporated as weighted correlation on ranks (spearman) or values
+          (pearson); zero variance yields explicit NA associations recorded in
+          diagnostics (never imputed as strong association).
+      gene_weighting:
+        type: string
+        enum: [association, uniform]
+        default: association
+        description: >-
+          Per-gene correction weighting: `association` (default) uses a soft
+          association-gated weight clamped to [0, 1] as
+          (|r| - min_abs_association) /
+          (association_saturation - min_abs_association), so unrelated genes
+          below the threshold are minimally changed while strongly associated
+          genes above saturation are fully corrected; `uniform` gives every
+          non-degenerate gene weight 1.
+      sample_weighting:
+        type: string
+        enum: [file, uniform]
+        default: file
+        description: >-
+          Per-sample weighting for weighted least squares correction:
+          `file` (default) uses the resolved weight column when present
+          (otherwise uniform columns of 1), `uniform` ignores weights and uses
+          equal sample weights (conflicts with an explicit weight_column).
+      rounds:
+        type: integer
+        minimum: 1
+        maximum: 50
+        default: 1
+        description: >-
+          Number of sequential correction rounds over the configured factor
+          columns (in TSV/config order).
+      weight_decay:
+        type: number
+        exclusiveMinimum: 0
+        maximum: 1
+        default: 0.5
+        description: >-
+          Per-round correction damping factor (0, 1]; round r corrections are
+          multiplied by weight_decay^(r-1). No effect when rounds=1.
+      max_correction_ratio:
+        type: number
+        exclusiveMinimum: 1
+        default: 2.0
+        description: >-
+          Maximum allowed per-gene/per-sample total correction expressed as a
+          fold-change ratio: log2 scale caps |total correction| at
+          log2(max_correction_ratio); linear CPM scale clamps corrected CPM to
+          [original / ratio, original * ratio] (and >= 0). Clipped entries are
+          counted and recorded per gene.
+      revert_if_worse:
+        type: boolean
+        default: true
+        description: >-
+          Revert a gene to its uncorrected values when correction worsens the
+          per-gene objective: increases total variance across samples or
+          increases the maximum absolute factor association (configured
+          metric). Reverted genes are listed with reason; counts are explicit.
+      min_samples:
+        type: integer
+        minimum: 3
+        default: 4
+        description: Minimum number of aligned samples with factors required.
+      min_abs_association:
+        type: number
+        minimum: 0
+        exclusiveMaximum: 1
+        default: 0.3
+        description: >-
+          Minimum absolute association for a gene to receive non-zero weight
+          under `gene_weighting: association`; genes below it are left
+          uncorrected (recorded as below_association_threshold).
+      association_saturation:
+        type: number
+        exclusiveMinimum: 0
+        maximum: 1
+        default: 0.6
+        description: >-
+          Association magnitude at which the `gene_weighting: association`
+          weight reaches 1 (full correction). Must be greater than
+          `min_abs_association` (conflicting options otherwise).
+      confounding_threshold:
+        type: number
+        minimum: 0
+        maximum: 1
+        default: 0.8
+        description: >-
+          Association magnitude threshold at which factor-vs-sample-metadata
+          and factor-factor associations are flagged as confounding/collinear
+          warnings (advisory; never blocks correction).
+      corrected_de:
+        type: object
+        additionalProperties: false
+        description: >-
+          Optional isolated corrected DE branch (variant: uvf; exploratory and
+          adjusted, never canonical DE). Fits the documented simple OLS or
+          limma model on corrected log-CPM only under
+          results/unwanted_variation/; canonical counts and default DE outputs
+          are never touched.
+        properties:
+          enabled: {type: boolean, default: false}
+          method:
+            type: string
+            enum: [ols, limma]
+            default: ols
+          group_column:
+            type: [string, "null"]
+            minLength: 1
+            description: Samples table column with group labels (required when enabled).
+          numerator:
+            type: [string, "null"]
+            minLength: 1
+            description: Numerator group level (required when enabled).
+          denominator:
+            type: [string, "null"]
+            minLength: 1
+            description: Denominator group level (required when enabled; must differ).
+          covariates:
+            type: array
+            items: {type: string, minLength: 1}
+            uniqueItems: true
+            default: []
+            description: Optional additional samples table covariates (numeric or categorical; no missing values).
+          padj_threshold:
+            type: number
+            exclusiveMinimum: 0
+            maximum: 1
+            default: 0.05
+          lfc_threshold:
+            type: number
+            minimum: 0
+            default: 1.0
+          label:
+            type: string
+            minLength: 1
+            default: uvf_adjusted
+            description: Exploratory adjusted branch label recorded in DE outputs and manifest.
 
   run_manifest:
     type: object

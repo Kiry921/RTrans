@@ -316,6 +316,7 @@ def normalize_redaction_config(raw=None, *, share=False, redact=False) -> dict:
                 "survival",
                 "time_course",
                 "batch_sensitivity",
+                "unwanted_variation",
                 "log_dir",
                 "preset",
             }

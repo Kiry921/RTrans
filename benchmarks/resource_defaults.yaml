@@ -184,6 +184,11 @@ defaults:
     rule: advanced_clustering
     threads: {default: 1}
     mem_mb: {config_key: resources.advanced_clustering_mem_mb, default: 8000}
+  unwanted_variation:
+    rule_file: workflow/rules/unwanted_variation.smk
+    rule: unwanted_variation
+    threads: {default: 1}
+    mem_mb: {config_key: resources.unwanted_variation_mem_mb, default: 8000}
   run_manifest:
     rule_file: workflow/rules/run_manifest.smk
     rule: run_manifest

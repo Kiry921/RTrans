@@ -60,6 +60,7 @@ python bin/gen_config_reference.py --check
 | `time_course` | no | `object` |  |
 | `batch_sensitivity` | no | `object` |  |
 | `advanced_clustering` | no | `object` |  |
+| `unwanted_variation` | no | `object` |  |
 | `run_manifest` | no | `object` |  |
 | `consistency` | no | `object` |  |
 
@@ -762,6 +763,10 @@ Root schema constraints:
 - **Type:** `boolean`
 
 #### `steps.advanced_clustering`
+
+- **Type:** `boolean`
+
+#### `steps.unwanted_variation`
 
 - **Type:** `boolean`
 
@@ -2519,6 +2524,212 @@ Root schema constraints:
 - **Type:** `array`
 - **Description:** Allowed values of `column` (non-empty list).
 - **Array items:** `string` | `number`
+
+### `unwanted_variation`
+
+- **Required:** no
+- **Type:** `object`
+- **Constraints:** additionalProperties: not allowed; required: `"factors_file"`
+- **Description:** Opt-in unwanted-variation factor (UVF) correction and diagnostics (issue #81, step steps.unwanted_variation / target unwanted_variation_all). Requires an explicit factors TSV (sample identifier column, numeric factor columns, optional weight column). Correction is applied only to an isolated exploratory branch under results/unwanted_variation/: canonical raw counts, normalized expression and default DE outputs are never overwritten or modified. Every parameter, input SHA-256, sample alignment, per-gene warning/revert/clipping statistic and status is recorded in the manifest. Without an `unwanted_variation:` block the step is skipped with skip reason `not_configured`.
+
+#### `unwanted_variation.factors_file`
+
+- **Required:** yes
+- **Type:** `string`
+- **Constraints:** minLength: `1`
+- **Description:** Path (relative to the project root or absolute) to the factors TSV: sample ID column (sample_column, a documented `sample_id` column or the first column) + numeric factor columns + optional weight column.
+
+#### `unwanted_variation.sample_column`
+
+- **Required:** no
+- **Type:** `string` | `null`
+- **Constraints:** minLength: `1`
+- **Description:** Explicit sample identifier column name in the factors TSV. When null (default), a column literally named `sample_id` is preferred and otherwise the first column is used; the resolved source is recorded in the manifest.
+
+#### `unwanted_variation.factor_columns`
+
+- **Required:** no
+- **Type:** `array`
+- **Default:** `[]`
+- **Constraints:** uniqueItems: true
+- **Description:** Explicit numeric factor column names to correct. When empty (default), all columns other than the sample ID and resolved weight column are used. Every value must be a finite number; constant columns are excluded explicitly and reported. Must not include the sample ID or weight column.
+- **Array items:** `string`
+
+#### `unwanted_variation.weight_column`
+
+- **Required:** no
+- **Type:** `string` | `null`
+- **Constraints:** minLength: `1`
+- **Description:** Optional per-sample weight column in the factors TSV. Must contain finite numbers > 0. When null and `sample_weighting: file`, a column literally named `weight` is auto-detected (unless explicitly listed in factor_columns); the source is recorded. Setting weight_column together with `sample_weighting: uniform` is a conflicting-options error.
+
+#### `unwanted_variation.log2_pre_transform`
+
+- **Required:** no
+- **Type:** `boolean`
+- **Default:** `true`
+- **Description:** When true (default), validated raw counts are converted to CPM and log2(CPM + pseudo_count) before association/correction. When false, association/correction are applied directly on the linear CPM scale (pseudo_count must be omitted; setting it is a conflicting-options error). Corrected log-CPM outputs are still derived and documented.
+
+#### `unwanted_variation.pseudo_count`
+
+- **Required:** no
+- **Type:** `oneOf`
+- **Default:** `"individual"`
+- **Description:** Pseudo-count policy (in CPM units) for log2 pre-transform: `individual` uses the per-gene minimum positive CPM (zero genes fall back to the global minimum positive CPM, recorded explicitly), `average` uses the mean of per-gene minimum positive CPMs, and an explicit positive number is applied uniformly. Only valid when `log2_pre_transform: true`.
+
+`unwanted_variation.pseudo_count` accepts one of the following variants:
+
+1. type `string` — enum: `"individual"`, `"average"`
+2. type `number` — exclusiveMinimum: `0`
+
+#### `unwanted_variation.association_metric`
+
+- **Required:** no
+- **Type:** `string`
+- **Default:** `"spearman"`
+- **Constraints:** enum: `"spearman"`, `"pearson"`
+- **Description:** Association metric used for per-gene factor associations (pre/post diagnostics) and per-gene association weighting. Sample weights are incorporated as weighted correlation on ranks (spearman) or values (pearson); zero variance yields explicit NA associations recorded in diagnostics (never imputed as strong association).
+
+#### `unwanted_variation.gene_weighting`
+
+- **Required:** no
+- **Type:** `string`
+- **Default:** `"association"`
+- **Constraints:** enum: `"association"`, `"uniform"`
+- **Description:** Per-gene correction weighting: `association` (default) uses a soft association-gated weight clamped to [0, 1] as (|r| - min_abs_association) / (association_saturation - min_abs_association), so unrelated genes below the threshold are minimally changed while strongly associated genes above saturation are fully corrected; `uniform` gives every non-degenerate gene weight 1.
+
+#### `unwanted_variation.sample_weighting`
+
+- **Required:** no
+- **Type:** `string`
+- **Default:** `"file"`
+- **Constraints:** enum: `"file"`, `"uniform"`
+- **Description:** Per-sample weighting for weighted least squares correction: `file` (default) uses the resolved weight column when present (otherwise uniform columns of 1), `uniform` ignores weights and uses equal sample weights (conflicts with an explicit weight_column).
+
+#### `unwanted_variation.rounds`
+
+- **Required:** no
+- **Type:** `integer`
+- **Default:** `1`
+- **Constraints:** minimum: `1`; maximum: `50`
+- **Description:** Number of sequential correction rounds over the configured factor columns (in TSV/config order).
+
+#### `unwanted_variation.weight_decay`
+
+- **Required:** no
+- **Type:** `number`
+- **Default:** `0.5`
+- **Constraints:** maximum: `1`; exclusiveMinimum: `0`
+- **Description:** Per-round correction damping factor (0, 1]; round r corrections are multiplied by weight_decay^(r-1). No effect when rounds=1.
+
+#### `unwanted_variation.max_correction_ratio`
+
+- **Required:** no
+- **Type:** `number`
+- **Default:** `2.0`
+- **Constraints:** exclusiveMinimum: `1`
+- **Description:** Maximum allowed per-gene/per-sample total correction expressed as a fold-change ratio: log2 scale caps |total correction| at log2(max_correction_ratio); linear CPM scale clamps corrected CPM to [original / ratio, original * ratio] (and >= 0). Clipped entries are counted and recorded per gene.
+
+#### `unwanted_variation.revert_if_worse`
+
+- **Required:** no
+- **Type:** `boolean`
+- **Default:** `true`
+- **Description:** Revert a gene to its uncorrected values when correction worsens the per-gene objective: increases total variance across samples or increases the maximum absolute factor association (configured metric). Reverted genes are listed with reason; counts are explicit.
+
+#### `unwanted_variation.min_samples`
+
+- **Required:** no
+- **Type:** `integer`
+- **Default:** `4`
+- **Constraints:** minimum: `3`
+- **Description:** Minimum number of aligned samples with factors required.
+
+#### `unwanted_variation.min_abs_association`
+
+- **Required:** no
+- **Type:** `number`
+- **Default:** `0.3`
+- **Constraints:** minimum: `0`; exclusiveMaximum: `1`
+- **Description:** Minimum absolute association for a gene to receive non-zero weight under `gene_weighting: association`; genes below it are left uncorrected (recorded as below_association_threshold).
+
+#### `unwanted_variation.association_saturation`
+
+- **Required:** no
+- **Type:** `number`
+- **Default:** `0.6`
+- **Constraints:** maximum: `1`; exclusiveMinimum: `0`
+- **Description:** Association magnitude at which the `gene_weighting: association` weight reaches 1 (full correction). Must be greater than `min_abs_association` (conflicting options otherwise).
+
+#### `unwanted_variation.confounding_threshold`
+
+- **Required:** no
+- **Type:** `number`
+- **Default:** `0.8`
+- **Constraints:** minimum: `0`; maximum: `1`
+- **Description:** Association magnitude threshold at which factor-vs-sample-metadata and factor-factor associations are flagged as confounding/collinear warnings (advisory; never blocks correction).
+
+#### `unwanted_variation.corrected_de`
+
+- **Required:** no
+- **Type:** `object`
+- **Constraints:** additionalProperties: not allowed
+- **Description:** Optional isolated corrected DE branch (variant: uvf; exploratory and adjusted, never canonical DE). Fits the documented simple OLS or limma model on corrected log-CPM only under results/unwanted_variation/; canonical counts and default DE outputs are never touched.
+
+##### `unwanted_variation.corrected_de.enabled`
+
+- **Type:** `boolean`
+- **Default:** `false`
+
+##### `unwanted_variation.corrected_de.method`
+
+- **Type:** `string`
+- **Default:** `"ols"`
+- **Constraints:** enum: `"ols"`, `"limma"`
+
+##### `unwanted_variation.corrected_de.group_column`
+
+- **Type:** `string` | `null`
+- **Constraints:** minLength: `1`
+- **Description:** Samples table column with group labels (required when enabled).
+
+##### `unwanted_variation.corrected_de.numerator`
+
+- **Type:** `string` | `null`
+- **Constraints:** minLength: `1`
+- **Description:** Numerator group level (required when enabled).
+
+##### `unwanted_variation.corrected_de.denominator`
+
+- **Type:** `string` | `null`
+- **Constraints:** minLength: `1`
+- **Description:** Denominator group level (required when enabled; must differ).
+
+##### `unwanted_variation.corrected_de.covariates`
+
+- **Type:** `array`
+- **Default:** `[]`
+- **Constraints:** uniqueItems: true
+- **Description:** Optional additional samples table covariates (numeric or categorical; no missing values).
+- **Array items:** `string`
+
+##### `unwanted_variation.corrected_de.padj_threshold`
+
+- **Type:** `number`
+- **Default:** `0.05`
+- **Constraints:** maximum: `1`; exclusiveMinimum: `0`
+
+##### `unwanted_variation.corrected_de.lfc_threshold`
+
+- **Type:** `number`
+- **Default:** `1.0`
+- **Constraints:** minimum: `0`
+
+##### `unwanted_variation.corrected_de.label`
+
+- **Type:** `string`
+- **Default:** `"uvf_adjusted"`
+- **Constraints:** minLength: `1`
+- **Description:** Exploratory adjusted branch label recorded in DE outputs and manifest.
 
 ### `run_manifest`
 

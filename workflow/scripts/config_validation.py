@@ -59,6 +59,11 @@ from batch_sensitivity_metadata import (
     resolve_batch_sensitivity_config as _resolve_batch_sensitivity_config,
     validate_batch_sensitivity_rows as _validate_batch_sensitivity_rows,
 )
+from unwanted_variation_metadata import (
+    resolve_unwanted_variation_config as _resolve_unwanted_variation_config,
+    validate_corrected_de_sample_columns as _validate_uv_corrected_de_columns,
+    validate_unwanted_variation_rows as _validate_unwanted_variation_rows,
+)
 from advanced_clustering_metadata import (
     resolve_advanced_clustering_config as _resolve_advanced_clustering_config,
     subset_sample_filter as _advanced_clustering_subset_samples,
@@ -2982,6 +2987,194 @@ def _validate_advanced_clustering_config(config, root):
     return errors, checks, warnings, summary
 
 
+def _validate_unwanted_variation_config(config, root):
+    """Validate the opt-in `unwanted_variation:` block and step flag (issue #81).
+
+    Structural/conflicting options, missing files, malformed factor values,
+    negative/invalid weights, duplicate/missing sample identifiers and sample
+    alignment mismatches are fatal errors with actionable messages. Constant
+    factor columns are excluded explicitly with a warning. The step never
+    modifies canonical counts or default DE outputs.
+
+    Returns (errors, checks, warnings, summary).
+    """
+    errors = []
+    checks = []
+    warnings = []
+    summary = None
+    before = 0
+    steps = config.get("steps")
+    step_flag_val = None
+    if isinstance(steps, dict) and "unwanted_variation" in steps:
+        step_flag_val = steps.get("unwanted_variation")
+        if not isinstance(step_flag_val, bool):
+            errors.append("`steps.unwanted_variation` must be a boolean")
+    uv = config.get("unwanted_variation")
+    if uv is None:
+        if isinstance(step_flag_val, bool) and step_flag_val:
+            errors.append(
+                "`steps.unwanted_variation` is true but no `unwanted_variation:` "
+                "configuration block is defined; UVF correction is opt-in and "
+                "requires an explicit factors_file and correction options"
+            )
+        checks.append({
+            "name": "unwanted_variation_config",
+            "status": "passed" if not errors else "failed",
+            "detail": "not configured (unwanted-variation correction is opt-in; "
+                      "canonical counts/DE are never modified)",
+        })
+        return errors, checks, warnings, summary
+    if not isinstance(uv, dict):
+        errors.append("`unwanted_variation` must be a mapping")
+        checks.append({
+            "name": "unwanted_variation_config",
+            "status": "failed",
+            "detail": "unwanted_variation is not a mapping",
+        })
+        return errors, checks, warnings, summary
+
+    resolved, struct_errors = _resolve_unwanted_variation_config(uv)
+    errors.extend(struct_errors)
+    if struct_errors:
+        checks.append({
+            "name": "unwanted_variation_config",
+            "status": "failed",
+            "detail": f"invalid configuration: {'; '.join(struct_errors[:5])}",
+        })
+        return errors, checks, warnings, summary
+
+    factors_rel = resolved.get("factors_file")
+    factors_path = _resolve(root, factors_rel) if factors_rel else None
+    header = None
+    rows = []
+    if factors_path is not None:
+        if not factors_path.exists():
+            errors.append(
+                f"`unwanted_variation.factors_file` not found: {factors_path}"
+            )
+        elif not factors_path.is_file():
+            errors.append(
+                f"`unwanted_variation.factors_file` is not a file: {factors_path}"
+            )
+        else:
+            try:
+                header, rows = parse_samples_tsv(factors_path)
+            except Exception as exc:
+                errors.append(
+                    f"cannot read unwanted_variation factors file {factors_path}: {exc}"
+                )
+
+    samples_cfg = config.get("samples")
+    samples_header = None
+    samples_rows = []
+    sample_names = None
+    if isinstance(samples_cfg, str) and samples_cfg.strip():
+        samples_path = _resolve(root, samples_cfg)
+        if samples_path.exists():
+            try:
+                samples_header, samples_rows = parse_samples_tsv(samples_path)
+            except Exception as exc:
+                errors.append(
+                    f"cannot read samples file for unwanted_variation alignment "
+                    f"{samples_path}: {exc}"
+                )
+            if samples_header and "Sample names" in samples_header:
+                idx = samples_header.index("Sample names")
+                sample_names = [
+                    str(r[idx]).strip() if idx < len(r) else ""
+                    for r in samples_rows
+                ]
+
+    if not struct_errors and header is not None:
+        meta = _validate_unwanted_variation_rows(
+            header, rows, resolved, sample_names=sample_names
+        )
+        summary = meta["summary"]
+        errors.extend(meta["errors"])
+        for item in meta.get("warnings") or []:
+            if isinstance(item, dict):
+                extra = {
+                    k: v for k, v in item.items()
+                    if k not in ("code", "message")
+                }
+                raw_code = str(item.get("code") or "data_warning")
+                msg = str(item.get("message") or raw_code)
+            else:
+                extra = {}
+                raw_code = "data_warning"
+                msg = str(item)
+            warnings.append({
+                "code": f"unwanted_variation_{raw_code}",
+                "component": "unwanted_variation_metadata",
+                "message": msg,
+                **extra,
+            })
+        if resolved.get("corrected_de", {}).get("enabled"):
+            if samples_header is None:
+                errors.append(
+                    "`unwanted_variation.corrected_de.enabled: true` requires a "
+                    "readable samples table with group_column/numerator/denominator "
+                    "columns"
+                )
+            else:
+                de_errors, de_warnings, de_summary = _validate_uv_corrected_de_columns(
+                    samples_header, samples_rows, resolved
+                )
+                errors.extend(de_errors)
+                warnings.extend(de_warnings)
+                summary["corrected_de"] = de_summary
+
+    if summary is not None:
+        checks_detail = (
+            f"configured: factors_file={factors_rel!r}, "
+            f"sample_column={summary.get('sample_column')!r} "
+            f"({summary.get('sample_column_source')}), "
+            f"factors={summary.get('usable_factors')!r}, "
+            f"weight_column={summary.get('weight_column')!r} "
+            f"({summary.get('weight_column_source')}), "
+            f"log2_pre_transform={resolved.get('log2_pre_transform')}, "
+            f"pseudo_count={resolved.get('pseudo_count')!r}, "
+            f"metric={resolved.get('association_metric')}, "
+            f"rounds={resolved.get('rounds')}, "
+            f"max_correction_ratio={resolved.get('max_correction_ratio')}, "
+            f"revert_if_worse={resolved.get('revert_if_worse')}, "
+            f"min_abs_association={resolved.get('min_abs_association')}, "
+            f"association_saturation={resolved.get('association_saturation')}, "
+            f"aligned={summary.get('n_matched')}/{summary.get('n_samples_table')}"
+        )
+    else:
+        checks_detail = (
+            f"configured: factors_file={factors_rel!r}, "
+            f"factors={resolved.get('factor_columns')!r}"
+        )
+    checks.append({
+        "name": "unwanted_variation_config",
+        "status": "failed" if len(errors) > before else "passed",
+        "detail": checks_detail,
+    })
+    if summary is not None:
+        data_warning = bool(
+            any(
+                isinstance(w, dict) and str(w.get("code", "")).startswith(
+                    "unwanted_variation_"
+                )
+                for w in warnings
+            )
+        )
+        checks.append({
+            "name": "unwanted_variation_metadata",
+            "status": "warning" if data_warning else "passed",
+            "detail": (
+                f"rows={summary.get('n_rows')}, "
+                f"aligned={summary.get('n_matched')}/{summary.get('n_samples_table')}, "
+                f"usable_factors={summary.get('usable_factors')}, "
+                f"excluded_factors={summary.get('excluded_factors')}, "
+                f"weight_column={summary.get('weight_column')}"
+            ),
+        })
+    return errors, checks, warnings, summary
+
+
 def validate_schema(config, root, schema_path=None) -> None:
     schema_path = Path(schema_path) if schema_path else Path(root) / "workflow" / "schemas" / "config.schema.yaml"
     if not schema_path.exists():
@@ -3768,6 +3961,8 @@ def _effective_design(config, predictor_selection):
         design["merged_models"] = copy.deepcopy(config.get("merged_models"))
     if config.get("advanced_clustering") is not None:
         design["advanced_clustering"] = copy.deepcopy(config.get("advanced_clustering"))
+    if config.get("unwanted_variation") is not None:
+        design["unwanted_variation"] = copy.deepcopy(config.get("unwanted_variation"))
     if predictor_selection is not None:
         design["predictors"] = {
             "mode": predictor_selection.get("mode"),
@@ -3833,7 +4028,8 @@ def format_validation_report(report, include_checks=True) -> str:
             "time_course_config", "time_course_metadata",
             "batch_sensitivity_config", "batch_sensitivity_metadata",
             "merged_models_config", "advanced_clustering_config",
-            "advanced_clustering_subsets", "preset_config",
+            "advanced_clustering_subsets", "unwanted_variation_config",
+            "unwanted_variation_metadata", "preset_config",
         }
         if checks:
             lines.append("  checks:")
@@ -4116,6 +4312,12 @@ def validate_workflow_config(
     errors.extend(ac_errors)
     checks.extend(ac_checks)
     warnings.extend(ac_warnings)
+    uv_errors, uv_checks, uv_warnings, _uv_summary = (
+        _validate_unwanted_variation_config(config, root)
+    )
+    errors.extend(uv_errors)
+    checks.extend(uv_checks)
+    warnings.extend(uv_warnings)
     resources_cfg = config.get("resources")
     if isinstance(resources_cfg, dict) and "mem_mb" in resources_cfg:
         warnings.append({

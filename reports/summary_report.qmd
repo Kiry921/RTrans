@@ -785,3 +785,40 @@ if (file.exists(bs_manifest_path) && file.exists(bs_html_path)) {
   cat("\nМанифест/HTML `batch_sensitivity/batch_sensitivity.manifest.json` / `batch_sensitivity/batch_sensitivity.html` отсутствует (шаг не запускался, не сконфигурирован блок `batch_sensitivity:` или отключён `steps.batch_sensitivity`).\n")
 }
 ```
+
+## Коррекция по нежелательным факторам вариации (`unwanted_variation`, opt-in)
+
+```{r unwanted_variation, results='asis'}
+uv_manifest_path <- file.path(res, "unwanted_variation", "unwanted_variation.manifest.json")
+uv_html_path <- file.path(res, "unwanted_variation", "unwanted_variation.html")
+if (file.exists(uv_manifest_path) && file.exists(uv_html_path)) {
+  uv <- tryCatch(jsonlite::fromJSON(uv_manifest_path, simplifyVector = FALSE),
+                 error = function(e) NULL)
+  if (!is.null(uv)) {
+    cat(sprintf("\nОтдельный отчёт коррекции нежелательной вариации: [unwanted_variation/unwanted_variation.html](../unwanted_variation/unwanted_variation.html). Статус: **%s** (%s). Файл факторов: `%s` (SHA-256: `%s`). Использовано факторов: %s; генов: %s; revert-if-worse: %s; клиппировано значений: %s; предупреждений: %s. Канонические счётчики и DE не изменялись: `counts_modified=%s`, `canonical_de_modified=%s`; корректированная ветвь изолирована (`variant: uvf`, exploratory/adjusted, `canonical_de_modified=%s`).\n\n",
+                if (!is.null(uv$status)) as.character(uv$status) else "?",
+                if (!is.null(uv$status_detail)) as.character(uv$status_detail) else "",
+                if (!is.null(uv$factors_file)) as.character(uv$factors_file) else "?",
+                if (!is.null(uv$factors_file_sha256)) as.character(uv$factors_file_sha256) else "NA",
+                if (length(uv$factors$used)) paste(as.character(unlist(uv$factors$used)), collapse = ", ") else "нет",
+                if (!is.null(uv$gene_summary$n_genes)) as.character(uv$gene_summary$n_genes) else "?",
+                if (!is.null(uv$revert_count)) as.character(uv$revert_count) else "0",
+                if (!is.null(uv$clipped_count)) as.character(uv$clipped_count) else "0",
+                if (!is.null(uv$warning_count)) as.character(uv$warning_count) else "0",
+                tolower(as.character(isTRUE(uv$counts_modified))),
+                tolower(as.character(isTRUE(uv$canonical_de_modified))),
+                tolower(as.character(isTRUE(uv$corrected_de$canonical_de_modified)))))
+    cat("\nКоррекция применяется только в изолированной ветви results/unwanted_variation/: corrected log-CPM/CPM, ассоциации факторов, статистика по генам, PCA/MDS до/после и опциональный corrected DE (`variant: uvf`, exploratory/adjusted). Факторы, коррелирующие с биологическим дизайном, могут удалять реальный сигнал (confounding); избыточная коррекция ограничена max_correction_ratio и revert-if-worse. Для диагностики дизайна без изменения данных используйте `batch_sensitivity`; подробности и ограничения — в `unwanted_variation/unwanted_variation_methods.tsv`, `unwanted_variation/unwanted_variation.html` и docs/unwanted_variation.md.\n\n")
+    if (length(uv$warnings)) {
+      uwdf <- do.call(rbind, lapply(uv$warnings, function(w) data.frame(
+        `Код` = if (!is.null(w$code)) as.character(w$code) else "",
+        `Уровень` = if (!is.null(w$severity)) as.character(w$severity) else "",
+        `Сообщение` = if (!is.null(w$message)) as.character(w$message) else "",
+        check.names = FALSE)))
+      show_table(uwdf, caption = "Предупреждения и ограничения unwanted-variation коррекции")
+    }
+  }
+} else {
+  cat("\nМанифест/HTML `unwanted_variation/unwanted_variation.manifest.json` / `unwanted_variation/unwanted_variation.html` отсутствует (шаг не запускался, не сконфигурирован блок `unwanted_variation:` или отключён `steps.unwanted_variation`).\n")
+}
+```

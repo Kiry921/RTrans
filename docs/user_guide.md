@@ -847,3 +847,28 @@ fixtures and standalone Python validators:
 See the [feasibility index](feasibility/README.md) and
 [methods and limitations](methods_and_limitations.md#feasibility-only-modules)
 for the NO-GO/conditional-GO decisions and limitations.
+
+## 10. Opt-in unwanted-variation factor correction (`unwanted_variation`)
+
+`steps.unwanted_variation` (default `false`) requires an explicit
+`unwanted_variation:` configuration block with a `factors_file` TSV
+(sample identifier column, numeric factor columns, optional positive `weight`
+column). Validation rejects missing/duplicate samples, non-numeric factors,
+invalid/negative weights, sample alignment mismatches and conflicting options
+(for example `pseudo_count` with `log2_pre_transform: false`). The factors file
+is a declared rule input when the step is enabled; without the block the plan
+reports `not_configured` and nothing runs.
+
+Correction is a deterministic weighted sequential procedure on validated
+counts-derived log2(CPM + pseudo_count) (or linear CPM), with explicit
+pseudo-count policy (`individual`/`average`/number), association metric and
+gene/sample weighting, rounds/weight decay, maximum correction ratio and
+revert-if-worse guard. All outputs are isolated under
+`results/unwanted_variation/` (corrected log-CPM/CPM, factor associations,
+per-gene statistics/warnings/reverts, before/after PCA/MDS summaries,
+self-contained HTML and manifest with factors file SHA-256, parameters and
+status). Canonical raw counts, normalized expression and default DE are never
+modified; optional corrected DE outputs live only in that folder and are
+marked `variant: uvf` (exploratory/adjusted). See
+[unwanted_variation.md](unwanted_variation.md) for assumptions, confounding
+and over-correction risks and its relationship to `batch_sensitivity`.

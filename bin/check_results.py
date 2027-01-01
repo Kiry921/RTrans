@@ -470,6 +470,10 @@ def main() -> int:
                 ac_html = step_dir / "advanced_clustering.html"
                 if ac_html.exists():
                     probs = probs + check_html(ac_html)
+            if label == "(unwanted_variation)":
+                uv_html = step_dir / "unwanted_variation.html"
+                if uv_html.exists():
+                    probs = probs + check_html(uv_html)
             total_problems += len(probs)
             rows.append((label, step_dir.name, n_real, n_listed, probs))
         for label, rel in reports:
@@ -645,6 +649,14 @@ def main() -> int:
                 probs = probs + check_html(ac_html)
             total_problems += len(probs)
             rows.append(("(advanced_clustering)", "advanced_clustering", n_real, n_listed, probs))
+        uv_dir = res / "unwanted_variation"
+        if uv_dir.exists():
+            n_real, n_listed, probs, _ = check_step_dir(uv_dir, args.allow_empty)
+            uv_html = uv_dir / "unwanted_variation.html"
+            if uv_html.exists():
+                probs = probs + check_html(uv_html)
+            total_problems += len(probs)
+            rows.append(("(unwanted_variation)", "unwanted_variation", n_real, n_listed, probs))
 
     width = max([len("model")] + [len(str(r[0])) for r in rows]) if rows else 10
     print(f"{'model':<{width}}  {'step':<38} {'real':>5} {'manifest':>8}  status")

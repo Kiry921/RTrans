@@ -87,6 +87,10 @@ def summary_report_inputs(wildcards=None):
         inputs["advanced_clustering_manifest"] = os.path.join(
             RESULTS, "advanced_clustering", "advanced_clustering.manifest.json"
         )
+    if (plan_step_state("unwanted_variation") or {}).get("enabled"):
+        inputs["unwanted_variation_manifest"] = os.path.join(
+            RESULTS, "unwanted_variation", "unwanted_variation.manifest.json"
+        )
     return inputs
 
 

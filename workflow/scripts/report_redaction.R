@@ -109,7 +109,8 @@ rtrans_redaction_resolve_config <- function(config = NULL, share = FALSE, redact
     "ui", "reports", "locale", "overview", "dashboard", "publication",
     "samples", "models", "species", "results_dir", "steps", "counts",
     "organism", "parameters_file", "run_manifest", "qc", "survival",
-    "time_course", "batch_sensitivity", "log_dir", "preset"
+    "time_course", "batch_sensitivity", "unwanted_variation",
+    "log_dir", "preset"
   )
   if (is.list(config) && length(config)) {
     if ("reporting" %in% names(config)) {
