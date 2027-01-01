@@ -66,6 +66,14 @@ organism:
       format: gmt
       sha256: "<64 hex chars>"
       release: "2026-01"
+    - id: GO.custom
+      format: go_annotation          # alias: gene_go
+      annotation: inputs/myplant.go_annotation.tsv
+      annotation_sha256: "<64 hex chars>"
+      descriptions: inputs/myplant.go_descriptions.tsv
+      descriptions_sha256: "<64 hex chars>"
+      namespace: GO
+      release: "2026-01"
   pins:
     ensembl_release: "115"          # alias of ensembl.release (conflicts => error)
     urls:
@@ -75,10 +83,13 @@ organism:
       plant_reactome: "<64 hex chars>"
       wikipathways: "<64 hex chars>"
       "https://example.org/go/release-2026-01/myplant.gaf.gz": "<64 hex chars>"
+      GO.custom: "<64 hex chars>"              # annotation table
+      "GO.custom:descriptions": "<64 hex chars>"
     release:
       kegg: "2026-01"
       wikipathways: "20260102"
       project_sets: "2026-01"
+      GO.custom: "2026-01"
 ```
 
 Rules enforced by `workflow/scripts/annotation_resources.R` and
@@ -89,20 +100,122 @@ Rules enforced by `workflow/scripts/annotation_resources.R` and
   release token. Pinning a release that cannot be confirmed from the
   filename/URL is an explicit error.
 - A SHA-256 pin (`ensembl.sha256`, `annotation_tsv_sha256`, per-entry
-  `sha256`, `pins.sha256`, or `custom_gene_sets`/`id_mappings` `sha256`,
-  `query_sha256`, `subject_sha256`) is verified before use, including cached
-  files. A mismatch raises a fatal `rtrans_pin_error`; no fallback source is
-  used and no collection is silently dropped.
+  `sha256`/`annotation_sha256`/`descriptions_sha256`, `pins.sha256`, or
+  `custom_gene_sets`/`id_mappings` `sha256`, `query_sha256`,
+  `subject_sha256`) is verified before use, including cached files. A mismatch
+  raises a fatal `rtrans_pin_error`; no fallback source is used and no
+  collection is silently dropped.
 - URL pins in `pins.urls` must not contradict a URL or local path configured
   in the profile (for example `ensembl.url`, `annotation_tsv`,
-  `plant_reactome`, `go_gaf`, `go_tsv`, `ko_tsv`); a contradiction is a
-  validation/pin error.
+  `plant_reactome`, `go_gaf`, `go_tsv`, `ko_tsv`, `custom_gene_sets` ids);
+  for `go_annotation` entries `pins.urls.<id>`/`pins.urls."<id>:annotation"`
+  pin the annotation file and `pins.urls."<id>:descriptions"` pins the
+  optional description file. A contradiction is a validation/pin error.
 - Release pins are recorded for every source; where the source exposes an
   observable release (Ensembl filenames/listings, WikiPathways metadata
   release date) a mismatch with the pin is fatal.
 - Inline and `pins.*` values must agree; conflicting pins are rejected by
   `python bin/check_config.py` (`annotation_pins_config` check) and at build
   time.
+
+## Gene-to-GO annotation collections (`GO.custom`, issue #83)
+
+For non-model organisms and manually curated annotations, a
+`custom_gene_sets` entry with `format: go_annotation` (alias `gene_go`) adapts
+the George RTrans 1.73a `custom.GO.annotation.file` /
+`custom.GO.terms.descr.file` two-file format to the same normalized
+TERM2GENE/TERM2NAME cache used by modern DE gene-set enrichment, enrichplot
+ORA and expression profiles:
+
+```yaml
+organism:
+  profile: custom
+  code: myplant
+  gene_sets: [GO.custom]
+  custom_gene_sets:
+    - id: GO.custom               # stable collection id (sets/GO.custom.tsv.gz)
+      label: "Curated GO annotation"
+      format: go_annotation
+      namespace: GO               # optional, default GO for go_annotation
+      annotation: inputs/myplant.go_annotation.tsv
+      annotation_sha256: "<64 hex chars>"
+      descriptions: inputs/myplant.go_descriptions.tsv
+      descriptions_sha256: "<64 hex chars>"
+      release: "2026-01"
+      id_map: ref_to_target       # optional organism.id_mappings projection
+```
+
+Input files are George-compatible plain text (CRLF/LF, whitespace, UTF-8 BOM,
+optional header and `#` comments are handled):
+
+```text
+# annotation: gene<TAB>GO:0000001,GO:0000002
+G1	GO:0000001,GO:0000002
+G2	GO:0000003
+
+# descriptions: term<TAB>description (optional file)
+GO:0000001	photosynthesis
+GO:0000002	response to drought
+```
+
+Configuration details:
+
+- `annotation` (or `annotation: {path|url, filename?, sha256?}`) is required
+  and may be a local path or an `http(s)` URL; `descriptions` (alias
+  `description`, same string/mapping form) is optional. `path`/`url` can be
+  used as an alias for `annotation` when `annotation` is omitted.
+- Optional parser controls: `sep` (annotation field separator, default tab),
+  `term_sep` (GO separator inside the annotation field, default comma),
+  `header` / `descriptions_header` (boolean; otherwise a recognised header row
+  is auto-detected), `gene_id_column` / `term_id_column` (with a header),
+  `descriptions_sep`, `timeout`, `id_map`/`id_mapping`, `release` and checksum
+  pins (`sha256`/`annotation_sha256`, `descriptions_sha256`/
+  `description_sha256`, or `pins.sha256` keys `<id>` and
+  `<id>:descriptions`/`<id>:description`). URL pins use `pins.urls.<id>` or
+  `pins.urls."<id>:annotation"` and `pins.urls."<id>:descriptions"`; URL
+  downloads go through the same `_raw` cache, `.meta.json` sidecar and SHA-256
+  verification as other sources.
+- Local files are declared Snakemake inputs (`annotation_resources`, plan,
+  gene panels, run manifest) and are included in the profile fingerprint with
+  path, size, mtime and SHA-256, so edits invalidate caches.
+- Parsing normalizes `go:` prefixes to uppercase, trims and deduplicates GO
+  terms, validates identifiers against `^GO:[0-9]{7}$`, and records row-level
+  warnings with line numbers for malformed rows, empty genes, empty term
+  lists and invalid GO identifiers. Invalid rows/terms are skipped and counted
+  (`n_invalid_rows`, `n_empty_genes`, `n_empty_terms`, `n_invalid_go_ids`,
+  `n_duplicate_terms`), never silently converted.
+- Missing term descriptions fall back to the GO identifier as `term_name`
+  (`n_terms_missing_description` / `missing_description_examples`);
+  descriptions for terms absent from the annotation are counted as
+  `n_descriptions_unused`.
+- Identifier mapping/orthology works exactly like other custom collections:
+  with `id_map`, source gene IDs are projected through `id_mappings/<id>.tsv`
+  before the existing annotation lookup maps target IDs to canonical
+  `annotation.tsv` `gene_id`s. The manifest records `n_source_genes`,
+  `n_mapped_source_genes`, `n_unmapped_source_genes`, `mapping_fraction`,
+  `unmapped_examples`, `n_terms`/`n_genes`/`n_pairs`, both source file
+  checksums/mtimes and provenance records (`go_annotation_source`,
+  `go_descriptions_source`, and `id_mapping_projection` when projected).
+- The normalized collection is written to
+  `resources/annotation_cache/<code>/sets/<id>.tsv.gz` with columns
+  `term_id, term_name, namespace, gene_id`, so `load_gene_set_collection()`
+  and all downstream consumers (`modern_de.gene_sets`, `gene_sets`,
+  enrichplot ORA, expression profiles) consume it transparently. Selection is
+  by the stable collection id (for example `GO.custom`); collection ids
+  starting with `GO` use the GO/MSigDB minimum set size (15) in modern DE,
+  and enrichplot ORA uses the GO minimum input overlap (10).
+
+Over-representation limitations with a custom background: ORA (`enricher` /
+`modern_de` fgsea/GSVA) tests the supplied gene list against the annotated
+gene universe actually present in the run (`annotation.tsv`/counts genes) and
+the uploaded custom collection. It does not propagate GO hierarchy (ancestors
+are not inferred unless explicitly present in the annotation file), does not
+perform multiple-testing correction across unrelated custom collections beyond
+the nominal collection, and depends entirely on the completeness and
+identifier space of the user-provided annotation/description files. Custom
+backgrounds or non-standard gene universes therefore change p-values and
+should be documented with the run; the annotation manifest records the exact
+source files, counts and mapping fractions needed to reproduce them.
 
 ## Drift policy
 

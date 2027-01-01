@@ -255,9 +255,11 @@ developers:
   carry `method_class`/`evidence_level=exploratory`, labels and caveats. See
   `docs/advanced_steps.md`.
 - **experimental:** custom gene sets/ID orthology mapping (`custom_gene_sets`,
-  `id_mappings`, #28) and benchmark tooling (#11/#33). Implemented/tested, but
-  outside the default `all` DAG or requiring validation of external mappings;
-  interfaces/validated envelope may evolve.
+  `id_mappings`, #28), the George-compatible gene-to-GO annotation adapter
+  (`format: go_annotation` / `GO.custom`, #83) and benchmark tooling
+  (#11/#33). Implemented/tested, but outside the default `all` DAG or requiring
+  validation of external mappings/annotations; interfaces/validated envelope
+  may evolve.
 - **feasibility-only:** issues #25 (alternative splicing) and #26 (multi-omics
   integration/sample alignment). These are **not pipeline steps**: no Snakemake
   rules, `steps.*` flags, schema blocks or R code. They consist of scoping
@@ -269,7 +271,7 @@ developers:
 | Layer | Components | Notes |
 | --- | --- | --- |
 | Configuration | `bin/rtrans-params-to-yaml.py`, `workflow/scripts/analysis_plan.py`, `config_validation.py`, `workflow/schemas/config.schema.yaml`, `workflow/organisms.yaml` | Excel→YAML converter; consistency hashes; plan; strict schema |
-| Annotation | `annotation_resources` rules/scripts, `workflow/scripts/annotation_coverage.R`, custom sets/ID mappings, `bin/rtrans-annotation-bundle.py` | cache under `resources/annotation_cache/<code>/`; explicit release/URL/checksum pins + per-collection provenance; checksummed offline bundle export/import (#37) |
+| Annotation | `annotation_resources` rules/scripts, `workflow/scripts/annotation_coverage.R`, custom sets/ID mappings, gene-to-GO adapter (`go_annotation`/`GO.custom`, #83), `bin/rtrans-annotation-bundle.py` | cache under `resources/annotation_cache/<code>/`; explicit release/URL/checksum pins + per-collection provenance; checksummed offline bundle export/import (#37) |
 | Legacy steps | `prepare`, `de`, `enrichment`, `heatmaps`, `indetails`, `kegg_viz`, `profile`, `summaries` | only legacy organisms; scratch under hidden `results/.legacy/`, canonical links/copies |
 | Modern DE | `modern_de_design` → `modern_de_de` → `modern_de_genesets`/`modern_de_plots` → `modern_de`; monolithic `step_modern_de.R` kept compatible | DESeq2+apeglm/MLE, limma-voom/trend, edgeR QL F-test (`edger_ql`, #73), fgsea/GSVA/ssGSEA, plots; opt-in correlation-aware `camera`/`fry`/`roast` and ORA-like `kegga`/`goana` (#77, one shared TMM DGEList, separate tables/settings, explicit size/applicability/singular-design skips); per-stage manifests/state; transactional staging commits (#63); MSigDB species resolver/cache keys (#65) |
 | Counting | `workflow/scripts/count_io.R`, `count_cache.R`, `rtrans_core/cache.py`, `rtrans_core/cache_adapter.py` | strict validated raw counts; adaptive shared cache `auto`/`"on"`/`"off"` with `bypassed`/`auto_policy` below `counts.cache_auto_max_bytes` (#59); shared `rtrans_core.cache` CLI view (#57) |

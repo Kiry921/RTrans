@@ -2411,7 +2411,482 @@ cust_parse_custom_set_rows <- function(entry, path, id) {
   if (format %in% c("term2gene", "tsv")) {
     return(cust_parse_term2gene_rows(path, namespace, entry, id))
   }
-  stop(sprintf("unsupported custom gene set format '%s' (expected gmt or term2gene)", format))
+  stop(sprintf(paste0(
+    "unsupported custom gene set format '%s' ",
+    "(expected gmt, term2gene or go_annotation)"), format))
+}
+
+# ---- George-compatible gene-to-GO annotation tables (issue #83) -----------
+# Canonical input:
+#   annotation:   gene<TAB>GO:0000001,GO:0000002     (optional header)
+#   descriptions: GO:0000001<TAB>term description    (optional, optional header)
+# Parsing is deliberately explicit: malformed rows, empty genes/terms and
+# invalid GO identifiers are skipped with row-level warnings (line numbers) and
+# recorded as counts in annotation.manifest.json; nothing is silently imputed.
+GO_CUSTOM_ID_REGEX <- "^GO:[0-9]{7}$"
+
+cust_clean_text_lines <- function(path) {
+  lines <- cust_read_lines(path)
+  if (!length(lines)) return(character())
+  bom <- intToUtf8(0xFEFF)
+  if (startsWith(lines[1], bom)) {
+    lines[1] <- substring(lines[1], nchar(bom) + 1L)
+  }
+  # Raw UTF-8 BOM when readLines did not decode it to U+FEFF.
+  lines[1] <- sub("^\\xEF\\xBB\\xBF", "", lines[1], perl = TRUE, useBytes = TRUE)
+  lines <- sub("\r+$", "", lines)
+  lines
+}
+
+cust_split_fields <- function(line, sep) {
+  if (!nzchar(sep)) return(line)
+  sentinel <- "\u0001"
+  parts <- strsplit(paste0(line, sentinel), sep, fixed = TRUE)[[1]]
+  if (!length(parts)) return(character())
+  last <- length(parts)
+  if (endsWith(parts[last], sentinel)) {
+    parts[last] <- substr(parts[last], 1L, nchar(parts[last]) - 1L)
+  }
+  parts
+}
+
+cust_norm_sep_opt <- function(x, default = "\t") {
+  if (is.null(x) || !length(x) || is.na(x)) return(default)
+  v <- trimws(as.character(x)[1])
+  if (!nzchar(v)) return(default)
+  low <- tolower(v)
+  if (low %in% c("tab", "\\t")) return("\t")
+  if (low %in% c("comma", "\\,")) return(",")
+  if (low %in% c("semicolon", ";")) return(";")
+  if (low %in% c("pipe", "\\|")) return("|")
+  if (low %in% c("space", "whitespace")) return(" ")
+  v
+}
+
+cust_bool_opt <- function(x, default = NULL) {
+  if (is.null(x) || !length(x)) return(default)
+  if (is.logical(x)) return(isTRUE(x[1]))
+  v <- tolower(trimws(as.character(x)[1]))
+  if (v %in% c("true", "t", "yes", "1")) return(TRUE)
+  if (v %in% c("false", "f", "no", "0")) return(FALSE)
+  default
+}
+
+cust_lower_trim <- function(x) tolower(trimws(as.character(x)))
+
+cust_is_go_term <- function(x) grepl(GO_CUSTOM_ID_REGEX, x)
+
+cust_norm_go_term <- function(x) {
+  v <- trimws(as.character(x))
+  v <- sub("^go:", "GO:", v, ignore.case = TRUE)
+  v
+}
+
+cust_pick_header_col <- function(header, name, default_idx, label) {
+  if (is.null(name)) return(as.integer(default_idx))
+  idx <- match(cust_lower_trim(name), cust_lower_trim(header))
+  if (is.na(idx)) {
+    stop(sprintf("%s column '%s' not found in header (available: %s)",
+                 label, name, paste(trimws(header), collapse = ", ")))
+  }
+  as.integer(idx)
+}
+
+cust_is_go_annotation_header <- function(fields, entry) {
+  if (length(fields) < 2L) return(FALSE)
+  a <- cust_lower_trim(fields[1])
+  b <- cust_lower_trim(fields[2])
+  gene_hits <- c("gene", "gene_id", "geneid", "gene_name", "symbol",
+                 "id", "gene_symbol", "locus", "locus_tag")
+  go_hits <- c("go", "go_id", "goid", "go_terms", "go_term", "terms",
+               "go_ids", "go_annotations", "go_annotation", "term",
+               "term_id", "term_ids", "go_list")
+  if (a %in% gene_hits && b %in% go_hits) return(TRUE)
+  gc <- cust_chr(entry$gene_id_column)
+  tc <- cust_chr(entry$term_id_column)
+  if (!is.null(gc) && !is.null(tc)) {
+    return(identical(a, cust_lower_trim(gc)) && identical(b, cust_lower_trim(tc)))
+  }
+  FALSE
+}
+
+cust_is_go_description_header <- function(fields) {
+  if (length(fields) < 2L) return(FALSE)
+  a <- cust_lower_trim(fields[1])
+  b <- cust_lower_trim(fields[2])
+  term_hits <- c("term", "go", "go_id", "goid", "term_id", "id", "go_term")
+  desc_hits <- c("description", "desc", "term_name", "name", "go_name",
+                 "term_description", "description_text", "full_description")
+  a %in% term_hits && b %in% desc_hits
+}
+
+cust_parse_go_descriptions <- function(path, entry, id) {
+  sep <- cust_norm_sep_opt(entry$descriptions_sep, default = "\t")
+  lines <- cust_clean_text_lines(path)
+  warnings_list <- character()
+  warn_add <- function(msg) {
+    warnings_list[[length(warnings_list) + 1L]] <<- msg
+    warning(msg, call. = FALSE)
+  }
+  map <- character()
+  n_rows <- 0L
+  n_invalid_rows <- 0L
+  n_invalid_go_ids <- 0L
+  n_empty_terms <- 0L
+  n_empty_descriptions <- 0L
+  n_duplicate_terms <- 0L
+  n_conflicting_descriptions <- 0L
+  header_opt <- cust_bool_opt(entry$descriptions_header, default = NULL)
+  header_done <- FALSE
+  skip_header <- FALSE
+  for (li in seq_along(lines)) {
+    line <- lines[[li]]
+    trimmed <- trimws(line)
+    if (!nzchar(trimmed) || startsWith(trimmed, "#")) next
+    fields <- cust_split_fields(line, sep)
+    if (!header_done) {
+      header_done <- TRUE
+      if (isTRUE(header_opt) || (is.null(header_opt) && cust_is_go_description_header(fields))) {
+        skip_header <- TRUE
+      }
+    }
+    if (skip_header) {
+      skip_header <- FALSE
+      next
+    }
+    n_rows <- n_rows + 1L
+    if (length(fields) < 2L) {
+      n_invalid_rows <- n_invalid_rows + 1L
+      warn_add(sprintf("GO descriptions '%s' line %d: malformed row (expected term<TAB>description; got %d field(s))",
+                       id, li, length(fields)))
+      next
+    }
+    term_raw <- trimws(fields[1])
+    desc_raw <- trimws(paste(fields[-1L], collapse = " "))
+    if (!nzchar(term_raw)) {
+      n_empty_terms <- n_empty_terms + 1L
+      n_invalid_rows <- n_invalid_rows + 1L
+      warn_add(sprintf("GO descriptions '%s' line %d: empty GO term; row skipped", id, li))
+      next
+    }
+    term <- cust_norm_go_term(term_raw)
+    if (!cust_is_go_term(term)) {
+      n_invalid_go_ids <- n_invalid_go_ids + 1L
+      n_invalid_rows <- n_invalid_rows + 1L
+      warn_add(sprintf("GO descriptions '%s' line %d: invalid GO identifier '%s' (expected GO:0000000); row skipped",
+                       id, li, term_raw))
+      next
+    }
+    if (!nzchar(desc_raw) || tolower(desc_raw) %in% c("na", "null", "none")) {
+      n_empty_descriptions <- n_empty_descriptions + 1L
+      n_invalid_rows <- n_invalid_rows + 1L
+      warn_add(sprintf("GO descriptions '%s' line %d: empty description for %s; term will fall back to its GO ID",
+                       id, li, term))
+      next
+    }
+    if (term %in% names(map)) {
+      n_duplicate_terms <- n_duplicate_terms + 1L
+      if (!identical(unname(map[[term]]), desc_raw)) {
+        n_conflicting_descriptions <- n_conflicting_descriptions + 1L
+        warn_add(sprintf("GO descriptions '%s' line %d: duplicate description for %s differs from earlier row; keeping first",
+                         id, li, term))
+      }
+      next
+    }
+    map[[term]] <- desc_raw
+  }
+  list(map = map, n_rows = as.integer(n_rows),
+       n_invalid_rows = as.integer(n_invalid_rows),
+       n_invalid_go_ids = as.integer(n_invalid_go_ids),
+       n_empty_terms = as.integer(n_empty_terms),
+       n_empty_descriptions = as.integer(n_empty_descriptions),
+       n_duplicate_terms = as.integer(n_duplicate_terms),
+       n_conflicting_descriptions = as.integer(n_conflicting_descriptions),
+       n_terms = as.integer(length(map)),
+       warnings = warnings_list)
+}
+
+cust_parse_go_annotation_rows <- function(path, entry, id,
+                                          descriptions_map = NULL) {
+  namespace <- cust_chr(entry$namespace, "GO")
+  sep <- cust_norm_sep_opt(entry$sep, default = "\t")
+  term_sep <- cust_norm_sep_opt(entry$term_sep, default = ",")
+  lines <- cust_clean_text_lines(path)
+  warnings_list <- character()
+  warn_add <- function(msg) {
+    warnings_list[[length(warnings_list) + 1L]] <<- msg
+    warning(msg, call. = FALSE)
+  }
+  if (is.null(descriptions_map)) descriptions_map <- character()
+  term_list <- character()
+  gene_list <- character()
+  name_list <- character()
+  n_rows <- 0L
+  n_invalid_rows <- 0L
+  n_invalid_go_ids <- 0L
+  n_empty_genes <- 0L
+  n_empty_terms <- 0L
+  n_empty_term_tokens <- 0L
+  n_duplicate_terms <- 0L
+  header_opt <- cust_bool_opt(entry$header, default = NULL)
+  header_done <- FALSE
+  header_fields <- NULL
+  skip_header <- FALSE
+  gene_idx <- 1L
+  term_idx <- 2L
+  for (li in seq_along(lines)) {
+    line <- lines[[li]]
+    trimmed <- trimws(line)
+    if (!nzchar(trimmed) || startsWith(trimmed, "#")) next
+    fields <- cust_split_fields(line, sep)
+    if (!header_done) {
+      header_done <- TRUE
+      is_header <- isTRUE(header_opt) ||
+        (is.null(header_opt) && cust_is_go_annotation_header(fields, entry))
+      if (is_header) {
+        if (length(fields) < 2L) {
+          stop(sprintf("GO annotation '%s' line %d: header row has fewer than 2 columns", id, li))
+        }
+        header_fields <- fields
+        gene_idx <- cust_pick_header_col(header_fields, cust_chr(entry$gene_id_column),
+                                         1L, paste0("GO annotation '", id, "' gene"))
+        term_idx <- cust_pick_header_col(header_fields, cust_chr(entry$term_id_column),
+                                         2L, paste0("GO annotation '", id, "' term"))
+        skip_header <- TRUE
+      }
+    }
+    if (skip_header) {
+      skip_header <- FALSE
+      next
+    }
+    n_rows <- n_rows + 1L
+    if (length(fields) < 2L || length(fields) < max(gene_idx, term_idx)) {
+      n_invalid_rows <- n_invalid_rows + 1L
+      warn_add(sprintf("GO annotation '%s' line %d: malformed row (expected gene<TAB>GO terms; got %d field(s))",
+                       id, li, length(fields)))
+      next
+    }
+    gene <- trimws(fields[gene_idx])
+    if (!nzchar(gene) || tolower(gene) %in% c("na", "null", "none")) {
+      n_empty_genes <- n_empty_genes + 1L
+      n_invalid_rows <- n_invalid_rows + 1L
+      warn_add(sprintf("GO annotation '%s' line %d: empty gene identifier; row skipped", id, li))
+      next
+    }
+    terms_field <- trimws(fields[term_idx])
+    if (!nzchar(terms_field)) {
+      n_empty_terms <- n_empty_terms + 1L
+      n_invalid_rows <- n_invalid_rows + 1L
+      warn_add(sprintf("GO annotation '%s' line %d (%s): empty GO term list; row skipped",
+                       id, li, gene))
+      next
+    }
+    raw_tokens <- cust_split_fields(terms_field, term_sep)
+    tokens <- trimws(raw_tokens)
+    empty_tokens <- is.na(tokens) | !nzchar(tokens)
+    n_empty_term_tokens <- n_empty_term_tokens + sum(empty_tokens)
+    tokens <- tokens[!empty_tokens]
+    if (!length(tokens)) {
+      n_empty_terms <- n_empty_terms + 1L
+      n_invalid_rows <- n_invalid_rows + 1L
+      warn_add(sprintf("GO annotation '%s' line %d (%s): empty GO term list; row skipped",
+                       id, li, gene))
+      next
+    }
+    valid_terms <- character()
+    for (tok in tokens) {
+      term <- cust_norm_go_term(tok)
+      if (!cust_is_go_term(term)) {
+        n_invalid_go_ids <- n_invalid_go_ids + 1L
+        warn_add(sprintf("GO annotation '%s' line %d (%s): invalid GO identifier '%s' (expected GO:0000000); term skipped",
+                         id, li, gene, tok))
+        next
+      }
+      valid_terms <- c(valid_terms, term)
+    }
+    if (!length(valid_terms)) {
+      n_invalid_rows <- n_invalid_rows + 1L
+      next
+    }
+    n_dup <- length(valid_terms) - length(unique(valid_terms))
+    if (n_dup > 0L) n_duplicate_terms <- n_duplicate_terms + n_dup
+    for (term in unique(valid_terms)) {
+      tname <- if (length(descriptions_map) && term %in% names(descriptions_map)) {
+        unname(descriptions_map[[term]])
+      } else {
+        NA_character_
+      }
+      if (is.na(tname) || !nzchar(tname)) tname <- term
+      term_list <- c(term_list, term)
+      name_list <- c(name_list, tname)
+      gene_list <- c(gene_list, gene)
+    }
+  }
+  rows <- data.table::data.table(
+    term_id = as.character(term_list),
+    term_name = as.character(name_list),
+    namespace = rep(namespace, length(term_list)),
+    gene_raw = as.character(gene_list)
+  )
+  if (nrow(rows)) {
+    before <- nrow(rows)
+    rows <- unique(rows)
+    n_cross_dups <- before - nrow(rows)
+    n_duplicate_terms <- n_duplicate_terms + n_cross_dups
+  } else {
+    n_cross_dups <- 0L
+  }
+  terms_used <- unique(rows$term_id)
+  described <- if (length(descriptions_map)) terms_used[terms_used %in% names(descriptions_map)] else character()
+  missing_desc <- setdiff(terms_used, described)
+  list(rows = rows, n_rows = as.integer(n_rows),
+       n_invalid = as.integer(n_invalid_rows),
+       n_invalid_rows = as.integer(n_invalid_rows),
+       n_invalid_go_ids = as.integer(n_invalid_go_ids),
+       n_empty_genes = as.integer(n_empty_genes),
+       n_empty_terms = as.integer(n_empty_terms),
+       n_empty_term_tokens = as.integer(n_empty_term_tokens),
+       n_duplicate_terms = as.integer(n_duplicate_terms),
+       n_cross_row_duplicates = as.integer(n_cross_dups),
+       n_terms_with_description = as.integer(length(described)),
+       n_terms_missing_description = as.integer(length(missing_desc)),
+       missing_description_examples = as.list(utils::head(sort(missing_desc), 10)),
+       warnings = warnings_list,
+       header = header_fields)
+}
+
+cust_go_ref_spec <- function(value, label) {
+  if (is.null(value) || !length(value)) return(NULL)
+  if (is.list(value)) {
+    p <- cust_chr(value$path)
+    u <- cust_chr(value$url)
+    fn <- cust_chr(value$filename)
+    sh <- cust_chr(value$sha256)
+    if (!is.null(p) && !is.null(u)) {
+      stop(sprintf("%s: use only one of path or url", label))
+    }
+    if (is.null(p) && is.null(u)) {
+      stop(sprintf("%s: mapping must define path or url", label))
+    }
+    if (!is.null(u) && !grepl("^https?://", u, ignore.case = TRUE)) {
+      stop(sprintf("%s: url must use http(s): %s", label, u))
+    }
+    return(list(path = p, url = u, filename = fn, sha256 = sh))
+  }
+  v <- cust_chr(value)
+  if (is.null(v)) return(NULL)
+  if (grepl("^https?://", v, ignore.case = TRUE)) {
+    return(list(path = NULL, url = v, filename = NULL, sha256 = NULL))
+  }
+  if (grepl("^[A-Za-z][A-Za-z0-9+.-]*://", v)) {
+    stop(sprintf("%s: unsupported URL scheme in '%s' (only http/https)", label, v))
+  }
+  list(path = v, url = NULL, filename = NULL, sha256 = NULL)
+}
+
+cust_merge_sha_pins <- function(values, label) {
+  found <- character()
+  for (v in values) {
+    if (is.null(v)) next
+    x <- ann_norm_sha256(v, label)
+    if (!is.null(x)) found <- c(found, x)
+  }
+  found <- unique(found)
+  if (length(found) > 1L) {
+    ann_pin_abort(sprintf("Conflicting SHA-256 pins for %s: %s",
+                          label, paste(found, collapse = ", ")))
+  }
+  if (length(found)) found[[1]] else NULL
+}
+
+cust_resolve_url_pin_optional <- function(org, keys, configured = character(),
+                                          label = "source") {
+  p <- ann_pins_map(org)
+  vals <- character()
+  if (is.list(p$urls)) {
+    for (k in unique(as.character(keys))) {
+      if (nzchar(k) && k %in% names(p$urls)) {
+        v <- ann_scalar_chr(p$urls[[k]])
+        if (!is.null(v)) vals <- c(vals, v)
+      }
+    }
+  }
+  vals <- unique(vals)
+  if (length(vals) > 1L) {
+    ann_pin_abort(sprintf("Conflicting URL pins for %s: %s",
+                          label, paste(vals, collapse = ", ")))
+  }
+  pin <- if (length(vals)) vals[[1]] else NULL
+  conf <- trimws(as.character(configured))
+  conf <- unique(conf[!is.na(conf) & nzchar(conf)])
+  if (is.null(pin)) return(NULL)
+  if (length(conf) > 1L) {
+    ann_pin_abort(sprintf("URL pin for %s conflicts with %d configured URLs; pin individual entries instead",
+                          label, length(conf)))
+  }
+  if (length(conf) == 1L && !identical(conf, pin)) {
+    ann_pin_abort(sprintf("URL pin mismatch for %s: pinned %s but profile configures %s",
+                          label, pin, conf))
+  }
+  pin
+}
+
+cust_go_file_mtime_utc <- function(path) {
+  if (is.null(path) || !length(path) || is.na(path) || !file.exists(path)) return(NULL)
+  tryCatch(format(file.info(path)$mtime, "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
+           error = function(e) NULL)
+}
+
+# Local custom annotation sources included in the profile fingerprint so
+# content changes invalidate cached annotation/collection outputs even when a
+# profile is reused outside Snakemake (Snakemake also tracks them as inputs).
+custom_annotation_source_fingerprint <- function(root, org) {
+  out <- list()
+  if (!is.list(org)) return(out)
+  files <- character()
+  add_ref <- function(v) {
+    if (is.null(v) || !length(v)) return(invisible(NULL))
+    if (is.list(v)) {
+      p <- cust_chr(v$path)
+      if (!is.null(p)) files <<- c(files, p)
+    } else if (is.character(v)) {
+      s <- trimws(as.character(v)[1])
+      if (nzchar(s) && !grepl("^https?://", s, ignore.case = TRUE)) files <<- c(files, s)
+    }
+    invisible(NULL)
+  }
+  for (ent in cust_list(org$custom_gene_sets)) {
+    if (!is.list(ent)) next
+    add_ref(ent$path)
+    add_ref(ent$annotation)
+    add_ref(ent$descriptions)
+    add_ref(ent$description)
+  }
+  maps <- cust_list(if (is.null(org$id_mappings)) org$id_mapping else org$id_mappings)
+  for (ent in maps) {
+    if (!is.list(ent)) next
+    add_ref(ent$path)
+    add_ref(ent$query_fasta)
+    add_ref(ent$subject_fasta)
+  }
+  files <- unique(files)
+  for (f in files) {
+    pp <- f
+    if (!grepl("^(/|[A-Za-z]:)", pp)) pp <- file.path(root, pp)
+    if (!file.exists(pp) || dir.exists(pp)) {
+      out[[length(out) + 1L]] <- list(path = f, exists = FALSE)
+      next
+    }
+    info <- file.info(pp)
+    out[[length(out) + 1L]] <- list(
+      path = normalizePath(pp, winslash = "/", mustWork = FALSE),
+      exists = TRUE,
+      bytes = as.numeric(info$size),
+      mtime = as.numeric(info$mtime),
+      sha256 = tryCatch(ann_sha256_file(pp), error = function(e) NA_character_)
+    )
+  }
+  out
 }
 
 cust_fasta_ids <- function(path, strip_pattern = NULL) {
@@ -2921,9 +3396,13 @@ cust_build_custom_gene_sets <- function(root, org, lookup, raw_dir, cache_dir, i
       next
     }
     target_file <- file.path(sets_dir, paste0(id, ".tsv.gz"))
+    fmt_raw <- tolower(cust_chr(ent$format, "term2gene"))
+    fmt <- if (fmt_raw %in% c("go_annotation", "gene_go")) "go_annotation" else fmt_raw
+    is_go <- identical(fmt, "go_annotation")
+    safe_id <- gsub("[^A-Za-z0-9_.-]+", "_", id)
     base_meta <- list(id = id, label = cust_chr(ent$label, id),
-                      format = tolower(cust_chr(ent$format, "term2gene")),
-                      namespace = cust_chr(ent$namespace, id))
+                      format = fmt,
+                      namespace = cust_chr(ent$namespace, if (is_go) "GO" else id))
     if (id %in% seen) {
       warning(sprintf("duplicate custom gene set id '%s'; keeping first", id))
       next
@@ -2939,29 +3418,153 @@ cust_build_custom_gene_sets <- function(root, org, lookup, raw_dir, cache_dir, i
     }
     p_map <- ann_pins_map(org)
     release <- ann_pin_release(org, id, explicit = ent$release, numeric_only = FALSE)
-    expected_sha <- ann_pin_sha256(
-      org, keys = c(id, paste0("custom:", id), paste0("custom_gene_set:", id),
-                    "custom_gene_sets"),
-      urls = unique(c(ann_scalar_chr(ent$url) %||% "", basename(ann_scalar_chr(ent$url) %||% ""))),
-      explicit = ent$sha256, label = paste0("custom gene set '", id, "'")
-    )
-    s_path <- ent$path
-    s_url <- ent$url
-    if (is.list(p_map$urls) && id %in% names(p_map$urls)) {
-      configured_urls <- unique(Filter(Negate(is.null), list(
-        ann_scalar_chr(ent$url), ann_scalar_chr(ent$path)
+    desc_source <- NULL
+    desc_meta <- list()
+    parsed_desc <- NULL
+    if (is_go) {
+      if (!is.null(cust_chr(ent$annotation)) &&
+          (!is.null(cust_chr(ent$path)) || !is.null(cust_chr(ent$url)))) {
+        stop(sprintf("GO annotation collection '%s': use annotation or path/url, not both", id))
+      }
+      ann_ref <- cust_go_ref_spec(ent$annotation,
+                                  paste0("GO annotation collection '", id, "' annotation"))
+      if (is.null(ann_ref)) {
+        if (!is.null(cust_chr(ent$path)) && !is.null(cust_chr(ent$url))) {
+          stop(sprintf("GO annotation collection '%s': use only one of path or url", id))
+        }
+        ann_ref <- list(path = cust_chr(ent$path), url = cust_chr(ent$url),
+                        filename = cust_chr(ent$filename), sha256 = NULL)
+      }
+      if (is.null(ann_ref) || (is.null(ann_ref$path) && is.null(ann_ref$url))) {
+        stop(sprintf("GO annotation collection '%s': annotation file path or URL is required", id))
+      }
+      if (is.null(ann_ref$filename)) ann_ref$filename <- cust_chr(ent$filename)
+      ann_configured <- unique(Filter(Negate(is.null), list(
+        ann_scalar_chr(ann_ref$url), ann_scalar_chr(ann_ref$path)
       )))
-      pin_u <- ann_pin_url(org, id, configured = configured_urls)
-      s_url <- pin_u
-      s_path <- NULL
+      pin_u <- cust_resolve_url_pin_optional(
+        org, c(id, paste0(id, ":annotation")), configured = ann_configured,
+        label = paste0("custom gene set '", id, "' annotation"))
+      s_path <- ann_ref$path
+      s_url <- ann_ref$url
+      if (!is.null(pin_u)) {
+        s_url <- pin_u
+        s_path <- NULL
+      }
+      explicit_ann <- cust_merge_sha_pins(
+        list(ent$annotation_sha256, ent$sha256, ann_ref$sha256),
+        paste0("GO annotation collection '", id, "' annotation"))
+      expected_sha <- ann_pin_sha256(
+        org,
+        keys = c(id, paste0("custom:", id), paste0("custom_gene_set:", id),
+                 paste0(id, ":annotation"), "custom_gene_sets"),
+        urls = unique(c(ann_scalar_chr(s_url) %||% "",
+                        ann_scalar_chr(ann_ref$url) %||% "",
+                        basename(ann_scalar_chr(ann_ref$url) %||% ""))),
+        explicit = explicit_ann,
+        label = paste0("GO annotation collection '", id, "' annotation")
+      )
+      if (!is.null(ent$descriptions) && !is.null(ent$description)) {
+        d1 <- cust_go_ref_spec(ent$descriptions, paste0("GO annotation collection '", id, "' descriptions"))
+        d2 <- cust_go_ref_spec(ent$description, paste0("GO annotation collection '", id, "' description"))
+        if (!identical(d1, d2)) {
+          stop(sprintf("GO annotation collection '%s': use only one of descriptions or description", id))
+        }
+      }
+      desc_ref <- cust_go_ref_spec(ann_or(ent$descriptions, ent$description),
+                                   paste0("GO annotation collection '", id, "' descriptions"))
+      if (!is.null(desc_ref)) {
+        if (is.null(desc_ref$filename)) {
+          desc_ref$filename <- cust_chr(ent$descriptions_filename)
+        }
+        desc_configured <- unique(Filter(Negate(is.null), list(
+          ann_scalar_chr(desc_ref$url), ann_scalar_chr(desc_ref$path)
+        )))
+        pin_d <- cust_resolve_url_pin_optional(
+          org,
+          c(paste0(id, ":descriptions"), paste0(id, ":description")),
+          configured = desc_configured,
+          label = paste0("custom gene set '", id, "' descriptions"))
+        d_path <- desc_ref$path
+        d_url <- desc_ref$url
+        if (!is.null(pin_d)) {
+          d_url <- pin_d
+          d_path <- NULL
+        }
+        explicit_desc <- cust_merge_sha_pins(
+          list(ent$descriptions_sha256, ent$description_sha256, desc_ref$sha256),
+          paste0("GO annotation collection '", id, "' descriptions"))
+        expected_desc <- ann_pin_sha256(
+          org,
+          keys = c(paste0(id, ":descriptions"), paste0(id, ":description")),
+          urls = unique(c(ann_scalar_chr(d_url) %||% "",
+                          ann_scalar_chr(desc_ref$url) %||% "",
+                          basename(ann_scalar_chr(desc_ref$url) %||% ""))),
+          explicit = explicit_desc,
+          label = paste0("GO annotation collection '", id, "' descriptions")
+        )
+        desc_source <- cust_resolve_source(
+          root, raw_dir, d_path, d_url, desc_ref$filename,
+          paste0("go_descriptions_", safe_id, ".tsv"), min_bytes = 5,
+          timeout = cust_num(ent$timeout, 1800),
+          expected_sha256 = expected_desc,
+          label = paste0("GO descriptions for '", id, "'")
+        )
+        desc_meta <- list(
+          descriptions_file = desc_source$source,
+          descriptions_type = desc_source$source_type,
+          descriptions_url = if (identical(desc_source$source_type, "url")) desc_source$source else NULL,
+          descriptions_sha256 = desc_source$sha256,
+          descriptions_bytes = desc_source$bytes,
+          descriptions_release = release,
+          descriptions_fetched_utc = desc_source$fetched_utc,
+          descriptions_mtime_utc = cust_go_file_mtime_utc(desc_source$path)
+        )
+        if (isTRUE(desc_source$ok)) {
+          ann_prov_add(id, ann_source_record(
+            path = desc_source$path,
+            url = if (identical(desc_source$source_type, "url")) desc_source$source else NULL,
+            release = release,
+            release_source = if (!is.null(release)) "configured" else NULL,
+            source_api = if (identical(desc_source$source_type, "url")) "HTTP GO term descriptions" else "local GO term descriptions",
+            role = "go_descriptions_source",
+            label = "GO descriptions",
+            sha256 = desc_source$sha256
+          ))
+        }
+      }
+      source <- cust_resolve_source(
+        root, raw_dir, s_path, s_url, ann_ref$filename,
+        paste0("go_annotation_", safe_id, ".tsv"), min_bytes = 10,
+        timeout = cust_num(ent$timeout, 1800),
+        expected_sha256 = expected_sha,
+        label = paste0("GO annotation collection '", id, "' annotation")
+      )
+    } else {
+      expected_sha <- ann_pin_sha256(
+        org, keys = c(id, paste0("custom:", id), paste0("custom_gene_set:", id),
+                      "custom_gene_sets"),
+        urls = unique(c(ann_scalar_chr(ent$url) %||% "", basename(ann_scalar_chr(ent$url) %||% ""))),
+        explicit = ent$sha256, label = paste0("custom gene set '", id, "'")
+      )
+      s_path <- ent$path
+      s_url <- ent$url
+      if (is.list(p_map$urls) && id %in% names(p_map$urls)) {
+        configured_urls <- unique(Filter(Negate(is.null), list(
+          ann_scalar_chr(ent$url), ann_scalar_chr(ent$path)
+        )))
+        pin_u <- ann_pin_url(org, id, configured = configured_urls)
+        s_url <- pin_u
+        s_path <- NULL
+      }
+      source <- cust_resolve_source(
+        root, raw_dir, s_path, s_url, ent$filename,
+        paste0("custom_set_", id, ".tsv"), min_bytes = 10,
+        timeout = cust_num(ent$timeout, 1800),
+        expected_sha256 = expected_sha,
+        label = paste0("custom gene set '", id, "'")
+      )
     }
-    source <- cust_resolve_source(
-      root, raw_dir, s_path, s_url, ent$filename,
-      paste0("custom_set_", id, ".tsv"), min_bytes = 10,
-      timeout = cust_num(ent$timeout, 1800),
-      expected_sha256 = expected_sha,
-      label = paste0("custom gene set '", id, "'")
-    )
     meta <- c(base_meta, list(
       source_file = source$source,
       source_type = source$source_type,
@@ -2970,18 +3573,24 @@ cust_build_custom_gene_sets <- function(root, org, lookup, raw_dir, cache_dir, i
       source_bytes = source$bytes,
       source_release = release,
       source_fetched_utc = source$fetched_utc,
+      source_mtime_utc = cust_go_file_mtime_utc(source$path),
       tool_version = ann_tool_version_full(),
       id_map = cust_chr(if (is.null(ent$id_map)) ent$id_mapping else ent$id_map),
       status = "failed (not run)"
     ))
+    if (length(desc_meta)) meta <- c(meta, desc_meta)
     if (isTRUE(source$ok)) {
       ann_prov_add(id, ann_source_record(
         path = source$path,
         url = if (identical(source$source_type, "url")) source$source else NULL,
         release = release,
         release_source = if (!is.null(release)) "configured" else NULL,
-        source_api = if (identical(source$source_type, "url")) "HTTP custom collection" else "local custom collection",
-        role = "custom_gene_set_source",
+        source_api = if (identical(source$source_type, "url")) {
+          if (is_go) "HTTP GO annotation table" else "HTTP custom collection"
+        } else {
+          if (is_go) "local GO annotation table" else "local custom collection"
+        },
+        role = if (is_go) "go_annotation_source" else "custom_gene_set_source",
         sha256 = source$sha256
       ))
     }
@@ -2993,10 +3602,37 @@ cust_build_custom_gene_sets <- function(root, org, lookup, raw_dir, cache_dir, i
       annotation_log(sprintf("Custom gene set '%s': %s", id, meta$status))
       next
     }
-    parsed <- tryCatch(
-      cust_parse_custom_set_rows(ent, source$path, id),
-      error = function(e) list(.error = conditionMessage(e))
-    )
+    if (!is.null(desc_source) && !isTRUE(desc_source$ok)) {
+      meta$status <- paste0("failed (GO descriptions: ", desc_source$status, ")")
+      meta$n_terms <- 0L; meta$n_genes <- 0L; meta$n_pairs <- 0L
+      statuses[[id]] <- meta
+      if (file.exists(target_file)) unlink(target_file)
+      annotation_log(sprintf("Custom gene set '%s': %s", id, meta$status))
+      next
+    }
+    parsed <- tryCatch({
+      if (is_go) {
+        if (!is.null(desc_source)) {
+          parsed_desc <- cust_parse_go_descriptions(desc_source$path, ent, id)
+          meta$n_descriptions_rows <- as.integer(parsed_desc$n_rows)
+          meta$n_descriptions_invalid_rows <- as.integer(parsed_desc$n_invalid_rows)
+          meta$n_descriptions_invalid_go_ids <- as.integer(parsed_desc$n_invalid_go_ids)
+          meta$n_descriptions_empty <- as.integer(parsed_desc$n_empty_descriptions)
+          meta$n_descriptions_duplicates <- as.integer(parsed_desc$n_duplicate_terms)
+          meta$n_descriptions_conflicts <- as.integer(parsed_desc$n_conflicting_descriptions)
+          meta$n_descriptions_terms <- as.integer(parsed_desc$n_terms)
+          if (length(parsed_desc$warnings)) {
+            meta$descriptions_warnings <- as.list(utils::head(parsed_desc$warnings, 20))
+          }
+        }
+        cust_parse_go_annotation_rows(
+          source$path, ent, id,
+          descriptions_map = if (!is.null(parsed_desc)) parsed_desc$map else NULL
+        )
+      } else {
+        cust_parse_custom_set_rows(ent, source$path, id)
+      }
+    }, error = function(e) list(.error = conditionMessage(e)))
     if (!is.null(parsed$.error)) {
       meta$status <- paste0("failed (", parsed$.error, ")")
       meta$n_terms <- 0L; meta$n_genes <- 0L; meta$n_pairs <- 0L
@@ -3008,10 +3644,43 @@ cust_build_custom_gene_sets <- function(root, org, lookup, raw_dir, cache_dir, i
     if (!is.null(parsed$n_invalid)) meta$n_invalid_rows <- as.integer(parsed$n_invalid)
     if (!is.null(parsed$n_filter_dropped)) meta$n_filter_dropped <- as.integer(parsed$n_filter_dropped)
     if (!is.null(ent$filter_column)) meta$filter_column <- cust_chr(ent$filter_column)
+    if (is_go) {
+      for (k in c("n_invalid_go_ids", "n_empty_genes", "n_empty_terms",
+                  "n_empty_term_tokens", "n_duplicate_terms",
+                  "n_cross_row_duplicates", "n_terms_with_description",
+                  "n_terms_missing_description")) {
+        if (!is.null(parsed[[k]])) meta[[k]] <- as.integer(parsed[[k]])
+      }
+      if (!is.null(parsed$missing_description_examples)) {
+        meta$missing_description_examples <- parsed$missing_description_examples
+      }
+      if (length(parsed$warnings)) {
+        meta$parse_warnings <- as.list(utils::head(parsed$warnings, 20))
+      }
+      if (!is.null(parsed$n_rows)) meta$n_source_rows <- as.integer(parsed$n_rows)
+    }
     rows <- parsed$rows
+    if (is_go && !is.null(parsed_desc)) {
+      ann_terms <- unique(as.character(rows$term_id))
+      desc_terms <- names(parsed_desc$map)
+      meta$n_descriptions_unused <- as.integer(length(setdiff(desc_terms, ann_terms)))
+    }
     if (!nrow(rows)) {
       # Check whether this is an empty source/filter result or parse-level failure.
-      if (!is.null(parsed$n_rows) && parsed$n_rows == 0L) {
+      if (is_go) {
+        if (!is.null(parsed$n_rows) && parsed$n_rows == 0L) {
+          meta$status <- "skipped (empty GO annotation table: 0 rows)"
+        } else {
+          meta$status <- sprintf(paste0(
+            "skipped (no valid gene-GO rows: rows=%d, invalid rows=%d, ",
+            "empty genes=%d, empty terms=%d, invalid GO ids=%d)"),
+            as.integer(parsed$n_rows %||% 0L),
+            as.integer(parsed$n_invalid_rows %||% 0L),
+            as.integer(parsed$n_empty_genes %||% 0L),
+            as.integer(parsed$n_empty_terms %||% 0L),
+            as.integer(parsed$n_invalid_go_ids %||% 0L))
+        }
+      } else if (!is.null(parsed$n_rows) && parsed$n_rows == 0L) {
         meta$status <- "skipped (empty source table: 0 rows)"
       } else if (!is.null(parsed$n_filter_dropped) && parsed$n_filter_dropped > 0L) {
         meta$status <- sprintf("skipped (filter matched 0 rows: column=%s)", cust_chr(ent$filter_column, "?"))

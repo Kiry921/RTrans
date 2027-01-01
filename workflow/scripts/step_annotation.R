@@ -25,7 +25,13 @@ if (!is.null(gmt) && !grepl("^(/|[A-Za-z]:)", gmt)) gmt <- file.path(root, gmt)
 # Keep the resolved profile in the cache directory for debugging/auditing.
 cache_dir <- organism_cache_dir(root, org)
 dir.create(cache_dir, recursive = TRUE, showWarnings = FALSE)
-org_hash <- tryCatch(digest::digest(org, algo = "md5"), error = function(e) NULL)
+org_hash <- tryCatch(
+  digest::digest(list(
+    org = org,
+    custom_sources = custom_annotation_source_fingerprint(root, org)
+  ), algo = "md5"),
+  error = function(e) NULL
+)
 hash_file <- file.path(cache_dir, "organism_profile.md5")
 old_hash <- if (file.exists(hash_file)) readLines(hash_file, warn = FALSE)[1] else NA_character_
 if (!is.null(org_hash) && !identical(old_hash, org_hash)) {

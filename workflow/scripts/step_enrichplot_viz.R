@@ -235,7 +235,7 @@ run_collection_ora <- function(db, genes, universe) {
   names(t2g) <- c("term", "gene")
   t2n <- as.data.frame(coll$term2name, stringsAsFactors = FALSE)
   names(t2n) <- c("term", "name")
-  min_sz <- if (startsWith(db, "go")) 10L else 5L
+  min_sz <- if (startsWith(tolower(db), "go")) 10L else 5L
   term_counts <- table(t2g$term[t2g$gene %in% genes])
   if (!length(term_counts) || max(as.integer(term_counts)) < min_sz) {
     msg <- if (!any(genes %in% t2g$gene)) "ok (0 terms; no input genes in collection)" else

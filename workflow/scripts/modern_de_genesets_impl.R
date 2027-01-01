@@ -131,7 +131,7 @@ modern_de_normalize_direction <- function(x) {
 
 modern_de_geneset_size_bounds <- function(collection, kind = NULL) {
   min_sz <- if (identical(kind, "msigdb") ||
-                startsWith(as.character(collection)[1], "go")) {
+                startsWith(tolower(as.character(collection)[1]), "go")) {
     MODERN_DE_GENESET_MSIGDB_GO_MIN_SIZE
   } else {
     MODERN_DE_GENESET_DEFAULT_MIN_SIZE

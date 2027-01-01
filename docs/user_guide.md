@@ -256,6 +256,40 @@ filters and optional `id_map`) and `organism.id_mappings` (`method: table` or
 GSVA/ssGSEA and ORA. Validate external mappings and DIAMOND availability before
 production use; missing mappings are reported explicitly.
 
+Gene-to-GO annotation tables in the George RTrans format
+(`gene<TAB>GO:0000001,GO:0000002` plus optional
+`GO:0000001<TAB>description`) are supported through a `go_annotation` entry
+(alias `gene_go`), normalized into the same TERM2GENE/TERM2NAME collection
+cache (issue #83):
+
+```yaml
+organism:
+  profile: custom
+  code: myplant
+  gene_sets: [GO.custom]
+  custom_gene_sets:
+    - id: GO.custom
+      format: go_annotation
+      annotation: inputs/myplant.go_annotation.tsv   # local path or URL
+      descriptions: inputs/myplant.go_descriptions.tsv  # optional
+      annotation_sha256: "<64 hex chars>"           # optional pins
+      descriptions_sha256: "<64 hex chars>"
+      namespace: GO                                 # default GO
+      release: "2026-01"
+      id_map: ref_to_target                         # optional projection
+```
+
+GO identifiers are validated (`GO:[0-9]{7}`), terms are trimmed/deduplicated,
+malformed rows/empty genes/invalid IDs produce row-level warnings and explicit
+counts, and missing descriptions fall back to the GO term ID. Local annotation
+and description files are declared Snakemake inputs; source SHA-256 checksums,
+mtimes, release, term/gene counts and mapped/unmapped gene counts are recorded
+in `annotation.manifest.json`. See
+[annotation reproducibility](annotation_reproducibility.md) for the full
+contract, URL pins (`pins.urls.<id>` / `pins.urls."<id>:descriptions"`), ID
+mapping behavior and ORA/background limitations (no GO ancestor propagation;
+p-values depend on the custom annotation universe).
+
 Gene-family assignments are separate from functional gene sets: configure the
 `gene_families:` block (`sources: auto` by default) to resolve external
 family resources, or import your own table/GMT (`custom_table`) or

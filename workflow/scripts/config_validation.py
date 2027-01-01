@@ -1243,6 +1243,17 @@ _CUSTOM_SET_KEYS = {
     "term_id_column", "term_name_column", "namespace_column", "filter_column",
     "filter_values", "filter_mode", "use_description_as_name",
     "sha256", "release",
+    # George-compatible gene-to-GO annotation collections (issue #83).
+    "annotation", "descriptions", "description",
+    "annotation_sha256", "descriptions_sha256", "description_sha256",
+    "term_sep", "descriptions_sep", "descriptions_header",
+    "descriptions_filename",
+}
+_CUSTOM_SET_GO_ONLY_KEYS = {
+    "annotation", "descriptions", "description",
+    "annotation_sha256", "descriptions_sha256", "description_sha256",
+    "term_sep", "descriptions_sep", "descriptions_header",
+    "descriptions_filename",
 }
 _ID_MAP_COMMON_KEYS = {"id", "method", "label", "timeout", "sha256", "release"}
 _ID_MAP_TABLE_KEYS = {
@@ -1339,6 +1350,40 @@ def _validate_custom_annotation_config(config, root):
                 f"{label}.{field}: must be a numeric Ensembl release "
                 "(e.g. '115' or 'release-115')"
             )
+
+    def _check_go_ref(value, field, label):
+        if value is None or value == "":
+            return
+        if isinstance(value, str):
+            if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*://", value.strip()) and not _custom_is_url(value):
+                errors.append(
+                    f"{label}.{field}: must be an http(s) URL or use a local file path"
+                )
+                return
+            _check_local(value, field, label)
+            return
+        if isinstance(value, dict):
+            allowed = {"path", "url", "filename", "sha256"}
+            for key in value:
+                if key not in allowed:
+                    errors.append(f"{label}.{field}: unknown key {key!r}")
+            has_p = value.get("path") not in (None, "")
+            has_u = value.get("url") not in (None, "")
+            if has_p == has_u:
+                errors.append(f"{label}.{field}: exactly one of path or url is required")
+            if has_p:
+                _check_local(value.get("path"), f"{field}.path", label)
+            if has_u and not _custom_is_url(value.get("url")):
+                errors.append(
+                    f"{label}.{field}.url: must be an http(s) URL or use path for local files"
+                )
+            if "filename" in value and (
+                not isinstance(value["filename"], str) or not value["filename"].strip()
+            ):
+                errors.append(f"{label}.{field}.filename: must be a non-empty string")
+            _check_sha256(value.get("sha256"), f"{field}.sha256", label)
+            return
+        errors.append(f"{label}.{field}: must be a path/URL string or mapping")
 
     raw_maps = org["id_mappings"] if "id_mappings" in org else org.get("id_mapping")
     map_ids = set()
@@ -1458,16 +1503,70 @@ def _validate_custom_annotation_config(config, root):
                     errors.append(f"{label}.id: duplicate custom gene set id {sid!r}")
                 set_ids.add(sid)
             fmt = str(ent.get("format") or "term2gene").strip().lower()
-            if fmt not in ("gmt", "term2gene", "tsv"):
-                errors.append(f"{label}.format: must be 'gmt' or 'term2gene', got {fmt!r}")
-            has_path = ent.get("path") not in (None, "")
-            has_url = ent.get("url") not in (None, "")
-            if has_path == has_url:
-                errors.append(f"{label}: exactly one of path or url is required")
-            if has_path:
-                _check_local(ent.get("path"), "path", label)
-            if has_url and not _custom_is_url(ent.get("url")):
-                errors.append(f"{label}.url: must be an http(s) URL or use path for local files")
+            if fmt not in ("gmt", "term2gene", "tsv", "go_annotation", "gene_go"):
+                errors.append(
+                    f"{label}.format: must be 'gmt' or 'term2gene' "
+                    f"(or 'go_annotation'/'gene_go'), got {fmt!r}"
+                )
+            is_go = fmt in ("go_annotation", "gene_go")
+            if is_go:
+                has_annotation = ent.get("annotation") not in (None, "")
+                has_path = ent.get("path") not in (None, "")
+                has_url = ent.get("url") not in (None, "")
+                if has_annotation and (has_path or has_url):
+                    errors.append(
+                        f"{label}: use either annotation or path/url, not both"
+                    )
+                if has_annotation:
+                    _check_go_ref(ent.get("annotation"), "annotation", label)
+                else:
+                    if has_path == has_url:
+                        errors.append(
+                            f"{label}: go_annotation format requires annotation "
+                            "(or exactly one of path or url)"
+                        )
+                    if has_path:
+                        _check_local(ent.get("path"), "path", label)
+                    if has_url and not _custom_is_url(ent.get("url")):
+                        errors.append(
+                            f"{label}.url: must be an http(s) URL or use path for local files"
+                        )
+                has_desc = ent.get("descriptions") not in (None, "")
+                has_desc_alias = ent.get("description") not in (None, "")
+                if has_desc and has_desc_alias:
+                    errors.append(f"{label}: use only one of descriptions or description")
+                if has_desc:
+                    _check_go_ref(ent.get("descriptions"), "descriptions", label)
+                if has_desc_alias:
+                    _check_go_ref(ent.get("description"), "description", label)
+                _check_sha256(ent.get("annotation_sha256"), "annotation_sha256", label)
+                _check_sha256(ent.get("descriptions_sha256"), "descriptions_sha256", label)
+                _check_sha256(ent.get("description_sha256"), "description_sha256", label)
+                if ent.get("descriptions_sha256") not in (None, "") and ent.get("description_sha256") not in (None, ""):
+                    errors.append(
+                        f"{label}: use only one of descriptions_sha256 or description_sha256"
+                    )
+                for key in ("term_sep", "descriptions_sep", "descriptions_filename"):
+                    if key in ent and ent[key] is not None and (
+                        not isinstance(ent[key], str) or not ent[key].strip()
+                    ):
+                        errors.append(f"{label}.{key}: must be a non-empty string")
+                if "descriptions_header" in ent and not isinstance(ent["descriptions_header"], bool):
+                    errors.append(f"{label}.descriptions_header: must be a boolean")
+            else:
+                for key in sorted(_CUSTOM_SET_GO_ONLY_KEYS):
+                    if key in ent:
+                        errors.append(
+                            f"{label}.{key}: only valid for format 'go_annotation'"
+                        )
+                has_path = ent.get("path") not in (None, "")
+                has_url = ent.get("url") not in (None, "")
+                if has_path == has_url:
+                    errors.append(f"{label}: exactly one of path or url is required")
+                if has_path:
+                    _check_local(ent.get("path"), "path", label)
+                if has_url and not _custom_is_url(ent.get("url")):
+                    errors.append(f"{label}.url: must be an http(s) URL or use path for local files")
             for key in ("filename", "namespace", "sep", "gene_id_column", "term_id_column",
                         "term_name_column", "namespace_column", "filter_column"):
                 if key in ent and ent[key] is not None and (not isinstance(ent[key], str) or not ent[key].strip()):
@@ -1714,6 +1813,26 @@ def _validate_annotation_pins_config(config, root):
 
     # URL pins keyed by custom collection/mapping id must not contradict
     # configured URLs/paths.
+    def _ref_configured(value):
+        if isinstance(value, str):
+            return value.strip() or None
+        if isinstance(value, dict):
+            for key in ("url", "path"):
+                cand = value.get(key)
+                if isinstance(cand, str) and cand.strip():
+                    return cand.strip()
+        return None
+
+    def _check_url_pin(sid, pin_keys, configured, label):
+        for pin_key in pin_keys:
+            if pin_key in urls and urls[pin_key] is not None:
+                if configured and str(configured).strip() != str(urls[pin_key]).strip():
+                    errors.append(
+                        f"URL pin mismatch for {label} ({pin_key}): "
+                        f"pinned {urls[pin_key]!r} but profile configures {configured!r}"
+                    )
+                return
+
     for key in ("custom_gene_sets",):
         raw = org.get(key)
         entries = raw if isinstance(raw, list) else ([raw] if isinstance(raw, dict) else [])
@@ -1721,13 +1840,31 @@ def _validate_annotation_pins_config(config, root):
             if not isinstance(ent, dict):
                 continue
             sid = ent.get("id")
-            if isinstance(sid, str) and sid in urls:
-                configured = ent.get("url") or ent.get("path")
-                if configured and str(configured).strip() != str(urls[sid]).strip():
-                    errors.append(
-                        f"URL pin mismatch for custom_gene_sets[{idx}] ({sid}): "
-                        f"pinned {urls[sid]!r} but profile configures {configured!r}"
-                    )
+            if not isinstance(sid, str):
+                continue
+            fmt = str(ent.get("format") or "term2gene").strip().lower()
+            if fmt in ("go_annotation", "gene_go"):
+                ann_val = ent.get("annotation")
+                ann_configured = _ref_configured(ann_val)
+                if ann_configured is None:
+                    ann_configured = ent.get("url") or ent.get("path")
+                _check_url_pin(
+                    sid, (sid, f"{sid}:annotation"), ann_configured,
+                    f"custom_gene_sets[{idx}]",
+                )
+                desc_val = ent.get("descriptions")
+                if desc_val in (None, ""):
+                    desc_val = ent.get("description")
+                desc_configured = _ref_configured(desc_val)
+                _check_url_pin(
+                    sid, (f"{sid}:descriptions", f"{sid}:description"),
+                    desc_configured, f"custom_gene_sets[{idx}]",
+                )
+            else:
+                _check_url_pin(
+                    sid, (sid,), ent.get("url") or ent.get("path"),
+                    f"custom_gene_sets[{idx}]",
+                )
     raw_maps = org.get("id_mappings") if "id_mappings" in org else org.get("id_mapping")
     if isinstance(raw_maps, dict):
         raw_maps = [raw_maps]

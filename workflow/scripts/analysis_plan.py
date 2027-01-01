@@ -311,9 +311,10 @@ def _profile_source_info(root, resolved):
 def custom_annotation_local_inputs(profile, root):
     """Local files declared by custom gene sets / id mappings (issue #28).
 
-    URLs are resolved/cached by the R step, but local paths must be real
-    declared Snakemake inputs so editing them triggers regeneration.  Returns
-    absolute Path objects in declaration order (deduplicated).
+    Includes go_annotation annotation/descriptions files (issue #83). URLs are
+    resolved/cached by the R step, but local paths must be real declared
+    Snakemake inputs so editing them triggers regeneration.  Returns absolute
+    Path objects in declaration order (deduplicated).
     """
     out = []
     seen = set()
@@ -340,10 +341,20 @@ def custom_annotation_local_inputs(profile, root):
             seen.add(key)
             out.append(p)
 
+    def _add_ref(value):
+        """Add a local path from a string path/URL or {path|url} mapping."""
+        if isinstance(value, dict):
+            _add(value.get("path"))
+        else:
+            _add(value)
+
     if not isinstance(profile, dict):
         return out
     for ent in _entries(profile.get("custom_gene_sets")):
         _add(ent.get("path"))
+        _add_ref(ent.get("annotation"))
+        _add_ref(ent.get("descriptions"))
+        _add_ref(ent.get("description"))
     for ent in _entries(profile.get("id_mappings") or profile.get("id_mapping")):
         _add(ent.get("path"))
         if str(ent.get("method") or "").strip().lower() == "diamond":

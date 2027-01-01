@@ -144,7 +144,7 @@ Root schema constraints:
 
 - **Type:** `object` | `null`
 - **Constraints:** additionalProperties schema: `{"type": ["string", "null"]}`
-- **Description:** Explicit URL pins keyed by source id (ensembl, annotation_tsv, plant_reactome, go_gaf, go_tsv, or a custom_gene_sets/ id_mappings id). Conflicting profile URLs are an error.
+- **Description:** Explicit URL pins keyed by source id (ensembl, annotation_tsv, plant_reactome, go_gaf, go_tsv, or a custom_gene_sets/ id_mappings id; go_annotation entries also accept "<id>:annotation" and "<id>:descriptions"/"<id>:description" for the two files). Conflicting profile URLs are an error.
 
 ##### `organism.pins.sha256`
 
@@ -156,12 +156,12 @@ Root schema constraints:
 
 - **Type:** `object` | `null`
 - **Constraints:** additionalProperties schema: `{"type": ["string", "integer", "null"]}`
-- **Description:** Release/version labels keyed by source id (ensembl, kegg, go, plant_reactome, plaza, wikipathways, or a custom collection/ mapping id). Recorded in annotation.manifest.json; verified where the source exposes an observable release (Ensembl, WikiPathways).
+- **Description:** Release/version labels keyed by source id (ensembl, kegg, go, plant_reactome, plaza, wikipathways, or a custom collection/ mapping id). Recorded in annotation.manifest.json; verified where the source exposes an observable release (Ensembl, WikiPathways). For go_annotation entries the release applies to the normalized collection and both source files.
 
 #### `organism.custom_gene_sets`
 
 - **Type:** `array` | `object` | `null`
-- **Description:** Declarative custom TERM2GENE/GMT collections (issue #28): list of {id, format: gmt|term2gene, path|url, ..., sha256?, release?}. Optional sha256 pins the source file checksum (issue #37); a mismatch is a fatal pin error. Validated by the custom_annotation_config check; local files are declared inputs of annotation_resources.
+- **Description:** Declarative custom TERM2GENE/GMT collections (issue #28): list of {id, format: gmt|term2gene, path|url, ..., sha256?, release?}. Optional sha256 pins the source file checksum (issue #37); a mismatch is a fatal pin error. Validated by the custom_annotation_config check; local files are declared inputs of annotation_resources. George-compatible gene-to-GO tables (issue #83) use format: go_annotation (alias gene_go) with annotation: path-or-url (or {path|url, filename?, sha256?}) and optional descriptions/description: path-or-url ({path|url, filename?, sha256?}) in gene<TAB>GO:0000001,GO:0000002 and term<TAB>description format; optional namespace (default GO), sep/term_sep/descriptions_sep, header/descriptions_header, gene_id_column/term_id_column, annotation_sha256/ descriptions_sha256, id_map and release pins. The normalized TERM2GENE/TERM2NAME collection (e.g. id GO.custom) is written to sets/<id>.tsv.gz with term/gene/mapped/unmapped counts and source hashes/mtimes in annotation.manifest.json; URL pins use pins.urls.<id> (annotation) and pins.urls."<id>:descriptions".
 
 #### `organism.id_mappings`
 

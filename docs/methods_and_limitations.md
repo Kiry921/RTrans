@@ -741,6 +741,13 @@ configuration, outputs and caveats are in
   DIAMOND executable are reported explicitly (`skipped (...)`), never silently
   substituted. Set lineage/provenance is recorded in
   `annotation.manifest.json`/`annotation_coverage`.
+- **Gene-to-GO annotation adapter (`GO.custom`, issue #83):** George-style
+  `gene<TAB>GO:...` annotation and optional term-description tables are
+  normalized into the cached TERM2GENE/TERM2NAME collections with row-level
+  warnings/counts and source hashes in the manifest. Over-representation does
+  not propagate GO hierarchy (only explicitly annotated terms are tested), and
+  p-values depend on the supplied annotation and gene universe; custom
+  annotations remain experimental until validated for the organism.
 - **Benchmark tooling (issues #11/#33/#59):** fixture profiles,
   `benchmark_summary` and counts-cache benchmarks are optional/exploratory and
   outside `all`. Measured baselines are observations on a specific

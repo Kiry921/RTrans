@@ -3391,3 +3391,49 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   `docs/validation/family_sources_2026-12-21.md`. Полный Python suite:
   562 теста OK; CI проверяет Linux-прогон, включая e2e fixture.
 
+## 48. Issue #83: gene-to-GO annotation tables and term descriptions (`GO.custom`)
+
+- **Contract.** `organism.custom_gene_sets` accepts `format: go_annotation`
+  (alias `gene_go`): `annotation` (local path/URL or
+  `{path|url, filename?, sha256?}`) and optional
+  `descriptions`/`description` in the George-compatible format
+  `gene<TAB>GO:0000001,GO:0000002` and `term<TAB>description`; optional
+  `namespace` (default `GO`), `sep`, `term_sep`, `header`/`descriptions_header`,
+  `gene_id_column`/`term_id_column`, `descriptions_sep`,
+  `annotation_sha256`/`descriptions_sha256`, `sha256`, `release`, `id_map`.
+  URL pins use `pins.urls.<id>`/`pins.urls."<id>:annotation"` and
+  `pins.urls."<id>:descriptions"`; SHA-256 pins use `<id>` and
+  `<id>:descriptions`/`<id>:description`.
+- **R implementation (`workflow/scripts/annotation_resources.R`).**
+  `cust_parse_go_annotation_rows` and `cust_parse_go_descriptions` handle
+  CRLF/LF, whitespace, UTF-8 BOM, `#` comments and optional headers;
+  configurable separators/columns; `go:` prefix normalization and
+  `^GO:[0-9]{7}$` validation; term trimming/deduplication. Malformed rows,
+  empty genes, empty term lists and invalid GO identifiers are skipped with
+  row-level warnings (line numbers) and counts (`n_invalid_rows`,
+  `n_empty_genes`, `n_empty_terms`, `n_invalid_go_ids`, `n_duplicate_terms`).
+  Missing descriptions fall back to the GO term ID
+  (`n_terms_missing_description`, `missing_description_examples`).
+  `cust_build_custom_gene_sets` applies the existing `id_map`/`lookup_ids`
+  projection, writes `sets/<id>.tsv.gz` (`term_id, term_name, namespace,
+  gene_id`), and records in `annotation.manifest.json`: both source SHA-256
+  hashes/mtimes, release, `n_source_genes`/`n_mapped_source_genes`/
+  `n_unmapped_source_genes`, `mapping_fraction`, `unmapped_examples`,
+  `n_terms`/`n_genes`/`n_pairs`, and provenance roles
+  (`go_annotation_source`, `go_descriptions_source`,
+  `id_mapping_projection`). Local files are declared Snakemake inputs
+  (`custom_annotation_local_inputs` in annotation rule, analysis plan,
+  gene_panels, run_manifest) and included in the profile fingerprint
+  (`custom_annotation_source_fingerprint` in `step_annotation.R`); URL
+  downloads use the existing `_raw` cache/`.meta.json`/SHA-256 pin machinery.
+- **Consumption.** `load_gene_set_collection()` consumes `GO.custom`
+  transparently; modern DE and enrichplot ORA recognise `GO*` collection ids
+  case-insensitively for GO minimum set sizes (`modern_de_genesets_impl.R`,
+  `step_enrichplot_viz.R`).
+- **Documentation and tests.** `docs/annotation_reproducibility.md`,
+  `docs/user_guide.md`, `docs/configuration_reference.md`,
+  `workflow/schemas/config.schema.yaml`; `tests/test_go_custom.R` (parser,
+  pins, projection, manifest, clusterProfiler/enrichplot integration when
+  available) and `tests/test_go_custom.py` (config/schema/pins/inputs/manifest
+  bundle). Limitations: ORA does not propagate GO hierarchy; p-values depend
+  on the supplied custom annotation and gene universe.
