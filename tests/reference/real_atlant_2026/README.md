@@ -73,10 +73,11 @@ keep the raw-data note. Structural checks live in
 `tests/test_real_reference_run.py`.
 
 The current baseline was refreshed on the integrated workflow code
-(`387e758`, 2027-01-01; analytical run started at `f5f4d84`, resumed after a
-`run_manifest` warning-detail fix and a formatting-only `overview.py` follow-up
-that reran `overview`/`run_manifest`/`publication` in 50s; 145/145 steps total,
-initial clean run 14m15s plus 34/34 remaining steps in 2m32s on
+(`e165a78`, 2027-01-01; analytical run started at `f5f4d84`, resumed after a
+`run_manifest` warning-detail fix, a formatting-only `overview.py` follow-up
+(50s) and the report-theme commit that reran `report_params`/13 model reports/
+`summary_report`/`publication`/`run_manifest` (17/17 steps in 37s); 145/145
+steps total, initial clean run 14m15s plus 34/34 remaining steps in 2m32s on
 `eimb2-internal`; R 4.5.3, Python 3.12.16, 588 lockfile packages /
 edgeR 4.10.7 / limma 3.68.5, lockfile SHA-256 `2bf147ac...`). Previous
 server outputs were archived as `results_issue81_archive/` and

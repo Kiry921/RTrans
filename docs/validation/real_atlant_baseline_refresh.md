@@ -9,8 +9,8 @@ server results.
 
 | Field | Previous baseline | Refreshed baseline |
 | --- | --- | --- |
-| Code commit | `b10ec211119d` (analytical run at `5073be5`, formatting/CI follow-up restored consistent lockfile ordering) | `387e75898cea` (analytical run started at `f5f4d84`, resumed after the `run_manifest` input-mode warning-details fix and a formatting-only `overview.py` CI follow-up that reran `overview`/`run_manifest`/`publication`; no analytical changes) |
-| Generated (UTC) | `2026-12-31T13:25:51Z` | `2027-01-01T19:00:46Z` |
+| Code commit | `b10ec211119d` (analytical run at `5073be5`, formatting/CI follow-up restored consistent lockfile ordering) | `e165a78a0b87` (analytical run started at `f5f4d84`, resumed after the `run_manifest` input-mode warning-details fix, formatting-only `overview.py` follow-up and the report-theme commit rerunning 17 reporting/publication steps; no analytical changes) |
+| Generated (UTC) | `2026-12-31T13:25:51Z` | `2027-01-01T19:21:46Z` |
 | Config SHA-256 | `158bfe4c...` | unchanged (`tests/reference/real_atlant_2026/config.yaml`) |
 | Lockfile | `workflow/envs/rtrans.lock.linux-64.txt`, 588 packages, SHA-256 `2bf147ac...` | unchanged (588 packages, SHA-256 `2bf147ac...`; edgeR 4.10.7 / limma 3.68.5) |
 | Server project | `/local/klimovKA/rtrans_trials/atlant_clean_2026_ref_issue42` | same path; previous outputs archived as `results_issue81_archive/` and `logs_issue81_archive/` (earlier `*_issue79_archive/`, `*_issue42_archive/` retained) |
@@ -37,8 +37,12 @@ required `ruff format` on `workflow/scripts/overview.py` (`387e758`); Snakemake
 reran `overview`, `run_manifest`, `publication` and `all` (4/4 steps in 50s;
 formatting only, no output-content change) and the compact baseline was
 regenerated with `tests/reference/refresh_real_atlant_baseline.py
---previous-baseline ...`. Commit `387e758` is recorded as
-`provenance.code_commit`.
+--previous-baseline ...`. Finally, the report-theme commit (`e165a78`) added
+locale-aware CSS/JS and navigation metadata to the two Quarto report templates
+and `reports.smk`; Snakemake reran `report_params`, the 13 model reports,
+`summary_report`, `publication`, `run_manifest` and `all` (17/17 steps in 37s;
+no analytical changes) and the baseline was regenerated once more. Commit
+`e165a78` is recorded as `provenance.code_commit`.
 
 ## Comparison with the previous baseline
 
@@ -90,7 +94,7 @@ results below):
   expected because new optional-step/input-mode/large-dataset provenance is part
   of the plan/manifest.
 - **Checks:** `check_config` rc 0, `check_results` ok/rc 0, `check_run` ok/rc 0;
-  baseline freshness check is `fresh` for commit `387e758`.
+  baseline freshness check is `fresh` for commit `e165a78`.
 - **Known limitations unchanged:** survival and time-course remain opt-in/not
   run (the reference sample sheet has no explicit event/censoring/numeric time
   columns); paired primary models remain fixed-subject effects (the
