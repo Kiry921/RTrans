@@ -1,10 +1,13 @@
 import base64
+import hashlib
 import json
 import math
 import subprocess
 import sys
 import tempfile
 import unittest
+import warnings
+import zipfile
 from pathlib import Path
 
 import openpyxl
@@ -13,6 +16,8 @@ from helpers import ROOT
 
 sys.path.insert(0, str(ROOT / "workflow" / "scripts"))
 from de_excel import (  # noqa: E402
+    GeneSelectionError,
+    normalize_options,
     run_joint_step,
     run_model_step,
 )
@@ -1013,6 +1018,781 @@ class JointWorkbookTests(unittest.TestCase):
                 manifest["file_sizes"]["de_excel.xlsx"],
                 (out_joint / "de_excel.xlsx").stat().st_size,
             )
+
+
+def load_workbook_quiet(path):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        return openpyxl.load_workbook(path)
+
+
+def has_sparkline_xml(path):
+    with zipfile.ZipFile(path) as zf:
+        for name in zf.namelist():
+            if name.startswith("xl/worksheets/") and name.endswith(".xml"):
+                if "sparklineGroup" in zf.read(name).decode("utf-8", errors="replace"):
+                    return True
+    return False
+
+
+def summary_text(wb):
+    return " | ".join(all_cell_strings(wb["Summary"]))
+
+
+class CustomGeneSelectionTests(unittest.TestCase):
+    def test_include_exclude_lists_order_caps_and_manifest_accounting(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            results, samples = build_simple_inferential(root)
+            cfg_path, _ = make_config(
+                root,
+                de_excel={
+                    "include_genes": ["G3", "G1", "MISSING"],
+                    "exclude_genes": ["G2"],
+                    "max_genes": 1,
+                },
+            )
+            result = run_model_step(
+                root=root, results_dir=results, config_path=cfg_path,
+                samples_path=samples, slug="m1", model="M1", organism="hsa",
+            )
+            manifest = result["manifest"]
+            sel = manifest["gene_selection"]
+            self.assertTrue(sel["configured"])
+            self.assertTrue(sel["restrict_to_include"])
+            self.assertTrue(sel["custom_order"])
+            self.assertEqual(sel["include_genes"], ["G3", "G1", "MISSING"])
+            self.assertEqual(sel["exclude_genes"], ["G2"])
+            self.assertEqual(sel["unmatched_include_ids"], ["MISSING"])
+            self.assertEqual(sel["unmatched_ids"], ["MISSING"])
+            self.assertEqual(sel["excluded_ids"], ["G2"])
+            self.assertIn("G1", sel["capped_ids"])
+            self.assertIn("G1", sel["capped_by_sheet"]["DE_DESeq2_apeglm"])
+            self.assertIn("G1", sel["capped_by_sheet"]["Expression_CPM"])
+            self.assertEqual(sel["applied"]["n_available_genes"], 4)
+            self.assertEqual(sel["applied"]["n_selected_available"], 2)
+            self.assertEqual(sel["applied"]["n_unmatched_include"], 1)
+            self.assertEqual(sel["applied"]["n_excluded_present"], 1)
+            codes = {w["code"] for w in manifest["warnings"]}
+            self.assertIn("gene_selection_unmatched", codes)
+            self.assertIn("gene_selection_capped", codes)
+            wb = load_workbook_quiet(result["workbook_path"])
+            for sheet in ("DE_DESeq2_apeglm", "DE_limma_voom", "DE_limma_trend",
+                          "Expression_CPM", "Expression_log2CPM"):
+                rows = row_dicts(wb[sheet])
+                self.assertEqual([r["gene_id"] for r in rows], ["G3"], sheet)
+            summary = summary_text(wb)
+            self.assertIn("gene_selection", summary)
+            self.assertIn("MISSING", summary)
+            self.assertIn("G2", summary)
+            self.assertIn("custom gene selection", summary)
+
+    def test_order_file_tsv_actions_order_and_hash_provenance(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            results, samples = build_simple_inferential(root)
+            order_file = root / "selection.tsv"
+            order_file.write_text(
+                "gene_id\taction\torder\n"
+                "G2\tinclude\t3\n"
+                "G1\tinclude\t1\n"
+                "G4\texclude\t2\n"
+                "GX\tinclude\t4\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            cfg_path, _ = make_config(
+                root, de_excel={"gene_order_file": "selection.tsv"}
+            )
+            result = run_model_step(
+                root=root, results_dir=results, config_path=cfg_path,
+                samples_path=samples, slug="m1", model="M1", organism="hsa",
+            )
+            manifest = result["manifest"]
+            sel = manifest["gene_selection"]
+            self.assertTrue(sel["configured"])
+            self.assertTrue(sel["restrict_to_include"])
+            self.assertTrue(sel["custom_order"])
+            of = sel["order_file"]
+            expected_sha = hashlib.sha256(order_file.read_bytes()).hexdigest()
+            self.assertEqual(of["sha256"], expected_sha)
+            self.assertEqual(of["size_bytes"], order_file.stat().st_size)
+            self.assertEqual(of["format"], "tsv")
+            self.assertEqual(of["n_rows"], 4)
+            self.assertEqual(of["n_include"], 3)
+            self.assertEqual(of["n_exclude"], 1)
+            self.assertEqual(manifest["provenance"]["selection_files"][0]["sha256"], expected_sha)
+            self.assertEqual(sel["unmatched_include_ids"], ["GX"])
+            self.assertEqual(sel["excluded_ids"], ["G4"])
+            wb = load_workbook_quiet(result["workbook_path"])
+            for sheet in ("DE_DESeq2_apeglm", "Expression_CPM"):
+                rows = row_dicts(wb[sheet])
+                self.assertEqual([r["gene_id"] for r in rows], ["G1", "G2"], sheet)
+            summary = summary_text(wb)
+            self.assertIn(expected_sha, summary)
+            self.assertIn("selection.tsv", summary)
+
+    def test_order_file_csv_row_order_and_extra_column_warning(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            results, samples = build_simple_inferential(root)
+            order_file = root / "selection.csv"
+            order_file.write_text(
+                "gene_id,action,note\nG3,include,x\nG2,include,y\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            cfg_path, _ = make_config(
+                root, de_excel={"gene_order_file": "selection.csv"}
+            )
+            result = run_model_step(
+                root=root, results_dir=results, config_path=cfg_path,
+                samples_path=samples, slug="m1", model="M1", organism="hsa",
+            )
+            sel = result["manifest"]["gene_selection"]
+            self.assertEqual(sel["order_file"]["format"], "csv")
+            self.assertEqual(sel["order_file"]["extra_columns"], ["note"])
+            self.assertIn(
+                "gene_order_file_extra_columns",
+                {w["code"] for w in result["manifest"]["warnings"]},
+            )
+            wb = load_workbook_quiet(result["workbook_path"])
+            rows = row_dicts(wb["DE_DESeq2_apeglm"])
+            self.assertEqual([r["gene_id"] for r in rows], ["G3", "G2"])
+            self.assertEqual(
+                row_dicts(wb["Expression_CPM"]),
+                row_dicts(wb["Expression_CPM"]),
+            )
+            self.assertEqual(
+                [r["gene_id"] for r in row_dicts(wb["Expression_CPM"])],
+                ["G3", "G2"],
+            )
+
+    def test_order_file_exclude_only_keeps_default_scope(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            results, samples = build_simple_inferential(root)
+            order_file = root / "exclude.tsv"
+            order_file.write_text("gene_id\taction\nG2\texclude\n", encoding="utf-8",
+                                  newline="\n")
+            cfg_path, _ = make_config(
+                root, de_excel={"gene_order_file": "exclude.tsv"}
+            )
+            result = run_model_step(
+                root=root, results_dir=results, config_path=cfg_path,
+                samples_path=samples, slug="m1", model="M1", organism="hsa",
+            )
+            sel = result["manifest"]["gene_selection"]
+            self.assertFalse(sel["restrict_to_include"])
+            self.assertFalse(sel["custom_order"])
+            self.assertEqual(sel["excluded_ids"], ["G2"])
+            wb = load_workbook_quiet(result["workbook_path"])
+            rows = row_dicts(wb["DE_DESeq2_apeglm"])
+            self.assertEqual([r["gene_id"] for r in rows], ["G1", "G3", "G4"])
+            gen = [r["gene_id"] for r in row_dicts(wb["Expression_CPM"])]
+            self.assertEqual(gen, ["G1", "G3", "G4"])
+
+    def test_invalid_selection_config_and_order_files_raise_clear_errors(self):
+        invalid_opts = [
+            ({"include_genes": ["G1", "G1"]}, "duplicate"),
+            ({"exclude_genes": ["G2", "G2"]}, "duplicate"),
+            ({"include_genes": ["G1"], "exclude_genes": ["G1"]}, "conflict"),
+            ({"include_genes": [1]}, "string"),
+            ({"include_genes": [""]}, "empty"),
+            ({"gene_order_file": ""}, "gene_order_file"),
+            ({"group_column": "   "}, "group_column"),
+            ({"compact_visuals": "yes"}, "compact_visuals"),
+            ({"compact_visuals_max_rows": -1}, "compact_visuals_max_rows"),
+            ({"compact_visuals_max_columns": -1}, "compact_visuals_max_columns"),
+            ({"include_genes": ["G1"], "unknown": 1}, "unknown"),
+        ]
+        for opts, needle in invalid_opts:
+            with self.subTest(opts=opts):
+                with self.assertRaises(ValueError) as ctx:
+                    normalize_options(opts)
+                self.assertIn(needle, str(ctx.exception).lower())
+        self.assertEqual(
+            normalize_options({"include_genes": "G1,G2"})["include_genes"], ["G1", "G2"]
+        )
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            results, samples = build_simple_inferential(root)
+            cases = {
+                "missing_file.tsv": ("gene_id\nG1\n", "not found"),
+                "no_gene_id.tsv": ("gene\torder\nG1\t1\n", "gene_id"),
+                "duplicate.tsv": ("gene_id\nG1\nG1\n", "duplicate"),
+                "bad_action.tsv": ("gene_id\taction\nG1\tdrop\n", "invalid action"),
+                "bad_order.tsv": ("gene_id\torder\nG1\tabc\n", "positive integer"),
+                "zero_order.tsv": ("gene_id\torder\nG1\t0\n", "positive integer"),
+                "dup_order.tsv": ("gene_id\torder\nG1\t1\nG2\t1\n", "duplicate order"),
+            }
+            for name, (text, needle) in cases.items():
+                f = root / name
+                if name != "missing_file.tsv":
+                    f.write_text(text, encoding="utf-8", newline="\n")
+                cfg_path, _ = make_config(root, de_excel={
+                    "gene_order_file": name if name != "missing_file.tsv" else "missing_file.tsv"
+                })
+                with self.subTest(case=name):
+                    with self.assertRaises((GeneSelectionError, ValueError)) as ctx:
+                        run_model_step(
+                            root=root, results_dir=results, config_path=cfg_path,
+                            samples_path=samples, slug="m1", model="M1", organism="hsa",
+                        )
+                    self.assertIn(needle, str(ctx.exception).lower())
+            # include/exclude conflict between config list and order file
+            conflict_file = root / "conflict.tsv"
+            conflict_file.write_text("gene_id\taction\nG1\tinclude\n", encoding="utf-8",
+                                     newline="\n")
+            cfg_path, _ = make_config(root, de_excel={
+                "gene_order_file": "conflict.tsv", "exclude_genes": ["G1"]
+            })
+            with self.assertRaises(ValueError) as ctx:
+                run_model_step(
+                    root=root, results_dir=results, config_path=cfg_path,
+                    samples_path=samples, slug="m1", model="M1", organism="hsa",
+                )
+            self.assertIn("included and excluded", str(ctx.exception))
+
+    def test_joint_selection_order_excluded_and_profiles(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            results, samples, models = build_joint_project(root, descriptive=True)
+            cfg_path, _ = make_config(
+                root,
+                de_excel={"include_genes": ["G2", "G1", "DG1", "G6"]},
+                models=models,
+            )
+            result = run_joint_step(
+                root=root, results_dir=results, config_path=cfg_path,
+                samples_path=samples, models=models, organism="hsa",
+            )
+            manifest = result["manifest"]
+            sel = manifest["gene_selection"]
+            self.assertTrue(sel["configured"])
+            self.assertTrue(sel["custom_order"])
+            self.assertEqual(sel["unmatched_include_ids"], [])
+            wb = load_workbook_quiet(result["workbook_path"])
+            for sheet in ("Top_50", "LogFC_inferential", "Padj_inferential"):
+                rows = row_dicts(wb[sheet])
+                self.assertEqual([r["gene_id"] for r in rows], ["G2", "G1"], sheet)
+            top_rows = row_dicts(wb["Top_50"])
+            self.assertEqual([r["rank"] for r in top_rows], [1, 2])
+            excluded = row_dicts(wb["Excluded_genes"])
+            self.assertEqual([r["gene_id"] for r in excluded], ["G6"])
+            desc = row_dicts(wb["LogFC_descriptive"])
+            self.assertEqual([r["gene_id"] for r in desc], ["DG1"])
+            profiles = row_dicts(wb["CPM_profiles"])
+            self.assertEqual(
+                [r["gene_id"] for r in profiles], ["G2", "G1", "DG1", "G6"]
+            )
+            self.assertEqual(
+                manifest["profile_selection"]["genes"], ["G2", "G1", "DG1", "G6"]
+            )
+            self.assertIn("custom_gene_selection", manifest["profile_selection"]["source"])
+            self.assertIn("gene_selection", summary_text(wb))
+
+    def test_joint_selection_exclude_only_and_capped_ids(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            results, samples, models = build_joint_project(root, descriptive=True)
+            cfg_path, _ = make_config(
+                root, de_excel={"exclude_genes": ["G1"]}, models=models
+            )
+            result = run_joint_step(
+                root=root, results_dir=results, config_path=cfg_path,
+                samples_path=samples, models=models, organism="hsa",
+            )
+            wb = load_workbook_quiet(result["workbook_path"])
+            top_rows = row_dicts(wb["Top_50"])
+            self.assertEqual([r["gene_id"] for r in top_rows], ["G2", "G3", "G4"])
+            self.assertNotIn("G1", {
+                r["gene_id"] for r in row_dicts(wb["LogFC_inferential"])
+            })
+            self.assertNotIn("G1", {
+                r["gene_id"] for r in row_dicts(wb["CPM_profiles"])
+            })
+            sel = result["manifest"]["gene_selection"]
+            self.assertFalse(sel["custom_order"])
+            self.assertEqual(sel["excluded_ids"], ["G1"])
+
+            # capped IDs with selection + max_genes
+            cfg_path2, _ = make_config(
+                root,
+                de_excel={
+                    "include_genes": ["G1", "G2"],
+                    "max_genes": 1,
+                },
+                models=models,
+            )
+            res2 = run_joint_step(
+                root=root, results_dir=results, config_path=cfg_path2,
+                samples_path=samples, models=models, organism="hsa",
+                out_dir=results / "de_excel_capped",
+            )
+            manifest2 = res2["manifest"]
+            sel2 = manifest2["gene_selection"]
+            self.assertIn("G2", sel2["capped_ids"])
+            self.assertIn("G2", sel2["capped_by_sheet"]["Top_5000"])
+            wb2 = load_workbook_quiet(res2["workbook_path"])
+            self.assertEqual([r["gene_id"] for r in row_dicts(wb2["Top_50"])], ["G1"])
+            self.assertEqual(
+                [r["gene_id"] for r in row_dicts(wb2["CPM_profiles"])], ["G1"]
+            )
+            self.assertIn("gene_selection_capped",
+                          {w["code"] for w in manifest2["warnings"]})
+
+
+class GroupSummaryTests(unittest.TestCase):
+    def _group_rows(self, ws):
+        return row_dicts(ws)
+
+    def test_group_means_medians_missing_and_na_policy(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            results, samples = build_simple_inferential(root)
+            cfg_path, _ = make_config(root, de_excel={"group_column": "Condition"})
+            result = run_model_step(
+                root=root, results_dir=results, config_path=cfg_path,
+                samples_path=samples, slug="m1", model="M1", organism="hsa",
+            )
+            manifest = result["manifest"]
+            gs = manifest["group_summary"]
+            self.assertTrue(gs["configured"])
+            self.assertEqual(gs["group_column"], "Condition")
+            self.assertEqual(gs["status"], "ok")
+            self.assertTrue(gs["no_p_values"])
+            self.assertIn("no p-values", gs["descriptive_note"])
+            self.assertEqual(
+                [(g["group"], g["group_size"]) for g in gs["groups"]],
+                [("control", 2), ("treatment", 2)],
+            )
+            self.assertEqual(
+                gs["rows_written"],
+                {"Expression_group_CPM": 8, "Expression_group_log2CPM": 8},
+            )
+            wb = load_workbook_quiet(result["workbook_path"])
+            self.assertIn("Expression_group_CPM", wb.sheetnames)
+            self.assertIn("Expression_group_log2CPM", wb.sheetnames)
+            cpm_rows = {
+                (r["gene_id"], r["group"]): r
+                for r in self._group_rows(wb["Expression_group_CPM"])
+            }
+            self.assertEqual(
+                list(header_map(wb["Expression_group_CPM"]).keys()),
+                ["gene_id", "group", "group_size", "n_non_missing",
+                 "mean_CPM", "median_CPM"],
+            )
+            self.assertNotIn("padj", header_map(wb["Expression_group_CPM"]))
+            self.assertEqual(cpm_rows[("G1", "control")]["group_size"], 2)
+            self.assertEqual(cpm_rows[("G1", "control")]["n_non_missing"], 2)
+            self.assertAlmostEqual(cpm_rows[("G1", "control")]["mean_CPM"], 5.0)
+            self.assertAlmostEqual(cpm_rows[("G1", "control")]["median_CPM"], 5.0)
+            self.assertAlmostEqual(cpm_rows[("G1", "treatment")]["mean_CPM"], 75.0)
+            self.assertAlmostEqual(cpm_rows[("G1", "treatment")]["median_CPM"], 75.0)
+            # G2: s2 is NA, s4=30 in treatment -> n_non_missing=1
+            self.assertEqual(cpm_rows[("G2", "treatment")]["n_non_missing"], 1)
+            self.assertAlmostEqual(cpm_rows[("G2", "treatment")]["mean_CPM"], 30.0)
+            self.assertEqual(cpm_rows[("G2", "control")]["n_non_missing"], 2)
+            self.assertAlmostEqual(cpm_rows[("G2", "control")]["mean_CPM"], 12.5)
+            # G4 CPM zeros are finite CPM values (mean 0) but log2CPM is all NA
+            self.assertEqual(cpm_rows[("G4", "control")]["mean_CPM"], 0)
+            log_rows = {
+                (r["gene_id"], r["group"]): r
+                for r in self._group_rows(wb["Expression_group_log2CPM"])
+            }
+            self.assertEqual(
+                list(header_map(wb["Expression_group_log2CPM"]).keys()),
+                ["gene_id", "group", "group_size", "n_non_missing",
+                 "mean_log2CPM", "median_log2CPM"],
+            )
+            # G1 control: s1=10, s3=0 -> zero log2CPM is NA; n_non_missing=1
+            self.assertEqual(log_rows[("G1", "control")]["n_non_missing"], 1)
+            self.assertAlmostEqual(
+                log_rows[("G1", "control")]["mean_log2CPM"], math.log2(10), places=6
+            )
+            self.assertAlmostEqual(
+                log_rows[("G1", "treatment")]["mean_log2CPM"],
+                (math.log2(100) + math.log2(50)) / 2,
+                places=6,
+            )
+            self.assertEqual(log_rows[("G4", "control")]["n_non_missing"], 0)
+            self.assertEqual(log_rows[("G4", "control")]["mean_log2CPM"], "NA")
+            self.assertEqual(log_rows[("G4", "control")]["median_log2CPM"], "NA")
+            summary = summary_text(wb)
+            self.assertIn("group_summary", summary)
+            self.assertIn("Condition", summary)
+            self.assertIn("no p-values", summary)
+            self.assertIn("descriptive group summaries only", summary)
+
+    def test_group_uneven_sizes_missing_metadata_and_descriptive_model(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            results = root / "results"
+            files = standard_inferential_files()
+            add_model(results, "m1", "M1", files, base_manifest_extra())
+            samples = root / "samples.tsv"
+            # uneven groups: control 3 samples (s1,s2,s3), treatment 1 (s4)
+            write_tsv(
+                samples,
+                ["Sample names", "Condition", "Batch", "Age"],
+                [
+                    ["s1", "control", "B1", 21],
+                    ["s2", "control", "B1", 22],
+                    ["s3", "control", "B2", 23],
+                    ["s4", "treatment", "B2", 24],
+                ],
+            )
+            cfg_path, _ = make_config(root, de_excel={"group_column": "Condition"})
+            res = run_model_step(
+                root=root, results_dir=results, config_path=cfg_path,
+                samples_path=samples, slug="m1", model="M1", organism="hsa",
+            )
+            wb = load_workbook_quiet(res["workbook_path"])
+            rows = {(r["gene_id"], r["group"]): r
+                    for r in row_dicts(wb["Expression_group_CPM"])}
+            self.assertEqual(rows[("G1", "control")]["group_size"], 3)
+            self.assertEqual(rows[("G1", "treatment")]["group_size"], 1)
+            self.assertAlmostEqual(
+                rows[("G1", "control")]["mean_CPM"], (10 + 100 + 0) / 3
+            )
+            self.assertAlmostEqual(rows[("G1", "control")]["median_CPM"], 10.0)
+            self.assertAlmostEqual(rows[("G1", "treatment")]["mean_CPM"], 50.0)
+
+            # missing metadata sample s4 and missing group label s2
+            samples_missing = root / "samples_missing.tsv"
+            write_tsv(
+                samples_missing,
+                ["Sample names", "Condition", "Batch", "Age"],
+                [
+                    ["s1", "control", "B1", 21],
+                    ["s2", "NA", "B1", 22],
+                    ["s3", "control", "B2", 23],
+                ],
+            )
+            res_missing = run_model_step(
+                root=root, results_dir=results, config_path=cfg_path,
+                samples_path=samples_missing, slug="m1", model="M1", organism="hsa",
+                out_dir=results / "models" / "m1" / "de_excel_missing",
+            )
+            gs = res_missing["manifest"]["group_summary"]
+            self.assertEqual(gs["missing_metadata_samples"], ["s4"])
+            self.assertEqual(gs["missing_group_samples"], ["s2"])
+            self.assertEqual(
+                [(g["group"], g["group_size"]) for g in gs["groups"]],
+                [("control", 2)],
+            )
+            codes = {w["code"] for w in res_missing["manifest"]["warnings"]}
+            self.assertIn("group_metadata_sample_missing", codes)
+            self.assertIn("group_metadata_missing_group", codes)
+            wb_missing = load_workbook_quiet(res_missing["workbook_path"])
+            rows_missing = row_dicts(wb_missing["Expression_group_CPM"])
+            self.assertTrue(rows_missing)
+            self.assertEqual({r["group"] for r in rows_missing}, {"control"})
+            self.assertEqual(rows_missing[0]["group_size"], 2)
+
+            # descriptive-only model gets descriptive group sheets without p-values
+            results_joint, samples_joint, _models = build_joint_project(root, descriptive=True)
+            res_desc = run_model_step(
+                root=root, results_dir=results_joint, config_path=cfg_path,
+                samples_path=samples_joint, slug="m3", model="M3", organism="hsa",
+                out_dir=results_joint / "models" / "m3" / "de_excel_group",
+            )
+            self.assertEqual(res_desc["manifest"]["model_class"], "descriptive")
+            self.assertTrue(res_desc["manifest"]["group_summary"]["no_p_values"])
+            wb_desc = load_workbook_quiet(res_desc["workbook_path"])
+            for sheet in ("Expression_group_CPM", "Expression_group_log2CPM"):
+                self.assertIn(sheet, wb_desc.sheetnames)
+                self.assertNotIn("pvalue", header_map(wb_desc[sheet]))
+                self.assertNotIn("padj", header_map(wb_desc[sheet]))
+            desc_rows = row_dicts(wb_desc["Expression_group_CPM"])
+            self.assertTrue(any(r["gene_id"] == "DG1" for r in desc_rows))
+            self.assertEqual({r["group"] for r in desc_rows}, {"control", "treatment"})
+
+    def test_group_column_errors_are_explicit(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            results, samples = build_simple_inferential(root)
+            cfg_path, _ = make_config(root, de_excel={"group_column": "NoSuchColumn"})
+            with self.assertRaises(ValueError) as ctx:
+                run_model_step(
+                    root=root, results_dir=results, config_path=cfg_path,
+                    samples_path=samples, slug="m1", model="M1", organism="hsa",
+                )
+            self.assertIn("NoSuchColumn", str(ctx.exception))
+            self.assertIn("not found", str(ctx.exception).lower())
+            cfg_ok, _ = make_config(root, de_excel={"group_column": "Condition"})
+            with self.assertRaises(ValueError) as ctx:
+                run_model_step(
+                    root=root, results_dir=results, config_path=cfg_ok,
+                    samples_path=None, slug="m1", model="M1", organism="hsa",
+                )
+            self.assertIn("sample metadata", str(ctx.exception).lower())
+            # all group labels missing -> clear error
+            all_missing = root / "all_missing.tsv"
+            write_tsv(
+                all_missing,
+                ["Sample names", "Condition", "Batch", "Age"],
+                [["s1", "NA", "B1", 21], ["s2", "NA", "B1", 22],
+                 ["s3", "NA", "B2", 23], ["s4", "NA", "B2", 24]],
+            )
+            with self.assertRaises(ValueError) as ctx:
+                run_model_step(
+                    root=root, results_dir=results, config_path=cfg_ok,
+                    samples_path=all_missing, slug="m1", model="M1", organism="hsa",
+                )
+            self.assertIn("no grouped samples", str(ctx.exception).lower())
+
+    def test_joint_group_summary_sheets_and_manifest(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            results, samples, models = build_joint_project(root, descriptive=True)
+            cfg_path, _ = make_config(
+                root, de_excel={"group_column": "Condition"}, models=models
+            )
+            result = run_joint_step(
+                root=root, results_dir=results, config_path=cfg_path,
+                samples_path=samples, models=models, organism="hsa",
+            )
+            gs = result["manifest"]["group_summary"]
+            self.assertTrue(gs["configured"])
+            self.assertEqual(gs["group_column"], "Condition")
+            self.assertEqual(gs["status"], "ok")
+            self.assertTrue(gs["no_p_values"])
+            self.assertEqual(
+                {m["slug"] for m in gs["models"]}, {"m1", "m2", "m3"}
+            )
+            self.assertIn("CPM_group_profiles", gs["sheets"])
+            self.assertIn("log2CPM_group_profiles", gs["sheets"])
+            wb = load_workbook_quiet(result["workbook_path"])
+            self.assertIn("CPM_group_profiles", wb.sheetnames)
+            self.assertIn("log2CPM_group_profiles", wb.sheetnames)
+            headers = list(header_map(wb["CPM_group_profiles"]).keys())
+            for col in ("model", "slug", "gene_id", "symbol", "group", "group_size",
+                        "n_non_missing", "mean_CPM", "median_CPM"):
+                self.assertIn(col, headers)
+            rows = row_dicts(wb["CPM_group_profiles"])
+            m1_g1_control = next(
+                r for r in rows
+                if r["slug"] == "m1" and r["gene_id"] == "G1" and r["group"] == "control"
+            )
+            self.assertEqual(m1_g1_control["group_size"], 2)
+            self.assertAlmostEqual(m1_g1_control["mean_CPM"], 5.0)
+            m3_g1 = next(
+                r for r in rows
+                if r["slug"] == "m3" and r["gene_id"] == "G1" and r["group"] == "control"
+            )
+            self.assertEqual(m3_g1["model"], "M3")
+            self.assertEqual(m3_g1["n_non_missing"], 0)
+            self.assertEqual(m3_g1["mean_CPM"], "NA")
+            self.assertEqual(m3_g1["median_CPM"], "NA")
+            log_headers = list(header_map(wb["log2CPM_group_profiles"]).keys())
+            self.assertIn("mean_log2CPM", log_headers)
+            self.assertIn("median_log2CPM", log_headers)
+            self.assertNotIn("pvalue", log_headers)
+
+    def test_default_workbook_has_no_optional_features(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            results, samples = build_simple_inferential(root)
+            cfg_path, _ = make_config(root)
+            result = run_model_step(
+                root=root, results_dir=results, config_path=cfg_path,
+                samples_path=samples, slug="m1", model="M1", organism="hsa",
+            )
+            manifest = result["manifest"]
+            self.assertFalse(manifest["gene_selection"]["configured"])
+            self.assertFalse(manifest["group_summary"]["configured"])
+            self.assertFalse(manifest["compact_visuals"]["enabled"])
+            wb = load_workbook_quiet(result["workbook_path"])
+            self.assertEqual(
+                wb.sheetnames,
+                ["Summary", "DE_DESeq2_apeglm", "DE_limma_voom", "DE_limma_trend",
+                 "Methods", "Expression_CPM", "Expression_log2CPM", "Sample_metadata"],
+            )
+            self.assertFalse(has_sparkline_xml(result["workbook_path"]))
+            self.assertNotIn("sparkline", header_map(wb["Expression_CPM"]))
+
+
+class CompactVisualsTests(unittest.TestCase):
+    def test_compact_visuals_off_by_default_and_on_per_model(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            results, samples = build_simple_inferential(root)
+            cfg_off, _ = make_config(root)
+            res_off = run_model_step(
+                root=root, results_dir=results, config_path=cfg_off,
+                samples_path=samples, slug="m1", model="M1", organism="hsa",
+                out_dir=results / "models" / "m1" / "de_excel_off",
+            )
+            off_size = Path(res_off["workbook_path"]).stat().st_size
+            self.assertFalse(has_sparkline_xml(res_off["workbook_path"]))
+            wb_off = load_workbook_quiet(res_off["workbook_path"])
+            self.assertNotIn("Compact_log2CPM_heatmap", wb_off.sheetnames)
+            self.assertNotIn("Compact_LogFC_heatmap", wb_off.sheetnames)
+            self.assertNotIn("sparkline", header_map(wb_off["Expression_CPM"]))
+            self.assertFalse(res_off["manifest"]["compact_visuals"]["enabled"])
+
+            cfg_on, _ = make_config(root, de_excel={"compact_visuals": True})
+            res_on = run_model_step(
+                root=root, results_dir=results, config_path=cfg_on,
+                samples_path=samples, slug="m1", model="M1", organism="hsa",
+                out_dir=results / "models" / "m1" / "de_excel_on",
+            )
+            on_size = Path(res_on["workbook_path"]).stat().st_size
+            self.assertGreater(on_size, off_size)
+            self.assertTrue(has_sparkline_xml(res_on["workbook_path"]))
+            cv = res_on["manifest"]["compact_visuals"]
+            self.assertTrue(cv["enabled"])
+            self.assertEqual(cv["max_rows"], 100)
+            self.assertEqual(cv["max_columns"], 50)
+            self.assertIn("Expression_CPM", cv["sparklines"]["sheets"])
+            self.assertIn("Expression_log2CPM", cv["sparklines"]["sheets"])
+            self.assertGreater(cv["sparklines"]["rows_written"], 0)
+            self.assertIn("Compact_log2CPM_heatmap", cv["heatmaps"]["sheets"])
+            self.assertEqual(
+                cv["heatmaps"]["rows_written"]["Compact_log2CPM_heatmap"], 4
+            )
+            self.assertIn("#FFE08D", cv["scales"]["log2CPM"]["colors"]["mid"])
+            wb_on = load_workbook_quiet(res_on["workbook_path"])
+            self.assertIn("Compact_log2CPM_heatmap", wb_on.sheetnames)
+            self.assertNotIn("Compact_LogFC_heatmap", wb_on.sheetnames)
+            hdr_cpm = header_map(wb_on["Expression_CPM"])
+            self.assertIn("sparkline", hdr_cpm)
+            hdr_log = header_map(wb_on["Expression_log2CPM"])
+            self.assertIn("sparkline", hdr_log)
+            compact_ws = wb_on["Compact_log2CPM_heatmap"]
+            self.assertGreaterEqual(len(color_scale_rules(compact_ws)), 1)
+            legend = " | ".join(all_cell_strings(compact_ws))
+            for needle in ("log2CPM_color_scale", "min=0", "percentile 50",
+                           "max=max observed", "NA cells have no colour",
+                           "compact_visuals_max_rows=100"):
+                self.assertIn(needle, legend)
+            summary = summary_text(wb_on)
+            self.assertIn("compact_visuals", summary)
+            self.assertIn("log2CPM_color_scale", summary)
+
+            cfg_cap, _ = make_config(root, de_excel={
+                "compact_visuals": True,
+                "compact_visuals_max_rows": 1,
+                "compact_visuals_max_columns": 1,
+            })
+            res_cap = run_model_step(
+                root=root, results_dir=results, config_path=cfg_cap,
+                samples_path=samples, slug="m1", model="M1", organism="hsa",
+                out_dir=results / "models" / "m1" / "de_excel_cap",
+            )
+            cap_size = Path(res_cap["workbook_path"]).stat().st_size
+            self.assertLess(cap_size, on_size)
+            cv_cap = res_cap["manifest"]["compact_visuals"]
+            self.assertTrue(cv_cap["truncated"])
+            self.assertIn("compact_visuals_truncated",
+                          {w["code"] for w in res_cap["manifest"]["warnings"]})
+            wb_cap = load_workbook_quiet(res_cap["workbook_path"])
+            comp_cap = wb_cap["Compact_log2CPM_heatmap"]
+            self.assertEqual(
+                [comp_cap.cell(1, c).value for c in (1, 2)], ["gene_id", "s1"]
+            )
+            self.assertIsNone(comp_cap.cell(1, 3).value)
+            self.assertIn("log2CPM_color_scale",
+                          " | ".join(all_cell_strings(comp_cap)))
+            self.assertEqual(cv_cap["heatmaps"]["columns_written"]["Compact_log2CPM_heatmap"], 1)
+            self.assertEqual(cv_cap["heatmaps"]["rows_written"]["Compact_log2CPM_heatmap"], 1)
+            self.assertEqual(cv_cap["heatmaps"]["columns_written"]["Compact_log2CPM_heatmap"], 1)
+            self.assertIn("s2", cv_cap["heatmaps"]["truncated_columns"]["Compact_log2CPM_heatmap"])
+            self.assertTrue(cv_cap["sparklines"]["capped_ids"])
+            self.assertIn("compact_visuals_truncated", summary_text(wb_cap))
+
+            # max_rows=0 disables sparkline column and marks visuals truncated
+            cfg_zero, _ = make_config(root, de_excel={
+                "compact_visuals": True, "compact_visuals_max_rows": 0
+            })
+            res_zero = run_model_step(
+                root=root, results_dir=results, config_path=cfg_zero,
+                samples_path=samples, slug="m1", model="M1", organism="hsa",
+                out_dir=results / "models" / "m1" / "de_excel_zero",
+            )
+            self.assertFalse(has_sparkline_xml(res_zero["workbook_path"]))
+            wb_zero = load_workbook_quiet(res_zero["workbook_path"])
+            self.assertNotIn("sparkline", header_map(wb_zero["Expression_CPM"]))
+            self.assertTrue(res_zero["manifest"]["compact_visuals"]["truncated"])
+            self.assertIn(
+                "compact_visuals_truncated",
+                {w["code"] for w in res_zero["manifest"]["warnings"]},
+            )
+
+    def test_compact_visuals_on_joint_and_caps(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            results, samples, models = build_joint_project(root, descriptive=True)
+            cfg_off, _ = make_config(root, models=models)
+            res_off = run_joint_step(
+                root=root, results_dir=results, config_path=cfg_off,
+                samples_path=samples, models=models, organism="hsa",
+                out_dir=results / "de_excel_off",
+            )
+            self.assertFalse(has_sparkline_xml(res_off["workbook_path"]))
+            wb_off = load_workbook_quiet(res_off["workbook_path"])
+            self.assertNotIn("Compact_LogFC_heatmap", wb_off.sheetnames)
+            self.assertNotIn("Compact_log2CPM_heatmap", wb_off.sheetnames)
+
+            cfg_on, _ = make_config(
+                root, de_excel={"compact_visuals": True}, models=models
+            )
+            res_on = run_joint_step(
+                root=root, results_dir=results, config_path=cfg_on,
+                samples_path=samples, models=models, organism="hsa",
+                out_dir=results / "de_excel_on",
+            )
+            cv = res_on["manifest"]["compact_visuals"]
+            self.assertTrue(cv["enabled"])
+            self.assertIn("LogFC_inferential", cv["sparklines"]["sheets"])
+            self.assertIn("Compact_LogFC_heatmap", cv["heatmaps"]["sheets"])
+            self.assertIn("Compact_log2CPM_heatmap", cv["heatmaps"]["sheets"])
+            self.assertIn("#E26500", cv["scales"]["log2FC"]["colors"]["max"])
+            self.assertTrue(has_sparkline_xml(res_on["workbook_path"]))
+            wb_on = load_workbook_quiet(res_on["workbook_path"])
+            self.assertIn("sparkline", header_map(wb_on["LogFC_inferential"]))
+            for sheet in ("Compact_LogFC_heatmap", "Compact_log2CPM_heatmap"):
+                self.assertIn(sheet, wb_on.sheetnames)
+                self.assertGreaterEqual(len(color_scale_rules(wb_on[sheet])), 1)
+            logfc_legend = " | ".join(all_cell_strings(wb_on["Compact_LogFC_heatmap"]))
+            for needle in ("log2FC_color_scale", "symmetric around 0", "min=-",
+                           "mid=0", "max=+"):
+                self.assertIn(needle, logfc_legend)
+            logcpm_legend = " | ".join(all_cell_strings(wb_on["Compact_log2CPM_heatmap"]))
+            self.assertIn("log2CPM_color_scale", logcpm_legend)
+
+            cfg_cap, _ = make_config(
+                root,
+                de_excel={
+                    "compact_visuals": True,
+                    "compact_visuals_max_rows": 1,
+                    "compact_visuals_max_columns": 1,
+                },
+                models=models,
+            )
+            res_cap = run_joint_step(
+                root=root, results_dir=results, config_path=cfg_cap,
+                samples_path=samples, models=models, organism="hsa",
+                out_dir=results / "de_excel_cap",
+            )
+            cv_cap = res_cap["manifest"]["compact_visuals"]
+            self.assertTrue(cv_cap["truncated"])
+            self.assertIn("compact_visuals_truncated",
+                          {w["code"] for w in res_cap["manifest"]["warnings"]})
+            self.assertEqual(cv_cap["heatmaps"]["rows_written"]["Compact_LogFC_heatmap"], 1)
+            self.assertEqual(cv_cap["heatmaps"]["columns_written"]["Compact_LogFC_heatmap"], 1)
+            self.assertTrue(cv_cap["heatmaps"]["truncated_columns"])
+            self.assertTrue(cv_cap["heatmaps"]["capped_ids"])
+            wb_cap = load_workbook_quiet(res_cap["workbook_path"])
+            self.assertGreaterEqual(wb_cap["LogFC_inferential"].max_row - 1, 1)
+            # only one row has a sparkline under the row safeguard
+            self.assertIn("sparkline", header_map(wb_cap["LogFC_inferential"]))
+            self.assertEqual(
+                cv_cap["sparklines"]["by_sheet"]["LogFC_inferential"]["rows_written"], 1
+            )
+            self.assertIn("compact_visuals_truncated", summary_text(wb_cap))
 
 
 if __name__ == "__main__":

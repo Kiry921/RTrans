@@ -3437,3 +3437,54 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   available) and `tests/test_go_custom.py` (config/schema/pins/inputs/manifest
   bundle). Limitations: ORA does not propagate GO hierarchy; p-values depend
   on the supplied custom annotation and gene universe.
+
+## 49. Issue #86: кастомный отбор/порядок генов, групповые сводки и компактные визуалы в `de_excel`
+
+- **Опции/валидация/схема.** В `de_excel:` добавлены `include_genes`,
+  `exclude_genes`, `gene_order_file` (TSV/CSV с явным `gene_id` и опциональными
+  `action`/`order`), `group_column`, `compact_visuals` (по умолчанию `false`),
+  `compact_visuals_max_rows` (100) и `compact_visuals_max_columns` (50).
+  Схема `workflow/schemas/config.schema.yaml`, `config_validation.py`
+  (`_validate_de_excel_config`) и `de_excel_lib/configuration.py` отклоняют
+  неизвестные ключи, неверные типы, пустые/дублирующиеся/конфликтующие
+  gene ID; сгенерирован `docs/configuration_reference.md`.
+- **Отбор/порядок генов.** Новый модуль `de_excel_lib/selection.py`:
+  include/order-file include строки ограничивают gene-level листы (per-model
+  DE/Expression/группы; joint Top-N/Excluded_genes/LogFC/Padj/descriptive/
+  профили/группы/heatmap), exclude/order-file exclude удаляют гены.
+  Настраиваемый порядок применяется к строкам и отображаемому ранжированию
+  Top-N/LogFC/Padj (статистика значимости не подменяется). Ошибки: дубликаты
+  ID/строк/order, конфликт include/exclude, пустой/невалидный action/order,
+  отсутствующий файл/колонка `gene_id`. Манифест содержит `gene_selection`
+  (unmatched/excluded/capped ID, counts, capped_by_sheet, truncation flag) и
+  `provenance.selection_files` с SHA-256/размером/числом строк; unmatched/
+  excluded/capped также пишутся в Summary и warnings. `gene_order_file`
+  добавлен во входы правила (`analysis_plan.py`/`common.smk`).
+- **Групповые сводки.** Новый модуль `de_excel_lib/groups.py`: при заданном
+  `group_column` строятся `Expression_group_CPM`/`Expression_group_log2CPM`
+  (per-model) и `CPM_group_profiles`/`log2CPM_group_profiles` (joint) с
+  `group_size`, `n_non_missing`, mean/median CPM и log2CPM. Только
+  дескриптивная статистика без p-value/тестов; NA-политика явная (пропуски
+  исключаются с `n_non_missing`, все пропуски → `NA`, log2CPM(CPM<=0) → NA,
+  без zero-fill/pseudocount); неравные группы не взвешиваются; выборки с
+  отсутствующими метаданными/группой исключаются с warning; отсутствующая
+  таблица/колонка/группы — явная ошибка. Политика и состав групп фиксируются в
+  Summary/манифесте `group_summary`.
+- **Компактные визуалы (opt-in).** При `compact_visuals: true` добавляются
+  inline sparklines (per-model `Expression_CPM`/`Expression_log2CPM` по
+  выборкам; joint `LogFC_inferential` по моделям/методам) и микро-heatmap
+  листы `Compact_log2CPM_heatmap` (per-model/joint) и
+  `Compact_LogFC_heatmap` (joint, симметричная шкала вокруг 0) с документированными
+  шкалами/легендами/NA-политикой. Ограничения `compact_visuals_max_rows`/
+  `_max_columns` (0 отключает соответствующий визуал), усечение и capped ID
+  пишутся в Summary/манифест (`compact_visuals`) и warning
+  `compact_visuals_truncated`. При `false` листы/колонки/размер не меняются.
+- **Тесты/документация.** `tests/test_de_excel.py` (openpyxl + проверка XML
+  sparkline: custom selection/order/исключения, unmatched/excluded/capped,
+  group mean/median/NA/неравные группы/descriptive-only, sparkline/heatmap
+  presence/absence и safeguards, default без изменений, manifest provenance,
+  ошибки конфига/ID/файла) и `tests/test_de_excel_wiring.py`
+  (schema/validation/plan/doc anchors); новая страница `docs/de_excel.md`,
+  обновлены README, `docs/user_guide.md`, `docs/developer_architecture.md`,
+  `docs/architecture.md`.
+

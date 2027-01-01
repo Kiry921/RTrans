@@ -402,6 +402,15 @@ def de_excel_legacy_inputs():
     }
 
 
+def de_excel_selection_inputs():
+    """Optional de_excel gene_order_file input (issue #86) so edits rerun the step."""
+    cfg = config.get("de_excel", {}) if isinstance(config.get("de_excel"), dict) else {}
+    val = cfg.get("gene_order_file")
+    if isinstance(val, str) and val.strip():
+        return {"gene_order_file": norm_smk_path(_root_path(val.strip()))}
+    return {}
+
+
 def de_excel_inputs(wildcards):
     """Per-model de_excel inputs: active modern manifest + config/samples/plan."""
     slug = wildcards.model
@@ -416,6 +425,7 @@ def de_excel_inputs(wildcards):
             "step_de_excel.py", "de_excel.py", "rule_de_excel.py"
         )),
     }
+    inputs.update(de_excel_selection_inputs())
     inputs.update(de_excel_legacy_inputs())
     return inputs
 
@@ -434,6 +444,7 @@ def de_excel_joint_inputs(wildcards=None):
         inputs["modern_" + m["slug"]] = norm_smk_path(os.path.join(
             RESULTS, "models", m["slug"], "modern", "modern_de.manifest.json"
         ))
+    inputs.update(de_excel_selection_inputs())
     inputs.update(de_excel_legacy_inputs())
     return inputs
 

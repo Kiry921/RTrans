@@ -1426,6 +1426,79 @@ properties:
         description: >-
           Cap on per-cell direction-aware log2FC data-bar conditional formats
           (prevents workbook bloat); truncation is recorded explicitly.
+      include_genes:
+        type: array
+        default: []
+        uniqueItems: true
+        description: >-
+          Optional custom gene selection (issue #86): restrict gene-level sheets
+          (per-model DE and expression sheets; joint Top-N/LogFC/Padj/profiles/
+          descriptive/Excluded_genes and group summaries) to these gene IDs.
+          Listed genes are ordered by their include_genes order; unmatched,
+          excluded and capped IDs are recorded in the manifest. Invalid or
+          duplicate IDs are rejected; omission preserves default behavior.
+        items:
+          type: string
+          minLength: 1
+      exclude_genes:
+        type: array
+        default: []
+        uniqueItems: true
+        description: >-
+          Optional custom gene exclusion list (issue #86): listed gene IDs are
+          removed from gene-level sheets in both per-model and joint workbooks;
+          must not overlap include_genes. Invalid or duplicate IDs are rejected.
+        items:
+          type: string
+          minLength: 1
+      gene_order_file:
+        type: [string, "null"]
+        minLength: 1
+        description: >-
+          Optional TSV/CSV selection/order file (relative to the project root
+          unless absolute) with an explicit `gene_id` column and optional
+          `action` (include/exclude; default include when column absent) and
+          `order` (positive unique integer; row order used when column absent)
+          columns. Include rows restrict sheets and define custom row order;
+          exclude-only files remove genes. Duplicate/conflicting/invalid gene
+          IDs raise explicit errors; the file path, SHA-256 and row counts are
+          recorded in manifest provenance.
+      group_column:
+        type: [string, "null"]
+        minLength: 1
+        description: >-
+          Optional sample-metadata column used for descriptive group-summary
+          expression sheets (issue #86): per selected gene and group reports
+          group_size, n_non_missing, mean/median CPM and mean/median log2CPM
+          with explicit NA policy, no p-values or significance tests. Missing
+          column/metadata or no grouped samples raise explicit errors; samples
+          with missing group labels are excluded and reported. Default null
+          keeps per-sample expression sheets only.
+      compact_visuals:
+        type: boolean
+        default: false
+        description: >-
+          Optional compact visuals (issue #86; off by default): inline
+          sparklines over samples in per-model expression sheets and over
+          models/methods in the joint LogFC_inferential sheet, plus small
+          colour-scale micro-heatmaps for log2CPM/log2FC with documented scales
+          and legends. Existing sheets/columns are unchanged when false.
+      compact_visuals_max_rows:
+        type: integer
+        minimum: 0
+        default: 100
+        description: >-
+          Optional safeguard for compact_visuals: maximum data rows receiving
+          sparklines/heatmap rows (0 disables the capped visuals); capped IDs
+          and truncation are recorded in the manifest/summary.
+      compact_visuals_max_columns:
+        type: integer
+        minimum: 0
+        default: 50
+        description: >-
+          Optional safeguard for compact_visuals: maximum heatmap columns
+          (0 disables heatmap columns); truncated column labels are recorded in
+          the manifest/summary.
 
   survival:
     type: object

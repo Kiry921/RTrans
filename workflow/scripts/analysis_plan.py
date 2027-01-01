@@ -1446,6 +1446,12 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         "de_excel/de_excel.manifest.json",
     ])
     de_excel_inputs = ["config/config.yaml", samples_in]
+    de_excel_cfg = cfg.get("de_excel") if isinstance(cfg.get("de_excel"), dict) else {}
+    order_file_val = de_excel_cfg.get("gene_order_file")
+    if isinstance(order_file_val, str) and order_file_val.strip():
+        order_in = cfg_input(order_file_val.strip())
+        if order_in and order_in not in de_excel_inputs:
+            de_excel_inputs.append(order_in)
     for slug in slugs:
         de_excel_inputs.append(
             result_root(f"models/{slug}/modern/modern_de.manifest.json")

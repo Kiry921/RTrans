@@ -6,12 +6,37 @@ import math
 from pathlib import Path
 
 from .constants import (
+    DEFAULT_COMPACT_VISUALS_MAX_COLUMNS,
+    DEFAULT_COMPACT_VISUALS_MAX_ROWS,
     DEFAULT_LFC_THRESHOLD,
     DEFAULT_MAX_FORMATTED_CELLS,
     DEFAULT_PADJ_THRESHOLD,
     DEFAULT_TOP_N,
 )
 from .helpers import _s, _scalar
+
+
+def _normalize_gene_id_list(raw, key):
+    """Validate an explicit gene-ID list (strings, trimmed, no duplicates)."""
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        raw = [x.strip() for x in raw.split(",") if x.strip()]
+    if not isinstance(raw, (list, tuple)):
+        raise ValueError(f"`de_excel.{key}` must be a list of non-empty gene ID strings")
+    out = []
+    seen = set()
+    for item in raw:
+        if not isinstance(item, str):
+            raise ValueError(f"`de_excel.{key}` entries must be gene ID strings, got {item!r}")
+        gid = item.strip()
+        if not gid:
+            raise ValueError(f"`de_excel.{key}` must not contain empty gene IDs")
+        if gid in seen:
+            raise ValueError(f"`de_excel.{key}` contains duplicate gene ID {gid!r}")
+        seen.add(gid)
+        out.append(gid)
+    return out
 
 
 def normalize_options(raw):
@@ -26,6 +51,13 @@ def normalize_options(raw):
         "max_genes",
         "max_models",
         "max_formatted_cells",
+        "include_genes",
+        "exclude_genes",
+        "gene_order_file",
+        "group_column",
+        "compact_visuals",
+        "compact_visuals_max_rows",
+        "compact_visuals_max_columns",
     }
     unknown = sorted(set(raw) - allowed)
     if unknown:
@@ -63,6 +95,33 @@ def normalize_options(raw):
     max_cells = raw.get("max_formatted_cells", DEFAULT_MAX_FORMATTED_CELLS)
     if isinstance(max_cells, bool) or not isinstance(max_cells, int) or max_cells < 0:
         raise ValueError("`de_excel.max_formatted_cells` must be an integer >= 0")
+    include_genes = _normalize_gene_id_list(raw.get("include_genes"), "include_genes")
+    exclude_genes = _normalize_gene_id_list(raw.get("exclude_genes"), "exclude_genes")
+    overlap = sorted(set(include_genes) & set(exclude_genes))
+    if overlap:
+        raise ValueError(
+            "`de_excel.include_genes` and `de_excel.exclude_genes` conflict for "
+            f"gene ID(s): {', '.join(overlap)}"
+        )
+    gene_order_file = raw.get("gene_order_file", None)
+    if gene_order_file is not None:
+        if not isinstance(gene_order_file, str) or not gene_order_file.strip():
+            raise ValueError("`de_excel.gene_order_file` must be a non-empty string or null")
+        gene_order_file = gene_order_file.strip()
+    group_column = raw.get("group_column", None)
+    if group_column is not None:
+        if not isinstance(group_column, str) or not group_column.strip():
+            raise ValueError("`de_excel.group_column` must be a non-empty string or null")
+        group_column = group_column.strip()
+    compact_visuals = raw.get("compact_visuals", False)
+    if not isinstance(compact_visuals, bool):
+        raise ValueError("`de_excel.compact_visuals` must be a boolean")
+    cv_rows = raw.get("compact_visuals_max_rows", DEFAULT_COMPACT_VISUALS_MAX_ROWS)
+    if isinstance(cv_rows, bool) or not isinstance(cv_rows, int) or cv_rows < 0:
+        raise ValueError("`de_excel.compact_visuals_max_rows` must be an integer >= 0")
+    cv_cols = raw.get("compact_visuals_max_columns", DEFAULT_COMPACT_VISUALS_MAX_COLUMNS)
+    if isinstance(cv_cols, bool) or not isinstance(cv_cols, int) or cv_cols < 0:
+        raise ValueError("`de_excel.compact_visuals_max_columns` must be an integer >= 0")
     return {
         "top_n": norm_top,
         "padj_threshold": float(padj),
@@ -70,6 +129,13 @@ def normalize_options(raw):
         "max_genes": max_genes,
         "max_models": max_models,
         "max_formatted_cells": int(max_cells),
+        "include_genes": include_genes,
+        "exclude_genes": exclude_genes,
+        "gene_order_file": gene_order_file,
+        "group_column": group_column,
+        "compact_visuals": compact_visuals,
+        "compact_visuals_max_rows": int(cv_rows),
+        "compact_visuals_max_columns": int(cv_cols),
     }
 
 

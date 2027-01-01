@@ -13,15 +13,27 @@ from .constants import (
     COLOR_CPM_MID,
     COLOR_CPM_MIN,
     COLOR_DOWN,
+    COLOR_LFC_MAX,
+    COLOR_LFC_MID,
+    COLOR_LFC_MIN,
+    COLOR_LOG2CPM_MAX,
+    COLOR_LOG2CPM_MID,
+    COLOR_LOG2CPM_MIN,
     COLOR_LOGCPM_BAR,
     COLOR_P_MAX,
     COLOR_P_MID,
     COLOR_P_MIN,
     COLOR_UP,
+    COMPACT_LOG2CPM_HEATMAP_SHEET,
+    COMPACT_LOGFC_HEATMAP_SHEET,
+    COMPACT_VISUALS_POLICY,
     CPM_SOURCE_POLICY,
     DESCRIPTIVE_NOTE,
     DIRECTION_POLICY,
     FIXED_WORKBOOK_CREATED,
+    GROUP_CPM_SHEET,
+    GROUP_LOG2CPM_SHEET,
+    GROUP_SUMMARY_POLICY,
     LOG2CPM_DEFINITION,
     MANIFEST_FILENAME,
     RANKING_DEFINITION,
@@ -29,12 +41,26 @@ from .constants import (
     SIGNIFICANCE_DEFINITION,
     WORKBOOK_FILENAME,
 )
+from .groups import (
+    group_summary_manifest,
+    resolve_sample_groups,
+    summarize_gene_groups,
+)
 from .helpers import _file_size, _scalar, clean_output_dir, write_json_atomic
+from .selection import (
+    build_selection_report,
+    load_gene_selection,
+    selection_files_provenance,
+    selection_filter_rows,
+    selection_select_genes,
+)
 from .tables import read_samples_table, row_has_valid_inferential_stats, row_is_significant
 
 from de_method_registry import descriptive_keys as _descriptive_keys  # noqa: E402
 
 _DESCRIPTIVE_KEYS = set(_descriptive_keys())
+JOINT_GROUP_CPM_SHEET = "CPM_group_profiles"
+JOINT_GROUP_LOG2CPM_SHEET = "log2CPM_group_profiles"
 
 _XLSXWRITER_IMPORT_ERROR: ImportError | None = None
 try:
@@ -278,6 +304,418 @@ def _add_logfc_bars(ws, cells, budget, *, max_abs=None):
     return formatted, truncated
 
 
+def _append_warning(warnings, warning):
+    """Append a warning dict unless an identical code/message is present."""
+    if not isinstance(warning, dict):
+        return
+    code = warning.get("code")
+    message = warning.get("message")
+    for existing in warnings:
+        if (
+            isinstance(existing, dict)
+            and existing.get("code") == code
+            and existing.get("message") == message
+        ):
+            return
+    warnings.append(warning)
+
+
+def _model_gene_universe(analysis):
+    genes = set()
+    expr = analysis.get("expression") or {}
+    if str(expr.get("status", "")).startswith("ok"):
+        genes.update(expr.get("genes") or [])
+    for m in analysis.get("methods") or []:
+        table = m.get("table")
+        if not isinstance(table, dict):
+            continue
+        for rec in table.get("rows") or []:
+            gid = rec.get("_gene_id")
+            if gid:
+                genes.add(gid)
+    return genes
+
+
+def _joint_gene_universe(analyses):
+    genes = set()
+    for a in analyses:
+        genes.update(_model_gene_universe(a))
+    return genes
+
+
+def _xlsx_col_letter(index):
+    n = int(index)
+    if n < 0:
+        raise ValueError("column index must be >= 0")
+    out = ""
+    n += 1
+    while n:
+        n, rem = divmod(n - 1, 26)
+        out = chr(65 + rem) + out
+    return out
+
+
+def _add_sparkline_cell(ws, row, col, sheet_name, first_col, last_col):
+    """Add an inline line sparkline over contiguous cells in one row."""
+    if last_col < first_col:
+        return False
+    safe_sheet = str(sheet_name).replace("'", "''")
+    range_ref = (
+        f"'{safe_sheet}'!{_xlsx_col_letter(first_col)}{row + 1}:"
+        f"{_xlsx_col_letter(last_col)}{row + 1}"
+    )
+    ws.add_sparkline(row, col, {"range": range_ref, "type": "line"})
+    return True
+
+
+def _add_range_color_scale(
+    ws,
+    first_row,
+    first_col,
+    last_row,
+    last_col,
+    *,
+    min_value,
+    mid_value,
+    max_value,
+    min_color,
+    mid_color,
+    max_color,
+    mid_type="num",
+    min_type="num",
+    max_type="num",
+):
+    if last_row < first_row or last_col < first_col:
+        return False
+    ws.conditional_format(
+        first_row,
+        first_col,
+        last_row,
+        last_col,
+        {
+            "type": "3_color_scale",
+            "min_type": min_type,
+            "min_value": min_value,
+            "mid_type": mid_type,
+            "mid_value": mid_value,
+            "max_type": max_type,
+            "max_value": max_value,
+            "min_color": min_color,
+            "mid_color": mid_color,
+            "max_color": max_color,
+        },
+    )
+    return True
+
+
+def _write_legend_rows(ws, fmt, start_row, legend_rows):
+    row = start_row
+    for values in legend_rows:
+        for ci, value in enumerate(values):
+            _write_cell(ws, row, ci, value, fmt)
+        row += 1
+    return row
+
+
+def _add_selection_summary(add_summary, selection, report):
+    add_summary("gene_selection", "configured", report.get("configured"), "", "config/de_excel")
+    if not report.get("configured") and not report.get("order_file"):
+        return
+    add_summary("gene_selection", "policy", report.get("policy"), "", "de_excel.py")
+    add_summary(
+        "gene_selection", "include_genes", report.get("include_genes"), "", "config/de_excel"
+    )
+    add_summary(
+        "gene_selection", "exclude_genes", report.get("exclude_genes"), "", "config/de_excel"
+    )
+    order_file = report.get("order_file") or {}
+    if order_file:
+        add_summary(
+            "gene_selection",
+            "order_file_path",
+            order_file.get("path"),
+            "",
+            "config/de_excel.gene_order_file",
+        )
+        add_summary(
+            "gene_selection",
+            "order_file_sha256",
+            order_file.get("sha256"),
+            "",
+            "config/de_excel.gene_order_file",
+        )
+        add_summary(
+            "gene_selection",
+            "order_file_rows",
+            f"rows={order_file.get('n_rows')}; include={order_file.get('n_include')}; "
+            f"exclude={order_file.get('n_exclude')}; bytes={order_file.get('size_bytes')}",
+            "",
+            "config/de_excel.gene_order_file",
+        )
+    add_summary(
+        "gene_selection",
+        "restrict_to_include",
+        report.get("restrict_to_include"),
+        "",
+        "config/de_excel",
+    )
+    add_summary("gene_selection", "custom_order", report.get("custom_order"), "", "config/de_excel")
+    applied = report.get("applied") or {}
+    add_summary(
+        "gene_selection",
+        "applied_counts",
+        applied,
+        "",
+        "de_excel.py",
+    )
+    add_summary(
+        "gene_selection",
+        "unmatched_include_ids",
+        report.get("unmatched_include_ids"),
+        "",
+        "de_excel.py",
+    )
+    add_summary(
+        "gene_selection",
+        "unmatched_exclude_ids",
+        report.get("unmatched_exclude_ids"),
+        "",
+        "de_excel.py",
+    )
+    add_summary("gene_selection", "excluded_ids", report.get("excluded_ids"), "", "de_excel.py")
+
+
+def _add_group_summary_rows(add_summary, group_manifest):
+    add_summary(
+        "group_summary",
+        "configured",
+        group_manifest.get("configured"),
+        "",
+        "config/de_excel.group_column",
+    )
+    if not group_manifest.get("configured"):
+        return
+    add_summary(
+        "group_summary", "group_column", group_manifest.get("group_column"), "", "config/de_excel"
+    )
+    add_summary("group_summary", "policy", group_manifest.get("policy"), "", "de_excel.py")
+    add_summary(
+        "group_summary",
+        "coverage",
+        {
+            "status": group_manifest.get("status"),
+            "reason": group_manifest.get("reason"),
+            "groups": [
+                {"group": g["group"], "group_size": g["group_size"]}
+                for g in group_manifest.get("groups") or []
+            ],
+            "missing_metadata_samples": group_manifest.get("missing_metadata_samples") or [],
+            "missing_group_samples": group_manifest.get("missing_group_samples") or [],
+            "sheets": group_manifest.get("sheets") or [],
+            "no_p_values": True,
+        },
+        "",
+        "de_excel.py",
+    )
+
+
+def _add_compact_visuals_rows(add_summary, visuals):
+    add_summary(
+        "compact_visuals",
+        "enabled",
+        visuals.get("enabled"),
+        "",
+        "config/de_excel.compact_visuals",
+    )
+    add_summary("compact_visuals", "policy", visuals.get("policy"), "", "de_excel.py")
+    if not visuals.get("enabled"):
+        return
+    add_summary(
+        "compact_visuals",
+        "safeguards",
+        {
+            "max_rows": visuals.get("max_rows"),
+            "max_columns": visuals.get("max_columns"),
+            "truncated": visuals.get("truncated"),
+        },
+        "",
+        "config/de_excel",
+    )
+    add_summary("compact_visuals", "scales", visuals.get("scales"), "", "de_excel.py")
+    add_summary(
+        "compact_visuals",
+        "legend_log2CPM",
+        "log2CPM_color_scale: min=0 (#FFFFFF); mid=percentile 50 (#FFE08D); "
+        "max=max observed (#F4B400); NA cells have no colour and are never zero-filled",
+        "",
+        "de_excel.py",
+    )
+    add_summary(
+        "compact_visuals",
+        "legend_log2FC",
+        "log2FC_color_scale: min=-max_abs_log2FC (#1D88EA); mid=0 (#FFFFFF); "
+        "max=+max_abs_log2FC (#E26500); symmetric around 0; NA cells have no colour",
+        "",
+        "de_excel.py",
+    )
+
+
+def _joint_group_summary(
+    group_column,
+    group_models,
+    *,
+    status,
+    reason=None,
+    rows_written=None,
+    sheets=None,
+):
+    models_list = []
+    missing_meta = []
+    missing_group = []
+    for slug in sorted(group_models):
+        payload = group_models[slug]
+        info = payload["info"]
+        groups = info.get("groups") or {}
+        model_groups = [
+            {
+                "group": label,
+                "group_size": len(groups.get(label) or []),
+                "samples": list(groups.get(label) or []),
+            }
+            for label in info.get("group_order", sorted(groups))
+        ]
+        for s in info.get("missing_metadata_samples") or []:
+            if s not in missing_meta:
+                missing_meta.append(s)
+        for s in info.get("missing_group_samples") or []:
+            if s not in missing_group:
+                missing_group.append(s)
+        models_list.append(
+            {
+                "slug": slug,
+                "model": payload.get("model_name"),
+                "groups": model_groups,
+                "missing_metadata_samples": list(info.get("missing_metadata_samples") or []),
+                "missing_group_samples": list(info.get("missing_group_samples") or []),
+            }
+        )
+    first_groups = models_list[0]["groups"] if models_list else []
+    return {
+        "configured": True,
+        "group_column": group_column,
+        "status": status,
+        "reason": reason,
+        "policy": GROUP_SUMMARY_POLICY,
+        "groups": first_groups,
+        "models": models_list,
+        "n_grouped_samples": sum(
+            g["group_size"] for m in models_list for g in m.get("groups") or []
+        ),
+        "missing_metadata_samples": missing_meta,
+        "missing_group_samples": missing_group,
+        "rows_written": rows_written or {},
+        "sheets": list(sheets or []),
+        "no_p_values": True,
+        "descriptive_note": ("descriptive group summaries only; no p-values or significance tests"),
+    }
+
+
+def _compact_visuals_info(options):
+    return {
+        "enabled": bool(options.get("compact_visuals")),
+        "policy": COMPACT_VISUALS_POLICY,
+        "max_rows": int(options.get("compact_visuals_max_rows", 0)),
+        "max_columns": int(options.get("compact_visuals_max_columns", 0)),
+        "sparklines": {
+            "sheets": [],
+            "rows_written": 0,
+            "rows_capped": 0,
+            "capped_ids": [],
+            "by_sheet": {},
+        },
+        "heatmaps": {
+            "sheets": [],
+            "rows_written": {},
+            "columns_written": {},
+            "capped_ids": [],
+            "truncated_columns": {},
+        },
+        "scales": {
+            "log2CPM": {
+                "min": "0",
+                "mid": "percentile 50",
+                "max": "max observed",
+                "colors": {
+                    "min": COLOR_LOG2CPM_MIN,
+                    "mid": COLOR_LOG2CPM_MID,
+                    "max": COLOR_LOG2CPM_MAX,
+                },
+                "na_policy": "NA cells are omitted from the colour scale (no colour/zero-fill)",
+            },
+            "log2FC": {
+                "min": "-max_abs_log2FC",
+                "mid": "0",
+                "max": "+max_abs_log2FC",
+                "colors": {"min": COLOR_LFC_MIN, "mid": COLOR_LFC_MID, "max": COLOR_LFC_MAX},
+                "na_policy": "NA cells are omitted from the colour scale (no colour/zero-fill)",
+            },
+        },
+        "truncated": False,
+        "warning_codes": [],
+    }
+
+
+def _finalize_compact_visuals(info, warnings):
+    """Record compact-visual truncation flags/warnings deterministically."""
+    spark = info["sparklines"]
+    heat = info["heatmaps"]
+    capped_ids = []
+    seen = set()
+    for gid in list(spark.get("capped_ids") or []) + list(heat.get("capped_ids") or []):
+        if gid not in seen:
+            seen.add(gid)
+            capped_ids.append(gid)
+    spark["capped_ids"] = capped_ids[: len(capped_ids)]
+    capped_cols = {
+        str(sheet): list(cols or [])
+        for sheet, cols in (heat.get("truncated_columns") or {}).items()
+        if cols
+    }
+    enabled = bool(info.get("enabled"))
+    zero_cap_with_data = enabled and (
+        (int(info.get("max_rows", 0)) == 0 and bool(spark.get("sheets") or heat.get("sheets")))
+        or (int(info.get("max_columns", 0)) == 0 and bool(heat.get("sheets")))
+    )
+    truncated = bool(
+        spark.get("rows_capped") or heat.get("capped_ids") or capped_cols or zero_cap_with_data
+    )
+    info["truncated"] = bool(truncated)
+    if truncated and info.get("enabled"):
+        w = {
+            "code": "compact_visuals_truncated",
+            "severity": "info",
+            "message": (
+                "compact visuals truncated by safeguards: "
+                f"max_rows={info.get('max_rows')}, max_columns={info.get('max_columns')}; "
+                f"sparkline rows written={spark.get('rows_written', 0)}, "
+                f"capped rows={spark.get('rows_capped', 0)}"
+            ),
+            "details": {
+                "max_rows": info.get("max_rows"),
+                "max_columns": info.get("max_columns"),
+                "sparkline_capped_ids": list(spark.get("capped_ids") or []),
+                "heatmap_capped_ids": list(heat.get("capped_ids") or []),
+                "truncated_columns": capped_cols,
+            },
+        }
+        _append_warning(warnings, w)
+        codes = list(info.get("warning_codes") or [])
+        if w["code"] not in codes:
+            codes.append(w["code"])
+        info["warning_codes"] = codes
+    return info
+
+
 def _format_value_for_summary(value):
     if value is None:
         return "NA"
@@ -391,11 +829,21 @@ def _write_methods_sheet(wb, fmt, methods, *, sheet_name="Methods"):
     return ws
 
 
-def _write_expression_sheets(wb, fmt, analysis, options, formatted_budget):
-    """Write Expression_CPM, Expression_log2CPM and Sample_metadata sheets."""
+def _write_expression_sheets(
+    wb, fmt, analysis, options, formatted_budget, *, selection=None, group_state=None
+):
+    """Write expression/metadata/group/compact-visual sheets for a per-model workbook."""
     expr = analysis["expression"]
     warnings = analysis["warnings"]
     max_genes = options.get("max_genes")
+    group_state = group_state or {
+        "configured": False,
+        "group_column": None,
+        "group_info": None,
+    }
+    compact_enabled = bool(options.get("compact_visuals"))
+    visuals = _compact_visuals_info(options)
+    capped_by_sheet = {}
     formatted_total = 0
     formatted_truncated = False
     expr_info = {
@@ -411,16 +859,30 @@ def _write_expression_sheets(wb, fmt, analysis, options, formatted_budget):
         "truncated": False,
         "log2cpm_definition": LOG2CPM_DEFINITION,
     }
+    genes = []
+    samples = []
     if expr["status"].startswith("ok"):
+        samples = list(expr.get("samples") or [])
         genes = sorted(expr["genes"])
+        if selection and selection.get("configured"):
+            genes = selection_select_genes(selection, genes)
+        selected_before_cap = len(genes)
         truncated = False
         if max_genes is not None and len(genes) > max_genes:
+            capped_ids = list(genes[max_genes:])
+            capped_by_sheet["Expression_CPM"] = list(capped_ids)
+            capped_by_sheet["Expression_log2CPM"] = list(capped_ids)
             genes = genes[:max_genes]
             truncated = True
             msg = (
                 f"Expression sheets truncated to max_genes={max_genes} "
                 f"of {len(expr['genes'])} genes"
             )
+            if selection and selection.get("configured"):
+                msg += (
+                    f" ({selected_before_cap} gene(s) after custom selection, "
+                    f"{len(capped_ids)} capped)"
+                )
             warnings.append(
                 {
                     "code": "max_genes_truncated",
@@ -429,7 +891,6 @@ def _write_expression_sheets(wb, fmt, analysis, options, formatted_budget):
                     "details": {"sheet": "Expression"},
                 }
             )
-        samples = expr["samples"]
         cpm_ws = wb.add_worksheet("Expression_CPM")
         headers = ["gene_id"] + samples
         rows = []
@@ -452,11 +913,209 @@ def _write_expression_sheets(wb, fmt, analysis, options, formatted_budget):
             _add_logcpm_bar(log_ws, ci, 1, len(log_rows), max_value=max(9.0, max_log))
         expr_info["rows_written"] = len(genes)
         expr_info["truncated"] = truncated
+        if compact_enabled and genes and samples:
+            cap_rows = int(options.get("compact_visuals_max_rows", 0))
+            spark_rows = min(len(genes), cap_rows) if cap_rows > 0 else 0
+            spark_capped_ids = list(genes[spark_rows:])
+            for sheet_name, ws_obj, row_count, header_list in (
+                ("Expression_CPM", cpm_ws, len(rows), headers),
+                ("Expression_log2CPM", log_ws, len(log_rows), headers),
+            ):
+                sheet_written = 0
+                if spark_rows > 0 and len(header_list) > 1:
+                    spark_col = len(header_list)
+                    ws_obj.write_string(0, spark_col, "sparkline", fmt["header"])
+                    ws_obj.set_column(spark_col, spark_col, 18)
+                    for ri in range(1, min(spark_rows, row_count) + 1):
+                        if _add_sparkline_cell(
+                            ws_obj, ri, spark_col, sheet_name, 1, len(header_list) - 1
+                        ):
+                            sheet_written += 1
+                spark = visuals["sparklines"]
+                if sheet_name not in spark["sheets"]:
+                    spark["sheets"].append(sheet_name)
+                spark["rows_written"] += sheet_written
+                spark["rows_capped"] += max(0, len(genes) - sheet_written)
+                spark["by_sheet"][sheet_name] = {
+                    "rows_written": sheet_written,
+                    "rows_capped": max(0, len(genes) - sheet_written),
+                    "capped_ids": list(genes[sheet_written:]),
+                }
+                for gid in spark_capped_ids:
+                    if gid not in spark["capped_ids"]:
+                        spark["capped_ids"].append(gid)
     else:
         reason = expr["reason"] or "CPM source unavailable"
         for sheet_name in ("Expression_CPM", "Expression_log2CPM"):
             ws = wb.add_worksheet(sheet_name)
             _write_table(ws, ["gene_id", "status"], [["NA", f"NA: {reason}"]], fmt)
+
+    # Optional compact log2CPM micro-heatmap (off by default)
+    if compact_enabled:
+        heat_sheet = COMPACT_LOG2CPM_HEATMAP_SHEET
+        heat_ws = wb.add_worksheet(heat_sheet)
+        visuals["heatmaps"]["sheets"].append(heat_sheet)
+        cap_rows = int(options.get("compact_visuals_max_rows", 0))
+        cap_cols = int(options.get("compact_visuals_max_columns", 0))
+        heat_genes = genes[:cap_rows] if cap_rows > 0 else []
+        heat_samples = samples[:cap_cols] if cap_cols > 0 else []
+        if expr["status"].startswith("ok") and heat_genes and heat_samples:
+            sample_index = {str(s): i for i, s in enumerate(samples)}
+            heat_headers = ["gene_id"] + heat_samples
+            heat_rows = []
+            max_observed = 0.0
+            for gene in heat_genes:
+                log_vals = expr["log2cpm"].get(gene) or [None] * len(samples)
+                row_vals = [None]
+                for sample in heat_samples:
+                    idx = sample_index.get(str(sample))
+                    val = log_vals[idx] if idx is not None and idx < len(log_vals) else None
+                    if isinstance(val, (int, float)) and math.isfinite(float(val)):
+                        max_observed = max(max_observed, float(val))
+                    row_vals.append(val)
+                heat_rows.append([gene] + row_vals[1:])
+            _write_table(heat_ws, heat_headers, heat_rows, fmt)
+            _add_range_color_scale(
+                heat_ws,
+                1,
+                1,
+                len(heat_rows),
+                len(heat_headers) - 1,
+                min_value=0,
+                mid_value=50,
+                max_value=max(1.0, max_observed),
+                min_color=COLOR_LOG2CPM_MIN,
+                mid_color=COLOR_LOG2CPM_MID,
+                max_color=COLOR_LOG2CPM_MAX,
+                mid_type="percentile",
+                max_type="max",
+            )
+            legend_start = len(heat_rows) + 3
+            _write_legend_rows(
+                heat_ws,
+                fmt,
+                legend_start,
+                [
+                    [
+                        "legend",
+                        "log2CPM_color_scale",
+                        "min=0 (#FFFFFF); mid=percentile 50 (#FFE08D); max=max observed (#F4B400)",
+                    ],
+                    [
+                        "legend",
+                        "log2CPM_na_policy",
+                        "NA cells have no colour and are never zero-filled",
+                    ],
+                    [
+                        "legend",
+                        "safeguard",
+                        f"rows capped at compact_visuals_max_rows={cap_rows}; "
+                        f"columns capped at compact_visuals_max_columns={cap_cols}",
+                    ],
+                ],
+            )
+            visuals["heatmaps"]["rows_written"][heat_sheet] = len(heat_rows)
+            visuals["heatmaps"]["columns_written"][heat_sheet] = len(heat_headers) - 1
+            capped_gene_ids = list(genes[len(heat_genes) :])
+            capped_cols = list(samples[len(heat_samples) :])
+            if capped_gene_ids:
+                for gid in capped_gene_ids:
+                    if gid not in visuals["heatmaps"]["capped_ids"]:
+                        visuals["heatmaps"]["capped_ids"].append(gid)
+            if capped_cols:
+                visuals["heatmaps"]["truncated_columns"][heat_sheet] = capped_cols
+        else:
+            if expr["status"].startswith("ok"):
+                note = (
+                    "NA: no rows/columns selected for compact log2CPM heatmap (cap=0 or empty data)"
+                )
+            else:
+                note = f"NA: {expr['reason'] or 'CPM source unavailable'}"
+            _write_table(heat_ws, ["gene_id", "status"], [["NA", note]], fmt)
+            legend_start = 3
+            _write_legend_rows(
+                heat_ws,
+                fmt,
+                legend_start,
+                [
+                    [
+                        "legend",
+                        "log2CPM_color_scale",
+                        "min=0 (#FFFFFF); mid=percentile 50 (#FFE08D); max=max observed (#F4B400)",
+                    ],
+                    [
+                        "legend",
+                        "log2CPM_na_policy",
+                        "NA cells have no colour and are never zero-filled",
+                    ],
+                ],
+            )
+            visuals["heatmaps"]["rows_written"][heat_sheet] = 0
+            visuals["heatmaps"]["columns_written"][heat_sheet] = 0
+            if expr["status"].startswith("ok"):
+                visuals["heatmaps"]["capped_ids"].extend(list(genes))
+                if samples:
+                    visuals["heatmaps"]["truncated_columns"][heat_sheet] = list(samples)
+
+    # Optional descriptive group-summary expression sheets (opt-in via group_column)
+    if group_state.get("configured"):
+        group_column = group_state.get("group_column")
+        group_info = group_state.get("group_info") or {}
+        group_ws = wb.add_worksheet(GROUP_CPM_SHEET)
+        group_log_ws = wb.add_worksheet(GROUP_LOG2CPM_SHEET)
+        cpm_group_headers = [
+            "gene_id",
+            "group",
+            "group_size",
+            "n_non_missing",
+            "mean_CPM",
+            "median_CPM",
+        ]
+        log_group_headers = [
+            "gene_id",
+            "group",
+            "group_size",
+            "n_non_missing",
+            "mean_log2CPM",
+            "median_log2CPM",
+        ]
+        if expr["status"].startswith("ok") and genes:
+            cpm_group_rows, log_group_rows = summarize_gene_groups(expr, genes, group_info)
+            _write_table(group_ws, cpm_group_headers, cpm_group_rows, fmt)
+            _write_table(group_log_ws, log_group_headers, log_group_rows, fmt)
+            group_manifest = group_summary_manifest(
+                configured=True,
+                group_column=group_column,
+                group_info=group_info,
+                status="ok",
+                reason=None,
+                rows_written={
+                    GROUP_CPM_SHEET: len(cpm_group_rows),
+                    GROUP_LOG2CPM_SHEET: len(log_group_rows),
+                },
+                sheets=[GROUP_CPM_SHEET, GROUP_LOG2CPM_SHEET],
+            )
+        else:
+            reason = (
+                f"NA: {expr['reason'] or 'CPM source unavailable'}"
+                if not expr["status"].startswith("ok")
+                else "NA: no genes selected for group summaries"
+            )
+            _write_table(group_ws, ["gene_id", "status"], [["NA", reason]], fmt)
+            _write_table(group_log_ws, ["gene_id", "status"], [["NA", reason]], fmt)
+            group_manifest = group_summary_manifest(
+                configured=True,
+                group_column=group_column,
+                group_info=group_info,
+                status="ok" if expr["status"].startswith("ok") else "unavailable",
+                reason=None
+                if expr["status"].startswith("ok")
+                else (expr["reason"] or "CPM source unavailable"),
+                rows_written={GROUP_CPM_SHEET: 0, GROUP_LOG2CPM_SHEET: 0},
+                sheets=[GROUP_CPM_SHEET, GROUP_LOG2CPM_SHEET],
+            )
+    else:
+        group_manifest = group_summary_manifest(configured=False, group_column=None)
 
     # Sample metadata sheet
     ws = wb.add_worksheet("Sample_metadata")
@@ -487,7 +1146,14 @@ def _write_expression_sheets(wb, fmt, analysis, options, formatted_budget):
             [["NA", "NA: samples metadata unavailable"]],
             fmt,
         )
-    return expr_info, formatted_total, formatted_truncated
+    return {
+        "expr_info": expr_info,
+        "group_summary": group_manifest,
+        "compact_visuals": visuals,
+        "formatted_total": formatted_total,
+        "formatted_truncated": formatted_truncated,
+        "capped_by_sheet": capped_by_sheet,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -506,8 +1172,9 @@ def write_model_workbook(
     plan=None,
 ):
     """Write the per-model DE/expression workbook and its manifest."""
-    out_dir = clean_output_dir(out_dir)
     options = normalize_options(options)
+    selection = load_gene_selection(options, root=root)
+    out_dir = clean_output_dir(out_dir)
     analysis["options"] = options
     if plan and isinstance(plan, dict) and not analysis.get("skipped_steps"):
         for sid, reason in sorted((plan.get("skip_reasons") or {}).items()):
@@ -523,6 +1190,8 @@ def write_model_workbook(
                 analysis["skipped_steps"].append({"step": sid, "code": str(reason)})
     warnings = analysis["warnings"]
     fallbacks = analysis["fallbacks"]
+    for w in selection.get("warnings") or []:
+        _append_warning(warnings, w)
     if samples_path is not None and analysis.get("samples_table") is None:
         try:
             analysis["samples_table"] = read_samples_table(samples_path)
@@ -534,6 +1203,34 @@ def write_model_workbook(
                     "message": f"cannot read sample metadata: {exc}",
                 }
             )
+    selection_universe = _model_gene_universe(analysis)
+    capped_by_sheet = {}
+    selection_report, selection_generated, _sel_all = build_selection_report(
+        selection,
+        available_genes=selection_universe,
+        capped_by_sheet={},
+    )
+    for w in selection_generated:
+        _append_warning(warnings, w)
+    group_column = options.get("group_column")
+    group_state = {
+        "configured": bool(group_column),
+        "group_column": group_column,
+        "group_info": None,
+    }
+    if group_column:
+        expr_for_groups = analysis.get("expression") or {}
+        expr_samples = (
+            expr_for_groups.get("samples", [])
+            if str(expr_for_groups.get("status", "")).startswith("ok")
+            else []
+        )
+        group_info = resolve_sample_groups(
+            analysis.get("samples_table"), group_column, expr_samples
+        )
+        group_state["group_info"] = group_info
+        for w in group_info.get("warnings") or []:
+            _append_warning(warnings, w)
     wb = _new_workbook(
         out_dir / workbook_name,
         title=f"RTrans DE workbook: {analysis['name']}",
@@ -663,6 +1360,49 @@ def write_model_workbook(
     add_summary(
         "options", "max_formatted_cells", options["max_formatted_cells"], "", "config/de_excel"
     )
+    add_summary("options", "include_genes", options["include_genes"], "", "config/de_excel")
+    add_summary("options", "exclude_genes", options["exclude_genes"], "", "config/de_excel")
+    add_summary("options", "gene_order_file", options["gene_order_file"], "", "config/de_excel")
+    add_summary("options", "group_column", options["group_column"], "", "config/de_excel")
+    add_summary("options", "compact_visuals", options["compact_visuals"], "", "config/de_excel")
+    add_summary(
+        "options",
+        "compact_visuals_max_rows",
+        options["compact_visuals_max_rows"],
+        "",
+        "config/de_excel",
+    )
+    add_summary(
+        "options",
+        "compact_visuals_max_columns",
+        options["compact_visuals_max_columns"],
+        "",
+        "config/de_excel",
+    )
+    _add_selection_summary(add_summary, selection, selection_report)
+    if group_column:
+        expr_for_group_rows = analysis.get("expression") or {}
+        initial_group_manifest = group_summary_manifest(
+            configured=True,
+            group_column=group_column,
+            group_info=group_state.get("group_info"),
+            status=(
+                "ok"
+                if str(expr_for_group_rows.get("status", "")).startswith("ok")
+                else "unavailable"
+            ),
+            reason=(
+                None
+                if str(expr_for_group_rows.get("status", "")).startswith("ok")
+                else (expr_for_group_rows.get("reason") or "CPM source unavailable")
+            ),
+            rows_written={GROUP_CPM_SHEET: 0, GROUP_LOG2CPM_SHEET: 0},
+            sheets=[GROUP_CPM_SHEET, GROUP_LOG2CPM_SHEET],
+        )
+    else:
+        initial_group_manifest = group_summary_manifest(configured=False, group_column=None)
+    _add_group_summary_rows(add_summary, initial_group_manifest)
+    _add_compact_visuals_rows(add_summary, _compact_visuals_info(options))
     add_summary(
         "counts", "counts_source", analysis.get("counts_source"), "", "modern_de.manifest.json"
     )
@@ -757,6 +1497,17 @@ def write_model_workbook(
         "",
         "legacy prepare",
     )
+    for sf in selection_files_provenance(selection):
+        add_summary(
+            "provenance",
+            "selection_file_gene_order_file",
+            f"{sf.get('path')} (sha256={sf.get('sha256')}; bytes={sf.get('size_bytes')})",
+            "",
+            "config/de_excel.gene_order_file",
+        )
+    initial_warning_keys = {
+        (w.get("code"), w.get("message")) for w in warnings if isinstance(w, dict)
+    }
     _write_summary_sheet(wb, fmt, summary_rows)
 
     # DE method sheets
@@ -766,17 +1517,27 @@ def write_model_workbook(
         table = m["table"]
         columns = list(table["columns"])
         rows_all = list(table["rows"])
+        if selection and selection.get("configured"):
+            rows_all = selection_filter_rows(selection, rows_all)
+        selected_before_cap = len(rows_all)
         max_genes = options.get("max_genes")
         truncated = False
         if max_genes is not None and len(rows_all) > max_genes:
+            capped_ids = [rec.get("_gene_id") for rec in rows_all[max_genes:]]
+            capped_by_sheet[m["sheet_name"]] = [gid for gid in capped_ids if gid is not None]
             rows_all = rows_all[:max_genes]
             truncated = True
+            msg = (
+                f"{m['method_key']} sheet truncated to max_genes={max_genes} "
+                f"of {table['n_rows_total']} rows"
+            )
+            if selection and selection.get("configured"):
+                msg += f" ({selected_before_cap} selected rows, {len(capped_ids)} capped)"
             warnings.append(
                 {
                     "code": "max_genes_truncated",
                     "severity": "info",
-                    "message": f"{m['method_key']} sheet truncated to max_genes={max_genes} "
-                    f"of {table['n_rows_total']} rows",
+                    "message": msg,
                     "details": {"sheet": m["sheet_name"]},
                 }
             )
@@ -915,9 +1676,21 @@ def write_model_workbook(
         )
     _write_methods_sheet(wb, fmt, methods_for_sheet)
 
-    expr_info, expr_formatted_total, expr_formatted_truncated = _write_expression_sheets(
-        wb, fmt, analysis, options, formatted_budget - formatted_total
+    expr_ctx = _write_expression_sheets(
+        wb,
+        fmt,
+        analysis,
+        options,
+        formatted_budget - formatted_total,
+        selection=selection,
+        group_state=group_state,
     )
+    expr_info = expr_ctx["expr_info"]
+    group_manifest = expr_ctx["group_summary"]
+    capped_by_sheet.update(expr_ctx["capped_by_sheet"])
+    visuals_info = _finalize_compact_visuals(expr_ctx["compact_visuals"], warnings)
+    expr_formatted_total = expr_ctx["formatted_total"]
+    expr_formatted_truncated = expr_ctx["formatted_truncated"]
     formatted_total += expr_formatted_total
     formatted_truncated = formatted_truncated or expr_formatted_truncated
     if formatted_truncated:
@@ -961,23 +1734,84 @@ def write_model_workbook(
             "truncated": bool(formatted_truncated),
         },
     }
+    selection_report, _sel_generated_final, _sel_all_final = build_selection_report(
+        selection,
+        available_genes=selection_universe,
+        capped_by_sheet=capped_by_sheet,
+    )
+    for w in _sel_all_final:
+        _append_warning(warnings, w)
     # Append truncation/warnings that were generated during sheet writing to Summary
     # (re-write Summary? simpler: add warning rows at end of Summary sheet)
     summary_ws = wb.get_worksheet_by_name("Summary")
     if summary_ws is not None:
         next_row = len(summary_rows) + 1
+        appended_warning_keys = set(initial_warning_keys)
         for w in warnings:
-            if w.get("code") in ("max_genes_truncated", "formatted_cells_truncated"):
+            if not isinstance(w, dict):
+                continue
+            key = (w.get("code"), w.get("message"))
+            if key in appended_warning_keys:
+                continue
+            appended_warning_keys.add(key)
+            vals = [
+                "warning",
+                w.get("code"),
+                w.get("message"),
+                w.get("severity", "warning"),
+                "de_excel.py",
+            ]
+            for ci, val in enumerate(vals):
+                _write_cell(summary_ws, next_row, ci, val, fmt)
+            next_row += 1
+        if selection.get("configured"):
+            for key, value, status in (
+                (
+                    "capped_ids",
+                    selection_report.get("capped_ids"),
+                    "capped" if selection_report.get("capped_ids") else "none",
+                ),
+                ("capped_by_sheet", selection_report.get("capped_by_sheet"), ""),
+                ("applied_counts", selection_report.get("applied"), ""),
+            ):
                 vals = [
-                    "warning",
-                    w.get("code"),
-                    w.get("message"),
-                    w.get("severity", "warning"),
+                    "gene_selection",
+                    key,
+                    _format_value_for_summary(value),
+                    status,
                     "de_excel.py",
                 ]
                 for ci, val in enumerate(vals):
                     _write_cell(summary_ws, next_row, ci, val, fmt)
                 next_row += 1
+        if group_manifest.get("configured"):
+            vals = [
+                "group_summary",
+                "rows_written",
+                _format_value_for_summary(group_manifest.get("rows_written")),
+                group_manifest.get("status") or "",
+                "de_excel.py",
+            ]
+            for ci, val in enumerate(vals):
+                _write_cell(summary_ws, next_row, ci, val, fmt)
+            next_row += 1
+        if visuals_info.get("enabled"):
+            vals = [
+                "compact_visuals",
+                "results",
+                _format_value_for_summary(
+                    {
+                        "sparklines": visuals_info.get("sparklines"),
+                        "heatmaps": visuals_info.get("heatmaps"),
+                        "truncated": visuals_info.get("truncated"),
+                    }
+                ),
+                "truncated" if visuals_info.get("truncated") else "ok",
+                "de_excel.py",
+            ]
+            for ci, val in enumerate(vals):
+                _write_cell(summary_ws, next_row, ci, val, fmt)
+            next_row += 1
         limits_vals = [
             "limits",
             "truncation_summary",
@@ -1038,6 +1872,9 @@ def write_model_workbook(
         "features": analysis.get("features"),
         "gene_sets": analysis.get("gene_sets"),
         "expression": expr_info,
+        "gene_selection": selection_report,
+        "group_summary": group_manifest,
+        "compact_visuals": visuals_info,
         "legacy_cpm_fallback": bool(expr_info.get("legacy_fallback")),
         "skipped_steps": analysis.get("skipped_steps") or [],
         "warnings": warnings,
@@ -1064,6 +1901,7 @@ def write_model_workbook(
             "workbook": str(workbook_path),
             "manifest": str(manifest_path),
             "root": str(root) if root else None,
+            "selection_files": selection_files_provenance(selection),
         },
     }
     write_json_atomic(manifest_path, manifest)
@@ -1078,7 +1916,7 @@ def write_model_workbook(
 # ---------------------------------------------------------------------------
 # Joint workbook
 # ---------------------------------------------------------------------------
-def _method_instances(model_analyses, options):
+def _method_instances(model_analyses, options, selection=None):
     """Return active inferential/descriptive method instances in stable order."""
     inferential = []
     descriptive = []
@@ -1090,6 +1928,11 @@ def _method_instances(model_analyses, options):
                 continue
             if m.get("status") != "ok":
                 continue
+            table = m["table"]
+            if selection and selection.get("configured"):
+                filtered_rows = selection_filter_rows(selection, list(table.get("rows") or []))
+                table = dict(table)
+                table["rows"] = filtered_rows
             item = {
                 "model": a["name"],
                 "slug": a["slug"],
@@ -1105,7 +1948,7 @@ def _method_instances(model_analyses, options):
                 "effect_col": m["effect_col"],
                 "pvalue_col": m["pvalue_col"],
                 "padj_col": m["padj_col"],
-                "table": m["table"],
+                "table": table,
                 "n_genes": m["n_genes"],
                 "n_valid_pvalue": m["n_valid_pvalue"],
                 "n_significant": m["n_significant"],
@@ -1340,10 +2183,13 @@ def write_joint_workbook(
 ):
     """Write the joint multi-model workbook and its manifest."""
     options = normalize_options(options)
+    selection = load_gene_selection(options, root=root)
     out_dir = clean_output_dir(out_dir)
     results_dir = Path(results_dir)
     warnings = []
     fallbacks = []
+    for w in selection.get("warnings") or []:
+        _append_warning(warnings, w)
     raw_models = list(models or [])
     models = []
     for m in raw_models:
@@ -1405,10 +2251,46 @@ def write_joint_workbook(
                     "message": f"cannot read sample metadata: {exc}",
                 }
             )
-    inferential, descriptive = _method_instances(analyses, options)
+    selection_universe = _joint_gene_universe(analyses)
+    capped_by_sheet = {}
+    selection_report, selection_generated, _sel_all = build_selection_report(
+        selection,
+        available_genes=selection_universe,
+        capped_by_sheet={},
+    )
+    for w in selection_generated:
+        _append_warning(warnings, w)
+    group_column = options.get("group_column")
+    group_models = {}
+    if group_column:
+        # Validate metadata/group column first even when no expression is available.
+        resolve_sample_groups(samples_table, group_column, [])
+        for a in analyses:
+            expr_obj = a.get("expression") or {}
+            if not str(expr_obj.get("status", "")).startswith("ok"):
+                continue
+            try:
+                info = resolve_sample_groups(
+                    samples_table, group_column, expr_obj.get("samples") or []
+                )
+            except ValueError as exc:
+                raise ValueError(f"model {a['slug']}: {exc}") from exc
+            group_models[a["slug"]] = {"info": info, "model_name": a["name"]}
+            for w in info.get("warnings") or []:
+                _append_warning(warnings, w)
+    expr_models = [a for a in analyses if a["expression"].get("status", "").startswith("ok")]
+    inferential, descriptive = _method_instances(analyses, options, selection=selection)
     ranking = _build_ranking(inferential, options)
     ranked = ranking["ranked"]
     counts = ranking["counts"]
+    if selection.get("custom_order"):
+        rank_map = selection["order_rank"]
+        ranked = sorted(
+            ranked, key=lambda item: (rank_map.get(item["gene_id"], 10**9), item["rank"])
+        )
+        for idx, item in enumerate(ranked, start=1):
+            item["rank"] = idx
+        ranked = list(ranked)
 
     # Direction comparability warning
     directions = sorted({inst["direction"] for inst in inferential if inst.get("direction")})
@@ -1501,6 +2383,39 @@ def write_joint_workbook(
     add_summary(
         "options", "max_formatted_cells", options["max_formatted_cells"], "", "config/de_excel"
     )
+    add_summary("options", "include_genes", options["include_genes"], "", "config/de_excel")
+    add_summary("options", "exclude_genes", options["exclude_genes"], "", "config/de_excel")
+    add_summary("options", "gene_order_file", options["gene_order_file"], "", "config/de_excel")
+    add_summary("options", "group_column", options["group_column"], "", "config/de_excel")
+    add_summary("options", "compact_visuals", options["compact_visuals"], "", "config/de_excel")
+    add_summary(
+        "options",
+        "compact_visuals_max_rows",
+        options["compact_visuals_max_rows"],
+        "",
+        "config/de_excel",
+    )
+    add_summary(
+        "options",
+        "compact_visuals_max_columns",
+        options["compact_visuals_max_columns"],
+        "",
+        "config/de_excel",
+    )
+    _add_selection_summary(add_summary, selection, selection_report)
+    if group_column:
+        initial_group_manifest = _joint_group_summary(
+            group_column,
+            group_models,
+            status="ok" if expr_models else "unavailable",
+            reason=None if expr_models else "no expression CPM matrices available",
+            rows_written={JOINT_GROUP_CPM_SHEET: 0, JOINT_GROUP_LOG2CPM_SHEET: 0},
+            sheets=[JOINT_GROUP_CPM_SHEET, JOINT_GROUP_LOG2CPM_SHEET],
+        )
+    else:
+        initial_group_manifest = group_summary_manifest(configured=False, group_column=None)
+    _add_group_summary_rows(add_summary, initial_group_manifest)
+    _add_compact_visuals_rows(add_summary, _compact_visuals_info(options))
     add_summary("policy", "log2cpm_definition", LOG2CPM_DEFINITION, "", "de_excel.py")
     add_summary("policy", "cpm_source_policy", CPM_SOURCE_POLICY, "", "de_excel.py")
     add_summary("policy", "direction_policy", DIRECTION_POLICY, "", "de_excel.py")
@@ -1569,6 +2484,17 @@ def write_joint_workbook(
     add_summary(
         "provenance", "modern_de_manifests", [a["manifest_path"] for a in analyses], "", "modern_de"
     )
+    for sf in selection_files_provenance(selection):
+        add_summary(
+            "provenance",
+            "selection_file_gene_order_file",
+            f"{sf.get('path')} (sha256={sf.get('sha256')}; bytes={sf.get('size_bytes')})",
+            "",
+            "config/de_excel.gene_order_file",
+        )
+    initial_warning_keys = {
+        (w.get("code"), w.get("message")) for w in warnings if isinstance(w, dict)
+    }
     summary_ws = _write_summary_sheet(wb, fmt, summary_rows)
 
     # Models sheet
@@ -1770,6 +2696,9 @@ def write_joint_workbook(
             formatted_total,
         )
         top_meta.append(meta)
+        capped_by_sheet[meta["sheet_name"]] = [
+            item["gene_id"] for item in ranked[meta["rows_written"] :]
+        ]
         formatted_truncated = formatted_truncated or trunc
         top_status_rows.append(
             [
@@ -1811,8 +2740,16 @@ def write_joint_workbook(
         "min_padj",
         "max_abs_log2FC",
     ]
+    excluded_gene_ids = list(ranking["excluded_no_valid"])
+    if selection.get("custom_order"):
+        rank_map = selection["order_rank"]
+        excluded_gene_ids = sorted(
+            enumerate(excluded_gene_ids),
+            key=lambda pair: (rank_map.get(pair[1], 10**9), pair[0]),
+        )
+        excluded_gene_ids = [gid for _idx, gid in excluded_gene_ids]
     excluded_rows_all = []
-    for gid in ranking["excluded_no_valid"]:
+    for gid in excluded_gene_ids:
         g = ranking["per_gene"][gid]
         max_abs = max(g["abs_effects"]) if g["abs_effects"] else None
         excluded_rows_all.append(
@@ -1829,6 +2766,9 @@ def write_joint_workbook(
         )
     excluded_truncated = False
     if options.get("max_genes") is not None and len(excluded_rows_all) > options["max_genes"]:
+        capped_by_sheet["Excluded_genes"] = [
+            row[0] for row in excluded_rows_all[options["max_genes"] :]
+        ]
         excluded_rows_all = excluded_rows_all[: options["max_genes"]]
         excluded_truncated = True
     _write_table(excluded_ws, excluded_headers, excluded_rows_all, fmt)
@@ -1853,15 +2793,23 @@ def write_joint_workbook(
     desc_truncated = {}
     for inst in descriptive:
         rows = list(inst["table"]["rows"])
-        rows.sort(
-            key=lambda r: (
-                0 if r["_effect"] is not None else 1,
-                -(abs(r["_effect"]) if r["_effect"] is not None else 0.0),
-                r["_gene_id"],
+        if selection.get("custom_order"):
+            rank_map = selection["order_rank"]
+            indexed = list(enumerate(rows))
+            indexed.sort(key=lambda pair: (rank_map.get(pair[1]["_gene_id"], 10**9), pair[0]))
+            rows = [rec for _idx, rec in indexed]
+        else:
+            rows.sort(
+                key=lambda r: (
+                    0 if r["_effect"] is not None else 1,
+                    -(abs(r["_effect"]) if r["_effect"] is not None else 0.0),
+                    r["_gene_id"],
+                )
             )
-        )
         total = len(rows)
         if options.get("max_genes") is not None and len(rows) > options["max_genes"]:
+            capped_desc_ids = [rec["_gene_id"] for rec in rows[options["max_genes"] :]]
+            capped_by_sheet.setdefault("LogFC_descriptive", []).extend(capped_desc_ids)
             rows = rows[: options["max_genes"]]
             desc_truncated[f"{inst['slug']}:{inst['method_key']}"] = {
                 "rows_total": total,
@@ -1906,11 +2854,21 @@ def write_joint_workbook(
     formatted_truncated = formatted_truncated or trunc
 
     # Inferential LogFC / Padj matrices
+    visuals_info = _compact_visuals_info(options)
     top_limit = max(options["top_n"]) if options["top_n"] else 0
     profile_limit = top_limit
     if options.get("max_genes") is not None:
         profile_limit = min(profile_limit, options["max_genes"])
     selected_ranked = ranked[:profile_limit] if profile_limit else []
+    if len(ranked) > len(selected_ranked):
+        capped_profile_ids = [item["gene_id"] for item in ranked[len(selected_ranked) :]]
+        for sheet_key in (
+            "LogFC_inferential",
+            "Padj_inferential",
+            "CPM_profiles",
+            "log2CPM_profiles",
+        ):
+            capped_by_sheet.setdefault(sheet_key, []).extend(capped_profile_ids)
     inferential_instances = inferential
 
     logfc_ws = wb.add_worksheet("LogFC_inferential")
@@ -1941,6 +2899,46 @@ def write_joint_workbook(
     used, trunc = _add_logfc_bars(logfc_ws, logfc_cells, remaining, max_abs=logfc_max_abs)
     formatted_total += used
     formatted_truncated = formatted_truncated or trunc
+    if visuals_info.get("enabled") and len(inferential_instances) > 0 and logfc_rows:
+        cap_rows = int(options.get("compact_visuals_max_rows", 0))
+        spark_rows = min(len(logfc_rows), cap_rows) if cap_rows > 0 else 0
+        if spark_rows > 0 and len(logfc_headers) > 2:
+            spark_col = len(logfc_headers)
+            logfc_ws.write_string(0, spark_col, "sparkline", fmt["header"])
+            logfc_ws.set_column(spark_col, spark_col, 18)
+            written = 0
+            for ri in range(1, spark_rows + 1):
+                if _add_sparkline_cell(
+                    logfc_ws, ri, spark_col, "LogFC_inferential", 2, len(logfc_headers) - 1
+                ):
+                    written += 1
+            spark = visuals_info["sparklines"]
+            spark["sheets"].append("LogFC_inferential")
+            spark["rows_written"] += written
+            capped_row_count = max(0, len(logfc_rows) - written)
+            spark["rows_capped"] += capped_row_count
+            capped_ids = [row[0] for row in logfc_rows[written:]]
+            spark["by_sheet"]["LogFC_inferential"] = {
+                "rows_written": written,
+                "rows_capped": capped_row_count,
+                "capped_ids": capped_ids,
+            }
+            for gid in capped_ids:
+                if gid not in spark["capped_ids"]:
+                    spark["capped_ids"].append(gid)
+        elif logfc_rows:
+            spark = visuals_info["sparklines"]
+            spark["sheets"].append("LogFC_inferential")
+            capped_ids = [row[0] for row in logfc_rows]
+            spark["rows_capped"] += len(capped_ids)
+            spark["by_sheet"]["LogFC_inferential"] = {
+                "rows_written": 0,
+                "rows_capped": len(capped_ids),
+                "capped_ids": capped_ids,
+            }
+            for gid in capped_ids:
+                if gid not in spark["capped_ids"]:
+                    spark["capped_ids"].append(gid)
 
     padj_ws = wb.add_worksheet("Padj_inferential")
     padj_headers = ["gene_id", "symbol"] + [
@@ -1958,10 +2956,141 @@ def write_joint_workbook(
     for ci in range(2, len(padj_headers)):
         _add_p_scale(padj_ws, ci, 1, len(padj_rows))
 
+    # Optional compact LogFC micro-heatmap (off by default)
+    if visuals_info.get("enabled"):
+        heat_sheet = COMPACT_LOGFC_HEATMAP_SHEET
+        heat_ws = wb.add_worksheet(heat_sheet)
+        visuals_info["heatmaps"]["sheets"].append(heat_sheet)
+        cap_rows = int(options.get("compact_visuals_max_rows", 0))
+        cap_cols = int(options.get("compact_visuals_max_columns", 0))
+        heat_items = selected_ranked[:cap_rows] if cap_rows > 0 else []
+        heat_instances = inferential_instances[:cap_cols] if cap_cols > 0 else []
+        if heat_items and heat_instances:
+            heat_headers = ["gene_id", "symbol"] + [
+                f"{inst['slug']}:{inst['method_key']}" for inst in heat_instances
+            ]
+            heat_rows = []
+            heat_max_abs = 0.0
+            for item in heat_items:
+                row = [item["gene_id"], item["symbol"]]
+                for inst in heat_instances:
+                    key = f"{inst['slug']}:{inst['method_key']}"
+                    val = item["method_values"].get(key, {}).get("log2FC")
+                    if isinstance(val, (int, float)) and math.isfinite(float(val)):
+                        heat_max_abs = max(heat_max_abs, abs(float(val)))
+                    row.append(val)
+                heat_rows.append(row)
+            _write_table(heat_ws, heat_headers, heat_rows, fmt)
+            bound = max(1.0, heat_max_abs)
+            _add_range_color_scale(
+                heat_ws,
+                1,
+                2,
+                len(heat_rows),
+                len(heat_headers) - 1,
+                min_value=-bound,
+                mid_value=0,
+                max_value=bound,
+                min_color=COLOR_LFC_MIN,
+                mid_color=COLOR_LFC_MID,
+                max_color=COLOR_LFC_MAX,
+            )
+            legend_start = len(heat_rows) + 3
+            _write_legend_rows(
+                heat_ws,
+                fmt,
+                legend_start,
+                [
+                    [
+                        "legend",
+                        "log2FC_color_scale",
+                        f"min=-{bound} (#1D88EA); mid=0 (#FFFFFF); max=+{bound} (#E26500); "
+                        "scale symmetric around 0",
+                    ],
+                    [
+                        "legend",
+                        "log2FC_na_policy",
+                        "NA cells have no colour and are never zero-filled",
+                    ],
+                    [
+                        "legend",
+                        "safeguard",
+                        f"rows capped at compact_visuals_max_rows={cap_rows}; "
+                        f"columns capped at compact_visuals_max_columns={cap_cols}",
+                    ],
+                ],
+            )
+            visuals_info["heatmaps"]["rows_written"][heat_sheet] = len(heat_rows)
+            visuals_info["heatmaps"]["columns_written"][heat_sheet] = len(heat_headers) - 2
+            capped_gene_ids = [item["gene_id"] for item in selected_ranked[len(heat_items) :]]
+            capped_columns = [
+                f"{inst['slug']}:{inst['method_key']}"
+                for inst in inferential_instances[len(heat_instances) :]
+            ]
+            for gid in capped_gene_ids:
+                if gid not in visuals_info["heatmaps"]["capped_ids"]:
+                    visuals_info["heatmaps"]["capped_ids"].append(gid)
+            if capped_columns:
+                visuals_info["heatmaps"]["truncated_columns"][heat_sheet] = capped_columns
+        else:
+            _write_table(
+                heat_ws,
+                ["gene_id", "symbol", "status"],
+                [["NA", "NA", "NA: no inferential log2FC heatmap data (empty or cap=0)"]],
+                fmt,
+            )
+            legend_start = 3
+            _write_legend_rows(
+                heat_ws,
+                fmt,
+                legend_start,
+                [
+                    [
+                        "legend",
+                        "log2FC_color_scale",
+                        "min=-max_abs_log2FC (#1D88EA); mid=0 (#FFFFFF); "
+                        "max=+max_abs_log2FC (#E26500); scale symmetric around 0",
+                    ],
+                    [
+                        "legend",
+                        "log2FC_na_policy",
+                        "NA cells have no colour and are never zero-filled",
+                    ],
+                ],
+            )
+            visuals_info["heatmaps"]["rows_written"][heat_sheet] = 0
+            visuals_info["heatmaps"]["columns_written"][heat_sheet] = 0
+            if selected_ranked:
+                for item in selected_ranked:
+                    if item["gene_id"] not in visuals_info["heatmaps"]["capped_ids"]:
+                        visuals_info["heatmaps"]["capped_ids"].append(item["gene_id"])
+            if inferential_instances:
+                visuals_info["heatmaps"]["truncated_columns"][heat_sheet] = [
+                    f"{inst['slug']}:{inst['method_key']}" for inst in inferential_instances
+                ]
+
     # CPM / log2CPM profiles across models for selected top genes
     profile_source = "significance_ranking"
     selected_profile_genes = [item["gene_id"] for item in selected_ranked]
-    if not selected_profile_genes and descriptive:
+    if selection.get("restrict_to_include"):
+        expr_gene_union = set()
+        for a in expr_models:
+            expr_gene_union.update(a["expression"].get("genes") or [])
+        included_available = [
+            gid
+            for gid in selection.get("include_ids") or []
+            if gid in expr_gene_union and gid not in selection["exclude_set"]
+        ]
+        selected_profile_genes = included_available[:profile_limit]
+        if len(included_available) > len(selected_profile_genes):
+            extra_capped = included_available[len(selected_profile_genes) :]
+            for sheet_key in ("CPM_profiles", "log2CPM_profiles"):
+                capped_by_sheet.setdefault(sheet_key, []).extend(extra_capped)
+        profile_source = (
+            "custom_gene_selection (include_genes/gene_order_file include rows; "
+            "includes selected genes present in expression matrices)"
+        )
+    elif not selected_profile_genes and descriptive:
         # Explicit fallback selection for descriptive-only/no inferential models.
         best = {}
         for inst in descriptive:
@@ -1976,7 +3105,6 @@ def write_joint_workbook(
         ordered = sorted(best.items(), key=lambda kv: (-kv[1][0][0], kv[0]))
         selected_profile_genes = [gid for gid, _ in ordered[:profile_limit]]
         profile_source = "descriptive_only_top_abs_log2FC (not significance ranking)"
-    expr_models = [a for a in analyses if a["expression"].get("status", "").startswith("ok")]
     profile_headers = ["gene_id", "symbol"]
     cpm_headers = ["gene_id", "symbol"]
     profile_columns = []
@@ -1991,7 +3119,7 @@ def write_joint_workbook(
     symbol_lookup = {}
     for item in ranked:
         symbol_lookup[item["gene_id"]] = item["symbol"]
-    for inst in descriptive:
+    for inst in list(inferential_instances) + list(descriptive):
         for rec in inst["table"]["rows"]:
             gid = rec["_gene_id"]
             if gid not in symbol_lookup:
@@ -2025,6 +3153,203 @@ def write_joint_workbook(
                 max_log = max(max_log, float(v))
     for ci in range(2, len(profile_headers)):
         _add_logcpm_bar(logcpm_ws, ci, 1, len(log_rows), max_value=max(9.0, max_log))
+
+    # Optional compact joint log2CPM micro-heatmap (off by default)
+    if visuals_info.get("enabled"):
+        heat_sheet = COMPACT_LOG2CPM_HEATMAP_SHEET
+        heat_ws = wb.add_worksheet(heat_sheet)
+        visuals_info["heatmaps"]["sheets"].append(heat_sheet)
+        cap_rows = int(options.get("compact_visuals_max_rows", 0))
+        cap_cols = int(options.get("compact_visuals_max_columns", 0))
+        heat_profile_rows = log_rows[:cap_rows] if cap_rows > 0 else []
+        n_profile_cols = max(0, len(profile_headers) - 2)
+        heat_col_count = min(n_profile_cols, cap_cols) if cap_cols > 0 else 0
+        if heat_profile_rows and heat_col_count > 0:
+            heat_headers = ["gene_id", "symbol"] + profile_headers[2 : 2 + heat_col_count]
+            heat_rows = []
+            max_observed = 0.0
+            for row in heat_profile_rows:
+                vals = row[2 : 2 + heat_col_count]
+                for v in vals:
+                    if isinstance(v, (int, float)) and math.isfinite(float(v)):
+                        max_observed = max(max_observed, float(v))
+                heat_rows.append([row[0], row[1]] + list(vals))
+            _write_table(heat_ws, heat_headers, heat_rows, fmt)
+            _add_range_color_scale(
+                heat_ws,
+                1,
+                2,
+                len(heat_rows),
+                len(heat_headers) - 1,
+                min_value=0,
+                mid_value=50,
+                max_value=max(1.0, max_observed),
+                min_color=COLOR_LOG2CPM_MIN,
+                mid_color=COLOR_LOG2CPM_MID,
+                max_color=COLOR_LOG2CPM_MAX,
+                mid_type="percentile",
+                max_type="max",
+            )
+            legend_start = len(heat_rows) + 3
+            _write_legend_rows(
+                heat_ws,
+                fmt,
+                legend_start,
+                [
+                    [
+                        "legend",
+                        "log2CPM_color_scale",
+                        "min=0 (#FFFFFF); mid=percentile 50 (#FFE08D); max=max observed (#F4B400)",
+                    ],
+                    [
+                        "legend",
+                        "log2CPM_na_policy",
+                        "NA cells have no colour and are never zero-filled",
+                    ],
+                    [
+                        "legend",
+                        "safeguard",
+                        f"rows capped at compact_visuals_max_rows={cap_rows}; "
+                        f"columns capped at compact_visuals_max_columns={cap_cols}",
+                    ],
+                ],
+            )
+            visuals_info["heatmaps"]["rows_written"][heat_sheet] = len(heat_rows)
+            visuals_info["heatmaps"]["columns_written"][heat_sheet] = heat_col_count
+            capped_gene_ids = [row[0] for row in log_rows[len(heat_profile_rows) :]]
+            if capped_gene_ids:
+                for gid in capped_gene_ids:
+                    if gid not in visuals_info["heatmaps"]["capped_ids"]:
+                        visuals_info["heatmaps"]["capped_ids"].append(gid)
+            profile_col_labels = profile_headers[2:]
+            if len(profile_col_labels) > heat_col_count:
+                visuals_info["heatmaps"]["truncated_columns"][heat_sheet] = profile_col_labels[
+                    heat_col_count:
+                ]
+        else:
+            _write_table(
+                heat_ws,
+                ["gene_id", "symbol", "status"],
+                [["NA", "NA", "NA: no log2CPM profile heatmap data (empty or cap=0)"]],
+                fmt,
+            )
+            legend_start = 3
+            _write_legend_rows(
+                heat_ws,
+                fmt,
+                legend_start,
+                [
+                    [
+                        "legend",
+                        "log2CPM_color_scale",
+                        "min=0 (#FFFFFF); mid=percentile 50 (#FFE08D); max=max observed (#F4B400)",
+                    ],
+                    [
+                        "legend",
+                        "log2CPM_na_policy",
+                        "NA cells have no colour and are never zero-filled",
+                    ],
+                ],
+            )
+            visuals_info["heatmaps"]["rows_written"][heat_sheet] = 0
+            visuals_info["heatmaps"]["columns_written"][heat_sheet] = 0
+            if log_rows:
+                for row in log_rows:
+                    if row[0] not in visuals_info["heatmaps"]["capped_ids"]:
+                        visuals_info["heatmaps"]["capped_ids"].append(row[0])
+            if len(profile_headers) > 2:
+                visuals_info["heatmaps"]["truncated_columns"][heat_sheet] = list(
+                    profile_headers[2:]
+                )
+
+    # Optional descriptive group-summary expression sheets (opt-in via group_column)
+    if group_column:
+        cpm_group_ws = wb.add_worksheet(JOINT_GROUP_CPM_SHEET)
+        log_group_ws = wb.add_worksheet(JOINT_GROUP_LOG2CPM_SHEET)
+        joint_cpm_headers = [
+            "model",
+            "slug",
+            "gene_id",
+            "symbol",
+            "group",
+            "group_size",
+            "n_non_missing",
+            "mean_CPM",
+            "median_CPM",
+        ]
+        joint_log_headers = [
+            "model",
+            "slug",
+            "gene_id",
+            "symbol",
+            "group",
+            "group_size",
+            "n_non_missing",
+            "mean_log2CPM",
+            "median_log2CPM",
+        ]
+        joint_cpm_rows = []
+        joint_log_rows = []
+        group_status = "unavailable"
+        group_reason = "no expression CPM matrices available"
+        if group_models:
+            group_status = "ok"
+            group_reason = None
+            for a in expr_models:
+                payload = group_models.get(a["slug"])
+                if not payload:
+                    continue
+                info = payload["info"]
+                if not selected_profile_genes:
+                    continue
+                cpm_part, log_part = summarize_gene_groups(
+                    a["expression"], selected_profile_genes, info
+                )
+                for row in cpm_part:
+                    gid = row[0]
+                    joint_cpm_rows.append(
+                        [a["name"], a["slug"], gid, symbol_lookup.get(gid)] + row[1:]
+                    )
+                for row in log_part:
+                    gid = row[0]
+                    joint_log_rows.append(
+                        [a["name"], a["slug"], gid, symbol_lookup.get(gid)] + row[1:]
+                    )
+        if joint_cpm_rows or (group_status == "ok" and selected_profile_genes):
+            _write_table(cpm_group_ws, joint_cpm_headers, joint_cpm_rows, fmt)
+            _write_table(log_group_ws, joint_log_headers, joint_log_rows, fmt)
+        else:
+            note = (
+                f"NA: {group_reason}"
+                if group_reason
+                else "NA: no selected genes for group summaries"
+            )
+            _write_table(
+                cpm_group_ws,
+                ["model", "slug", "gene_id", "status"],
+                [["NA", "NA", "NA", note]],
+                fmt,
+            )
+            _write_table(
+                log_group_ws,
+                ["model", "slug", "gene_id", "status"],
+                [["NA", "NA", "NA", note]],
+                fmt,
+            )
+        joint_group_manifest = _joint_group_summary(
+            group_column,
+            group_models,
+            status=group_status,
+            reason=group_reason,
+            rows_written={
+                JOINT_GROUP_CPM_SHEET: len(joint_cpm_rows),
+                JOINT_GROUP_LOG2CPM_SHEET: len(joint_log_rows),
+            },
+            sheets=[JOINT_GROUP_CPM_SHEET, JOINT_GROUP_LOG2CPM_SHEET],
+        )
+    else:
+        joint_group_manifest = group_summary_manifest(configured=False, group_column=None)
+    visuals_info = _finalize_compact_visuals(visuals_info, warnings)
 
     # Sample metadata
     sample_ws = wb.add_worksheet("Sample_metadata")
@@ -2065,33 +3390,14 @@ def write_joint_workbook(
                 f"max_formatted_cells={formatted_budget}",
             }
         )
-        vals = [
-            "warning",
-            "formatted_cells_truncated",
-            warnings[-1]["message"],
-            "info",
-            "de_excel.py",
-        ]
-        for ci, val in enumerate(vals):
-            _write_cell(summary_ws, len(summary_rows) + 1, ci, val, fmt)
-        summary_ws.autofilter(0, 0, len(summary_rows) + 1, 4)
+    selection_report, _sel_generated_final, _sel_all_final = build_selection_report(
+        selection,
+        available_genes=selection_universe,
+        capped_by_sheet=capped_by_sheet,
+    )
+    for w in _sel_all_final:
+        _append_warning(warnings, w)
 
-    # Add top-N statuses and warnings after writing (summary sheet rows already
-    # written; append top statuses + final warnings explicitly).
-    append_row = len(summary_rows) + (2 if formatted_truncated else 1)
-    for meta in top_meta:
-        vals = [
-            "top_n",
-            meta["sheet_name"],
-            f"requested={meta['requested_top_n']}; effective_limit={meta['effective_limit']}; "
-            f"n_passing={meta['n_passing']}; rows_written={meta['rows_written']}; "
-            f"truncated={meta['truncated']}",
-            meta["status"],
-            "de_excel.py",
-        ]
-        for ci, val in enumerate(vals):
-            _write_cell(summary_ws, append_row, ci, val, fmt)
-        append_row += 1
     truncated_sheets = []
     if options.get("max_genes") is not None:
         truncated_sheets.extend(
@@ -2135,6 +3441,83 @@ def write_joint_workbook(
             "truncated": bool(formatted_truncated),
         },
     }
+
+    # Add warnings/top-N statuses/selection/visual details after writing
+    # (the Summary sheet itself was created first to keep it as sheet 1).
+    append_row = len(summary_rows) + 1
+    appended_warning_keys = set(initial_warning_keys)
+    for w in warnings:
+        if not isinstance(w, dict):
+            continue
+        key = (w.get("code"), w.get("message"))
+        if key in appended_warning_keys:
+            continue
+        appended_warning_keys.add(key)
+        vals = [
+            "warning",
+            w.get("code"),
+            w.get("message"),
+            w.get("severity", "warning"),
+            "de_excel.py",
+        ]
+        for ci, val in enumerate(vals):
+            _write_cell(summary_ws, append_row, ci, val, fmt)
+        append_row += 1
+    for meta in top_meta:
+        vals = [
+            "top_n",
+            meta["sheet_name"],
+            f"requested={meta['requested_top_n']}; effective_limit={meta['effective_limit']}; "
+            f"n_passing={meta['n_passing']}; rows_written={meta['rows_written']}; "
+            f"truncated={meta['truncated']}",
+            meta["status"],
+            "de_excel.py",
+        ]
+        for ci, val in enumerate(vals):
+            _write_cell(summary_ws, append_row, ci, val, fmt)
+        append_row += 1
+    if selection.get("configured"):
+        for key, value, status in (
+            (
+                "capped_ids",
+                selection_report.get("capped_ids"),
+                "capped" if selection_report.get("capped_ids") else "none",
+            ),
+            ("capped_by_sheet", selection_report.get("capped_by_sheet"), ""),
+            ("applied_counts", selection_report.get("applied"), ""),
+        ):
+            vals = ["gene_selection", key, _format_value_for_summary(value), status, "de_excel.py"]
+            for ci, val in enumerate(vals):
+                _write_cell(summary_ws, append_row, ci, val, fmt)
+            append_row += 1
+    if group_column:
+        vals = [
+            "group_summary",
+            "rows_written",
+            _format_value_for_summary(joint_group_manifest.get("rows_written")),
+            joint_group_manifest.get("status") or "",
+            "de_excel.py",
+        ]
+        for ci, val in enumerate(vals):
+            _write_cell(summary_ws, append_row, ci, val, fmt)
+        append_row += 1
+    if visuals_info.get("enabled"):
+        vals = [
+            "compact_visuals",
+            "results",
+            _format_value_for_summary(
+                {
+                    "sparklines": visuals_info.get("sparklines"),
+                    "heatmaps": visuals_info.get("heatmaps"),
+                    "truncated": visuals_info.get("truncated"),
+                }
+            ),
+            "truncated" if visuals_info.get("truncated") else "ok",
+            "de_excel.py",
+        ]
+        for ci, val in enumerate(vals):
+            _write_cell(summary_ws, append_row, ci, val, fmt)
+        append_row += 1
     limits_vals = [
         "limits",
         "truncation_summary",
@@ -2242,7 +3625,12 @@ def write_joint_workbook(
             "limit": profile_limit,
             "n_models_with_cpm": len(expr_models),
             "n_columns": len(profile_headers) - 2,
+            "gene_selection_configured": bool(selection.get("configured")),
+            "custom_order": bool(selection.get("custom_order")),
         },
+        "gene_selection": selection_report,
+        "group_summary": joint_group_manifest,
+        "compact_visuals": visuals_info,
         "log2cpm_definition": LOG2CPM_DEFINITION,
         "legacy_cpm_fallback_models": [
             a["slug"] for a in analyses if a["expression"].get("legacy_fallback")
@@ -2286,6 +3674,7 @@ def write_joint_workbook(
                 str(results_dir / "models" / a["slug"] / "de_excel" / workbook_name)
                 for a in analyses
             ],
+            "selection_files": selection_files_provenance(selection),
         },
     }
     write_json_atomic(manifest_path, manifest)

@@ -173,7 +173,14 @@ reports`).
   `lfc_threshold` (1.0), `max_genes`/`max_models` (необязательные лимиты для
   контроля размера файла, `null` = без лимита), `max_formatted_cells` (35000 —
   лимит per-cell data bars). Фактические значения, ранжирование, обрезки и
-  provenance пишутся в `Summary` и `de_excel.manifest.json`;
+  provenance пишутся в `Summary` и `de_excel.manifest.json`; с issue #86 также
+  доступны `include_genes`/`exclude_genes`/`gene_order_file` (кастомный
+  отбор/порядок генов с SHA-256 provenance и отчётом unmatched/excluded/capped
+  ID), `group_column` (дескриптивные групповые mean/median CPM/log2CPM без
+  p-value, явная NA-политика) и выключенные по умолчанию `compact_visuals`
+  (sparklines/микро-heatmap с документированными шкалами и лимитами
+  `compact_visuals_max_rows`/`compact_visuals_max_columns`; см.
+  [docs/de_excel.md](../de_excel.md));
 - `cross_model` — необязательные пороги/опции межмодельного шага:
   `padj_threshold` (0.05), `lfc_threshold` (1.0), `top_genes` (50),
   `max_intersections` (20), `min_common_genes` (10), `similarity_method`

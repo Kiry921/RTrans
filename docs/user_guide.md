@@ -586,8 +586,8 @@ Key steps at a glance:
   Agreement is **not independent validation** (RU: «согласие методов не
   является независимой валидацией»): all methods reuse the same counts,
   samples and design.
-- **`de_excel` (issue #27):** pure Python/xlsxwriter workbooks per model and
-  jointly across models (`de_excel_all`, `de_excel_joint_all`). Per-model
+- **`de_excel` (issues #27/#86):** pure Python/xlsxwriter workbooks per model
+  and jointly across models (`de_excel_all`, `de_excel_joint_all`). Per-model
   sheets include Summary, Methods, DE tables, Expression_CPM/log2CPM and
   Sample_metadata; the joint workbook includes Top-N sheets (configured by
   `de_excel.top_n`, default 5000/1000/100/50), Excluded_genes, separate
@@ -597,6 +597,11 @@ Key steps at a glance:
   methods only; two-sample descriptive models are explicitly
   `descriptive; no p-values` and never ranked. Missing values are explicit
   `NA`; limits/truncations and provenance are written to Summary/manifests.
+  Optional `include_genes`/`exclude_genes`/`gene_order_file` custom selection
+  and ordering, `group_column` descriptive group mean/median CPM/log2CPM sheets
+  (no p-values, explicit NA policy) and off-by-default `compact_visuals`
+  sparklines/micro-heatmaps with documented scales and safeguards are described
+  in [docs/de_excel.md](de_excel.md).
 - **`cross_model` (issue #17):** study-wide summary over active
   `modern_de.manifest.json` models. Inferential and descriptive models are
   kept separate; outputs include effect/geneset matrices, significant gene

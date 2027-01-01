@@ -728,6 +728,8 @@ def _validate_de_excel_config(config):
     allowed = {
         "top_n", "padj_threshold", "lfc_threshold", "max_genes",
         "max_models", "max_formatted_cells",
+        "include_genes", "exclude_genes", "gene_order_file", "group_column",
+        "compact_visuals", "compact_visuals_max_rows", "compact_visuals_max_columns",
     }
     for key in section:
         if key not in allowed:
@@ -770,6 +772,48 @@ def _validate_de_excel_config(config):
         val = section["max_formatted_cells"]
         if isinstance(val, bool) or not isinstance(val, int) or val < 0:
             errors.append("`de_excel.max_formatted_cells` must be an integer >= 0")
+    normalized_lists = {}
+    for key in ("include_genes", "exclude_genes"):
+        if key not in section:
+            continue
+        val = section[key]
+        if not isinstance(val, list):
+            errors.append(f"`de_excel.{key}` must be a list of non-empty gene ID strings")
+            continue
+        seen = set()
+        cleaned = []
+        for item in val:
+            if not isinstance(item, str) or not item.strip():
+                errors.append(f"`de_excel.{key}` must contain non-empty gene ID strings")
+                break
+            gid = item.strip()
+            if gid in seen:
+                errors.append(f"`de_excel.{key}` contains duplicate gene ID {gid!r}")
+                break
+            seen.add(gid)
+            cleaned.append(gid)
+        normalized_lists[key] = set(cleaned)
+    overlap = sorted(
+        normalized_lists.get("include_genes", set())
+        & normalized_lists.get("exclude_genes", set())
+    )
+    if overlap:
+        errors.append(
+            "`de_excel.include_genes` and `de_excel.exclude_genes` conflict for "
+            f"gene ID(s): {', '.join(overlap)}"
+        )
+    for key in ("gene_order_file", "group_column"):
+        if key in section and section[key] is not None:
+            val = section[key]
+            if not isinstance(val, str) or not val.strip():
+                errors.append(f"`de_excel.{key}` must be a non-empty string or null")
+    if "compact_visuals" in section and not isinstance(section["compact_visuals"], bool):
+        errors.append("`de_excel.compact_visuals` must be a boolean")
+    for key in ("compact_visuals_max_rows", "compact_visuals_max_columns"):
+        if key in section:
+            val = section[key]
+            if isinstance(val, bool) or not isinstance(val, int) or val < 0:
+                errors.append(f"`de_excel.{key}` must be an integer >= 0")
     return errors
 
 

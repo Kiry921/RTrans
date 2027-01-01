@@ -62,6 +62,12 @@ class DeExcelPlanTests(unittest.TestCase):
         self.assertEqual(plan["dependencies"]["de_excel"], ["modern_de"])
         self.assertIn("de_excel", plan["enabled_steps"])
         self.assertEqual(plan["inputs"]["de_excel"], {"top_n": [10, 5], "padj_threshold": 0.1})
+        cfg_order = base_cfg(
+            de_excel={"gene_order_file": "selection.tsv", "include_genes": ["G1"]}
+        )
+        plan_order = build_analysis_plan(cfg_order, ROOT)
+        self.assertIn("selection.tsv", plan_order["steps"]["de_excel"]["inputs"])
+        self.assertIn("selection.tsv", plan_order["inputs"]["de_excel"]["gene_order_file"])
         self.assertIn("models/m1/de_excel/de_excel.manifest.json", st["results_outputs"])
         self.assertIn("models/m1/de_excel/de_excel.xlsx", st["results_outputs"])
         self.assertIn("de_excel/de_excel.manifest.json", st["results_outputs"])
@@ -135,13 +141,25 @@ class DeExcelConfigTests(unittest.TestCase):
         )
         self.assertIn("de_excel: {type: boolean}", schema)
         for needle in ("top_n:", "padj_threshold:", "lfc_threshold:",
-                       "max_genes:", "max_models:", "max_formatted_cells:"):
+                       "max_genes:", "max_models:", "max_formatted_cells:",
+                       "include_genes:", "exclude_genes:", "gene_order_file:",
+                       "group_column:", "compact_visuals:",
+                       "compact_visuals_max_rows:", "compact_visuals_max_columns:"):
             self.assertIn(needle, schema)
         cfg_text = (ROOT / "config" / "config.yaml").read_text(encoding="utf-8")
         self.assertIn("de_excel: true", cfg_text)
         self.assertIn("de_excel:", cfg_text)
         self.assertIn("top_n:", cfg_text)
         self.assertIn("de_excel_config", self._report_checks(self.base_cfg))
+        docs_page = ROOT / "docs" / "de_excel.md"
+        self.assertTrue(docs_page.is_file())
+        docs_text = docs_page.read_text(encoding="utf-8")
+        for needle in ("include_genes", "exclude_genes", "gene_order_file",
+                       "group_column", "compact_visuals", "compact_visuals_max_rows",
+                       "compact_visuals_max_columns"):
+            self.assertIn(needle, docs_text)
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn("docs/de_excel.md", readme)
 
     def _report_checks(self, cfg):
         report = validate_workflow_config(copy.deepcopy(cfg), ROOT)
@@ -156,6 +174,13 @@ class DeExcelConfigTests(unittest.TestCase):
             "max_genes": 200,
             "max_models": 5,
             "max_formatted_cells": 1000,
+            "include_genes": ["G1", "G2"],
+            "exclude_genes": ["G3"],
+            "gene_order_file": "selection.tsv",
+            "group_column": "Condition",
+            "compact_visuals": True,
+            "compact_visuals_max_rows": 50,
+            "compact_visuals_max_columns": 20,
         }
         validate_workflow_config(cfg, ROOT)
         cfg["de_excel"] = {"top_n": [10], "max_genes": None, "max_models": None}
@@ -184,6 +209,19 @@ class DeExcelConfigTests(unittest.TestCase):
             ("max_genes_float", {"max_genes": 2.5}, "max_genes"),
             ("max_models_zero", {"max_models": 0}, "max_models"),
             ("max_cells_neg", {"max_formatted_cells": -1}, "max_formatted_cells"),
+            ("include_dup", {"include_genes": ["G1", "G1"]}, "duplicate"),
+            ("exclude_non_str", {"exclude_genes": [1]}, "exclude_genes"),
+            ("include_empty", {"include_genes": [""]}, "include_genes"),
+            ("include_not_list", {"include_genes": "G1,G2"}, "include_genes"),
+            ("include_exclude_conflict",
+             {"include_genes": ["G1"], "exclude_genes": ["G1"]}, "conflict"),
+            ("order_file_empty", {"gene_order_file": ""}, "gene_order_file"),
+            ("group_column_empty", {"group_column": "  "}, "group_column"),
+            ("compact_visuals_str", {"compact_visuals": "yes"}, "compact_visuals"),
+            ("compact_rows_neg", {"compact_visuals_max_rows": -1},
+             "compact_visuals_max_rows"),
+            ("compact_cols_bool", {"compact_visuals_max_columns": True},
+             "compact_visuals_max_columns"),
         ]
         for label, value, needle in invalid_cases:
             with self.subTest(case=label):
@@ -191,7 +229,11 @@ class DeExcelConfigTests(unittest.TestCase):
                 cfg["de_excel"] = value
                 with self.assertRaises(ValueError) as ctx:
                     validate_workflow_config(cfg, ROOT)
-                self.assertIn(needle, str(ctx.exception))
+                msg = str(ctx.exception).lower()
+                if needle == "duplicate":
+                    self.assertTrue("duplicate" in msg or "non-unique" in msg, msg)
+                else:
+                    self.assertIn(needle.lower(), msg)
 
     def test_converter_writes_de_excel_defaults_and_plan(self):
         with tempfile.TemporaryDirectory() as td:
@@ -237,6 +279,8 @@ class DeExcelWiringTests(unittest.TestCase):
             "def de_excel_joint_targets():",
             "def de_excel_inputs(wildcards):",
             "def de_excel_joint_inputs(wildcards=None):",
+            "def de_excel_selection_inputs():",
+            "gene_order_file",
             'config.get("de_excel", {})',
             'if key in ("modern", "enrichplot", "de_comparison", "de_excel"):',
             "de_excel_targets()",

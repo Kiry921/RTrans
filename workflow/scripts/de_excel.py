@@ -25,7 +25,10 @@ from de_excel_lib.constants import (  # noqa: E402,F401
     COLOR_P_MID,
     COLOR_P_MIN,
     COLOR_UP,
+    COMPACT_VISUALS_POLICY,
     CPM_SOURCE_POLICY,
+    DEFAULT_COMPACT_VISUALS_MAX_COLUMNS,
+    DEFAULT_COMPACT_VISUALS_MAX_ROWS,
     DEFAULT_LFC_THRESHOLD,
     DEFAULT_MAX_FORMATTED_CELLS,
     DEFAULT_PADJ_THRESHOLD,
@@ -33,6 +36,8 @@ from de_excel_lib.constants import (  # noqa: E402,F401
     DESCRIPTIVE_NOTE,
     DIRECTION_POLICY,
     FIXED_WORKBOOK_CREATED,
+    GENE_SELECTION_POLICY,
+    GROUP_SUMMARY_POLICY,
     LOG2CPM_DEFINITION,
     MANIFEST_FILENAME,
     MISSING_TOKENS,
@@ -77,6 +82,22 @@ from de_excel_lib.tables import (  # noqa: E402,F401
     read_samples_table,
     row_has_valid_inferential_stats,
     row_is_significant,
+)
+
+from de_excel_lib.selection import (  # noqa: E402,F401
+    GeneSelectionError,
+    build_selection_report,
+    load_gene_selection,
+    selection_filter_rows,
+    selection_files_provenance,
+    selection_select_genes,
+    selection_select_items,
+)
+
+from de_excel_lib.groups import (  # noqa: E402,F401
+    group_summary_manifest,
+    resolve_sample_groups,
+    summarize_gene_groups,
 )
 
 from de_excel_lib.analysis import (  # noqa: E402,F401

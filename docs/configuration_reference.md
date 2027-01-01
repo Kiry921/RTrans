@@ -1879,6 +1879,54 @@ Root schema constraints:
 - **Constraints:** minimum: `0`
 - **Description:** Cap on per-cell direction-aware log2FC data-bar conditional formats (prevents workbook bloat); truncation is recorded explicitly.
 
+#### `de_excel.include_genes`
+
+- **Type:** `array`
+- **Default:** `[]`
+- **Constraints:** uniqueItems: true
+- **Description:** Optional custom gene selection (issue #86): restrict gene-level sheets (per-model DE and expression sheets; joint Top-N/LogFC/Padj/profiles/ descriptive/Excluded_genes and group summaries) to these gene IDs. Listed genes are ordered by their include_genes order; unmatched, excluded and capped IDs are recorded in the manifest. Invalid or duplicate IDs are rejected; omission preserves default behavior.
+- **Array items:** `string`
+
+#### `de_excel.exclude_genes`
+
+- **Type:** `array`
+- **Default:** `[]`
+- **Constraints:** uniqueItems: true
+- **Description:** Optional custom gene exclusion list (issue #86): listed gene IDs are removed from gene-level sheets in both per-model and joint workbooks; must not overlap include_genes. Invalid or duplicate IDs are rejected.
+- **Array items:** `string`
+
+#### `de_excel.gene_order_file`
+
+- **Type:** `string` | `null`
+- **Constraints:** minLength: `1`
+- **Description:** Optional TSV/CSV selection/order file (relative to the project root unless absolute) with an explicit `gene_id` column and optional `action` (include/exclude; default include when column absent) and `order` (positive unique integer; row order used when column absent) columns. Include rows restrict sheets and define custom row order; exclude-only files remove genes. Duplicate/conflicting/invalid gene IDs raise explicit errors; the file path, SHA-256 and row counts are recorded in manifest provenance.
+
+#### `de_excel.group_column`
+
+- **Type:** `string` | `null`
+- **Constraints:** minLength: `1`
+- **Description:** Optional sample-metadata column used for descriptive group-summary expression sheets (issue #86): per selected gene and group reports group_size, n_non_missing, mean/median CPM and mean/median log2CPM with explicit NA policy, no p-values or significance tests. Missing column/metadata or no grouped samples raise explicit errors; samples with missing group labels are excluded and reported. Default null keeps per-sample expression sheets only.
+
+#### `de_excel.compact_visuals`
+
+- **Type:** `boolean`
+- **Default:** `false`
+- **Description:** Optional compact visuals (issue #86; off by default): inline sparklines over samples in per-model expression sheets and over models/methods in the joint LogFC_inferential sheet, plus small colour-scale micro-heatmaps for log2CPM/log2FC with documented scales and legends. Existing sheets/columns are unchanged when false.
+
+#### `de_excel.compact_visuals_max_rows`
+
+- **Type:** `integer`
+- **Default:** `100`
+- **Constraints:** minimum: `0`
+- **Description:** Optional safeguard for compact_visuals: maximum data rows receiving sparklines/heatmap rows (0 disables the capped visuals); capped IDs and truncation are recorded in the manifest/summary.
+
+#### `de_excel.compact_visuals_max_columns`
+
+- **Type:** `integer`
+- **Default:** `50`
+- **Constraints:** minimum: `0`
+- **Description:** Optional safeguard for compact_visuals: maximum heatmap columns (0 disables heatmap columns); truncated column labels are recorded in the manifest/summary.
+
 ### `survival`
 
 - **Required:** no
