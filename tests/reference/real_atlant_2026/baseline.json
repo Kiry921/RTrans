@@ -625,12 +625,12 @@
     },
     {
       "path": "overview/overview.manifest.json",
-      "sha256": "fe0b024c98e2b48aeda03b657135358d486f6e3665a4105ff6f91b4e2a8ded5c",
-      "size": 110799
+      "sha256": "905256c39efb1204760ff2f736243b2f05cb150f5ed22cac04b556db285d5f4c",
+      "size": 110859
     },
     {
       "path": "publication/publication.manifest.json",
-      "sha256": "e2a2b2c1835f9a229d90693778afc4f7e35debd1aa6f67048ceb435c1981e62c",
+      "sha256": "caa80a0685caf7239bcaed663d554f24a4df7963fe59481b9040b164928641e3",
       "size": 23315
     },
     {
@@ -645,13 +645,13 @@
     },
     {
       "path": "run_manifest.json",
-      "sha256": "390ff6782e29c5cd50ca2785ddf59dd136b3282890e72b027d6fb117100f34d4",
-      "size": 1149808
+      "sha256": "75ed601de9378f614bbb984153c1a07fa6b9099ddac6616b024dd7f087bf7c05",
+      "size": 1153714
     },
     {
       "path": "runs/index.json",
-      "sha256": "7290d82430937dcc3c076d5ef63208b9f66c92a93ef71cab3cb99afd431f8c46",
-      "size": 971
+      "sha256": "e5d8b6daf46b243ab3aec4077d5345c74586f1036f1fd6fc5c3a1113d4cf534e",
+      "size": 1936
     }
   ],
   "models": [
@@ -2872,17 +2872,17 @@
     }
   ],
   "provenance": {
-    "code_commit": "e58799a636329ea1fd8fc41df2494cfeb48ed3dc",
+    "code_commit": "387e75898cea3bac0c121998a210a2ad25b90cf9",
     "config_path": "tests/reference/real_atlant_2026/config.yaml",
     "config_sha256": "158bfe4c1694e727a8a9c3ed243df9254b7cc833cedca80f7b13c7b10e507220",
-    "generated_at_utc": "2027-01-01T18:37:18Z",
+    "generated_at_utc": "2027-01-01T19:00:46Z",
     "server_project_dir": "/local/klimovKA/rtrans_trials/atlant_clean_2026_ref_issue42",
     "workflow_runner": "Snakemake all --cores 16 in clean pinned environment"
   },
   "run_manifest": {
     "analysis_plan_sha256": "8c5c2cf6b657a3c6f4b3cbd1824568cb64681b106f579b25130cf13ff7d141fc",
     "artifact_count": 1375,
-    "experiment_fingerprint": "4375efb9bac151ab9596c46a1cca3451f3eec8c614f65825672f89c217ad3dc1",
+    "experiment_fingerprint": "4c2fafcc43ad3e5643c6a61d0708ad3ce618ced47b89d7c45784611b93429e46",
     "fallback_count": 1,
     "resolved_config_sha256": "1287e64e5e26ad17ece6c223b7d9019e8f7f5dd1205dbbf5c4b10b38db15a374",
     "status": "completed",

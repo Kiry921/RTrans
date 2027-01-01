@@ -9,8 +9,8 @@ server results.
 
 | Field | Previous baseline | Refreshed baseline |
 | --- | --- | --- |
-| Code commit | `b10ec211119d` (analytical run at `5073be5`, formatting/CI follow-up restored consistent lockfile ordering) | `e58799a63632` (analytical run started at `f5f4d84`; run resumed after the `run_manifest` input-mode warning-details fix with no analytical changes) |
-| Generated (UTC) | `2026-12-31T13:25:51Z` | `2027-01-01T18:35:19Z` |
+| Code commit | `b10ec211119d` (analytical run at `5073be5`, formatting/CI follow-up restored consistent lockfile ordering) | `387e75898cea` (analytical run started at `f5f4d84`, resumed after the `run_manifest` input-mode warning-details fix and a formatting-only `overview.py` CI follow-up that reran `overview`/`run_manifest`/`publication`; no analytical changes) |
+| Generated (UTC) | `2026-12-31T13:25:51Z` | `2027-01-01T19:00:46Z` |
 | Config SHA-256 | `158bfe4c...` | unchanged (`tests/reference/real_atlant_2026/config.yaml`) |
 | Lockfile | `workflow/envs/rtrans.lock.linux-64.txt`, 588 packages, SHA-256 `2bf147ac...` | unchanged (588 packages, SHA-256 `2bf147ac...`; edgeR 4.10.7 / limma 3.68.5) |
 | Server project | `/local/klimovKA/rtrans_trials/atlant_clean_2026_ref_issue42` | same path; previous outputs archived as `results_issue81_archive/` and `logs_issue81_archive/` (earlier `*_issue79_archive/`, `*_issue42_archive/` retained) |
@@ -32,9 +32,13 @@ input-mode warning collector passed a duplicate `source` keyword to
 corrected the clusterProfiler parity fixture expectation in
 `tests/test_enrichment_summary.R`; no analytical code changed). Snakemake then
 resumed and completed the remaining 34 steps, writing the final `run_manifest`,
-`publication` outputs and `all` target. The same commit is recorded as
-`provenance.code_commit`; the compact baseline was regenerated with
-`tests/reference/refresh_real_atlant_baseline.py --previous-baseline ...`.
+`publication` outputs and `all` target. A subsequent CI-only formatting check
+required `ruff format` on `workflow/scripts/overview.py` (`387e758`); Snakemake
+reran `overview`, `run_manifest`, `publication` and `all` (4/4 steps in 50s;
+formatting only, no output-content change) and the compact baseline was
+regenerated with `tests/reference/refresh_real_atlant_baseline.py
+--previous-baseline ...`. Commit `387e758` is recorded as
+`provenance.code_commit`.
 
 ## Comparison with the previous baseline
 
@@ -86,7 +90,7 @@ results below):
   expected because new optional-step/input-mode/large-dataset provenance is part
   of the plan/manifest.
 - **Checks:** `check_config` rc 0, `check_results` ok/rc 0, `check_run` ok/rc 0;
-  baseline freshness check is `fresh` for commit `e58799a`.
+  baseline freshness check is `fresh` for commit `387e758`.
 - **Known limitations unchanged:** survival and time-course remain opt-in/not
   run (the reference sample sheet has no explicit event/censoring/numeric time
   columns); paired primary models remain fixed-subject effects (the
