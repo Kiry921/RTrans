@@ -459,20 +459,140 @@ def expected_from_plan(plan):
     return model_steps, top_manifests, reports
 
 
-def expected_from_config(cfg, root=None):
+def expected_from_config(cfg, root=None, return_plan=False):
     """Return (models_steps, top_manifests, reports) expected from cfg.
 
     Uses the shared organism-aware analysis plan, so legacy steps are not
     expected for legacy=false organisms (arabidopsis/custom/...) even when
     their flags are omitted, enrichplot requires modern_de and WGCNA is
     expected for any organism when steps.wgcna and wgcna_groups are set.
+    With return_plan=True a fourth element (the built plan) is returned.
     """
     plan = build_analysis_plan(
         cfg,
         Path(root) if root is not None else REPO_ROOT,
         allow_unresolved_organism=True,
     )
-    return expected_from_plan(plan)
+    result = expected_from_plan(plan)
+    return (*result, plan) if return_plan else result
+
+
+def _validate_large_dataset_block(block, plan_state, label):
+    problems = []
+    if not isinstance(block, dict):
+        problems.append(f"large_dataset: {label} has no large_dataset status block")
+        return problems
+    if bool(block.get("active")) != bool(plan_state.get("active")):
+        problems.append(
+            f"large_dataset: {label} active={block.get('active')} differs from "
+            f"analysis plan active={plan_state.get('active')}"
+        )
+    if block.get("mode") != plan_state.get("mode"):
+        problems.append(
+            f"large_dataset: {label} mode={block.get('mode')!r} differs from "
+            f"analysis plan mode={plan_state.get('mode')!r}"
+        )
+    if block.get("reason_code") != plan_state.get("reason_code"):
+        problems.append(
+            f"large_dataset: {label} reason_code={block.get('reason_code')!r} "
+            f"differs from analysis plan {plan_state.get('reason_code')!r}"
+        )
+    records = block.get("records")
+    if not isinstance(records, list):
+        problems.append(f"large_dataset: {label} records must be a list")
+        return problems
+    for idx, rec in enumerate(records):
+        if not isinstance(rec, dict):
+            problems.append(f"large_dataset: {label} records[{idx}] must be an object")
+            continue
+        for key in (
+            "artifact", "action", "reason_code", "reason",
+            "original", "shown", "omitted",
+        ):
+            if key not in rec:
+                problems.append(
+                    f"large_dataset: {label} records[{idx}] missing field {key!r}"
+                )
+        action = rec.get("action")
+        if action == "downsample" and rec.get("seed") is None:
+            problems.append(
+                f"large_dataset: {label} records[{idx}] downsample requires seed"
+            )
+        original = rec.get("original")
+        shown = rec.get("shown")
+        omitted = rec.get("omitted")
+        if (
+            isinstance(original, int) and isinstance(shown, int)
+            and isinstance(omitted, int) and omitted != max(0, original - shown)
+        ):
+            problems.append(
+                f"large_dataset: {label} records[{idx}] omitted={omitted} != "
+                f"original({original})-shown({shown})"
+            )
+    return problems
+
+
+def check_large_dataset_manifests(results_dir, plan):
+    """Check visible large_dataset status/records in reporting manifests."""
+    problems = []
+    if not isinstance(plan, dict):
+        return problems
+    state = plan.get("large_dataset")
+    if not isinstance(state, dict):
+        return problems
+    configured = bool(state.get("configured"))
+    active = bool(state.get("active"))
+    if not configured and not active:
+        return problems
+    res = Path(results_dir)
+    expected = plan.get("expected_outputs") or {}
+    candidates = []
+    for slug in sorted(expected.get("model_manifests") or {}):
+        rel = ((expected.get("model_manifests") or {}).get(slug) or {}).get("de_excel")
+        if rel and rel not in candidates:
+            candidates.append(rel)
+    for item in expected.get("top_manifests") or []:
+        if not isinstance(item, dict):
+            continue
+        if item.get("step") not in ("de_excel", "dashboard", "overview"):
+            continue
+        rel = item.get("path")
+        if rel and rel not in candidates:
+            candidates.append(rel)
+    checked = 0
+    for rel in candidates:
+        path = res / rel
+        if not path.is_file():
+            continue
+        try:
+            manifest = json.loads(path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            problems.append(f"large_dataset: {rel} cannot parse manifest: {exc}")
+            continue
+        checked += 1
+        problems.extend(
+            _validate_large_dataset_block(manifest.get("large_dataset"), state, rel)
+        )
+    rm_path = res / "run_manifest.json"
+    if rm_path.is_file():
+        try:
+            rm = json.loads(rm_path.read_text(encoding="utf-8"))
+        except Exception:
+            rm = None
+        if isinstance(rm, dict):
+            if "large_dataset" not in rm:
+                problems.append(
+                    "large_dataset: run_manifest.json has no large_dataset status block"
+                )
+            else:
+                checked += 1
+                problems.extend(
+                    _validate_large_dataset_block(
+                        rm.get("large_dataset"), state, "run_manifest.json"
+                    )
+                )
+    return problems
+
 
 
 def main() -> int:
@@ -533,10 +653,13 @@ def main() -> int:
     rows = []
     checked_dirs = set()
     expected_dirs = set()
+    plan_for_checks = None
 
     if cfg is not None:
         try:
-            model_steps, top_manifests, reports = expected_from_config(cfg, root=plan_root)
+            model_steps, top_manifests, reports, plan_for_checks = expected_from_config(
+                cfg, root=plan_root, return_plan=True
+            )
         except ValueError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1
@@ -609,6 +732,25 @@ def main() -> int:
             expected_report_paths.add(rp.resolve())
             total_problems += len(probs)
             rows.append((label, "report", 1 if rp.exists() and rp.stat().st_size > 0 else 0, 0, probs))
+
+    if plan_for_checks is None:
+        plan_path = res / "analysis_plan.json"
+        if plan_path.is_file():
+            try:
+                loaded = json.loads(plan_path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    plan_for_checks = loaded
+            except Exception:
+                plan_for_checks = None
+    if plan_for_checks is not None:
+        ld_state = plan_for_checks.get("large_dataset")
+        ld_probs = check_large_dataset_manifests(res, plan_for_checks)
+        if (
+            isinstance(ld_state, dict)
+            and (ld_state.get("configured") or ld_probs)
+        ):
+            total_problems += len(ld_probs)
+            rows.append(("(large_dataset)", "large_dataset", 0, 0, ld_probs))
 
     models_dir = res / "models"
     if models_dir.exists():

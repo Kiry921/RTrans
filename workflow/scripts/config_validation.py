@@ -74,6 +74,9 @@ from bias_diagnostics_metadata import (
     resolve_transcript_lengths_path as _resolve_bias_transcript_path,
     validate_transcript_lengths_table as _validate_bias_transcript_table,
 )
+from large_dataset import (
+    normalize_large_dataset_config as _normalize_large_dataset_config,
+)
 from step_registry import (
     PRESET_NAMES,
     config_preset,
@@ -956,6 +959,27 @@ def _validate_enrichment_summary_config(config, root):
     )
     errors.extend(norm_errors)
     return errors
+
+def _validate_large_dataset_config(config):
+    """Validate optional `large_dataset:` reporting policy block (issue #90).
+
+    Runs independently of jsonschema so the fallback check rejects the same
+    invalid values with actionable messages (mode, seed, thresholds, caps,
+    consistency of auto mode with thresholds).
+    """
+    if "large_dataset" not in config:
+        return [], "not configured (disabled: mode resolves to never; legacy reporting unchanged)"
+    raw = config.get("large_dataset")
+    cfg, errors = _normalize_large_dataset_config(raw)
+    detail = (
+        f"mode={cfg.get('mode')}; seed={cfg.get('seed')}; "
+        f"thresholds={cfg.get('thresholds')}; caps={cfg.get('caps')}"
+    )
+    if raw is None:
+        detail = "large_dataset is null (disabled: resolves to mode never)"
+    if errors:
+        detail = "invalid large_dataset configuration"
+    return errors, detail
 
 
 def _validate_run_manifest_config(config):
@@ -4231,6 +4255,8 @@ def _effective_design(config, predictor_selection):
         design["peaks_de"] = copy.deepcopy(config.get("peaks_de"))
     if config.get("bias_diagnostics") is not None:
         design["bias_diagnostics"] = copy.deepcopy(config.get("bias_diagnostics"))
+    if config.get("large_dataset") is not None:
+        design["large_dataset"] = copy.deepcopy(config.get("large_dataset"))
     if predictor_selection is not None:
         design["predictors"] = {
             "mode": predictor_selection.get("mode"),
@@ -4298,7 +4324,7 @@ def format_validation_report(report, include_checks=True) -> str:
             "merged_models_config", "advanced_clustering_config", "peaks_de_config",
             "advanced_clustering_subsets", "unwanted_variation_config",
             "unwanted_variation_metadata", "bias_diagnostics_config",
-            "bias_diagnostics_inputs", "preset_config",
+            "bias_diagnostics_inputs", "large_dataset_config", "preset_config",
         }
         if checks:
             lines.append("  checks:")
@@ -4475,6 +4501,14 @@ def validate_workflow_config(
     checks.append({
         "name": "run_manifest_config",
         "status": "failed" if len(errors) > rm_before else "passed",
+    })
+    ld_before = len(errors)
+    ld_errors, ld_detail = _validate_large_dataset_config(config)
+    errors.extend(ld_errors)
+    checks.append({
+        "name": "large_dataset_config",
+        "status": "failed" if len(errors) > ld_before else "passed",
+        "detail": ld_detail,
     })
     cm_before = len(errors)
     errors.extend(_validate_cross_model_config(config))

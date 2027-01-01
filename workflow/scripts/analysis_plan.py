@@ -60,6 +60,11 @@ from bias_diagnostics_metadata import (
     adjustment_enabled as bias_adjustment_enabled,
     resolve_transcript_lengths_path as resolve_bias_transcript_path,
 )
+from large_dataset import (
+    collect_dataset_metrics,
+    policy_table as large_dataset_policy_table,
+    resolve_large_dataset_state,
+)
 from step_registry import (
     ENRICHMENT_DBS,
     LEGACY_GLOBAL_STEPS,
@@ -2639,6 +2644,15 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         "organism/species missing: profile unresolved, legacy defaults assumed"
         if profile.get("unresolved") else None
     )
+    # Explicit large-dataset reporting policy (issue #90): deterministic
+    # activation state/reason/thresholds are recorded in the plan and visible
+    # to every report generator/check; canonical statistics are never changed.
+    large_dataset_metrics = collect_dataset_metrics(root, cfg)
+    large_dataset_state = resolve_large_dataset_state(
+        cfg.get("large_dataset") if "large_dataset" in cfg else None,
+        metrics=large_dataset_metrics,
+    )
+    large_dataset_state["policy_table"] = large_dataset_policy_table()
     plan = {
         "schema_version": PLAN_SCHEMA_VERSION,
         "species": cfg.get("species"),
@@ -2656,6 +2670,7 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         "skip_reasons": {
             sid: skip_reasons[sid] for sid in step_order if sid in skip_reasons
         },
+        "large_dataset": large_dataset_state,
         "inputs": {
             "samples": samples_in,
             "parameters_file": params_in,
@@ -2701,6 +2716,7 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
             "advanced_clustering": copy.deepcopy(cfg.get("advanced_clustering") or {}),
             "unwanted_variation": copy.deepcopy(cfg.get("unwanted_variation") or {}),
             "bias_diagnostics": copy.deepcopy(cfg.get("bias_diagnostics") or {}),
+            "large_dataset": copy.deepcopy(cfg.get("large_dataset") or {}),
         },
         "expected_outputs": {
             "model_manifests": model_manifests,
@@ -2802,6 +2818,17 @@ def plan_report_summary(plan, slug=None):
             ),
             "design": str(paired.get("design") or "auto"),
             "subject_effect": str(paired.get("subject_effect") or "fixed"),
+        }
+    large_dataset = plan.get("large_dataset")
+    if isinstance(large_dataset, dict) and large_dataset:
+        out["large_dataset"] = {
+            key: copy.deepcopy(large_dataset.get(key))
+            for key in (
+                "policy_version", "policy_doc", "activation_rule", "configured",
+                "mode", "active", "reason_code", "reason", "seed", "thresholds",
+                "caps", "metrics", "threshold_checks", "triggered",
+            )
+            if key in large_dataset
         }
     if slug is not None:
         out["model_steps"] = list(

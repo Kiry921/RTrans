@@ -1997,6 +1997,104 @@ def build_run_manifest(root, config=None, results_dir=None, plan=None,
     return context
 
 
+def _collect_large_dataset_info(root_abs, results_abs, plan):
+    """Resolve large_dataset state and aggregate reporting records for provenance."""
+    from large_dataset import (
+        large_dataset_manifest_block,
+        resolve_state_for_reporting,
+    )
+
+    plan = plan if isinstance(plan, dict) else {}
+    config = None
+    config_path = root_abs / "config" / "config.yaml"
+    if config_path.is_file():
+        try:
+            config = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
+        except Exception:
+            config = None
+    if isinstance(plan.get("large_dataset"), dict):
+        state = copy.deepcopy(plan["large_dataset"])
+    else:
+        state = resolve_state_for_reporting(
+            plan=plan, config=config, root=root_abs
+        )
+    expected = plan.get("expected_outputs") or {}
+    candidates = []
+    for slug in sorted((expected.get("model_manifests") or {})):
+        rel = ((expected.get("model_manifests") or {}).get(slug) or {}).get("de_excel")
+        if rel and rel not in candidates:
+            candidates.append(rel)
+    for item in expected.get("top_manifests") or []:
+        if not isinstance(item, dict):
+            continue
+        if item.get("step") not in ("de_excel", "dashboard", "overview"):
+            continue
+        rel = item.get("path")
+        if rel and rel not in candidates:
+            candidates.append(rel)
+    reporting = []
+    aggregate = {
+        "n_records": 0,
+        "by_action": {},
+        "by_reason_code": {},
+        "total_omitted": 0,
+        "artifacts": [],
+    }
+    artifacts = set()
+    for rel in candidates:
+        manifest = _read_json_if_exists(results_abs / rel)
+        if not isinstance(manifest, dict):
+            continue
+        block = manifest.get("large_dataset")
+        if not isinstance(block, dict):
+            continue
+        summary = block.get("summary") if isinstance(block.get("summary"), dict) else {}
+        reporting.append(
+            {
+                "manifest": rel,
+                "step": manifest.get("step"),
+                "scope": manifest.get("scope"),
+                "model": manifest.get("model"),
+                "slug": manifest.get("slug"),
+                "active": bool(block.get("active")),
+                "mode": block.get("mode"),
+                "reason_code": block.get("reason_code"),
+                "n_records": len(block.get("records") or []),
+                "summary": copy.deepcopy(summary),
+            }
+        )
+        aggregate["n_records"] += len(block.get("records") or [])
+        aggregate["total_omitted"] += int(summary.get("total_omitted") or 0)
+        for action, count in (summary.get("by_action") or {}).items():
+            aggregate["by_action"][action] = (
+                aggregate["by_action"].get(action, 0) + int(count or 0)
+            )
+        for reason, count in (summary.get("by_reason_code") or {}).items():
+            aggregate["by_reason_code"][reason] = (
+                aggregate["by_reason_code"].get(reason, 0) + int(count or 0)
+            )
+        for artifact in summary.get("artifacts") or []:
+            artifacts.add(str(artifact))
+    aggregate["by_action"] = {
+        k: aggregate["by_action"][k] for k in sorted(aggregate["by_action"])
+    }
+    aggregate["by_reason_code"] = {
+        k: aggregate["by_reason_code"][k] for k in sorted(aggregate["by_reason_code"])
+    }
+    aggregate["artifacts"] = sorted(artifacts)
+    aggregate["n_reporting_manifests"] = len(reporting)
+    block = large_dataset_manifest_block(
+        state,
+        [],
+        extra={
+            "reporting_manifests": reporting,
+            "reporting_records_total": aggregate["n_records"],
+            "reporting_summary": aggregate,
+        },
+    )
+    return block, state
+
+
 def write_run_manifest(root, config=None, results_dir=None, plan=None,
                        validation_report=None, config_files=None,
                        mode: str = "auto", run_id: str | None = None,
@@ -2023,6 +2121,35 @@ def write_run_manifest(root, config=None, results_dir=None, plan=None,
     warnings = collect_warnings_and_fallbacks(
         root_abs, ctx["config"], ctx["plan"], validation_report, results_abs
     )
+    large_dataset_block, large_dataset_state = _collect_large_dataset_info(
+        root_abs, results_abs, ctx["plan"]
+    )
+    if large_dataset_state.get("configured"):
+        active = bool(large_dataset_state.get("active"))
+        _add_warning(
+            warnings["warnings"],
+            "large_dataset_reporting_active" if active
+            else "large_dataset_reporting_inactive",
+            "large_dataset",
+            (
+                f"large_dataset mode={large_dataset_state.get('mode')} "
+                f"active={active}: {large_dataset_state.get('reason')}; "
+                f"reporting manifests with records="
+                f"{large_dataset_block.get('reporting_summary', {}).get('n_reporting_manifests', 0)}, "
+                f"total records="
+                f"{large_dataset_block.get('reporting_records_total', 0)}"
+            ),
+            severity="info",
+            mode=large_dataset_state.get("mode"),
+            active=active,
+            reason_code=large_dataset_state.get("reason_code"),
+            records=large_dataset_block.get("reporting_records_total", 0),
+        )
+        summary_by_code = {}
+        for entry in warnings["warnings"]:
+            summary_by_code[entry["code"]] = summary_by_code.get(entry["code"], 0) + 1
+        warnings["warnings_by_code"] = summary_by_code
+        warnings["warning_count"] = len(warnings["warnings"])
     reg = register_run(
         results_abs, ctx["fingerprint"], mode=mode, run_id=run_id,
         status=status, now_iso=started_at,
@@ -2229,6 +2356,7 @@ def write_run_manifest(root, config=None, results_dir=None, plan=None,
         "fallbacks": warnings["fallbacks"],
         "fallback_count": warnings["fallback_count"],
         "skip_reasons": warnings["skip_reasons"],
+        "large_dataset": large_dataset_block,
         "merged_models": merged_models_summary,
         "peaks_de": peaks_de_summary,
         "validation": validation_summary,
@@ -2338,6 +2466,8 @@ def validate_run_manifest(payload) -> dict:
         payload["analysis_plan"].get("sha256"), str
     ):
         raise ValueError("Run manifest analysis_plan must record sha256")
+    if "large_dataset" in payload and not isinstance(payload["large_dataset"], dict):
+        raise ValueError("Run manifest large_dataset must be an object")
     if not isinstance(payload["warnings"], list):
         raise ValueError("Run manifest warnings must be a list")
     if not isinstance(payload["fallbacks"], list):

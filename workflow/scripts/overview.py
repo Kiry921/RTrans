@@ -78,6 +78,13 @@ from de_method_registry import (  # noqa: E402
     label_for as _de_method_label,
     priority_map as _de_method_priority_map,
 )
+from large_dataset import (  # noqa: E402
+    large_dataset_manifest_block,
+    make_record,
+    resolve_state_for_reporting,
+    state_is_active,
+    state_is_configured,
+)
 
 OVERVIEW_SCHEMA_VERSION = 1
 OVERVIEW_TEMPLATE_NAME = "overview_template.html"
@@ -647,6 +654,7 @@ class OverviewBuilder:
         self.inputs_read = []
         self.degraded = []
         self.options = None
+        self.large_dataset_state = {}
         self.plan = {}
         self.plan_status = "unavailable"
         self.plan_status_detail = None
@@ -965,6 +973,31 @@ class OverviewBuilder:
             if isinstance(inputs, dict) and "overview" in inputs:
                 raw_opts = inputs.get("overview")
         self.options = normalize_overview_options(raw_opts, self.warnings)
+        self.large_dataset_state = resolve_state_for_reporting(
+            plan=self.plan, config=self.config, root=self.root
+        )
+        if state_is_active(self.large_dataset_state):
+            caps = self.large_dataset_state.get("caps") or {}
+            if isinstance(caps, dict):
+                if isinstance(caps.get("max_findings"), int):
+                    for key in (
+                        "max_gene_findings",
+                        "max_family_findings",
+                        "max_qc_findings",
+                    ):
+                        self.options[key] = min(
+                            int(self.options[key]), int(caps["max_findings"])
+                        )
+                if isinstance(caps.get("max_families_embedded"), int):
+                    self.options["max_families_embedded"] = min(
+                        int(self.options["max_families_embedded"]),
+                        int(caps["max_families_embedded"]),
+                    )
+                if isinstance(caps.get("max_family_members_embedded"), int):
+                    self.options["max_family_members_embedded"] = min(
+                        int(self.options["max_family_members_embedded"]),
+                        int(caps["max_family_members_embedded"]),
+                    )
         self.plan_info = self._build_plan_info()
 
     def _build_plan_info(self):
@@ -5062,6 +5095,16 @@ class OverviewBuilder:
             caveats.append(f"{_R('seg.s574')}{_R('seg.s575')}")
         if self.plan_status != "ok":
             caveats.append(f"{_R('seg.s576')}{_R('seg.s577')}")
+        if state_is_active(self.large_dataset_state):
+            caveats.append(
+                "Large-dataset reporting mode is active ("
+                f"{self.large_dataset_state.get('reason_code')}: "
+                f"{self.large_dataset_state.get('reason')}): findings/family "
+                "payloads are bounded and every downsample/truncation/omission "
+                "is recorded in large_dataset.records and truncation; "
+                "canonical DE/enrichment statistics and statistical tables "
+                "are unchanged."
+            )
         caveats.append(f"{_R('seg.s578')}{_R('seg.s579')}")
         # preserve earlier fallback caveat? avoid exact duplicates
         for c in self.caveats:
@@ -5146,6 +5189,52 @@ class OverviewBuilder:
             )
         return rows
 
+    def _large_dataset_records(self):
+        """Map overview truncation entries to explicit large_dataset records."""
+        if not state_is_active(self.large_dataset_state):
+            return []
+        records = []
+        for key in sorted(self.truncation):
+            if key in ("static_findings_table", "any_truncated"):
+                continue
+            rec = self.truncation.get(key)
+            if not isinstance(rec, dict) or not rec.get("truncated"):
+                continue
+            if key == "families_embedded":
+                artifact = "overview.families_embedded"
+                policy = artifact
+            elif key == "family_members_embedded":
+                artifact = "overview.family_members_embedded"
+                policy = artifact
+            else:
+                artifact = f"overview.findings.{key}"
+                policy = "overview.findings"
+            total = rec.get("total")
+            shown = rec.get("shown", rec.get("embedded"))
+            cap = rec.get("cap", rec.get("cap_per_model"))
+            records.append(
+                make_record(
+                    artifact=artifact,
+                    action="truncate",
+                    reason_code=f"large_dataset_cap_{key}",
+                    reason=(
+                        f"overview {key} capped at {cap} of {total} "
+                        f"(large_dataset reason={self.large_dataset_state.get('reason_code')})"
+                    ),
+                    cap=cap,
+                    original=total,
+                    shown=shown,
+                    omitted=rec.get("omitted"),
+                    policy=policy,
+                    extra={
+                        "category": key,
+                        "full_data_file": rec.get("full_data_file"),
+                        "per_model": rec.get("per_model"),
+                    },
+                )
+            )
+        return records
+
     def _build_payload(self, status, status_detail):
         gd = self.gene_data
         stats = gd.get("stats") or {}
@@ -5169,6 +5258,19 @@ class OverviewBuilder:
         options = dict(self.options)
         limits = dict(options)
         limits["static_findings_table_rows"] = STATIC_MAX_FINDINGS
+        large_dataset_block = None
+        if state_is_active(self.large_dataset_state):
+            large_dataset_block = large_dataset_manifest_block(
+                self.large_dataset_state, self._large_dataset_records()
+            )
+            limits["large_dataset_mode"] = self.large_dataset_state.get("mode")
+            limits["large_dataset_active"] = bool(
+                self.large_dataset_state.get("active")
+            )
+            limits["large_dataset_seed"] = self.large_dataset_state.get("seed")
+            limits["large_dataset_reason_code"] = self.large_dataset_state.get(
+                "reason_code"
+            )
         organism_payload = {
             "profile_key": self.organism.get("profile_key"),
             "code": self.organism.get("code"),
@@ -5277,6 +5379,20 @@ class OverviewBuilder:
             "quality": quality,
             "inputs_read": sorted(set(self.inputs_read)),
         }
+        if large_dataset_block is not None:
+            payload["large_dataset"] = large_dataset_block
+            overview["large_dataset_status"] = {
+                "configured": True,
+                "mode": large_dataset_block.get("mode"),
+                "active": large_dataset_block.get("active"),
+                "reason_code": large_dataset_block.get("reason_code"),
+                "reason": large_dataset_block.get("reason"),
+                "seed": large_dataset_block.get("seed"),
+                "n_records": (large_dataset_block.get("summary") or {}).get(
+                    "n_records", 0
+                ),
+            }
+            quality["large_dataset"] = large_dataset_block
         return payload, limits
 
     # ------------------------------------------------------------------
@@ -5813,6 +5929,17 @@ class OverviewBuilder:
             "limits": limits,
             "options": dict(self.options),
             "truncation": self.truncation,
+            **(
+                {"large_dataset": payload["large_dataset"]}
+                if "large_dataset" in payload else (
+                    {
+                        "large_dataset": large_dataset_manifest_block(
+                            self.large_dataset_state, []
+                        )
+                    }
+                    if state_is_configured(self.large_dataset_state) else {}
+                )
+            ),
             "links": [link["href"] for link in self.links],
             "plan": {
                 "status": self.plan_status,

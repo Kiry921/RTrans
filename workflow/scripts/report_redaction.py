@@ -318,6 +318,7 @@ def normalize_redaction_config(raw=None, *, share=False, redact=False) -> dict:
                 "batch_sensitivity",
                 "unwanted_variation",
                 "bias_diagnostics",
+                "large_dataset",
                 "log_dir",
                 "preset",
             }

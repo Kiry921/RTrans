@@ -32,6 +32,7 @@ __all__ = [
     "LEGACY_MODEL_STEPS",
     "LEGACY_GLOBAL_STEPS",
     "PUBLICATION_STEP_OUTPUTS",
+    "LARGE_DATASET_AFFECTED_STEPS",
     "StepFlagSpec",
     "PresetSpec",
     "TOP_LEVEL_FLAG_SPECS",
@@ -117,6 +118,18 @@ MODERN_DE_STAGE_IDS = (
 )
 LEGACY_MODEL_STEPS = ("de", "heatmaps", "indetails", "kegg_viz")
 LEGACY_GLOBAL_STEPS = ("prepare", "summaries")
+
+# Reporting steps whose display/report artifacts can be bounded by the
+# large_dataset policy (issue #90). Canonical statistical outputs (modern DE,
+# enrichment, counts/CPM matrices, de_excel statistical sheets) are never
+# bounded by this policy. Shared with analysis_plan/check_results/run_manifest.
+LARGE_DATASET_AFFECTED_STEPS = (
+    "de_excel",
+    "dashboard",
+    "overview",
+    "reports",
+    "publication",
+)
 
 PUBLICATION_STEP_OUTPUTS = (
     "publication/publication.manifest.json",

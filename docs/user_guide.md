@@ -993,3 +993,29 @@ modified; optional corrected DE outputs live only in that folder and are
 marked `variant: uvf` (exploratory/adjusted). See
 [unwanted_variation.md](unwanted_variation.md) for assumptions, confounding
 and over-correction risks and its relationship to `batch_sensitivity`.
+
+## 11. Opt-in large-dataset reporting mode (`large_dataset`)
+
+Add an explicit `large_dataset:` block to bound report display artifacts for
+large studies without changing inference. `mode: auto` activates
+deterministically when measured `n_samples`, `n_genes` or count input bytes
+reach configured thresholds (`>=` boundary; threshold `0` disables a
+dimension); `mode: always` forces bounded reporting; `mode: never` (or
+omitting the block) leaves existing reporting unchanged. Resolved state
+(`mode`, `active`, `reason_code`, `reason`, `seed`, `thresholds`, `caps`,
+`metrics`) is recorded in `analysis_plan.json`, per-step manifests,
+`run_manifest.json` and reporting status metadata; no block silently disables
+anything.
+
+When active, the policy only bounds display/rendering artifacts: per-sample
+Excel expression sheets are replaced by descriptive group mean/median sheets
+(`de_excel.group_column`) or a deterministic seeded CPM sample/gene display
+subset; dashboard tables/volcano points/heatmaps/gene-set previews and overview
+findings/family payloads are capped. Seeded downsampling and every
+truncation/omission record include the seed, original vs shown sizes, omitted
+counts/IDs (list bounded with exact total) and policy reason code in manifests
+and visible summaries (Excel `Summary`, dashboard/overview payload/HTML,
+`run_manifest.json`). Canonical counts/CPM matrices, DE inference, enrichment
+statistics and statistical DE tables are guaranteed unchanged. See
+[large_dataset.md](large_dataset.md) for the exact activation boundary, fixed
+policy table per artifact, tuning trade-offs and manifest fields.

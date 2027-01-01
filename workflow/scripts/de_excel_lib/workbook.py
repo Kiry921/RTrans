@@ -7,7 +7,7 @@ import math
 from pathlib import Path
 
 from .analysis import analyze_model
-from .configuration import normalize_options
+from .configuration import load_config, normalize_options
 from .constants import (
     COLOR_CPM_MAX,
     COLOR_CPM_MID,
@@ -57,6 +57,16 @@ from .selection import (
 from .tables import read_samples_table, row_has_valid_inferential_stats, row_is_significant
 
 from de_method_registry import descriptive_keys as _descriptive_keys  # noqa: E402
+from large_dataset import (  # noqa: E402
+    downsample_items,
+    effective_cap,
+    large_dataset_manifest_block,
+    omit_record,
+    resolve_state_for_reporting,
+    state_is_active,
+    state_is_configured,
+    truncate_items,
+)
 
 _DESCRIPTIVE_KEYS = set(_descriptive_keys())
 JOINT_GROUP_CPM_SHEET = "CPM_group_profiles"
@@ -68,6 +78,56 @@ try:
 except ImportError as exc:  # pragma: no cover - dependency error path
     xlsxwriter = None
     _XLSXWRITER_IMPORT_ERROR = exc
+
+
+def _resolve_large_dataset_state(plan, config_path, root):
+    config = None
+    if config_path:
+        try:
+            config = load_config(config_path)
+        except Exception:
+            config = None
+    return resolve_state_for_reporting(plan=plan, config=config, root=root)
+
+
+def _append_large_dataset_summary_rows(summary_ws, fmt, state, records, summary_rows, next_row):
+    """Append explicit large_dataset status/records rows to the Summary sheet."""
+    block = large_dataset_manifest_block(state, records)
+    base_vals = [
+        "large_dataset",
+        "status",
+        (
+            f"configured={block['configured']}; mode={block['mode']}; "
+            f"active={block['active']}; reason_code={block['reason_code']}; "
+            f"reason={block['reason']}; seed={block['seed']}; "
+            f"thresholds={_format_value_for_summary(block['thresholds'])}; "
+            f"caps={_format_value_for_summary(block['caps'])}; "
+            f"records={len(records)}; summary={_format_value_for_summary(block['summary'])}"
+        ),
+        "active" if block["active"] else "inactive",
+        "large_dataset.py",
+    ]
+    for ci, val in enumerate(base_vals):
+        _write_cell(summary_ws, next_row, ci, val, fmt)
+    next_row += 1
+    for idx, rec in enumerate(records, start=1):
+        vals = [
+            "large_dataset",
+            f"record:{idx}:{rec.get('artifact')}",
+            (
+                f"action={rec.get('action')}; reason_code={rec.get('reason_code')}; "
+                f"policy={rec.get('policy')}; cap={rec.get('cap')}; seed={rec.get('seed')}; "
+                f"original={rec.get('original')}; shown={rec.get('shown')}; "
+                f"omitted={rec.get('omitted')}; omitted_ids={_format_value_for_summary(rec.get('omitted_ids'))}; "
+                f"reason={rec.get('reason')}"
+            ),
+            rec.get("action") or "bounded",
+            "large_dataset.py",
+        ]
+        for ci, val in enumerate(vals):
+            _write_cell(summary_ws, next_row, ci, val, fmt)
+        next_row += 1
+    return next_row
 
 
 def _require_xlsxwriter():
@@ -830,12 +890,24 @@ def _write_methods_sheet(wb, fmt, methods, *, sheet_name="Methods"):
 
 
 def _write_expression_sheets(
-    wb, fmt, analysis, options, formatted_budget, *, selection=None, group_state=None
+    wb,
+    fmt,
+    analysis,
+    options,
+    formatted_budget,
+    *,
+    selection=None,
+    group_state=None,
+    large_dataset_state=None,
+    large_dataset_records=None,
 ):
     """Write expression/metadata/group/compact-visual sheets for a per-model workbook."""
     expr = analysis["expression"]
     warnings = analysis["warnings"]
     max_genes = options.get("max_genes")
+    ld_state = large_dataset_state or {}
+    ld_active = state_is_active(ld_state)
+    ld_records = large_dataset_records if isinstance(large_dataset_records, list) else []
     group_state = group_state or {
         "configured": False,
         "group_column": None,
@@ -861,6 +933,9 @@ def _write_expression_sheets(
     }
     genes = []
     samples = []
+    display_samples = []
+    display_indices = []
+    replace_per_sample = False
     if expr["status"].startswith("ok"):
         samples = list(expr.get("samples") or [])
         genes = sorted(expr["genes"])
@@ -891,59 +966,152 @@ def _write_expression_sheets(
                     "details": {"sheet": "Expression"},
                 }
             )
-        cpm_ws = wb.add_worksheet("Expression_CPM")
-        headers = ["gene_id"] + samples
-        rows = []
-        for gene in genes:
-            rows.append([gene] + list(expr["cpm"].get(gene, [None] * len(samples))))
-        _write_table(cpm_ws, headers, rows, fmt)
-        for ci in range(1, len(headers)):
-            _add_cpm_scale(cpm_ws, ci, 1, len(rows))
-        log_ws = wb.add_worksheet("Expression_log2CPM")
-        log_rows = []
-        for gene in genes:
-            log_rows.append([gene] + list(expr["log2cpm"].get(gene, [None] * len(samples))))
-        _write_table(log_ws, headers, log_rows, fmt)
-        max_log = 0.0
-        for row in log_rows:
-            for v in row[1:]:
-                if isinstance(v, (int, float)) and math.isfinite(v):
-                    max_log = max(max_log, float(v))
-        for ci in range(1, len(headers)):
-            _add_logcpm_bar(log_ws, ci, 1, len(log_rows), max_value=max(9.0, max_log))
-        expr_info["rows_written"] = len(genes)
-        expr_info["truncated"] = truncated
-        if compact_enabled and genes and samples:
-            cap_rows = int(options.get("compact_visuals_max_rows", 0))
-            spark_rows = min(len(genes), cap_rows) if cap_rows > 0 else 0
-            spark_capped_ids = list(genes[spark_rows:])
-            for sheet_name, ws_obj, row_count, header_list in (
-                ("Expression_CPM", cpm_ws, len(rows), headers),
-                ("Expression_log2CPM", log_ws, len(log_rows), headers),
+        if ld_active:
+            ld_gene_cap = effective_cap(ld_state, "max_expression_genes")
+            if ld_gene_cap is not None and len(genes) > ld_gene_cap:
+                res = truncate_items(
+                    genes,
+                    ld_gene_cap,
+                    artifact="de_excel.Expression_CPM",
+                    reason_code="large_dataset_max_expression_genes",
+                    reason=(
+                        f"expression display sheets limited to "
+                        f"max_expression_genes={ld_gene_cap} of {len(genes)} selected genes "
+                        f"(large_dataset active: {ld_state.get('reason_code')})"
+                    ),
+                    policy="de_excel.Expression_CPM",
+                    extra={
+                        "sheets": [
+                            "Expression_CPM",
+                            "Expression_log2CPM",
+                            GROUP_CPM_SHEET,
+                            GROUP_LOG2CPM_SHEET,
+                        ],
+                        "canonical_statistics_unchanged": True,
+                    },
+                )
+                if res.get("record"):
+                    ld_records.append(res["record"])
+                    genes = res["items"]
+                    truncated = True
+        replace_per_sample = bool(ld_active and group_state.get("configured") and samples)
+        if replace_per_sample:
+            for artifact, sheet_name in (
+                ("de_excel.Expression_CPM", "Expression_CPM"),
+                ("de_excel.Expression_log2CPM", "Expression_log2CPM"),
             ):
-                sheet_written = 0
-                if spark_rows > 0 and len(header_list) > 1:
-                    spark_col = len(header_list)
-                    ws_obj.write_string(0, spark_col, "sparkline", fmt["header"])
-                    ws_obj.set_column(spark_col, spark_col, 18)
-                    for ri in range(1, min(spark_rows, row_count) + 1):
-                        if _add_sparkline_cell(
-                            ws_obj, ri, spark_col, sheet_name, 1, len(header_list) - 1
-                        ):
-                            sheet_written += 1
-                spark = visuals["sparklines"]
-                if sheet_name not in spark["sheets"]:
-                    spark["sheets"].append(sheet_name)
-                spark["rows_written"] += sheet_written
-                spark["rows_capped"] += max(0, len(genes) - sheet_written)
-                spark["by_sheet"][sheet_name] = {
-                    "rows_written": sheet_written,
-                    "rows_capped": max(0, len(genes) - sheet_written),
-                    "capped_ids": list(genes[sheet_written:]),
-                }
-                for gid in spark_capped_ids:
-                    if gid not in spark["capped_ids"]:
-                        spark["capped_ids"].append(gid)
+                ld_records.append(
+                    omit_record(
+                        artifact=artifact,
+                        reason_code="large_dataset_group_summary_replaces_per_sample",
+                        reason=(
+                            f"per-sample {sheet_name} sheet omitted in active "
+                            "large_dataset mode because group_column="
+                            f"{group_state.get('group_column')!r} provides "
+                            "descriptive group mean/median sheets"
+                        ),
+                        original=len(samples),
+                        omitted_ids=samples,
+                        policy=artifact,
+                        extra={
+                            "replacement_sheets": [
+                                GROUP_CPM_SHEET,
+                                GROUP_LOG2CPM_SHEET,
+                            ],
+                            "group_column": group_state.get("group_column"),
+                            "canonical_statistics_unchanged": True,
+                        },
+                    )
+                )
+            display_samples = []
+            display_indices = []
+            expr_info["replaced_by_group_summary"] = True
+            expr_info["samples_total"] = len(samples)
+        else:
+            display_samples = list(samples)
+            display_indices = list(range(len(samples)))
+            if ld_active:
+                ld_sample_cap = effective_cap(ld_state, "max_display_samples")
+                if ld_sample_cap is not None:
+                    sampled = downsample_items(
+                        samples,
+                        ld_sample_cap,
+                        ld_state.get("seed", 0),
+                        namespace="de_excel:Expression_CPM",
+                        artifact="de_excel.Expression_CPM",
+                        reason_code="large_dataset_max_display_samples",
+                        policy="de_excel.Expression_CPM",
+                        extra={
+                            "sheets": ["Expression_CPM", "Expression_log2CPM"],
+                            "canonical_statistics_unchanged": True,
+                        },
+                    )
+                    if sampled.get("record"):
+                        ld_records.append(sampled["record"])
+                        display_samples = sampled["items"]
+                        display_indices = sampled["indices"]
+                        expr_info["samples_downsampled"] = True
+                        expr_info["samples_total"] = len(samples)
+                        expr_info["samples_shown"] = len(display_samples)
+                        expr_info["downsample_seed"] = int(ld_state.get("seed", 0))
+        if not replace_per_sample:
+            cpm_ws = wb.add_worksheet("Expression_CPM")
+            headers = ["gene_id"] + display_samples
+            rows = []
+            for gene in genes:
+                vals = list(expr["cpm"].get(gene, [None] * len(samples)))
+                rows.append([gene] + [vals[i] if i < len(vals) else None for i in display_indices])
+            _write_table(cpm_ws, headers, rows, fmt)
+            for ci in range(1, len(headers)):
+                _add_cpm_scale(cpm_ws, ci, 1, len(rows))
+            log_ws = wb.add_worksheet("Expression_log2CPM")
+            log_rows = []
+            for gene in genes:
+                vals = list(expr["log2cpm"].get(gene, [None] * len(samples)))
+                log_rows.append(
+                    [gene] + [vals[i] if i < len(vals) else None for i in display_indices]
+                )
+            _write_table(log_ws, headers, log_rows, fmt)
+            max_log = 0.0
+            for row in log_rows:
+                for v in row[1:]:
+                    if isinstance(v, (int, float)) and math.isfinite(v):
+                        max_log = max(max_log, float(v))
+            for ci in range(1, len(headers)):
+                _add_logcpm_bar(log_ws, ci, 1, len(log_rows), max_value=max(9.0, max_log))
+            expr_info["rows_written"] = len(genes)
+            expr_info["truncated"] = truncated
+            if compact_enabled and genes and display_samples:
+                cap_rows = int(options.get("compact_visuals_max_rows", 0))
+                spark_rows = min(len(genes), cap_rows) if cap_rows > 0 else 0
+                spark_capped_ids = list(genes[spark_rows:])
+                for sheet_name, ws_obj, row_count, header_list in (
+                    ("Expression_CPM", cpm_ws, len(rows), headers),
+                    ("Expression_log2CPM", log_ws, len(log_rows), headers),
+                ):
+                    sheet_written = 0
+                    if spark_rows > 0 and len(header_list) > 1:
+                        spark_col = len(header_list)
+                        ws_obj.write_string(0, spark_col, "sparkline", fmt["header"])
+                        ws_obj.set_column(spark_col, spark_col, 18)
+                        for ri in range(1, min(spark_rows, row_count) + 1):
+                            if _add_sparkline_cell(
+                                ws_obj, ri, spark_col, sheet_name, 1, len(header_list) - 1
+                            ):
+                                sheet_written += 1
+                    spark = visuals["sparklines"]
+                    if sheet_name not in spark["sheets"]:
+                        spark["sheets"].append(sheet_name)
+                    spark["rows_written"] += sheet_written
+                    spark["rows_capped"] += max(0, len(genes) - sheet_written)
+                    spark["by_sheet"][sheet_name] = {
+                        "rows_written": sheet_written,
+                        "rows_capped": max(0, len(genes) - sheet_written),
+                        "capped_ids": list(genes[sheet_written:]),
+                    }
+                    for gid in spark_capped_ids:
+                        if gid not in spark["capped_ids"]:
+                            spark["capped_ids"].append(gid)
     else:
         reason = expr["reason"] or "CPM source unavailable"
         for sheet_name in ("Expression_CPM", "Expression_log2CPM"):
@@ -951,14 +1119,33 @@ def _write_expression_sheets(
             _write_table(ws, ["gene_id", "status"], [["NA", f"NA: {reason}"]], fmt)
 
     # Optional compact log2CPM micro-heatmap (off by default)
-    if compact_enabled:
+    if compact_enabled and replace_per_sample:
+        ld_records.append(
+            omit_record(
+                artifact="de_excel.compact_visuals",
+                reason_code="large_dataset_group_summary_replaces_per_sample",
+                reason=(
+                    "per-sample compact log2CPM heatmap omitted in active "
+                    "large_dataset mode because group summaries replace "
+                    "per-sample expression sheets"
+                ),
+                original=len(genes) if genes else None,
+                omitted_ids=list(genes),
+                policy="de_excel.compact_visuals",
+                extra={
+                    "sheets": [COMPACT_LOG2CPM_HEATMAP_SHEET],
+                    "canonical_statistics_unchanged": True,
+                },
+            )
+        )
+    if compact_enabled and not replace_per_sample:
         heat_sheet = COMPACT_LOG2CPM_HEATMAP_SHEET
         heat_ws = wb.add_worksheet(heat_sheet)
         visuals["heatmaps"]["sheets"].append(heat_sheet)
         cap_rows = int(options.get("compact_visuals_max_rows", 0))
         cap_cols = int(options.get("compact_visuals_max_columns", 0))
         heat_genes = genes[:cap_rows] if cap_rows > 0 else []
-        heat_samples = samples[:cap_cols] if cap_cols > 0 else []
+        heat_samples = display_samples[:cap_cols] if cap_cols > 0 else []
         if expr["status"].startswith("ok") and heat_genes and heat_samples:
             sample_index = {str(s): i for i, s in enumerate(samples)}
             heat_headers = ["gene_id"] + heat_samples
@@ -1017,7 +1204,7 @@ def _write_expression_sheets(
             visuals["heatmaps"]["rows_written"][heat_sheet] = len(heat_rows)
             visuals["heatmaps"]["columns_written"][heat_sheet] = len(heat_headers) - 1
             capped_gene_ids = list(genes[len(heat_genes) :])
-            capped_cols = list(samples[len(heat_samples) :])
+            capped_cols = list(display_samples[len(heat_samples) :])
             if capped_gene_ids:
                 for gid in capped_gene_ids:
                     if gid not in visuals["heatmaps"]["capped_ids"]:
@@ -1054,8 +1241,8 @@ def _write_expression_sheets(
             visuals["heatmaps"]["columns_written"][heat_sheet] = 0
             if expr["status"].startswith("ok"):
                 visuals["heatmaps"]["capped_ids"].extend(list(genes))
-                if samples:
-                    visuals["heatmaps"]["truncated_columns"][heat_sheet] = list(samples)
+                if display_samples:
+                    visuals["heatmaps"]["truncated_columns"][heat_sheet] = list(display_samples)
 
     # Optional descriptive group-summary expression sheets (opt-in via group_column)
     if group_state.get("configured"):
@@ -1175,6 +1362,10 @@ def write_model_workbook(
     options = normalize_options(options)
     selection = load_gene_selection(options, root=root)
     out_dir = clean_output_dir(out_dir)
+    large_dataset_state = _resolve_large_dataset_state(plan, config_path, root)
+    large_dataset_configured = state_is_configured(large_dataset_state)
+    large_dataset_active = state_is_active(large_dataset_state)
+    large_dataset_records = []
     analysis["options"] = options
     if plan and isinstance(plan, dict) and not analysis.get("skipped_steps"):
         for sid, reason in sorted((plan.get("skip_reasons") or {}).items()):
@@ -1684,6 +1875,8 @@ def write_model_workbook(
         formatted_budget - formatted_total,
         selection=selection,
         group_state=group_state,
+        large_dataset_state=large_dataset_state,
+        large_dataset_records=large_dataset_records,
     )
     expr_info = expr_ctx["expr_info"]
     group_manifest = expr_ctx["group_summary"]
@@ -1824,6 +2017,15 @@ def write_model_workbook(
         for ci, val in enumerate(limits_vals):
             _write_cell(summary_ws, next_row, ci, val, fmt)
         next_row += 1
+        if large_dataset_active:
+            next_row = _append_large_dataset_summary_rows(
+                summary_ws,
+                fmt,
+                large_dataset_state,
+                large_dataset_records,
+                summary_rows,
+                next_row,
+            )
         summary_ws.autofilter(0, 0, next_row - 1, 4)
     wb.close()
 
@@ -1891,6 +2093,15 @@ def write_model_workbook(
             "formatted_cells_truncated": bool(formatted_truncated),
             "any_truncated": bool(limits_info["truncated"]),
         },
+        **(
+            {
+                "large_dataset": large_dataset_manifest_block(
+                    large_dataset_state, large_dataset_records
+                )
+            }
+            if large_dataset_configured
+            else {}
+        ),
         "provenance": {
             "config": str(config_path) if config_path else None,
             "samples": str(samples_path) if samples_path else None,
@@ -2186,6 +2397,10 @@ def write_joint_workbook(
     selection = load_gene_selection(options, root=root)
     out_dir = clean_output_dir(out_dir)
     results_dir = Path(results_dir)
+    large_dataset_state = _resolve_large_dataset_state(plan, config_path, root)
+    large_dataset_configured = state_is_configured(large_dataset_state)
+    large_dataset_active = state_is_active(large_dataset_state)
+    large_dataset_records = []
     warnings = []
     fallbacks = []
     for w in selection.get("warnings") or []:
@@ -3105,12 +3320,74 @@ def write_joint_workbook(
         ordered = sorted(best.items(), key=lambda kv: (-kv[1][0][0], kv[0]))
         selected_profile_genes = [gid for gid, _ in ordered[:profile_limit]]
         profile_source = "descriptive_only_top_abs_log2FC (not significance ranking)"
+    display_profile_genes = list(selected_profile_genes)
+    if large_dataset_active:
+        ld_gene_cap = effective_cap(large_dataset_state, "max_expression_genes")
+        if ld_gene_cap is not None and len(display_profile_genes) > ld_gene_cap:
+            res = truncate_items(
+                display_profile_genes,
+                ld_gene_cap,
+                artifact="de_excel.CPM_profiles",
+                reason_code="large_dataset_max_expression_genes",
+                reason=(
+                    f"joint CPM/log2CPM display profiles limited to "
+                    f"max_expression_genes={ld_gene_cap} of "
+                    f"{len(display_profile_genes)} selected genes "
+                    f"(large_dataset active: {large_dataset_state.get('reason_code')})"
+                ),
+                policy="de_excel.CPM_profiles",
+                extra={
+                    "sheets": [
+                        "CPM_profiles",
+                        "log2CPM_profiles",
+                        JOINT_GROUP_CPM_SHEET,
+                        JOINT_GROUP_LOG2CPM_SHEET,
+                    ],
+                    "canonical_statistics_unchanged": True,
+                    "statistical_sheets_unchanged": [
+                        "Top_*",
+                        "LogFC_inferential",
+                        "Padj_inferential",
+                        "LogFC_descriptive",
+                    ],
+                },
+            )
+            if res.get("record"):
+                large_dataset_records.append(res["record"])
+                display_profile_genes = res["items"]
+    display_sample_by_slug = {}
+    for a in expr_models:
+        samples = list(a["expression"].get("samples", []))
+        display_samples = list(samples)
+        display_indices = list(range(len(samples)))
+        if large_dataset_active:
+            ld_sample_cap = effective_cap(large_dataset_state, "max_display_samples")
+            if ld_sample_cap is not None:
+                sampled = downsample_items(
+                    samples,
+                    ld_sample_cap,
+                    large_dataset_state.get("seed", 0),
+                    namespace=f"de_excel:CPM_profiles:{a['slug']}",
+                    artifact=f"de_excel.CPM_profiles:{a['slug']}",
+                    reason_code="large_dataset_max_display_samples",
+                    policy="de_excel.CPM_profiles",
+                    extra={
+                        "model": a["slug"],
+                        "sheets": ["CPM_profiles", "log2CPM_profiles"],
+                        "canonical_statistics_unchanged": True,
+                    },
+                )
+                if sampled.get("record"):
+                    large_dataset_records.append(sampled["record"])
+                    display_samples = sampled["items"]
+                    display_indices = sampled["indices"]
+        display_sample_by_slug[a["slug"]] = (display_samples, display_indices)
     profile_headers = ["gene_id", "symbol"]
     cpm_headers = ["gene_id", "symbol"]
     profile_columns = []
     for a in expr_models:
-        expr = a["expression"]
-        for sample in expr.get("samples", []):
+        display_samples, _display_indices = display_sample_by_slug[a["slug"]]
+        for sample in display_samples:
             profile_columns.append((a, sample))
             cpm_headers.append(f"{a['slug']}:{sample}")
             profile_headers.append(f"{a['slug']}:{sample}")
@@ -3126,18 +3403,22 @@ def write_joint_workbook(
                 sym = rec.get("symbol")
                 if isinstance(sym, str) and sym.strip():
                     symbol_lookup[gid] = sym.strip()
-    for gid in selected_profile_genes:
+    for gid in display_profile_genes:
         symbol = symbol_lookup.get(gid)
         cpm_row = [gid, symbol]
         log_row = [gid, symbol]
         for a in expr_models:
             expr = a["expression"]
-            samples = expr.get("samples", [])
+            _display_samples, display_indices = display_sample_by_slug[a["slug"]]
             cpm_vals = expr["cpm"].get(gid)
             log_vals = expr["log2cpm"].get(gid)
-            for si, sample in enumerate(samples):
-                cpm_row.append(cpm_vals[si] if cpm_vals is not None else None)
-                log_row.append(log_vals[si] if log_vals is not None else None)
+            for si in display_indices:
+                cpm_row.append(
+                    cpm_vals[si] if cpm_vals is not None and si < len(cpm_vals) else None
+                )
+                log_row.append(
+                    log_vals[si] if log_vals is not None and si < len(log_vals) else None
+                )
         cpm_rows.append(cpm_row)
         log_rows.append(log_row)
     cpm_ws = wb.add_worksheet("CPM_profiles")
@@ -3300,10 +3581,10 @@ def write_joint_workbook(
                 if not payload:
                     continue
                 info = payload["info"]
-                if not selected_profile_genes:
+                if not display_profile_genes:
                     continue
                 cpm_part, log_part = summarize_gene_groups(
-                    a["expression"], selected_profile_genes, info
+                    a["expression"], display_profile_genes, info
                 )
                 for row in cpm_part:
                     gid = row[0]
@@ -3315,7 +3596,7 @@ def write_joint_workbook(
                     joint_log_rows.append(
                         [a["name"], a["slug"], gid, symbol_lookup.get(gid)] + row[1:]
                     )
-        if joint_cpm_rows or (group_status == "ok" and selected_profile_genes):
+        if joint_cpm_rows or (group_status == "ok" and display_profile_genes):
             _write_table(cpm_group_ws, joint_cpm_headers, joint_cpm_rows, fmt)
             _write_table(log_group_ws, joint_log_headers, joint_log_rows, fmt)
         else:
@@ -3530,6 +3811,15 @@ def write_joint_workbook(
     for ci, val in enumerate(limits_vals):
         _write_cell(summary_ws, append_row, ci, val, fmt)
     append_row += 1
+    if large_dataset_active:
+        append_row = _append_large_dataset_summary_rows(
+            summary_ws,
+            fmt,
+            large_dataset_state,
+            large_dataset_records,
+            summary_rows,
+            append_row,
+        )
     summary_ws.autofilter(0, 0, append_row - 1, 4)
     wb.close()
 
@@ -3657,6 +3947,15 @@ def write_joint_workbook(
             "formatted_cells_truncated": bool(formatted_truncated),
             "any_truncated": bool(limits_info["truncated"]),
         },
+        **(
+            {
+                "large_dataset": large_dataset_manifest_block(
+                    large_dataset_state, large_dataset_records
+                )
+            }
+            if large_dataset_configured
+            else {}
+        ),
         "provenance": {
             "config": str(config_path) if config_path else None,
             "samples": str(samples_path) if samples_path else None,

@@ -444,7 +444,8 @@ def de_excel_inputs(wildcards):
             RESULTS, "models", slug, "modern", "modern_de.manifest.json"
         )),
         "scripts": norm_smk_paths(script_list(
-            "step_de_excel.py", "de_excel.py", "rule_de_excel.py"
+            "step_de_excel.py", "de_excel.py", "rule_de_excel.py",
+            "large_dataset.py"
         )),
     }
     inputs.update(de_excel_selection_inputs())
@@ -459,7 +460,8 @@ def de_excel_joint_inputs(wildcards=None):
         "samples": norm_smk_path(os.path.join(ROOT, config["samples"])),
         "plan": norm_smk_path(ANALYSIS_PLAN_TARGET),
         "scripts": norm_smk_paths(script_list(
-            "step_de_excel.py", "de_excel.py", "rule_de_excel.py"
+            "step_de_excel.py", "de_excel.py", "rule_de_excel.py",
+            "large_dataset.py"
         )),
     }
     for m in MODELS:
@@ -905,7 +907,7 @@ def overview_inputs(wildcards=None):
         "plan": norm_smk_path(os.path.join(RESULTS, "analysis_plan.json")),
         "scripts": norm_smk_paths(script_list(
             "rule_overview.py", "overview.py", "overview_template.html",
-            "analysis_plan.py", "report_redaction.py"
+            "analysis_plan.py", "report_redaction.py", "large_dataset.py"
         )),
     }
     for m in MODELS:
@@ -949,7 +951,7 @@ def dashboard_inputs(wildcards=None):
         "config": os.path.join(ROOT, "config", "config.yaml"),
         "scripts": script_list(
             "dashboard.py", "dashboard_template.html", "analysis_plan.py",
-            "rule_dashboard.py", "report_redaction.py"
+            "rule_dashboard.py", "report_redaction.py", "large_dataset.py"
         ),
     }
     samples = config.get("samples")
@@ -1501,7 +1503,7 @@ def run_manifest_inputs(wildcards=None):
         "config": os.path.join(ROOT, "config", "config.yaml"),
         "scripts": script_list(
             "run_manifest.py", "analysis_plan.py", "config_validation.py",
-            "rule_run_manifest.py"
+            "rule_run_manifest.py", "large_dataset.py"
         ),
     }
     base_config = os.path.abspath(os.path.join(ROOT, "config", "config.yaml"))

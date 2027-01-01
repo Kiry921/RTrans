@@ -94,6 +94,7 @@ def run_model_step(
         workbook_name=workbook_name,
         config_path=config_path,
         plan_path=plan_path,
+        plan=plan,
         root=root,
     )
 

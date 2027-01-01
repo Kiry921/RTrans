@@ -54,6 +54,15 @@ from i18n import (  # noqa: E402
 )
 from report_redaction import RedactionContext  # noqa: E402
 from de_method_registry import dashboard_method_specs  # noqa: E402
+from large_dataset import (  # noqa: E402
+    downsample_items,
+    effective_cap,
+    large_dataset_manifest_block,
+    make_record,
+    resolve_state_for_reporting,
+    state_is_active,
+    state_is_configured,
+)
 
 DASHBOARD_SCHEMA_VERSION = 1
 DASHBOARD_DIRNAME = "dashboard"
@@ -405,6 +414,91 @@ def _dashboard_truncation_summary(payload):
     }
 
 
+def _large_dataset_records_from_truncation(trunc, state):
+    """Convert dashboard truncation entries into explicit policy records."""
+    records = []
+    caps = state.get("caps") if isinstance(state, dict) else {}
+    for tbl in (trunc or {}).get("tables") or []:
+        records.append(
+            make_record(
+                artifact=f"dashboard.tables:{tbl.get('table_id')}",
+                action="truncate",
+                reason_code="large_dataset_max_table_rows",
+                reason=(
+                    f"embedded dashboard table capped at "
+                    f"{tbl.get('cap')} of {tbl.get('total_rows')} rows "
+                    f"(selection={tbl.get('selection')})"
+                ),
+                cap=tbl.get("cap"),
+                original=tbl.get("total_rows"),
+                shown=tbl.get("shown_rows"),
+                omitted=tbl.get("omitted_rows"),
+                policy="dashboard.tables",
+                extra={
+                    "table_id": tbl.get("table_id"),
+                    "label": tbl.get("label"),
+                    "group": tbl.get("group"),
+                    "selection": tbl.get("selection"),
+                    "full_data_note": "full source TSV remains in results/",
+                },
+            )
+        )
+    for volc in (trunc or {}).get("volcano") or []:
+        records.append(
+            make_record(
+                artifact=(
+                    f"dashboard.volcano:{volc.get('model')}:{volc.get('method')}"
+                ),
+                action="truncate",
+                reason_code="large_dataset_max_volcano_points",
+                reason=(
+                    f"volcano display points capped at {volc.get('cap')} of "
+                    f"{volc.get('total_points')} points "
+                    f"(strategy={volc.get('strategy')})"
+                ),
+                cap=volc.get("cap"),
+                original=volc.get("total_points"),
+                shown=volc.get("shown_points"),
+                omitted=volc.get("omitted_points"),
+                policy="dashboard.volcano",
+                extra={
+                    "model": volc.get("model"),
+                    "method": volc.get("method"),
+                    "strategy": volc.get("strategy"),
+                    "table_truncated": volc.get("table_truncated"),
+                },
+            )
+        )
+    for hm in (trunc or {}).get("heatmaps") or []:
+        scope = hm.get("scope") or "model"
+        ident = hm.get("model") or hm.get("id") or "unknown"
+        cap = hm.get("cap")
+        if cap is None:
+            cap = caps.get("max_heatmap_genes")
+        records.append(
+            make_record(
+                artifact=f"dashboard.heatmap:{scope}:{ident}",
+                action="truncate",
+                reason_code="large_dataset_max_heatmap_genes",
+                reason=(
+                    f"heatmap genes capped at {cap} of "
+                    f"{hm.get('total_rows')} rows (strategy={hm.get('strategy')})"
+                ),
+                cap=cap,
+                original=hm.get("total_rows"),
+                shown=hm.get("shown_rows"),
+                omitted=hm.get("omitted_rows"),
+                policy="dashboard.heatmap",
+                extra={
+                    "scope": scope,
+                    "id": ident,
+                    "strategy": hm.get("strategy"),
+                },
+            )
+        )
+    return records
+
+
 def _manifest_issue_code(prefix, status):
     short = str(status or "error")
     if short.endswith("_manifest"):
@@ -577,11 +671,14 @@ def _cell_at(row, idx):
 # Data builders
 # ---------------------------------------------------------------------------
 class DashboardBuilder:
-    def __init__(self, root, results_abs, plan, options, created=None):
+    def __init__(self, root, results_abs, plan, options, created=None,
+                 large_dataset_state=None):
         self.root = Path(root)
         self.results_abs = Path(results_abs)
         self.plan = plan or {}
         self.options = options
+        self.large_dataset_state = large_dataset_state or {}
+        self.large_dataset_downsample_records = []
         self.created = created or datetime.now(timezone.utc).strftime(
             "%Y-%m-%dT%H:%M:%SZ"
         )
@@ -1212,6 +1309,36 @@ class DashboardBuilder:
             heatmap["reason"] = "cpm_matrix.tsv has no sample columns"
             return heatmap
         samples = header[1:]
+        if state_is_active(self.large_dataset_state):
+            cap = effective_cap(self.large_dataset_state, "max_display_samples")
+            if cap is not None and len(samples) > cap:
+                sampled = downsample_items(
+                    samples,
+                    cap,
+                    self.large_dataset_state.get("seed", 0),
+                    namespace=f"dashboard:heatmap:{slug}",
+                    artifact=f"dashboard.heatmap:{slug}",
+                    reason_code="large_dataset_max_display_samples",
+                    policy="dashboard.heatmap",
+                    extra={"model": slug},
+                )
+                if sampled.get("record"):
+                    self.large_dataset_downsample_records.append(sampled["record"])
+                    keep = sampled["indices"]
+                    values = {
+                        gene: [vals[i] if i < len(vals) else None for i in keep]
+                        for gene, vals in values.items()
+                    }
+                    heatmap["samples_total"] = len(samples)
+                    heatmap["samples_shown"] = len(sampled["items"])
+                    heatmap["samples_downsampled"] = True
+                    heatmap["downsample_seed"] = int(
+                        self.large_dataset_state.get("seed", 0)
+                    )
+                    heatmap["downsample_reason_code"] = (
+                        "large_dataset_max_display_samples"
+                    )
+                    samples = sampled["items"]
         missing = [g for g in union_kept if g not in values]
         heatmap["samples"] = samples
         heatmap["gene_values"] = values
@@ -2124,6 +2251,37 @@ class DashboardBuilder:
             },
         }
         payload["truncation"] = _dashboard_truncation_summary(payload)
+        if state_is_active(self.large_dataset_state):
+            ds_records = list(self.large_dataset_downsample_records)
+            ds_records.extend(
+                _large_dataset_records_from_truncation(
+                    payload["truncation"], self.large_dataset_state
+                )
+            )
+            payload["data_caps"]["max_display_samples"] = effective_cap(
+                self.large_dataset_state, "max_display_samples"
+            )
+            caveat = (
+                "Large-dataset reporting mode is active ("
+                f"{self.large_dataset_state.get('reason_code')}: "
+                f"{self.large_dataset_state.get('reason')}): display tables/"
+                "plots are bounded/downsampled and every record is listed in "
+                "manifest/data large_dataset.records with seed, original vs "
+                "shown sizes and omitted counts; DE inference, enrichment "
+                "statistics and canonical statistical tables are unchanged."
+            )
+            payload["caveats"].append(caveat)
+            payload["overview"]["issues"].append(
+                {
+                    "code": "large_dataset_reporting_active",
+                    "severity": "info",
+                    "target": "large_dataset",
+                    "message": caveat,
+                }
+            )
+            payload["large_dataset"] = large_dataset_manifest_block(
+                self.large_dataset_state, ds_records
+            )
         return payload
 
     def _read_sample_metadata(self):
@@ -2657,13 +2815,39 @@ def build_dashboard_payload(root, results_dir, plan, options=None, created=None,
         raw_opts = ((plan.get("inputs") or {}).get("dashboard") or {})
     resolved_locale = _resolve_dashboard_locale(plan, raw_opts, locale)
     opts = normalize_dashboard_options(raw_opts)
+    large_dataset_state = resolve_state_for_reporting(
+        plan=plan, config=config, root=root
+    )
+    if state_is_active(large_dataset_state):
+        caps = large_dataset_state.get("caps") or {}
+        if isinstance(caps, dict):
+            if isinstance(caps.get("max_table_rows"), int):
+                opts["max_table_rows"] = min(
+                    int(opts["max_table_rows"]), int(caps["max_table_rows"])
+                )
+            if isinstance(caps.get("max_volcano_points"), int):
+                opts["max_volcano_points"] = min(
+                    int(opts["max_volcano_points"]), int(caps["max_volcano_points"])
+                )
+            if isinstance(caps.get("max_heatmap_genes"), int):
+                opts["max_heatmap_genes"] = min(
+                    int(opts["max_heatmap_genes"]), int(caps["max_heatmap_genes"])
+                )
+            if isinstance(caps.get("max_table_rows"), int):
+                opts["max_geneset_heatmap_rows"] = min(
+                    int(opts["max_geneset_heatmap_rows"]),
+                    int(caps["max_table_rows"]),
+                )
     ctx = _redaction_ctx
     if ctx is None:
         ctx = RedactionContext.from_config(
             root, config, explicit=redaction, share=share, redact=redact
         )
     with locale_context(resolved_locale):
-        builder = DashboardBuilder(root, results_abs, plan, opts, created=created)
+        builder = DashboardBuilder(
+            root, results_abs, plan, opts, created=created,
+            large_dataset_state=large_dataset_state,
+        )
         payload = builder.build()
         if ctx.enabled:
             payload = ctx.redact_obj(payload)
@@ -2724,7 +2908,7 @@ def write_dashboard(
     )
     payload = build_dashboard_payload(
         root, results_abs, plan, options=options, created=created,
-        locale=resolved_locale, _redaction_ctx=redaction_ctx,
+        locale=resolved_locale, config=config, _redaction_ctx=redaction_ctx,
     )
     template = Path(template_path) if template_path is not None else (
         _SCRIPTS_DIR / DASHBOARD_TEMPLATE_NAME
@@ -2845,6 +3029,9 @@ def write_dashboard(
     _atomic_write_text(html_path, html_text)
     _atomic_write_json_stream(data_path, data_written)
 
+    ld_manifest_state = resolve_state_for_reporting(
+        plan=plan, config=config, root=root
+    )
     html_rel = _rel_out(html_path)
     data_rel = _rel_out(data_path)
     files = [html_rel, data_rel] + list(chunk_files)
@@ -2878,6 +3065,19 @@ def write_dashboard(
         "options": payload["options"],
         "data_caps": payload["data_caps"],
         "truncation": payload.get("truncation"),
+        **(
+            {"large_dataset": payload["large_dataset"]}
+            if "large_dataset" in payload else {
+                **(
+                    {
+                        "large_dataset": large_dataset_manifest_block(
+                            ld_manifest_state, []
+                        )
+                    }
+                    if state_is_configured(ld_manifest_state) else {}
+                )
+            }
+        ),
         "payload": {
             "mode": "split_files" if split else "inline",
             "table_chunk_count": len(table_chunks),

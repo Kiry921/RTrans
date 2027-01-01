@@ -66,6 +66,7 @@ def analysis_plan_rule_inputs(wildcards=None):
         "config": os.path.join(ROOT, "config", "config.yaml"),
         "organisms": profile_file,
         "script": os.path.join(SCRIPTS_DIR, "analysis_plan.py"),
+        "large_dataset": os.path.join(SCRIPTS_DIR, "large_dataset.py"),
         "rule_script": os.path.join(SCRIPTS_DIR, "rule_analysis_plan.py"),
     }
 

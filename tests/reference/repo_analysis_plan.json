@@ -3345,6 +3345,237 @@
       "detail": "no `bias_diagnostics:` configuration block; transcript-length/expression-level bias diagnostics are opt-in and never inferred automatically"
     }
   },
+  "large_dataset": {
+    "schema_version": 1,
+    "policy_version": 1,
+    "policy_doc": "docs/large_dataset.md",
+    "activation_rule": "mode=never disables large-dataset reporting (mode=never when no `large_dataset:` block is configured); mode=always forces bounded reporting; mode=auto activates deterministically when any configured threshold > 0 is reached (measured metric >= threshold; thresholds of 0 disable that dimension).",
+    "configured": false,
+    "mode": "never",
+    "active": false,
+    "reason_code": "not_configured",
+    "reason": "no `large_dataset:` configuration block (disabled by default; canonical statistics and default reporting are unchanged)",
+    "seed": 20260101,
+    "thresholds": {
+      "min_samples": 100,
+      "min_genes": 30000,
+      "min_input_bytes": 104857600
+    },
+    "caps": {
+      "max_display_samples": 50,
+      "max_table_rows": 500,
+      "max_expression_genes": 2000,
+      "max_volcano_points": 500,
+      "max_heatmap_genes": 20,
+      "max_findings": 100,
+      "max_families_embedded": 500,
+      "max_family_members_embedded": 5000
+    },
+    "metrics": {
+      "n_samples": null,
+      "n_genes": null,
+      "n_input_bytes": null,
+      "n_count_files": 0,
+      "samples_source": null,
+      "genes_source": null,
+      "input_bytes_source": null,
+      "inputs_found": {
+        "samples": false,
+        "counts": false
+      },
+      "notes": [
+        "n_samples = non-empty data rows in the configured samples TSV",
+        "n_genes = data rows in the first resolved count input file (sorted filename order) or configured count table",
+        "n_input_bytes = sum of file sizes of all resolved count input files"
+      ]
+    },
+    "threshold_checks": [],
+    "triggered": [],
+    "policy_table": [
+      {
+        "artifact": "de_excel.Expression_CPM",
+        "scope": "per-model workbook display sheet",
+        "action": "replace_with_group_summary_or_seeded_sample_downsample+gene_cap",
+        "cap_keys": [
+          "max_display_samples",
+          "max_expression_genes"
+        ],
+        "statistics_unchanged": true,
+        "detail": "When group_column is configured, descriptive group CPM/log2CPM mean/median sheets replace per-sample Expression_CPM/log2CPM and the replacement is recorded. Otherwise per-sample display columns are limited to a deterministic seeded subset of max_display_samples and genes to max_expression_genes. DE sheets and statistical values are unchanged."
+      },
+      {
+        "artifact": "de_excel.Expression_log2CPM",
+        "scope": "per-model workbook display sheet",
+        "action": "replace_with_group_summary_or_seeded_sample_downsample+gene_cap",
+        "cap_keys": [
+          "max_display_samples",
+          "max_expression_genes"
+        ],
+        "statistics_unchanged": true,
+        "detail": "Same policy as de_excel.Expression_CPM; missing/zero CPM stay explicit NA and values are never altered except by bounded column selection."
+      },
+      {
+        "artifact": "de_excel.Expression_group_CPM",
+        "scope": "per-model workbook group summary sheet",
+        "action": "group_mean_median_summary",
+        "cap_keys": [
+          "max_expression_genes"
+        ],
+        "statistics_unchanged": true,
+        "detail": "Descriptive group-level means/medians (existing group_summary policy; no p-values) supplement/replace per-sample display sheets."
+      },
+      {
+        "artifact": "de_excel.Expression_group_log2CPM",
+        "scope": "per-model workbook group summary sheet",
+        "action": "group_mean_median_summary",
+        "cap_keys": [
+          "max_expression_genes"
+        ],
+        "statistics_unchanged": true,
+        "detail": "Descriptive group-level log2CPM means/medians (no p-values)."
+      },
+      {
+        "artifact": "de_excel.CPM_profiles",
+        "scope": "joint workbook cross-model CPM display table",
+        "action": "seeded_sample_downsample+gene_cap",
+        "cap_keys": [
+          "max_display_samples",
+          "max_expression_genes"
+        ],
+        "statistics_unchanged": true,
+        "detail": "Per-model sample columns are limited to a deterministic seeded subset and rows to max_expression_genes; canonical DE/ranking sheets remain unchanged."
+      },
+      {
+        "artifact": "de_excel.log2CPM_profiles",
+        "scope": "joint workbook cross-model log2CPM display table",
+        "action": "seeded_sample_downsample+gene_cap",
+        "cap_keys": [
+          "max_display_samples",
+          "max_expression_genes"
+        ],
+        "statistics_unchanged": true,
+        "detail": "Same bounded display policy as de_excel.CPM_profiles."
+      },
+      {
+        "artifact": "de_excel.CPM_group_profiles",
+        "scope": "joint workbook group summary sheet",
+        "action": "group_mean_median_summary+gene_cap",
+        "cap_keys": [
+          "max_expression_genes"
+        ],
+        "statistics_unchanged": true,
+        "detail": "Descriptive group means/medians for bounded profile gene list."
+      },
+      {
+        "artifact": "de_excel.log2CPM_group_profiles",
+        "scope": "joint workbook group summary sheet",
+        "action": "group_mean_median_summary+gene_cap",
+        "cap_keys": [
+          "max_expression_genes"
+        ],
+        "statistics_unchanged": true,
+        "detail": "Descriptive group log2CPM means/medians for bounded genes."
+      },
+      {
+        "artifact": "de_excel.compact_visuals",
+        "scope": "optional compact sparkline/micro-heatmap sheets",
+        "action": "truncate_or_omit_when_group_summary_replaces_per_sample",
+        "cap_keys": [
+          "max_display_samples",
+          "max_expression_genes"
+        ],
+        "statistics_unchanged": true,
+        "detail": "Compact visuals are off by default; when enabled in active large mode they use the bounded display rows/columns, and per-sample compact visuals are omitted when group summaries replace per-sample sheets (recorded explicitly)."
+      },
+      {
+        "artifact": "dashboard.tables",
+        "scope": "embedded dashboard table rows",
+        "action": "row_cap",
+        "cap_keys": [
+          "max_table_rows"
+        ],
+        "statistics_unchanged": true,
+        "detail": "Embedded table rows are capped at min(configured max_table_rows, large_dataset.caps.max_table_rows); full TSV sources remain in results/ and every truncation is recorded."
+      },
+      {
+        "artifact": "dashboard.volcano",
+        "scope": "volcano plot points",
+        "action": "deterministic_point_cap",
+        "cap_keys": [
+          "max_volcano_points"
+        ],
+        "statistics_unchanged": true,
+        "detail": "Volcano display points are deterministically strided to the configured/effective cap; DE statistics and tables are unchanged."
+      },
+      {
+        "artifact": "dashboard.heatmap",
+        "scope": "dashboard heatmaps",
+        "action": "gene_cap+seeded_sample_downsample",
+        "cap_keys": [
+          "max_heatmap_genes",
+          "max_display_samples"
+        ],
+        "statistics_unchanged": true,
+        "detail": "Heatmap genes are capped and expression matrix sample columns are limited to a deterministic seeded subset of max_display_samples with explicit seed/omitted records."
+      },
+      {
+        "artifact": "dashboard.geneset_tables",
+        "scope": "geneset matrix previews",
+        "action": "row_cap",
+        "cap_keys": [
+          "max_table_rows"
+        ],
+        "statistics_unchanged": true,
+        "detail": "Gene-set matrix preview rows are capped by min(configured max_geneset_heatmap_rows, large_dataset.caps.max_table_rows)."
+      },
+      {
+        "artifact": "overview.findings",
+        "scope": "overview findings payload/HTML",
+        "action": "cap_findings",
+        "cap_keys": [
+          "max_findings"
+        ],
+        "statistics_unchanged": true,
+        "detail": "Finding lists (top effects, method disagreement, family candidates, QC findings) are capped; every cap is recorded in truncation and large_dataset records."
+      },
+      {
+        "artifact": "overview.families_embedded",
+        "scope": "embedded family payload/HTML",
+        "action": "cap_embedded_families",
+        "cap_keys": [
+          "max_families_embedded"
+        ],
+        "statistics_unchanged": true,
+        "detail": "Embedded family payloads are capped; TSV tables remain complete."
+      },
+      {
+        "artifact": "overview.family_members_embedded",
+        "scope": "embedded family member lists",
+        "action": "cap_embedded_family_members",
+        "cap_keys": [
+          "max_family_members_embedded"
+        ],
+        "statistics_unchanged": true,
+        "detail": "Embedded family members are capped; TSV tables remain complete."
+      },
+      {
+        "artifact": "reports.report_params",
+        "scope": "model/summary report parameter files",
+        "action": "metadata_only_status",
+        "cap_keys": [],
+        "statistics_unchanged": true,
+        "detail": "Reports receive the resolved large_dataset state/records through analysis_plan summary metadata; report statistics/content are not recomputed or altered."
+      },
+      {
+        "artifact": "run_manifest.summary",
+        "scope": "run_manifest.json provenance",
+        "action": "metadata_only_status+aggregated_records",
+        "cap_keys": [],
+        "statistics_unchanged": true,
+        "detail": "run_manifest records the resolved policy state and aggregated reporting records; canonical result files are never modified."
+      }
+    ]
+  },
   "inputs": {
     "samples": "config/samples.tsv",
     "parameters_file": "examples/RTrans.parameters.xlsx",
@@ -3431,7 +3662,8 @@
     "batch_sensitivity": {},
     "advanced_clustering": {},
     "unwanted_variation": {},
-    "bias_diagnostics": {}
+    "bias_diagnostics": {},
+    "large_dataset": {}
   },
   "expected_outputs": {
     "model_manifests": {

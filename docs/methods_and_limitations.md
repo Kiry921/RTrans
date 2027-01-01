@@ -285,6 +285,23 @@ metadata profiles/pairing candidates are informational.
   independent statistical tests; formatting caps do not change underlying TSV
   results, which remain the primary machine-readable outputs.
 
+## Large-dataset reporting policy (`large_dataset:`, opt-in)
+
+**Status:** implemented (issue #90). An explicit `large_dataset:` block adds
+deterministic reporting-only bounds for large studies: `mode: auto` activates
+when measured `n_samples`, `n_genes` or count input bytes reach configured
+thresholds (`>=` boundary; 0 disables a dimension), `mode: always` forces
+bounded reporting and `mode: never` (or omitting the block) leaves reporting
+unchanged. The policy only bounds display artifacts: per-sample expression
+sheets are replaced by descriptive group mean/median sheets or a seeded CPM
+sample/gene display subset, and dashboard/overview tables, volcano points,
+heatmaps and findings/family payloads are capped. Seeded downsampling and
+every truncation/omission are recorded with seed, original/shown/omitted
+counts, omitted item IDs (bounded list with exact total) and reason codes in
+manifests, `run_manifest.json` and report/Excel summaries; canonical counts,
+CPM matrices, DE inference, enrichment statistics and statistical DE tables
+are guaranteed unchanged. See [large_dataset.md](large_dataset.md).
+
 ## Cross-model analysis (`cross_model`)
 
 **Status:** implemented (issue #17; comparability fingerprints issue #39).

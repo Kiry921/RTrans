@@ -34,7 +34,8 @@ def report_inputs(wildcards):
         "template": os.path.join(ROOT, "reports", "model_report.qmd"),
         "params_file": report_params_path(wildcards.model),
         "scripts": script_list(
-            "report_params.py", "analysis_plan.py", "report_redaction.py"
+            "report_params.py", "analysis_plan.py", "report_redaction.py",
+            "large_dataset.py"
         ),
     }
     for i, (key, path) in enumerate(model_manifests_map(wildcards.model).items()):
@@ -52,7 +53,8 @@ def summary_report_inputs(wildcards=None):
         "template": os.path.join(ROOT, "reports", "summary_report.qmd"),
         "params_file": summary_params_path(),
         "scripts": script_list(
-            "analysis_plan.py", "report_params.py", "report_redaction.py"
+            "analysis_plan.py", "report_params.py", "report_redaction.py",
+            "large_dataset.py"
         ),
     }
     for m in MODELS:

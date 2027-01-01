@@ -56,6 +56,7 @@ python bin/gen_config_reference.py --check
 | `reporting_checklist` | no | `object` |  |
 | `gene_families` | no | `object` |  |
 | `overview` | no | `object` |  |
+| `large_dataset` | no | `object` \| `null` |  |
 | `de_excel` | no | `object` |  |
 | `enrichment_summary` | no | `object` |  |
 | `survival` | no | `object` |  |
@@ -2241,6 +2242,118 @@ Root schema constraints:
 - **Type:** `string`
 - **Constraints:** enum: `"en"`, `"ru"`
 - **Description:** Optional overview-only locale override (`en` default, `ru`).
+
+### `large_dataset`
+
+- **Required:** no
+- **Type:** `object` | `null`
+- **Constraints:** additionalProperties: not allowed
+- **Description:** Opt-in large-dataset reporting policy (issue #90). Bounds reporting artifacts only (de_excel display sheets, dashboard payloads, overview payloads, report status metadata) while leaving canonical counts/CPM matrices, DE inference, enrichment statistics and statistical DE tables unchanged. Omit this block (or set mode: never) for legacy byte-identical report behavior: without a block the resolved state is not_configured and inactive; when the block is present mode defaults to auto with the documented safe defaults. Activation is deterministic: mode: always forces bounded reporting; mode: never disables it; mode: auto activates iff any thresholds.<dimension> > 0 and the measured metric is >= the threshold (threshold 0 disables that dimension; missing inputs are null and never trigger). Every downsampling/truncation/omission is recorded with seed, original/shown sizes, omitted counts/items and a reason code in manifests, run_manifest and reports (never silently dropped). See docs/large_dataset.md.
+
+#### `large_dataset.mode`
+
+- **Type:** `string`
+- **Default:** `"auto"`
+- **Constraints:** enum: `"auto"`, `"always"`, `"never"`
+- **Description:** Reporting policy mode: auto (activate deterministically from measured thresholds), always (force bounded reporting regardless of size), never (disable large-dataset bounds; report behavior unchanged).
+
+#### `large_dataset.seed`
+
+- **Type:** `integer`
+- **Default:** `20260101`
+- **Constraints:** minimum: `0`
+- **Description:** Deterministic seed for seeded CPM/sample display downsampling (seed + artifact namespace are hashed so every artifact gets a stable independent subset).
+
+#### `large_dataset.thresholds`
+
+- **Type:** `object`
+- **Default:** `{}`
+- **Constraints:** additionalProperties: not allowed
+- **Description:** Auto-activation thresholds (non-negative integers; 0 disables that dimension; activation boundary is metric >= threshold). At least one positive threshold is required when mode is auto.
+
+##### `large_dataset.thresholds.min_samples`
+
+- **Type:** `integer`
+- **Default:** `100`
+- **Constraints:** minimum: `0`
+- **Description:** Activate when measured n_samples >= min_samples (non-empty data rows in the samples TSV).
+
+##### `large_dataset.thresholds.min_genes`
+
+- **Type:** `integer`
+- **Default:** `30000`
+- **Constraints:** minimum: `0`
+- **Description:** Activate when measured n_genes >= min_genes (data rows in the first resolved count input file in sorted order, or configured counts.table).
+
+##### `large_dataset.thresholds.min_input_bytes`
+
+- **Type:** `integer`
+- **Default:** `104857600`
+- **Constraints:** minimum: `0`
+- **Description:** Activate when the sum of sizes of all resolved count input files in bytes is >= min_input_bytes (default 100 MiB).
+
+#### `large_dataset.caps`
+
+- **Type:** `object`
+- **Default:** `{}`
+- **Constraints:** additionalProperties: not allowed
+- **Description:** Explicit bounds applied only when large_dataset mode is active (positive integers). Each artifact mapping is documented in docs/large_dataset.md; every applied bound produces an explicit record with original/shown/omitted counts.
+
+##### `large_dataset.caps.max_display_samples`
+
+- **Type:** `integer`
+- **Default:** `50`
+- **Constraints:** minimum: `1`
+- **Description:** Maximum per-sample display columns for CPM/log2CPM display sheets/plots.
+
+##### `large_dataset.caps.max_table_rows`
+
+- **Type:** `integer`
+- **Default:** `500`
+- **Constraints:** minimum: `1`
+- **Description:** Maximum rows embedded in bounded dashboard/overview display tables.
+
+##### `large_dataset.caps.max_expression_genes`
+
+- **Type:** `integer`
+- **Default:** `2000`
+- **Constraints:** minimum: `1`
+- **Description:** Maximum genes in bounded expression display sheets/profile tables.
+
+##### `large_dataset.caps.max_volcano_points`
+
+- **Type:** `integer`
+- **Default:** `500`
+- **Constraints:** minimum: `1`
+- **Description:** Maximum volcano plot points embedded in the dashboard.
+
+##### `large_dataset.caps.max_heatmap_genes`
+
+- **Type:** `integer`
+- **Default:** `20`
+- **Constraints:** minimum: `1`
+- **Description:** Maximum genes per method in bounded dashboard heatmaps.
+
+##### `large_dataset.caps.max_findings`
+
+- **Type:** `integer`
+- **Default:** `100`
+- **Constraints:** minimum: `1`
+- **Description:** Maximum overview findings per category (top effects, method disagreement, family candidates, QC warnings).
+
+##### `large_dataset.caps.max_families_embedded`
+
+- **Type:** `integer`
+- **Default:** `500`
+- **Constraints:** minimum: `1`
+- **Description:** Maximum family summaries embedded in the overview payload.
+
+##### `large_dataset.caps.max_family_members_embedded`
+
+- **Type:** `integer`
+- **Default:** `5000`
+- **Constraints:** minimum: `1`
+- **Description:** Maximum family membership rows embedded in the overview payload.
 
 ### `de_excel`
 
