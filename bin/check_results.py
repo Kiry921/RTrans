@@ -788,6 +788,11 @@ def main() -> int:
                 probs = probs + check_html(uv_html)
             total_problems += len(probs)
             rows.append(("(unwanted_variation)", "unwanted_variation", n_real, n_listed, probs))
+        pd_dir = res / "peaks_de"
+        if pd_dir.exists():
+            n_real, n_listed, probs, _ = check_step_dir(pd_dir, args.allow_empty)
+            total_problems += len(probs)
+            rows.append(("(peaks_de)", "peaks_de", n_real, n_listed, probs))
 
     width = max([len("model")] + [len(str(r[0])) for r in rows]) if rows else 10
     print(f"{'model':<{width}}  {'step':<38} {'real':>5} {'manifest':>8}  status")

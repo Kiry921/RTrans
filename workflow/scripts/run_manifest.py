@@ -1489,6 +1489,68 @@ def collect_warnings_and_fallbacks(root, config: dict, plan: dict,
                     severity=sev, group=gid,
                 )
 
+    # Peak-level DE / peak-to-gene aggregation warnings/status (issue #89).
+    pd_dir = results_abs / "peaks_de"
+    pd_manifest = _read_json_if_exists(pd_dir / "peaks_de.manifest.json")
+    if isinstance(pd_manifest, dict):
+        for w in pd_manifest.get("warnings") or []:
+            if isinstance(w, dict):
+                code = w.get("code") or "peaks_de_warning"
+                msg = w.get("message") or f"peaks_de warning {code}"
+                sev = w.get("severity") or "warning"
+                details = w.get("details") if isinstance(w.get("details"), dict) else {}
+                _add_warning(
+                    warnings, f"peaks_de_{code}", "peaks_de", msg,
+                    severity=sev, **({"details": details} if details else {}),
+                )
+            elif str(w or "").strip():
+                _add_warning(
+                    warnings, "peaks_de_warning", "peaks_de", str(w),
+                    severity="warning",
+                )
+        pd_status = str(pd_manifest.get("status") or "").strip().lower()
+        if pd_status and pd_status != "ok":
+            pd_severity = {
+                "error": "error",
+                "skipped": "info",
+                "empty": "info",
+                "unavailable": "info",
+            }.get(pd_status, "warning")
+            _add_warning(
+                warnings, f"peaks_de_{pd_status}", "peaks_de",
+                pd_manifest.get("status_detail") or f"peaks_de status={pd_status}",
+                severity=pd_severity, status=pd_status,
+            )
+        for model in pd_manifest.get("models") or []:
+            if not isinstance(model, dict):
+                continue
+            model_manifest = model.get("manifest")
+            if not model_manifest:
+                continue
+            rel = str(model_manifest)
+            if rel.startswith("peaks_de/"):
+                rel = rel[len("peaks_de/"):]
+            mm = _read_json_if_exists(pd_dir / rel)
+            if not isinstance(mm, dict):
+                continue
+            for w in mm.get("warnings") or []:
+                if not isinstance(w, dict):
+                    continue
+                code = w.get("code") or "warning"
+                sev = w.get("severity") or "warning"
+                msg = w.get("message") or f"peaks_de model {model.get('model')} warning {code}"
+                if any(
+                    x.get("code") == f"peaks_de_{code}"
+                    and x.get("source") == "peaks_de"
+                    and x.get("message") == msg
+                    for x in warnings
+                ):
+                    continue
+                _add_warning(
+                    warnings, f"peaks_de_{code}", "peaks_de", msg,
+                    severity=sev, model=model.get("model"),
+                )
+
     # Annotation coverage unavailable statuses.
     cov_dir = results_abs / "annotation_coverage"
     cov_manifest = _read_json_if_exists(cov_dir / "annotation_coverage.manifest.json")
@@ -1990,6 +2052,51 @@ def write_run_manifest(root, config=None, results_dir=None, plan=None,
             ],
             "warnings": mm_manifest_probe.get("warnings") or [],
         }
+    peaks_de_summary = None
+    pd_manifest_probe = _read_json_if_exists(
+        results_abs / "peaks_de" / "peaks_de.manifest.json"
+    )
+    if isinstance(pd_manifest_probe, dict):
+        peaks_de_summary = {
+            "manifest_path": "peaks_de/peaks_de.manifest.json",
+            "summary_table": pd_manifest_probe.get("summary_table", "peaks_de_summary.tsv"),
+            "status": pd_manifest_probe.get("status"),
+            "status_detail": pd_manifest_probe.get("status_detail"),
+            "engine": pd_manifest_probe.get("engine"),
+            "de_methods": pd_manifest_probe.get("de_methods"),
+            "primary_de_method": pd_manifest_probe.get("primary_de_method"),
+            "parameters": pd_manifest_probe.get("parameters"),
+            "aggregation_rules": pd_manifest_probe.get("aggregation_rules"),
+            "inputs": pd_manifest_probe.get("inputs"),
+            "mapping": pd_manifest_probe.get("mapping"),
+            "n_models": pd_manifest_probe.get("n_models"),
+            "n_models_ok": pd_manifest_probe.get("n_models_ok"),
+            "models": [
+                {
+                    "model": m.get("model"),
+                    "status": m.get("status"),
+                    "engine": m.get("engine"),
+                    "methods_run": m.get("methods_run"),
+                    "primary_method": m.get("primary_method"),
+                    "n_samples_used": m.get("n_samples_used"),
+                    "n_peaks_tested": m.get("n_peaks_tested"),
+                    "n_genes_aggregated": m.get("n_genes_aggregated"),
+                    "aggregation": m.get("aggregation"),
+                    "enrichment_cut": m.get("enrichment_cut"),
+                    "enrichment_by_peaks_total": m.get("enrichment_by_peaks_total"),
+                    "enrichment_by_peaks_up": m.get("enrichment_by_peaks_up"),
+                    "enrichment_by_peaks_down": m.get("enrichment_by_peaks_down"),
+                    "enrichment_by_genes_total": m.get("enrichment_by_genes_total"),
+                    "enrichment_by_genes_up": m.get("enrichment_by_genes_up"),
+                    "enrichment_by_genes_down": m.get("enrichment_by_genes_down"),
+                    "manifest": m.get("manifest"),
+                }
+                for m in (pd_manifest_probe.get("models") or [])
+                if isinstance(m, dict)
+            ],
+            "warnings": pd_manifest_probe.get("warnings") or [],
+            "interpretation": pd_manifest_probe.get("interpretation"),
+        }
     validation_report = validation_report if isinstance(validation_report, dict) else None
     validation_summary = None
     if validation_report is not None:
@@ -2060,6 +2167,7 @@ def write_run_manifest(root, config=None, results_dir=None, plan=None,
         "fallback_count": warnings["fallback_count"],
         "skip_reasons": warnings["skip_reasons"],
         "merged_models": merged_models_summary,
+        "peaks_de": peaks_de_summary,
         "validation": validation_summary,
         "archive": {
             "run_dir": f"{RUNS_DIRNAME}/{sid}",

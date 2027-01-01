@@ -607,6 +607,7 @@ properties:
       merged_models: {type: boolean}
       advanced_clustering: {type: boolean}
       unwanted_variation: {type: boolean}
+      peaks_de: {type: boolean}
       run_manifest: {type: boolean}
       reports: {type: boolean}
       publication: {type: boolean}
@@ -843,6 +844,175 @@ properties:
                   deseq2_mle, limma_voom, limma_trend and edger_ql are supported;
                   descriptive two_sample_log2fc_only is rejected explicitly by
                   config validation/merge compatibility guards.
+  peaks_de:
+    type: [object, "null"]
+    additionalProperties: false
+    description: >-
+      Opt-in standalone peak-level differential expression mode with
+      peak-to-gene aggregation (issue #89; step `peaks_de`, default disabled).
+      Accepts a peak abundance table (peak IDs carrying coordinates or explicit
+      chromosome/start/end columns; TSV/CSV) and a genome GTF; maps peaks to
+      genes using documented promoter/gene-body/strand rules and deterministic
+      multi-peak aggregation policies.  Outputs are isolated under
+      results/peaks_de/ and never modify default RNA-seq outputs.  Absent or
+      disabled config leaves the default workflow unchanged.  See
+      docs/peaks_de.md.
+    properties:
+      enabled:
+        type: [boolean, "null"]
+        description: Optional convenience switch (steps.peaks_de is authoritative).
+      peak_table:
+        type: [string, "null"]
+        minLength: 1
+        description: Peak abundance table (TSV/CSV) with peak IDs/coordinates and sample columns.
+      gtf:
+        type: [string, "null"]
+        minLength: 1
+        description: Genome GTF used for peak-to-gene mapping (SHA-256 recorded in manifest).
+      peak_format:
+        type: string
+        enum: [auto, id_coordinates, coordinate_columns]
+        default: auto
+        description: >-
+          Peak coordinate source; auto detects explicit chromosome/start/end
+          columns first, otherwise parses peak IDs such as `chr1:1000-2000` or
+          `chr1_1000_2000`.
+      coordinate_system:
+        type: string
+        enum: [one_based, bed]
+        default: one_based
+        description: >-
+          Coordinate convention of the input table/IDs; one_based is 1-based
+          closed, bed is 0-based half-open (converted to internal 1-based closed).
+      gtf_feature:
+        type: string
+        minLength: 1
+        default: gene
+        description: GTF feature type used as gene intervals (gene/transcript/exon; merged per gene_id).
+      promoter_upstream:
+        type: integer
+        minimum: 0
+        default: 2000
+        description: Promoter window upstream of the strand-aware TSS (bp).
+      promoter_downstream:
+        type: integer
+        minimum: 0
+        default: 500
+        description: Promoter window downstream of the strand-aware TSS (bp).
+      overlap_mode:
+        type: string
+        enum: [promoter, gene_body, promoter_or_gene_body]
+        default: promoter_or_gene_body
+        description: Overlap rule used to call a peak-gene mapping.
+      strand_rule:
+        type: string
+        enum: [ignore, match, opposite]
+        default: ignore
+        description: >-
+          Strand policy; ignore maps regardless of peak strand (antisense flagged),
+          match requires known equal strands, opposite requires known opposite strands.
+      multi_gene_peak:
+        type: string
+        enum: [assign_all, exclude]
+        default: assign_all
+        description: >-
+          Policy for a peak overlapping multiple candidate genes; assign_all
+          assigns to every candidate and reports multi-mapping, exclude reports
+          the peak as unmapped multi_gene_excluded.
+      chromosome_mode:
+        type: string
+        enum: [normalize, strict]
+        default: normalize
+        description: >-
+          normalize tolerates chr prefix/case/M/MT differences when unique
+          (exact matches preferred); strict requires exact GTF contig names and
+          reports mismatches.
+      aggregation:
+        type: string
+        enum: [most_significant, max_abs_logfc, average_logfc]
+        default: most_significant
+        description: >-
+          Deterministic multiple-peaks-per-gene aggregation policy (see
+          docs/peaks_de.md for explicit tie-break order).
+      enrichment_cut:
+        type: string
+        enum: [by_peaks, by_genes]
+        default: by_genes
+        description: Enrichment input selection; both cuts are written and consistency is recorded.
+      enrichment_padj_threshold:
+        type: number
+        minimum: 0
+        maximum: 1
+        default: 0.05
+      enrichment_lfc_threshold:
+        type: number
+        minimum: 0
+        default: 1.0
+      de_engine:
+        type: string
+        enum: [r_bioc, local_welch]
+        default: r_bioc
+        description: >-
+          Peak-level DE engine. r_bioc runs limma-voom/edgeR QL/(optional DESeq2)
+          from the modern_de Bioconductor stack; local_welch is an explicitly
+          documented deterministic local/test engine for two-group Welch t-tests
+          on log2(CPM+1). No silent fallback occurs if Rscript is unavailable.
+      de_methods:
+        type: array
+        minItems: 1
+        items:
+          type: string
+          enum: [limma_voom, edger_ql, deseq2]
+        default: [limma_voom, edger_ql]
+        description: Requested peak-level DE methods for de_engine r_bioc.
+      primary_de_method:
+        type: [string, "null"]
+        enum: [limma_voom, edger_ql, deseq2, local_welch, null]
+        description: Method used for aggregation/enrichment inputs (default first configured method).
+      sample_columns:
+        type: [array, "null"]
+        items: {type: string, minLength: 1}
+        description: Optional explicit sample column names; default all non-metadata columns.
+      models:
+        type: [array, "null"]
+        minItems: 1
+        description: >-
+          Optional explicit peak models (same fields as top-level `models`) or
+          references to configured top-level model slugs/names; default reuses
+          top-level `models`.
+        items:
+          oneOf:
+            - type: string
+              minLength: 1
+            - type: object
+              required: [name, slug]
+              additionalProperties: false
+              properties:
+                name: {type: string, minLength: 1}
+                slug: {type: string, pattern: "^[a-z0-9_]+$"}
+                formula: {type: string, minLength: 1}
+                coefficient: {type: string, minLength: 1}
+                contrast:
+                  description: Explicit effect as numerator vs denominator of a categorical predictor.
+                  oneOf:
+                    - type: object
+                      required: [factor, numerator, denominator]
+                      additionalProperties: false
+                      properties:
+                        factor: {type: string, minLength: 1}
+                        numerator: {type: string, minLength: 1}
+                        denominator: {type: string, minLength: 1}
+                    - type: array
+                      minItems: 3
+                      maxItems: 3
+                      items: {type: string, minLength: 1}
+                reference_levels:
+                  type: object
+                  additionalProperties: {type: string, minLength: 1}
+                paired: {type: [boolean, "null"]}
+      rscript:
+        type: [string, "null"]
+        description: Optional explicit Rscript path for de_engine r_bioc (default $RSCRIPT or PATH).
   qc:
     type: object
     additionalProperties: false

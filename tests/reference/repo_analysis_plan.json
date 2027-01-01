@@ -1676,6 +1676,31 @@
         "detail": "no `merged_models:` configuration list; conservative merged-model consensus is opt-in and never inferred automatically"
       }
     },
+    "peaks_de": {
+      "id": "peaks_de",
+      "kind": "analysis",
+      "scope": "global",
+      "applicable": true,
+      "enabled": false,
+      "flag": "peaks_de",
+      "flag_value": false,
+      "flag_source": "default",
+      "manifest_key": null,
+      "depends_on": [],
+      "inputs": [
+        "config/config.yaml",
+        "workflow/scripts/peaks_de.py",
+        "workflow/scripts/step_peaks_de_de.R",
+        "workflow/rules/peaks_de.smk",
+        "config/samples.tsv"
+      ],
+      "outputs": [],
+      "results_outputs": [],
+      "skip_reason": {
+        "code": "not_configured",
+        "detail": "no `peaks_de:` configuration (peak_table and gtf); peak-level DE is opt-in and never inferred automatically"
+      }
+    },
     "gene_families": {
       "id": "gene_families",
       "kind": "modern",
@@ -2992,6 +3017,7 @@
     "merged_models": [
       "modern_de"
     ],
+    "peaks_de": [],
     "gene_families": [
       "annotation_resources"
     ],
@@ -3207,6 +3233,10 @@
       "code": "not_configured",
       "detail": "no `merged_models:` configuration list; conservative merged-model consensus is opt-in and never inferred automatically"
     },
+    "peaks_de": {
+      "code": "not_configured",
+      "detail": "no `peaks_de:` configuration (peak_table and gtf); peak-level DE is opt-in and never inferred automatically"
+    },
     "gene_panels": {
       "code": "disabled_by_config",
       "detail": "gene_panels=false (default)"
@@ -3310,6 +3340,7 @@
     "paired": {},
     "cross_model": {},
     "merged_models": [],
+    "peaks_de": {},
     "dashboard": {
       "padj_threshold": 0.05,
       "lfc_threshold": 1.0,

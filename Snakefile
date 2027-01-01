@@ -35,6 +35,7 @@ include: os.path.join(ROOT, "workflow", "rules", "advanced_clustering.smk")
 include: os.path.join(ROOT, "workflow", "rules", "unwanted_variation.smk")
 include: os.path.join(ROOT, "workflow", "rules", "cross_model.smk")
 include: os.path.join(ROOT, "workflow", "rules", "merged_models.smk")
+include: os.path.join(ROOT, "workflow", "rules", "peaks_de.smk")
 include: os.path.join(ROOT, "workflow", "rules", "gene_families.smk")
 include: os.path.join(ROOT, "workflow", "rules", "gene_lookup.smk")
 include: os.path.join(ROOT, "workflow", "rules", "gene_panels.smk")
@@ -215,6 +216,11 @@ rule cross_model_all:
 rule merged_models_all:
     input:
         merged_models_targets()
+
+
+rule peaks_de_all:
+    input:
+        peaks_de_targets()
 
 
 rule gene_families_all:

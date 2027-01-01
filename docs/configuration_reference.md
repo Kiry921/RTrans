@@ -39,6 +39,7 @@ python bin/gen_config_reference.py --check
 | `wgcna` | no | `object` |  |
 | `cross_model` | no | `object` |  |
 | `merged_models` | no | `array` \| `null` |  |
+| `peaks_de` | no | `object` \| `null` |  |
 | `qc` | no | `object` |  |
 | `de_comparison` | no | `object` |  |
 | `dashboard` | no | `object` |  |
@@ -866,6 +867,10 @@ Root schema constraints:
 
 - **Type:** `boolean`
 
+#### `steps.peaks_de`
+
+- **Type:** `boolean`
+
 #### `steps.run_manifest`
 
 - **Type:** `boolean`
@@ -1125,6 +1130,217 @@ Root schema constraints:
 - **Type:** `string`
 - **Constraints:** enum: `"deseq2_apeglm"`, `"deseq2_mle"`, `"limma_voom"`, `"limma_trend"`, `"edger_ql"`, `"two_sample_log2fc_only"`
 - **Description:** Registry DE method key. Inferential methods deseq2_apeglm, deseq2_mle, limma_voom, limma_trend and edger_ql are supported; descriptive two_sample_log2fc_only is rejected explicitly by config validation/merge compatibility guards.
+
+### `peaks_de`
+
+- **Required:** no
+- **Type:** `object` | `null`
+- **Constraints:** additionalProperties: not allowed
+- **Description:** Opt-in standalone peak-level differential expression mode with peak-to-gene aggregation (issue #89; step `peaks_de`, default disabled). Accepts a peak abundance table (peak IDs carrying coordinates or explicit chromosome/start/end columns; TSV/CSV) and a genome GTF; maps peaks to genes using documented promoter/gene-body/strand rules and deterministic multi-peak aggregation policies. Outputs are isolated under results/peaks_de/ and never modify default RNA-seq outputs. Absent or disabled config leaves the default workflow unchanged. See docs/peaks_de.md.
+
+#### `peaks_de.enabled`
+
+- **Type:** `boolean` | `null`
+- **Description:** Optional convenience switch (steps.peaks_de is authoritative).
+
+#### `peaks_de.peak_table`
+
+- **Type:** `string` | `null`
+- **Constraints:** minLength: `1`
+- **Description:** Peak abundance table (TSV/CSV) with peak IDs/coordinates and sample columns.
+
+#### `peaks_de.gtf`
+
+- **Type:** `string` | `null`
+- **Constraints:** minLength: `1`
+- **Description:** Genome GTF used for peak-to-gene mapping (SHA-256 recorded in manifest).
+
+#### `peaks_de.peak_format`
+
+- **Type:** `string`
+- **Default:** `"auto"`
+- **Constraints:** enum: `"auto"`, `"id_coordinates"`, `"coordinate_columns"`
+- **Description:** Peak coordinate source; auto detects explicit chromosome/start/end columns first, otherwise parses peak IDs such as `chr1:1000-2000` or `chr1_1000_2000`.
+
+#### `peaks_de.coordinate_system`
+
+- **Type:** `string`
+- **Default:** `"one_based"`
+- **Constraints:** enum: `"one_based"`, `"bed"`
+- **Description:** Coordinate convention of the input table/IDs; one_based is 1-based closed, bed is 0-based half-open (converted to internal 1-based closed).
+
+#### `peaks_de.gtf_feature`
+
+- **Type:** `string`
+- **Default:** `"gene"`
+- **Constraints:** minLength: `1`
+- **Description:** GTF feature type used as gene intervals (gene/transcript/exon; merged per gene_id).
+
+#### `peaks_de.promoter_upstream`
+
+- **Type:** `integer`
+- **Default:** `2000`
+- **Constraints:** minimum: `0`
+- **Description:** Promoter window upstream of the strand-aware TSS (bp).
+
+#### `peaks_de.promoter_downstream`
+
+- **Type:** `integer`
+- **Default:** `500`
+- **Constraints:** minimum: `0`
+- **Description:** Promoter window downstream of the strand-aware TSS (bp).
+
+#### `peaks_de.overlap_mode`
+
+- **Type:** `string`
+- **Default:** `"promoter_or_gene_body"`
+- **Constraints:** enum: `"promoter"`, `"gene_body"`, `"promoter_or_gene_body"`
+- **Description:** Overlap rule used to call a peak-gene mapping.
+
+#### `peaks_de.strand_rule`
+
+- **Type:** `string`
+- **Default:** `"ignore"`
+- **Constraints:** enum: `"ignore"`, `"match"`, `"opposite"`
+- **Description:** Strand policy; ignore maps regardless of peak strand (antisense flagged), match requires known equal strands, opposite requires known opposite strands.
+
+#### `peaks_de.multi_gene_peak`
+
+- **Type:** `string`
+- **Default:** `"assign_all"`
+- **Constraints:** enum: `"assign_all"`, `"exclude"`
+- **Description:** Policy for a peak overlapping multiple candidate genes; assign_all assigns to every candidate and reports multi-mapping, exclude reports the peak as unmapped multi_gene_excluded.
+
+#### `peaks_de.chromosome_mode`
+
+- **Type:** `string`
+- **Default:** `"normalize"`
+- **Constraints:** enum: `"normalize"`, `"strict"`
+- **Description:** normalize tolerates chr prefix/case/M/MT differences when unique (exact matches preferred); strict requires exact GTF contig names and reports mismatches.
+
+#### `peaks_de.aggregation`
+
+- **Type:** `string`
+- **Default:** `"most_significant"`
+- **Constraints:** enum: `"most_significant"`, `"max_abs_logfc"`, `"average_logfc"`
+- **Description:** Deterministic multiple-peaks-per-gene aggregation policy (see docs/peaks_de.md for explicit tie-break order).
+
+#### `peaks_de.enrichment_cut`
+
+- **Type:** `string`
+- **Default:** `"by_genes"`
+- **Constraints:** enum: `"by_peaks"`, `"by_genes"`
+- **Description:** Enrichment input selection; both cuts are written and consistency is recorded.
+
+#### `peaks_de.enrichment_padj_threshold`
+
+- **Type:** `number`
+- **Default:** `0.05`
+- **Constraints:** minimum: `0`; maximum: `1`
+
+#### `peaks_de.enrichment_lfc_threshold`
+
+- **Type:** `number`
+- **Default:** `1.0`
+- **Constraints:** minimum: `0`
+
+#### `peaks_de.de_engine`
+
+- **Type:** `string`
+- **Default:** `"r_bioc"`
+- **Constraints:** enum: `"r_bioc"`, `"local_welch"`
+- **Description:** Peak-level DE engine. r_bioc runs limma-voom/edgeR QL/(optional DESeq2) from the modern_de Bioconductor stack; local_welch is an explicitly documented deterministic local/test engine for two-group Welch t-tests on log2(CPM+1). No silent fallback occurs if Rscript is unavailable.
+
+#### `peaks_de.de_methods`
+
+- **Type:** `array`
+- **Default:** `["limma_voom", "edger_ql"]`
+- **Constraints:** minItems: `1`
+- **Description:** Requested peak-level DE methods for de_engine r_bioc.
+- **Array items:** `string` (enum: `"limma_voom"`, `"edger_ql"`, `"deseq2"`)
+
+#### `peaks_de.primary_de_method`
+
+- **Type:** `string` | `null`
+- **Constraints:** enum: `"limma_voom"`, `"edger_ql"`, `"deseq2"`, `"local_welch"`, `null`
+- **Description:** Method used for aggregation/enrichment inputs (default first configured method).
+
+#### `peaks_de.sample_columns`
+
+- **Type:** `array` | `null`
+- **Description:** Optional explicit sample column names; default all non-metadata columns.
+- **Array items:** `string`
+
+#### `peaks_de.models`
+
+- **Type:** `array` | `null`
+- **Constraints:** minItems: `1`
+- **Description:** Optional explicit peak models (same fields as top-level `models`) or references to configured top-level model slugs/names; default reuses top-level `models`.
+- **Array items:** `oneOf`
+
+`peaks_de.models[]` accepts one of the following variants:
+
+1. type `string` — minLength: `1`
+2. type `object` — additionalProperties: not allowed; required: `"name"`, `"slug"`
+
+###### `peaks_de.models[].name`
+
+- **Type:** `string`
+- **Constraints:** minLength: `1`
+
+###### `peaks_de.models[].slug`
+
+- **Type:** `string`
+- **Constraints:** pattern: `^[a-z0-9_]+$`
+
+###### `peaks_de.models[].formula`
+
+- **Type:** `string`
+- **Constraints:** minLength: `1`
+
+###### `peaks_de.models[].coefficient`
+
+- **Type:** `string`
+- **Constraints:** minLength: `1`
+
+###### `peaks_de.models[].contrast`
+
+- **Type:** `oneOf`
+- **Description:** Explicit effect as numerator vs denominator of a categorical predictor.
+
+`peaks_de.models[].contrast` accepts one of the following variants:
+
+1. type `object` — additionalProperties: not allowed; required: `"factor"`, `"numerator"`, `"denominator"`
+2. type `array` — minItems: `3`; maxItems: `3` — items type `string`
+
+###### `peaks_de.models[].contrast.factor`
+
+- **Type:** `string`
+- **Constraints:** minLength: `1`
+
+###### `peaks_de.models[].contrast.numerator`
+
+- **Type:** `string`
+- **Constraints:** minLength: `1`
+
+###### `peaks_de.models[].contrast.denominator`
+
+- **Type:** `string`
+- **Constraints:** minLength: `1`
+
+###### `peaks_de.models[].reference_levels`
+
+- **Type:** `object`
+- **Constraints:** additionalProperties schema: `{"minLength": 1, "type": "string"}`
+
+###### `peaks_de.models[].paired`
+
+- **Type:** `boolean` | `null`
+
+#### `peaks_de.rscript`
+
+- **Type:** `string` | `null`
+- **Description:** Optional explicit Rscript path for de_engine r_bioc (default $RSCRIPT or PATH).
 
 ### `qc`
 

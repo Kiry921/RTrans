@@ -734,6 +734,23 @@ def _validate_modern_de_correlation_config(config, root):
     return errors
 
 
+def _validate_peaks_de_config(config):
+    """Validate opt-in peaks_de config and steps.peaks_de flag (#89)."""
+    errors = []
+    steps = config.get("steps")
+    if isinstance(steps, dict) and "peaks_de" in steps and not isinstance(
+        steps["peaks_de"], bool
+    ):
+        errors.append("`steps.peaks_de` must be a boolean")
+    try:
+        from peaks_de import validate_peaks_de_config
+    except Exception as exc:  # pragma: no cover - import failure path
+        errors.append(f"cannot validate peaks_de configuration: {exc}")
+        return errors
+    errors.extend(validate_peaks_de_config(config))
+    return errors
+
+
 def _validate_de_excel_config(config):
     """Validate optional `de_excel:` options and steps.de_excel (issue #27).
 
@@ -4073,6 +4090,8 @@ def _effective_design(config, predictor_selection):
         design["advanced_clustering"] = copy.deepcopy(config.get("advanced_clustering"))
     if config.get("unwanted_variation") is not None:
         design["unwanted_variation"] = copy.deepcopy(config.get("unwanted_variation"))
+    if config.get("peaks_de") is not None:
+        design["peaks_de"] = copy.deepcopy(config.get("peaks_de"))
     if predictor_selection is not None:
         design["predictors"] = {
             "mode": predictor_selection.get("mode"),
@@ -4137,7 +4156,7 @@ def format_validation_report(report, include_checks=True) -> str:
             "paired_config", "survival_config", "survival_metadata",
             "time_course_config", "time_course_metadata",
             "batch_sensitivity_config", "batch_sensitivity_metadata",
-            "merged_models_config", "advanced_clustering_config",
+            "merged_models_config", "advanced_clustering_config", "peaks_de_config",
             "advanced_clustering_subsets", "unwanted_variation_config",
             "unwanted_variation_metadata", "preset_config",
         }
@@ -4389,6 +4408,12 @@ def validate_workflow_config(
     checks.append({
         "name": "merged_models_config",
         "status": "failed" if len(errors) > mm_before else "passed",
+    })
+    pd_before = len(errors)
+    errors.extend(_validate_peaks_de_config(config))
+    checks.append({
+        "name": "peaks_de_config",
+        "status": "failed" if len(errors) > pd_before else "passed",
     })
     ov_before = len(errors)
     errors.extend(_validate_overview_config(config))

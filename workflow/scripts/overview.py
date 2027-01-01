@@ -675,6 +675,9 @@ class OverviewBuilder:
         self.merged_info = {}
         self.merged_summary_rows = []
         self.merged_groups = []
+        self.peaks_info = {}
+        self.peaks_summary_rows = []
+        self.peaks_models = []
         self.ann_info = {}
         self.fam_info = {}
         self.family_summaries = []
@@ -1714,6 +1717,113 @@ class OverviewBuilder:
                 f"summary={tst}; n_groups={info['n_groups']}"
             )
         self.merged_info = info
+
+    # ------------------------------------------------------------------
+    # Peak-level DE / peak-to-gene aggregation (issue #89, opt-in)
+    # ------------------------------------------------------------------
+    def _load_peaks_de(self):
+        pd_dir = self.results_abs / "peaks_de"
+        manifest_path = pd_dir / "peaks_de.manifest.json"
+        disabled = self._step_disabled_reason("peaks_de")
+        if disabled is None and not manifest_path.is_file():
+            steps = self.plan.get("steps") if isinstance(self.plan, dict) else None
+            if not isinstance(steps, dict) or "peaks_de" not in steps:
+                disabled = "not configured (peaks_de not enabled in analysis plan)"
+        info = {
+            "status": "unavailable",
+            "status_detail": None,
+            "manifest_path": _rel_display(manifest_path, self.root),
+            "manifest_status": None,
+            "engine": None,
+            "primary_de_method": None,
+            "aggregation": None,
+            "enrichment_cut": None,
+            "n_models": 0,
+            "n_models_ok": 0,
+            "mapping": {},
+            "models": [],
+            "summary_loaded": False,
+            "tables_status": {},
+            "caveat": (
+                "Opt-in peak-level DE and peak-to-gene aggregation is exploratory; "
+                "aggregation policies are deterministic summaries, not formal gene tests."
+            ),
+        }
+        manifest, st, reason = self._load_manifest_source(
+            manifest_path,
+            "peaks_de",
+            disabled_reason=disabled,
+            warning_code="peaks_de_manifest_unavailable",
+        )
+        if manifest is None:
+            info["status"] = st
+            info["status_detail"] = reason
+            if st in ("unavailable", "error"):
+                self.degraded.append(f"peaks_de manifest: {st}: {reason}")
+            self.peaks_info = info
+            return
+        info["manifest_status"] = _clean(manifest.get("status")) or "ok"
+        info["engine"] = _clean(manifest.get("engine"))
+        info["primary_de_method"] = _clean(manifest.get("primary_de_method"))
+        params = manifest.get("parameters") if isinstance(manifest.get("parameters"), dict) else {}
+        info["aggregation"] = _clean(params.get("aggregation"))
+        info["enrichment_cut"] = _clean(params.get("enrichment_cut"))
+        info["n_models"] = _opt_int(manifest.get("n_models")) or 0
+        info["n_models_ok"] = _opt_int(manifest.get("n_models_ok")) or 0
+        if isinstance(manifest.get("mapping"), dict):
+            info["mapping"] = manifest.get("mapping")
+        if _clean(manifest.get("interpretation")):
+            info["caveat"] = _clean(manifest.get("interpretation"))
+        raw_models = manifest.get("models")
+        if isinstance(raw_models, list):
+            info["models"] = [m for m in raw_models if isinstance(m, dict)]
+        data, tst, treason, _fp = self._load_declared_tsv(
+            manifest,
+            pd_dir,
+            "peaks_de_summary.tsv",
+            role="peaks_de.summary",
+            allow_undeclared=True,
+        )
+        info["tables_status"]["peaks_de_summary.tsv"] = tst
+        if tst == "ok" and data is not None:
+            _fields, rows = data
+            info["summary_loaded"] = True
+            info["summary_rows"] = rows
+            info["summary_table"] = "peaks_de/peaks_de_summary.tsv"
+            self.peaks_summary_rows = rows
+        if info["models"]:
+            self.peaks_models = info["models"]
+        elif self.peaks_summary_rows:
+            self.peaks_models = [
+                {
+                    "model": row.get("model"),
+                    "status": row.get("status"),
+                    "status_detail": row.get("status_detail"),
+                    "engine": row.get("engine"),
+                    "methods_run": row.get("methods_run"),
+                    "primary_method": row.get("primary_method"),
+                    "n_samples_used": row.get("n_samples_used"),
+                    "n_peaks_tested": row.get("n_peaks_tested"),
+                    "n_genes_aggregated": row.get("n_genes_aggregated"),
+                    "aggregation": row.get("aggregation"),
+                    "enrichment_cut": row.get("enrichment_cut"),
+                    "enrichment_by_peaks_total": row.get("enrichment_by_peaks_total"),
+                    "enrichment_by_genes_total": row.get("enrichment_by_genes_total"),
+                    "manifest": row.get("manifest"),
+                }
+                for row in self.peaks_summary_rows
+            ]
+        if tst not in ("ok", "not_declared"):
+            info["status"] = "partial"
+            info["status_detail"] = f"peaks_de_summary.tsv {tst}: {treason}"
+            self.degraded.append(f"peaks_de: {info['status_detail']}")
+        else:
+            info["status"] = "ok"
+            info["status_detail"] = (
+                f"manifest status={info['manifest_status']}; summary={tst}; "
+                f"n_models={info['n_models']}"
+            )
+        self.peaks_info = info
 
     # ------------------------------------------------------------------
     # Annotation coverage
@@ -4219,6 +4329,122 @@ class OverviewBuilder:
                 merged_sort,
             )
         )
+        # ---- peak-level DE / peak-to-gene aggregation (issue #89) -----------
+        peaks_findings = []
+        pd_info = self.peaks_info or {}
+        pd_manifest_rel = pd_info.get("manifest_path")
+        pd_summary_file = _rel_display(
+            self.results_abs / "peaks_de" / "peaks_de_summary.tsv", self.root
+        )
+        pd_models = self.peaks_models or pd_info.get("models") or []
+        mapping = pd_info.get("mapping") if isinstance(pd_info.get("mapping"), dict) else {}
+        if pd_info.get("status") == "ok" and mapping:
+            n_peaks = _opt_int(mapping.get("n_peaks"))
+            n_mapped = _opt_int(mapping.get("n_peaks_mapped"))
+            n_unmapped = _opt_int(mapping.get("n_peaks_unmapped"))
+            n_multi = _opt_int(mapping.get("n_multi_gene_peaks"))
+            n_overlap = _opt_int(mapping.get("n_overlapping_peak_pairs"))
+            n_antisense = _opt_int(mapping.get("n_antisense_pairs"))
+            label = (
+                f"peaks_de mapping: {n_mapped or 0} of {n_peaks or 0} peaks mapped to genes"
+                f"; unmapped={n_unmapped or 0}, multi_gene={n_multi or 0},"
+                f" overlapping_peak_pairs={n_overlap or 0}, antisense_pairs={n_antisense or 0}"
+            )
+            peaks_findings.append(
+                self._make_finding(
+                    "peaks_de_mapping",
+                    "notable" if (n_mapped or 0) > 0 else "warning",
+                    "global",
+                    "peaks_de_mapping",
+                    label,
+                    [],
+                    {
+                        "kind": "peaks_de_mapping",
+                        "n_peaks": n_peaks,
+                        "n_peaks_mapped": n_mapped,
+                        "n_peaks_unmapped": n_unmapped,
+                        "n_multi_gene_peaks": n_multi,
+                        "n_overlapping_peak_pairs": n_overlap,
+                        "n_antisense_pairs": n_antisense,
+                        "caveat": pd_info.get("caveat"),
+                    },
+                    pd_info.get("caveat"),
+                    "peaks_de",
+                    pd_summary_file,
+                    pd_manifest_rel,
+                    self.href_by_id.get("peaks_de"),
+                    discriminator={"kind": "peaks_de_mapping"},
+                )
+            )
+        for pm in pd_models:
+            if not isinstance(pm, dict):
+                continue
+            slug = _clean(pm.get("model"))
+            if not slug:
+                continue
+            mstatus = _clean(pm.get("status")) or "unknown"
+            severity = "notable" if mstatus == "ok" else "warning"
+            n_peaks = _opt_int(pm.get("n_peaks_tested"))
+            n_genes = _opt_int(pm.get("n_genes_aggregated"))
+            label = f"peaks_de model {slug}: {mstatus}"
+            if n_peaks is not None or n_genes is not None:
+                label += (
+                    f" ({n_peaks or 0} peaks tested, {n_genes or 0} genes aggregated,"
+                    f" aggregation={pm.get('aggregation') or '?'},"
+                    f" enrichment_cut={pm.get('enrichment_cut') or '?'})"
+                )
+            members = [slug] if slug in self.models_by_slug else []
+            peaks_findings.append(
+                self._make_finding(
+                    "peaks_de_model",
+                    severity,
+                    "model",
+                    slug,
+                    label,
+                    members,
+                    {
+                        "kind": "peaks_de_model",
+                        "model": slug,
+                        "status": mstatus,
+                        "status_detail": _clean(pm.get("status_detail")),
+                        "engine": _clean(pm.get("engine")),
+                        "methods_run": _clean(pm.get("methods_run")),
+                        "primary_method": _clean(pm.get("primary_method")),
+                        "n_samples_used": _opt_int(pm.get("n_samples_used")),
+                        "n_peaks_tested": n_peaks,
+                        "n_genes_aggregated": n_genes,
+                        "aggregation": _clean(pm.get("aggregation")),
+                        "enrichment_cut": _clean(pm.get("enrichment_cut")),
+                        "enrichment_by_peaks_total": _opt_int(pm.get("enrichment_by_peaks_total")),
+                        "enrichment_by_genes_total": _opt_int(pm.get("enrichment_by_genes_total")),
+                        "manifest": _clean(pm.get("manifest")),
+                        "caveat": pd_info.get("caveat"),
+                    },
+                    pd_info.get("caveat"),
+                    "peaks_de",
+                    _clean(pm.get("manifest")) or pd_summary_file,
+                    pd_manifest_rel,
+                    self.href_by_id.get("peaks_de"),
+                    discriminator={"kind": "peaks_de_model", "model": slug},
+                )
+            )
+
+        def peaks_sort(f):
+            ev = f["evidence"]
+            return (
+                _SEVERITY_RANK.get(f["severity"], 9),
+                ev.get("model") or "",
+                f["finding_id"],
+            )
+
+        all_findings.extend(
+            self._cap_and_store(
+                "peaks_de",
+                peaks_findings,
+                cap_qc,
+                peaks_sort,
+            )
+        )
         # ---- annotation gaps ------------------------------------------------
         ann_gaps = []
         ann = self.ann_info
@@ -4825,6 +5051,13 @@ class OverviewBuilder:
                 "sensitivity summary across compatible model specifications; it is not "
                 "independent replication and not a formal p-value combination/meta-analysis."
             )
+        if (self.peaks_info or {}).get("status") == "ok":
+            caveats.append(
+                "Peak-level DE and peak-to-gene aggregation (peaks_de) is an opt-in "
+                "exploratory analysis: coordinate/annotation assumptions, deterministic "
+                "aggregation policies and reported multi-mapping/antisense/nested peaks "
+                "must be reviewed before biological interpretation."
+            )
         if self.truncation.get("any_truncated"):
             caveats.append(f"{_R('seg.s574')}{_R('seg.s575')}")
         if self.plan_status != "ok":
@@ -4970,9 +5203,18 @@ class OverviewBuilder:
             "merged_models_status": (self.merged_info or {}).get("status"),
             "n_merged_models_groups": (self.merged_info or {}).get("n_groups", 0),
             "n_merged_models_groups_ok": (self.merged_info or {}).get("n_groups_ok", 0),
-            "n_merged_models_groups_incompatible": (
-                self.merged_info or {}
-            ).get("n_groups_incompatible", 0),
+            "n_merged_models_groups_incompatible": (self.merged_info or {}).get(
+                "n_groups_incompatible", 0
+            ),
+            "peaks_de_status": (self.peaks_info or {}).get("status"),
+            "n_peaks_de_models": (self.peaks_info or {}).get("n_models", 0),
+            "n_peaks_de_models_ok": (self.peaks_info or {}).get("n_models_ok", 0),
+            "peaks_de_mapped_peaks": ((self.peaks_info or {}).get("mapping") or {}).get(
+                "n_peaks_mapped", 0
+            ),
+            "peaks_de_unmapped_peaks": ((self.peaks_info or {}).get("mapping") or {}).get(
+                "n_peaks_unmapped", 0
+            ),
             "plan_status": self.plan_status,
             "plan_status_detail": self.plan_status_detail,
             "thresholds": {
@@ -4995,6 +5237,7 @@ class OverviewBuilder:
             "qc": self.qc_info,
             "cross_model": self.cross_info,
             "merged_models": dict(self.merged_info or {}),
+            "peaks_de": dict(self.peaks_info or {}),
             "annotation_coverage": {
                 k: v
                 for k, v in self.ann_info.items()
@@ -5029,6 +5272,7 @@ class OverviewBuilder:
             "qc": quality["qc"],
             "cross_model": quality["cross_model"],
             "merged_models": quality["merged_models"],
+            "peaks_de": quality["peaks_de"],
             "annotation_coverage": quality["annotation_coverage"],
             "quality": quality,
             "inputs_read": sorted(set(self.inputs_read)),
@@ -5209,8 +5453,7 @@ class OverviewBuilder:
         # Merged-model consensus static table (additive, opt-in)
         mm = self.merged_info or {}
         parts.append(
-            "<section id=\"merged-models\"><h2>Merged-model consensus tables "
-            "(merged_models)</h2>"
+            '<section id="merged-models"><h2>Merged-model consensus tables (merged_models)</h2>'
         )
         mm_status = _clean(mm.get("status"))
         if mm_status not in ("ok", "partial"):
@@ -5228,11 +5471,16 @@ class OverviewBuilder:
             rows = self.merged_summary_rows or []
             if rows:
                 th = "".join(
-                    f"<th scope=\"col\">{_html_text(c)}</th>"
+                    f'<th scope="col">{_html_text(c)}</th>'
                     for c in (
-                        "id", "status", "compatibility_status",
-                        "n_genes_intersection", "n_same_sign",
-                        "n_sign_disagreement", "n_zero_lfc", "n_missing_value",
+                        "id",
+                        "status",
+                        "compatibility_status",
+                        "n_genes_intersection",
+                        "n_same_sign",
+                        "n_sign_disagreement",
+                        "n_zero_lfc",
+                        "n_missing_value",
                         "merged_de_path",
                     )
                 )
@@ -5259,6 +5507,96 @@ class OverviewBuilder:
                 parts.append(
                     "<p>No merged_models summary rows were loaded from the declared "
                     "<code>merged_models_summary.tsv</code>.</p>"
+                )
+        parts.append("</section>")
+
+        # Peak-level DE / peak-to-gene aggregation static table (additive, opt-in)
+        pd = self.peaks_info or {}
+        parts.append(
+            '<section id="peaks-de"><h2>Peak-level DE and peak-to-gene aggregation (peaks_de)</h2>'
+        )
+        pd_status = _clean(pd.get("status"))
+        if pd_status not in ("ok", "partial"):
+            pd_detail = _clean(pd.get("status_detail"))
+            parts.append(
+                f"<p>peaks_de status: <strong>{_html_text(pd_status or 'unavailable')}</strong>"
+                + (f"; {_html_text(pd_detail)}" if pd_detail else "")
+                + ".</p>"
+            )
+        else:
+            parts.append(
+                "<p>Opt-in exploratory peak-level DE with deterministic peak-to-gene "
+                "aggregation; multi-mapping/unmapped/antisense/nested peaks are reported "
+                "in the declared mapping tables.</p>"
+            )
+            mapping = pd.get("mapping") if isinstance(pd.get("mapping"), dict) else {}
+            if mapping:
+                parts.append(
+                    "<p>Mapping: "
+                    f"{_html_text(mapping.get('n_peaks_mapped'))} of "
+                    f"{_html_text(mapping.get('n_peaks'))} peaks mapped; "
+                    f"unmapped={_html_text(mapping.get('n_peaks_unmapped'))}, "
+                    f"multi_gene={_html_text(mapping.get('n_multi_gene_peaks'))}, "
+                    f"overlapping_peak_pairs={_html_text(mapping.get('n_overlapping_peak_pairs'))}, "
+                    f"antisense_pairs={_html_text(mapping.get('n_antisense_pairs'))}.</p>"
+                )
+            rows = self.peaks_summary_rows or []
+            if rows:
+                th = "".join(
+                    f'<th scope="col">{_html_text(c)}</th>'
+                    for c in (
+                        "model",
+                        "status",
+                        "engine",
+                        "methods_run",
+                        "primary_method",
+                        "n_samples_used",
+                        "n_peaks_tested",
+                        "n_genes_aggregated",
+                        "aggregation",
+                        "enrichment_cut",
+                        "enrichment_by_peaks_total",
+                        "enrichment_by_peaks_up",
+                        "enrichment_by_peaks_down",
+                        "enrichment_by_genes_total",
+                        "enrichment_by_genes_up",
+                        "enrichment_by_genes_down",
+                        "enrichment_direction_conflicts",
+                        "manifest",
+                    )
+                )
+                rows_html = []
+                for r in rows:
+                    rows_html.append(
+                        "<tr>"
+                        f"<td>{_html_text(r.get('model'))}</td>"
+                        f"<td>{_html_text(r.get('status'))}</td>"
+                        f"<td>{_html_text(r.get('engine'))}</td>"
+                        f"<td>{_html_text(r.get('methods_run'))}</td>"
+                        f"<td>{_html_text(r.get('primary_method'))}</td>"
+                        f"<td>{_html_text(r.get('n_samples_used'))}</td>"
+                        f"<td>{_html_text(r.get('n_peaks_tested'))}</td>"
+                        f"<td>{_html_text(r.get('n_genes_aggregated'))}</td>"
+                        f"<td>{_html_text(r.get('aggregation'))}</td>"
+                        f"<td>{_html_text(r.get('enrichment_cut'))}</td>"
+                        f"<td>{_html_text(r.get('enrichment_by_peaks_total'))}</td>"
+                        f"<td>{_html_text(r.get('enrichment_by_peaks_up'))}</td>"
+                        f"<td>{_html_text(r.get('enrichment_by_peaks_down'))}</td>"
+                        f"<td>{_html_text(r.get('enrichment_by_genes_total'))}</td>"
+                        f"<td>{_html_text(r.get('enrichment_by_genes_up'))}</td>"
+                        f"<td>{_html_text(r.get('enrichment_by_genes_down'))}</td>"
+                        f"<td>{_html_text(r.get('enrichment_direction_conflicts'))}</td>"
+                        f"<td>{_html_text(r.get('manifest'))}</td>"
+                        "</tr>"
+                    )
+                parts.append(
+                    '<div class="static-table-wrap"><table class="static-table">'
+                    f"<thead><tr>{th}</tr></thead><tbody>{''.join(rows_html)}</tbody></table></div>"
+                )
+            else:
+                parts.append(
+                    "<p>No peaks_de summary rows were loaded from the declared "
+                    "<code>peaks_de_summary.tsv</code>.</p>"
                 )
         parts.append("</section>")
 
@@ -5336,6 +5674,7 @@ class OverviewBuilder:
         self._load_qc()
         self._load_cross_model()
         self._load_merged_models()
+        self._load_peaks_de()
         self._load_annotation_coverage()
         self._load_gene_lookup()
         self._load_consensus()
@@ -5451,6 +5790,7 @@ class OverviewBuilder:
             "findings": findings_counts,
             "consensus": dict(self.consensus_info or {}),
             "merged_models": dict(self.merged_info or {}),
+            "peaks_de": dict(self.peaks_info or {}),
             "families": {
                 "status": families_status,
                 "status_detail": self.fam_info.get("status_detail"),

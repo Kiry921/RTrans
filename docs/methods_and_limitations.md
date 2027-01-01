@@ -694,6 +694,52 @@ modifies canonical raw counts, normalized expression or default DE.
   [unwanted_variation.md](unwanted_variation.md) and
   [batch_effects.md](batch_effects.md).
 
+## Peak-level differential expression and peak-to-gene aggregation (`peaks_de`, opt-in)
+
+**Status:** opt-in (issue #89); requires an explicit `peaks_de:` config block
+with `peak_table` and `gtf` (or `steps.peaks_de: true` plus that block). With
+absent/disabled config the default RNA-seq workflow, DAG and outputs are
+unchanged; all generated files are isolated under `results/peaks_de/`.
+
+- **Inputs and mapping:** TSV/CSV numeric non-negative peak abundance table
+  (explicit chromosome/start/end columns or parseable peak IDs such as
+  `chr1:1000-2000`/`chr1_1000_2000`; `coordinate_system` one_based or bed) and
+  a genome GTF (`gtf_feature`, default gene; gene_id/gene_name attributes).
+  Chromosome names tolerate chr-prefix/case/M/MT differences in `normalize`
+  mode when the normalized match is unique, and report mismatch/unmapped
+  counts in `strict` mode. Unmapped peaks, multi-gene peaks, overlapping/nested
+  peak pairs, antisense pairs and nested peak-gene overlaps are reported in
+  mapping tables/manifests and never silently dropped.
+- **Overlap rules:** strand-aware promoter windows (`promoter_upstream` 2000 /
+  `promoter_downstream` 500 by default; unstranded genes use the `+` TSS
+  convention with warning), gene-body overlap, `overlap_mode`
+  `promoter`/`gene_body`/`promoter_or_gene_body`, `strand_rule`
+  `ignore`/`match`/`opposite`, and `multi_gene_peak` `assign_all`/`exclude`;
+  flags include `antisense`, `nested_peak_in_gene`, `nested_gene_in_peak`,
+  `partial_overlap`, `overlap_bp` and `overlaps_other_peaks`.
+- **Peak-level DE:** `de_engine: r_bioc` (default) runs limma-voom, edgeR QL
+  and/or DESeq2 (MLE, unshrunken; integer counts only) on peak counts with the
+  configured samples/design/contrast and records package/method versions.
+  `de_engine: local_welch` is an explicitly selected deterministic local/test
+  engine limited to single-factor two-group Welch t-tests on log2(CPM+1) with
+  BH adjustment. Missing Rscript/packages or failed methods are recorded as
+  explicit statuses/errors; no silent fallback occurs.
+- **Aggregation:** deterministic `most_significant` (padj, pvalue, |logFC|,
+  peak_id tie order), `max_abs_logfc` (|logFC|, padj, pvalue, peak_id) or
+  `average_logfc` (unweighted finite mean logFC; no gene-level p-values
+  invented). Per-gene up/down peak counts and conflict flags plus separate
+  `*_up`/`*_down` tables and model-level summaries are written.
+- **Enrichment inputs:** both `by_peaks` and `by_genes` cuts are written using
+  configured padj/LFC thresholds; `enrichment_input.tsv` plus up/down subsets
+  follow `enrichment_cut`. Manifest consistency counts compare mapped selected
+  peaks with aggregated gene directions; `average_logfc` yields no significant
+  `by_genes` rows because gene-level p-values are NA.
+- **Limitations:** peaks are not called/merged/re-quantified here; comparative
+  peak analyses require compatible peak sets, coordinate conventions and GTF.
+  Overlapping/multi-mapping peaks may represent shared signal and are reported
+  rather than resolved; aggregation is a deterministic summary, not a formal
+  gene-level test. See [peaks_de.md](peaks_de.md).
+
 ## WGCNA
 
 **Status:** implemented (enabled by `steps.wgcna: true` and `wgcna_groups`).

@@ -719,6 +719,52 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
             )
         skip_reasons["merged_models"] = _skip(_SKIP_NOT_CONFIGURED, detail)
 
+    # peaks_de (issue #89: standalone opt-in peak-level DE with peak-to-gene
+    # aggregation).  Requires an explicit `peaks_de:` block with peak_table and
+    # gtf; never inferred/enabled implicitly and independent of RNA-seq steps.
+    flag_path, flag_val, flag_src = flags["peaks_de"]
+    peaks_cfg = cfg.get("peaks_de") if isinstance(cfg.get("peaks_de"), dict) else None
+    peaks_block_enabled = (
+        peaks_cfg.get("enabled") if isinstance(peaks_cfg, dict) else None
+    )
+    has_peaks_cfg = bool(
+        isinstance(peaks_cfg, dict)
+        and isinstance(peaks_cfg.get("peak_table"), str)
+        and peaks_cfg.get("peak_table").strip()
+        and isinstance(peaks_cfg.get("gtf"), str)
+        and peaks_cfg.get("gtf").strip()
+    )
+    if flag_src == "config" and not flag_val:
+        enabled["peaks_de"] = False
+        skip_reasons["peaks_de"] = _skip(
+            _SKIP_DISABLED, f"{flag_path}=false ({flag_src})"
+        )
+    elif (
+        flag_src != "config"
+        and isinstance(peaks_block_enabled, bool)
+        and not peaks_block_enabled
+    ):
+        enabled["peaks_de"] = False
+        skip_reasons["peaks_de"] = _skip(
+            _SKIP_DISABLED,
+            f"peaks_de.enabled=false ({flag_src})",
+        )
+    elif has_peaks_cfg:
+        enabled["peaks_de"] = True
+    else:
+        enabled["peaks_de"] = False
+        if (flag_src == "config" and flag_val) or peaks_block_enabled is True:
+            detail = (
+                "steps.peaks_de=true requires an explicit `peaks_de:` configuration "
+                "block with `peak_table` and `gtf`"
+            )
+        else:
+            detail = (
+                "no `peaks_de:` configuration (peak_table and gtf); peak-level DE is "
+                "opt-in and never inferred automatically"
+            )
+        skip_reasons["peaks_de"] = _skip(_SKIP_NOT_CONFIGURED, detail)
+
     # gene_families (external gene-family sources + normalized membership
     # tables; reads cached external sources/annotation cache; independent of
     # modern_de but requires the annotation cache)
@@ -1804,6 +1850,74 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         outputs_root=[result_root(r) for r in merged_rels],
     )
 
+    # peaks_de (issue #89: opt-in peak-level DE and peak-to-gene aggregation)
+    peaks_rels = [
+        "peaks_de/peaks_de.manifest.json",
+        "peaks_de/peaks_de_summary.tsv",
+        "peaks_de/peak_gene_mapping.tsv",
+        "peaks_de/unmapped_peaks.tsv",
+        "peaks_de/multi_mapping_peaks.tsv",
+        "peaks_de/overlapping_peaks.tsv",
+    ]
+    peaks_inputs = [
+        "config/config.yaml",
+        "workflow/scripts/peaks_de.py",
+        "workflow/scripts/step_peaks_de_de.R",
+        "workflow/rules/peaks_de.smk",
+    ]
+    if samples_in:
+        peaks_inputs.append(samples_in)
+    if isinstance(peaks_cfg, dict):
+        for key in ("peak_table", "gtf"):
+            val = peaks_cfg.get(key)
+            if isinstance(val, str) and val.strip():
+                shown = cfg_input(val.strip())
+                if shown and shown not in peaks_inputs:
+                    peaks_inputs.append(shown)
+    peaks_model_slugs = []
+    try:
+        from peaks_de import normalize_peaks_de_config as _peaks_params
+
+        _pd_params = _peaks_params(cfg)
+        peaks_model_slugs = [m.get("slug") for m in (_pd_params.get("models") or []) if m.get("slug")]
+        _pd_methods = list(_pd_params.get("de_methods") or [])
+        _pd_primary = _pd_params.get("primary_de_method")
+    except Exception:
+        _pd_methods = []
+        _pd_primary = None
+    # Fallback to top-level configured models when the helper import is
+    # unavailable (keeps plan output stable for malformed optional configs).
+    if not peaks_model_slugs:
+        peaks_model_slugs = list(slugs)
+    for slug in peaks_model_slugs:
+        base = f"peaks_de/models/{slug}"
+        peaks_rels.append(f"{base}/peaks_de_model.manifest.json")
+        for method in _pd_methods:
+            peaks_rels.append(f"{base}/peak_de_{method}.tsv")
+            peaks_rels.append(f"{base}/gene_aggregated_{method}.tsv")
+            peaks_rels.append(f"{base}/gene_aggregated_{method}_up.tsv")
+            peaks_rels.append(f"{base}/gene_aggregated_{method}_down.tsv")
+        if _pd_primary:
+            peaks_rels.extend(
+                [
+                    f"{base}/enrichment_input.tsv",
+                    f"{base}/enrichment_input_by_peaks.tsv",
+                    f"{base}/enrichment_input_by_genes.tsv",
+                    f"{base}/enrichment_input_up.tsv",
+                    f"{base}/enrichment_input_down.tsv",
+                ]
+            )
+    add_step(
+        "peaks_de",
+        kind="analysis",
+        scope="global",
+        applicable=True,
+        depends_on=[],
+        inputs=peaks_inputs,
+        outputs_results_rel=peaks_rels,
+        outputs_root=[result_root(r) for r in peaks_rels],
+    )
+
     # gene_families (external gene-family sources + normalized membership)
     gene_families_rels = [
         "gene_families/gene_families.manifest.json",
@@ -2124,6 +2238,8 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         reports_inputs.append(result_root("cross_model/cross_model.manifest.json"))
     if enabled.get("merged_models"):
         reports_inputs.append(result_root("merged_models/merged_models.manifest.json"))
+    if enabled.get("peaks_de"):
+        reports_inputs.append(result_root("peaks_de/peaks_de.manifest.json"))
     if enabled.get("gene_lookup"):
         reports_inputs.append(result_root("gene_lookup/gene_lookup.manifest.json"))
     if enabled.get("survival"):
@@ -2157,6 +2273,8 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         report_ids.append("cross_model")
     if enabled.get("merged_models"):
         report_ids.append("merged_models")
+    if enabled.get("peaks_de"):
+        report_ids.append("peaks_de")
     if enabled.get("gene_lookup"):
         report_ids.append("gene_lookup")
     if enabled.get("survival"):
@@ -2307,9 +2425,8 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
     overview_deps = [
         sid for sid in (
             "modern_de", "de_comparison", "gene_families", "gene_lookup",
-            "cross_model", "merged_models", "qc", "annotation_coverage", "wgcna",
-            "survival", "time_course", "batch_sensitivity", "advanced_clustering",
-            "enrichment_summary", "dashboard",
+            "cross_model", "merged_models", "peaks_de", "qc", "annotation_coverage", "wgcna",
+            "survival", "time_course", "batch_sensitivity", "advanced_clustering", "enrichment_summary", "dashboard",
         )
         if enabled.get(sid)
     ]
@@ -2330,6 +2447,7 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         ("gene_lookup", "gene_lookup/gene_lookup.manifest.json"),
         ("cross_model", "cross_model/cross_model.manifest.json"),
         ("merged_models", "merged_models/merged_models.manifest.json"),
+        ("peaks_de", "peaks_de/peaks_de.manifest.json"),
         ("qc", "qc/qc.manifest.json"),
         ("annotation_coverage", "annotation_coverage/annotation_coverage.manifest.json"),
         ("wgcna", "wgcna/wgcna.manifest.json"),
@@ -2379,7 +2497,7 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
             "annotation_coverage",
             "modern_de_design", "modern_de_de", "modern_de_genesets",
             "modern_de_plots", "modern_de", "de_comparison", "de_excel",
-            "enrichplot_viz", "enrichment_summary", "cross_model", "merged_models", "gene_families", "gene_lookup",
+            "enrichplot_viz", "enrichment_summary", "cross_model", "merged_models", "peaks_de", "gene_families", "gene_lookup",
             "gene_panels", "de_uncertainty", "enrichment_modules",
             "pathway_activity_de", "plant_annotation", "regulator_activity",
             "contrast_meta", "robustness", "isoform_dtu",
@@ -2469,6 +2587,7 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
             "paired": copy.deepcopy(cfg.get("paired") or {}),
             "cross_model": copy.deepcopy(cfg.get("cross_model") or {}),
             "merged_models": copy.deepcopy(cfg.get("merged_models") or []),
+            "peaks_de": copy.deepcopy(cfg.get("peaks_de") or {}),
             "dashboard": copy.deepcopy(cfg.get("dashboard") or {}),
             "gene_families": copy.deepcopy(cfg.get("gene_families") or {}),
             "gene_panels": copy.deepcopy(cfg.get("gene_panels") or {}),

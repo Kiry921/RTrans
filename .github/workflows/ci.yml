@@ -202,6 +202,8 @@ jobs:
         run: Rscript tests/test_go_custom.R
       - name: R named gene-set enrichment summary tests
         run: Rscript tests/test_enrichment_summary.R
+      - name: R peaks_de engine/error-handling tests
+        run: Rscript tests/test_peaks_de.R
       - name: R annotation resource pin/provenance and bundle tests
         run: Rscript tests/test_annotation_pins.R
       - name: R QC diagnostics tests

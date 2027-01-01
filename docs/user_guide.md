@@ -573,6 +573,7 @@ Common targets:
 | `de_comparison_all`, `de_excel_all`, `de_excel_joint_all` | DE method comparison and Excel workbooks |
 | `cross_model_all`, `gene_families_all`, `gene_lookup_all`, `dashboard_all`, `overview_all` | study-wide cross-model analysis, external gene-family sources, gene search/card, offline dashboard, unified `results/index.html` overview with findings |
 | `merged_models_all` | opt-in conservative merged-model consensus tables for configured `merged_models:` groups (`results/merged_models/`; see [merged_models.md](merged_models.md)) |
+| `peaks_de_all` | opt-in standalone peak-level DE and peak-to-gene aggregation for a configured `peaks_de:` block (`results/peaks_de/`; see [peaks_de.md](peaks_de.md)) |
 | `reports_all`, `publication_all`, `run_manifest_all`, `analysis_plan` | Quarto reports, publication package, provenance/archive, analysis plan |
 | `wgcna_all`, `survival_all`, `time_course_all`, `batch_sensitivity_all`, `advanced_clustering_all` | optional/opt-in modules when configured |
 | `benchmark_summary`, `benchmarks_all` | experimental benchmark aggregation (not part of `all`) |
@@ -768,6 +769,23 @@ Key steps at a glance:
   conservative exploratory consensus, not independent replication and not a
   formal p-value combination/meta-analysis**; see
   [merged_models.md](merged_models.md).
+- **`peaks_de` (issue #89, opt-in via `peaks_de:` config or
+  `steps.peaks_de`):** standalone ATAC/ChIP-like peak level analysis accepting
+  a validated peak abundance table (explicit coordinate columns or peak IDs
+  carrying coordinates; `coordinate_system` one_based/bed) and a genome GTF.
+  Peaks are mapped with strand-aware promoter/gene-body overlap rules
+  (`overlap_mode`, `promoter_upstream`/`promoter_downstream`, `strand_rule`,
+  `multi_gene_peak`, chromosome normalization/strict mismatch reporting);
+  unmapped, multi-gene, overlapping/nested, antisense and nested peak-gene
+  cases are reported in mapping tables/manifests, never silently dropped.
+  Peak-level DE uses configured samples/models (`de_engine: r_bioc` with
+  limma-voom/edgeR QL/optional DESeq2 on integer counts, recorded versions, or
+  the explicitly selected local two-group Welch engine `de_engine:
+  local_welch`). Multiple peaks per gene are aggregated deterministically
+  (`most_significant`, `max_abs_logfc`, `average_logfc`; exact tie rules and
+  up/down counts/subsets recorded). Both `by_peaks` and `by_genes` enrichment
+  input tables are written with count/direction consistency recorded; outputs
+  are isolated under `results/peaks_de/`. See [peaks_de.md](peaks_de.md).
 - **`gene_families` (issue #60, `steps.gene_families` default true):** resolves
   external gene-family resources with caching and provenance (HGNC Gene Groups
   for human, Ensembl BioMart paralogues for Ensembl organisms, eggNOG/PFAM/

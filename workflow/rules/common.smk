@@ -572,6 +572,54 @@ def merged_models_inputs(wildcards=None):
     return inputs
 
 
+def peaks_de_targets():
+    """Opt-in peak-level DE and peak-to-gene aggregation target (issue #89)."""
+    state = plan_step_state("peaks_de")
+    if state is not None:
+        if state.get("enabled"):
+            return [norm_smk_path(os.path.join(
+                RESULTS, "peaks_de", "peaks_de.manifest.json"
+            ))]
+        return []
+    raw = config.get("peaks_de")
+    cfg_ok = (
+        isinstance(raw, dict)
+        and bool(str(raw.get("peak_table") or "").strip())
+        and bool(str(raw.get("gtf") or "").strip())
+    )
+    if step_enabled("peaks_de", False) and cfg_ok:
+        return [norm_smk_path(os.path.join(
+            RESULTS, "peaks_de", "peaks_de.manifest.json"
+        ))]
+    return []
+
+
+def peaks_de_inputs(wildcards=None):
+    """Declared inputs of the peaks_de rule (config, scripts, peak table, GTF)."""
+    inputs = {
+        "config": norm_smk_path(os.path.join(ROOT, "config", "config.yaml")),
+        "plan": norm_smk_path(ANALYSIS_PLAN_TARGET),
+        "scripts": norm_smk_paths(script_list(
+            "peaks_de.py", "step_peaks_de_de.R", "analysis_plan.py",
+        )),
+    }
+    for i, cfg_file in enumerate(CONFIG_SOURCES):
+        inputs[f"config_source_{i}"] = norm_smk_path(cfg_file)
+    raw = config.get("peaks_de") if isinstance(config.get("peaks_de"), dict) else {}
+    for key, label in (("peak_table", "peak_table"), ("gtf", "gtf")):
+        val = raw.get(key) if isinstance(raw, dict) else None
+        if isinstance(val, str) and val.strip():
+            candidate = _root_path(val.strip())
+            if os.path.exists(candidate):
+                inputs[label] = norm_smk_path(candidate)
+    samples = config.get("samples")
+    if isinstance(samples, str) and samples.strip():
+        candidate = _root_path(samples.strip())
+        if os.path.exists(candidate):
+            inputs["samples"] = norm_smk_path(candidate)
+    return inputs
+
+
 def gene_families_config():
     """Optional `gene_families:` options mapping passed to the families step."""
     raw = config.get("gene_families", {})
@@ -1265,6 +1313,7 @@ def pipeline_output_targets():
         + enrichment_summary_targets()
         + cross_model_targets()
         + merged_models_targets()
+        + peaks_de_targets()
         + gene_families_targets()
         + gene_lookup_targets()
         + gene_panels_targets()
