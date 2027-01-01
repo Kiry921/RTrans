@@ -470,6 +470,34 @@ class MirnaReportingLabelTests(unittest.TestCase):
             self.assertIn("gene -> miRNA", html_lib.unescape(dash["html_text"]))
             self.assertEqual(dash["payload"]["input_mode"]["labels"]["feature_transition"], "gene -> miRNA")
 
+    def test_run_manifest_ingests_input_mode_warnings(self):
+        from run_manifest import collect_warnings_and_fallbacks
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            results = root / "results"
+            results.mkdir(parents=True, exist_ok=True)
+            plan = {
+                "input_mode": {
+                    "mode": "mirna",
+                    "source": "explicit",
+                    "warnings": [
+                        {"code": "input_mode_test_warning", "message": "test warning"}
+                    ],
+                    "detection": {"reason": "explicit input_type=mirna"},
+                    "annotation": {"status": "unavailable"},
+                    "labels": {"feature_transition": "gene -> miRNA"},
+                },
+                "steps": {},
+                "skip_reasons": {},
+            }
+            out = collect_warnings_and_fallbacks(
+                root, {}, plan, {"checks": [], "waivers": []}, results
+            )
+            codes = {w.get("code") for w in out["warnings"]}
+            self.assertIn("input_mode_test_warning", codes)
+            self.assertIn("input_mode_mirna", codes)
+
 
 if __name__ == "__main__":
     unittest.main()

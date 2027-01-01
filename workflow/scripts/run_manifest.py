@@ -927,7 +927,7 @@ def collect_warnings_and_fallbacks(root, config: dict, plan: dict,
         _add_warning(
             warnings, code, "input_mode", msg,
             severity="warning", mode=input_mode_meta.get("mode"),
-            source=input_mode_meta.get("source"),
+            mode_source=input_mode_meta.get("source"),
         )
     if input_mode_meta.get("mode") == "mirna":
         _add_warning(
@@ -937,7 +937,7 @@ def collect_warnings_and_fallbacks(root, config: dict, plan: dict,
             "convention is 'gene -> miRNA'",
             severity="info",
             mode="mirna",
-            source=input_mode_meta.get("source"),
+            mode_source=input_mode_meta.get("source"),
             detection_reason=(input_mode_meta.get("detection") or {}).get("reason"),
             annotation_status=(input_mode_meta.get("annotation") or {}).get("status"),
         )
@@ -1677,7 +1677,8 @@ def collect_warnings_and_fallbacks(root, config: dict, plan: dict,
             _add_warning(
                 warnings, "annotation_coverage_input_universe", "annotation_coverage",
                 f"annotation coverage input universe status: {iu_status}",
-                status=iu_status, source=cov_manifest.get("input_universe_source"),
+                status=iu_status,
+                input_universe_source=cov_manifest.get("input_universe_source"),
             )
     cov_rows = _tsv_rows(cov_dir / "annotation_coverage.tsv", limit=500)
     seen_statuses = set()

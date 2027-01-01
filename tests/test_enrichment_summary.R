@@ -84,7 +84,10 @@ write_gz_tsv(
     "B1\tb one\tKEGG\tG1",
     "B1\tb one\tKEGG\tG7",
     "B2\tb two\tKEGG\tG2",
-    "B2\tb two\tKEGG\tG5"
+    "B2\tb two\tKEGG\tG5",
+    "B3\tb three\tKEGG\tG3",
+    "B3\tb three\tKEGG\tG4",
+    "B3\tb three\tKEGG\tG6"
   )
 )
 write_gz_tsv(
@@ -109,8 +112,8 @@ manifest <- list(
       )
     ),
     SetB = list(
-      id = "SetB", status = "ok (custom term2gene; projected via tbl)", n_terms = 2L,
-      n_genes = 4L, n_pairs = 4L, id_map = "tbl",
+      id = "SetB", status = "ok (custom term2gene; projected via tbl)", n_terms = 3L,
+      n_genes = 7L, n_pairs = 7L, id_map = "tbl",
       source_sha256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
       provenance = list(
         collection_file = "sets/SetB.tsv.gz",
@@ -145,7 +148,7 @@ assert_equal(sort(unique(seta$terms[["T1"]])), c("G1", "G2", "G3", "G4"),
 
 setb <- load_gene_set_collection(work, org, "SetB")
 assert_true(!is.null(setb), "load_gene_set_collection loads SetB")
-assert_equal(setb$n_terms, 2L, "SetB terms")
+assert_equal(setb$n_terms, 3L, "SetB terms")
 assert_equal(unname(setb$term_name[["B1"]]), "b one", "SetB term name B1")
 
 empty <- load_gene_set_collection(work, org, "EmptySet")
@@ -190,8 +193,9 @@ if (!requireNamespace("clusterProfiler", quietly = TRUE)) {
     } else {
       row <- enr[enr$ID == "B1", , drop = FALSE]
       assert_equal(nrow(row), 1L, "SetB enricher reports B1")
-      assert_equal(as.integer(row$Count[1]), 2L, "SetB B1 overlap count")
-      expected_p <- phyper(1, 2, 7 - 2, length(selected), lower.tail = FALSE)
+      # B1 genes are G1,G7; selected genes are G1,G2,G4,G5 -> overlap = G1 (1).
+      assert_equal(as.integer(row$Count[1]), 1L, "SetB B1 overlap count")
+      expected_p <- phyper(0, 2, 7 - 2, length(selected), lower.tail = FALSE)
       assert_near(row$pvalue[1], expected_p, "SetB B1 hypergeometric p-value", tol = 1e-10)
     }
   }
