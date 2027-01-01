@@ -17,6 +17,10 @@ params = snakemake.params
 _opts = None
 if params.de_excel_b64:
     _opts = _json.loads(_base64.b64decode(params.de_excel_b64).decode("utf-8"))
+_model_overrides = None
+_overrides_b64 = getattr(params, "model_overrides_b64", "")
+if _overrides_b64:
+    _model_overrides = _json.loads(_base64.b64decode(_overrides_b64).decode("utf-8"))
 _legacy_cpm = getattr(snakemake.input, "legacy_cpm", None)
 _legacy_prepare = getattr(snakemake.input, "legacy_prepare_manifest", None)
 if params.mode == "joint":
@@ -32,6 +36,7 @@ if params.mode == "joint":
         legacy_cpm=_legacy_cpm,
         legacy_prepare_manifest=_legacy_prepare,
         options=_opts,
+        model_overrides=_model_overrides,
     )
 else:
     result = run_model_step(
@@ -48,6 +53,7 @@ else:
         legacy_cpm=_legacy_cpm,
         legacy_prepare_manifest=_legacy_prepare,
         options=_opts,
+        model_overrides=_model_overrides,
     )
 _os.makedirs(params.logs, exist_ok=True)
 with open(params.log_file, "w", encoding="utf-8", newline="\n") as _fh:

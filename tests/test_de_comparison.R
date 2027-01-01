@@ -485,6 +485,8 @@ for (fn in c("de_method_overview.tsv", "de_method_pairs.tsv",
 man <- jsonlite::fromJSON(file.path(dc_out, "de_comparison.manifest.json"),
                           simplifyVector = FALSE)
 assert_true(identical(man$step, "de_comparison"), "manifest step")
+assert_true(is.null(man$model_overrides),
+            "default de_comparison manifest has no model_overrides field")
 assert_true(identical(man$status_code, "ok"), "manifest status_code ok")
 assert_true(isTRUE(man$comparison_performed), "manifest comparison_performed")
 assert_true(identical(as.integer(man$n_methods_usable), 2L), "manifest n_methods_usable")
@@ -1201,5 +1203,75 @@ assert_true(grepl("de_consensus.tsv", html_cons, fixed = TRUE) &&
             "HTML references consensus output files")
 assert_true(grepl("insufficient_methods", html_cons, fixed = TRUE),
             "HTML documents consensus status names/rule")
+
+# ---- 12. per-model override thresholds/provenance manifest contract (#92) ----
+th_ov_json <- jsonlite::toJSON(
+  list(padj_cutoff = 0.02, lfc_cutoff = 0.5, max_upset_intersections = 20,
+       consensus = list(enabled = TRUE, min_methods = 3, padj_cutoff = 0.01)),
+  auto_unbox = TRUE, null = "null"
+)
+th_ov_b64 <- base64enc::base64encode(charToRaw(as.character(th_ov_json)))
+ov_payload <- list(
+  configured = TRUE, model = "m1", whitelist_version = 1L,
+  whitelist_sha256 = strrep("e", 64),
+  overrides = list(
+    de_comparison = list(
+      padj_cutoff = 0.02, lfc_cutoff = 0.5,
+      consensus = list(enabled = TRUE, min_methods = 3L, padj_cutoff = 0.01)
+    )
+  ),
+  applied_overrides = list(
+    de_comparison.padj_cutoff = 0.02,
+    de_comparison.lfc_cutoff = 0.5,
+    de_comparison.consensus.min_methods = 3L,
+    de_comparison.consensus.padj_cutoff = 0.01
+  ),
+  effective_config = list(
+    de_comparison = list(
+      padj_cutoff = 0.02, lfc_cutoff = 0.5, max_upset_intersections = 20L,
+      consensus = list(enabled = TRUE, min_methods = 3L, padj_cutoff = 0.01,
+                       lfc_cutoff = 0.5)
+    )
+  ),
+  diff = list(
+    de_comparison.padj_cutoff = list(base = 0.05, effective = 0.02)
+  ),
+  changed_keys = list("de_comparison.padj_cutoff", "de_comparison.lfc_cutoff"),
+  effective_config_sha256 = strrep("a", 64),
+  base_config_sha256 = strrep("b", 64),
+  override_sha256 = strrep("c", 64),
+  provenance_sha256 = strrep("d", 64),
+  warnings = list()
+)
+ov_json <- jsonlite::toJSON(ov_payload, auto_unbox = TRUE, null = "null")
+ov_b64 <- base64enc::base64encode(charToRaw(as.character(ov_json)))
+args_ov <- c(
+  script, "--root", root, "--results-dir", res_root, "--species", "human",
+  "--model", "M1", "--slug", "m1",
+  "--thresholds-b64", th_ov_b64,
+  "--model-overrides-b64", ov_b64
+)
+log_ov <- file.path(work, "step_overrides.log")
+status_ov <- system2(rscript, vapply(args_ov, shQuote, character(1)),
+                     stdout = log_ov, stderr = log_ov)
+log_ov_text <- if (file.exists(log_ov)) {
+  paste(readLines(log_ov, warn = FALSE), collapse = "\n")
+} else ""
+assert_true(status_ov == 0L,
+            paste("step_de_comparison.R overrides run failed:", log_ov_text))
+man_ov <- jsonlite::fromJSON(file.path(dc_out, "de_comparison.manifest.json"),
+                             simplifyVector = FALSE)
+assert_close(as.numeric(man_ov$thresholds$padj_cutoff), 0.02,
+             "override padj_cutoff applied")
+assert_close(as.numeric(man_ov$thresholds$lfc_cutoff), 0.5,
+             "override lfc_cutoff applied")
+assert_true(identical(as.integer(man_ov$consensus$thresholds$min_methods), 3L),
+            "override consensus.min_methods applied")
+assert_close(as.numeric(man_ov$consensus$thresholds$padj_cutoff), 0.01,
+             "override consensus.padj_cutoff applied")
+assert_true(isTRUE(man_ov$model_overrides$configured) &&
+            identical(man_ov$model_overrides$effective_config_sha256,
+                      strrep("a", 64)),
+            "de_comparison manifest records model_overrides provenance")
 
 log_msg("test_de_comparison", "All DE comparison tests passed")

@@ -38,7 +38,8 @@ rule de_comparison:
         species = config["species"],
         organism_b64 = ORGANISM_B64,
         model_name = lambda wildcards: SLUG_TO_MODEL[wildcards.model],
-        thresholds_b64 = de_comparison_config_b64(),
+        thresholds_b64 = lambda wildcards: de_comparison_model_config_b64(wildcards.model),
+        model_overrides_b64 = lambda wildcards: model_overrides_manifest_b64(wildcards.model),
         locale = report_locale(),
         redaction_b64 = reporting_redaction_b64(),
         logs = os.path.join(LOGS, "models", "{model}"),
@@ -52,5 +53,5 @@ rule de_comparison:
     shell:
         """
         mkdir -p {params.logs:q}
-        {params.cmd} --results-dir {params.results_dir:q} --species {params.species:q} --organism-profile-b64 {params.organism_b64:q} --model {params.model_name:q} --slug {wildcards.model:q} --thresholds-b64 {params.thresholds_b64:q} --locale {params.locale:q} --redaction-b64 {params.redaction_b64:q} > {log:q} 2>&1
+        {params.cmd} --results-dir {params.results_dir:q} --species {params.species:q} --organism-profile-b64 {params.organism_b64:q} --model {params.model_name:q} --slug {wildcards.model:q} --thresholds-b64 {params.thresholds_b64:q} --model-overrides-b64 {params.model_overrides_b64:q} --locale {params.locale:q} --redaction-b64 {params.redaction_b64:q} > {log:q} 2>&1
         """

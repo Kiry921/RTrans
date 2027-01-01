@@ -1943,6 +1943,34 @@ def build_run_manifest(root, config=None, results_dir=None, plan=None,
         from analysis_plan import build_analysis_plan
         plan = build_analysis_plan(config, root)
     plan = copy.deepcopy(plan)
+    model_overrides_summary = plan.get("model_overrides")
+    if model_overrides_summary is None:
+        has_cfg_overrides = (
+            isinstance(config, dict)
+            and "model_overrides" in config
+            and config.get("model_overrides") not in (None, {})
+        )
+        if has_cfg_overrides:
+            from model_overrides import resolution_summary, resolve_model_overrides
+            resolution = resolve_model_overrides(
+                config,
+                profile=plan.get("organism") if isinstance(plan.get("organism"), dict) else None,
+                strict=False,
+            )
+            if resolution.get("errors"):
+                raise ValueError(
+                    "Invalid model_overrides configuration: "
+                    + "; ".join(resolution["errors"])
+                )
+            model_overrides_summary = resolution_summary(
+                resolution, include_whitelist=True
+            )
+    plan_model_overrides = plan.get("model_overrides")
+    if (
+        plan_model_overrides is not None
+        and model_overrides_summary is None
+    ):
+        model_overrides_summary = copy.deepcopy(plan_model_overrides)
 
     env_rel = options.get("env_file", DEFAULT_ENV_REL)
     if collect_r_packages is None:
@@ -1977,6 +2005,10 @@ def build_run_manifest(root, config=None, results_dir=None, plan=None,
         "workflow_code_sha256": code.get("sha256"),
         "git_sha": git.get("sha"),
     }
+    if model_overrides_summary is not None:
+        components["model_overrides_sha256"] = sha256_text(
+            canonical_json(model_overrides_summary)
+        )
     fingerprint = sha256_text(canonical_json(components))
     context = {
         "root": root,
@@ -1993,6 +2025,7 @@ def build_run_manifest(root, config=None, results_dir=None, plan=None,
         "fingerprint": fingerprint,
         "plan": plan,
         "config": config,
+        "model_overrides": model_overrides_summary,
     }
     return context
 
@@ -2298,6 +2331,45 @@ def write_run_manifest(root, config=None, results_dir=None, plan=None,
             "report": validation_report,
         }
 
+    model_overrides_summary = ctx.get("model_overrides")
+    if model_overrides_summary is not None:
+        analysis_plan_block = {
+            "path": "analysis_plan.json",
+            "sha256": ctx["analysis_plan_sha256"],
+            "schema_version": ctx["plan"].get("schema_version"),
+            "snapshot_path": f"{RUNS_DIRNAME}/{sid}/{ARCHIVED_PLAN_FILENAME}",
+            "enabled_steps": ctx["plan"].get("enabled_steps", []),
+            "skip_reasons": ctx["plan"].get("skip_reasons", {}),
+            "model_manifests": (ctx["plan"].get("expected_outputs") or {}).get(
+                "model_manifests", {}
+            ),
+            "top_manifests": (ctx["plan"].get("expected_outputs") or {}).get(
+                "top_manifests", []
+            ),
+            "reports": (ctx["plan"].get("expected_outputs") or {}).get(
+                "reports", []
+            ),
+            "model_overrides": ctx["plan"].get("model_overrides", model_overrides_summary),
+        }
+    else:
+        analysis_plan_block = {
+            "path": "analysis_plan.json",
+            "sha256": ctx["analysis_plan_sha256"],
+            "schema_version": ctx["plan"].get("schema_version"),
+            "snapshot_path": f"{RUNS_DIRNAME}/{sid}/{ARCHIVED_PLAN_FILENAME}",
+            "enabled_steps": ctx["plan"].get("enabled_steps", []),
+            "skip_reasons": ctx["plan"].get("skip_reasons", {}),
+            "model_manifests": (ctx["plan"].get("expected_outputs") or {}).get(
+                "model_manifests", {}
+            ),
+            "top_manifests": (ctx["plan"].get("expected_outputs") or {}).get(
+                "top_manifests", []
+            ),
+            "reports": (ctx["plan"].get("expected_outputs") or {}).get(
+                "reports", []
+            ),
+        }
+
     manifest = {
         "schema_version": RUN_MANIFEST_SCHEMA_VERSION,
         "kind": RUN_MANIFEST_KIND,
@@ -2316,23 +2388,7 @@ def write_run_manifest(root, config=None, results_dir=None, plan=None,
         "resolved_config": ctx["config"],
         "resolved_config_sha256": ctx["resolved_config_sha256"],
         "config_sources": ctx["config_sources"],
-        "analysis_plan": {
-            "path": "analysis_plan.json",
-            "sha256": ctx["analysis_plan_sha256"],
-            "schema_version": ctx["plan"].get("schema_version"),
-            "snapshot_path": f"{RUNS_DIRNAME}/{sid}/{ARCHIVED_PLAN_FILENAME}",
-            "enabled_steps": ctx["plan"].get("enabled_steps", []),
-            "skip_reasons": ctx["plan"].get("skip_reasons", {}),
-            "model_manifests": (ctx["plan"].get("expected_outputs") or {}).get(
-                "model_manifests", {}
-            ),
-            "top_manifests": (ctx["plan"].get("expected_outputs") or {}).get(
-                "top_manifests", []
-            ),
-            "reports": (ctx["plan"].get("expected_outputs") or {}).get(
-                "reports", []
-            ),
-        },
+        "analysis_plan": analysis_plan_block,
         "git": ctx["git"],
         "environment": env_view,
         "package_versions": {
@@ -2378,6 +2434,8 @@ def write_run_manifest(root, config=None, results_dir=None, plan=None,
             ),
         },
     }
+    if model_overrides_summary is not None:
+        manifest["model_overrides"] = model_overrides_summary
 
     if output_path is None:
         output_path = results_abs / RUN_MANIFEST_FILENAME
@@ -2468,6 +2526,36 @@ def validate_run_manifest(payload) -> dict:
         raise ValueError("Run manifest analysis_plan must record sha256")
     if "large_dataset" in payload and not isinstance(payload["large_dataset"], dict):
         raise ValueError("Run manifest large_dataset must be an object")
+    if "model_overrides" in payload and payload["model_overrides"] is not None:
+        mo = payload["model_overrides"]
+        if not isinstance(mo, dict):
+            raise ValueError("Run manifest model_overrides must be an object")
+        version = mo.get("whitelist_version")
+        if isinstance(version, bool) or not isinstance(version, int) or version < 1:
+            raise ValueError(
+                "Run manifest model_overrides.whitelist_version must be a positive integer"
+            )
+        models = mo.get("models")
+        if not isinstance(models, dict):
+            raise ValueError("Run manifest model_overrides.models must be an object")
+        for slug, meta in models.items():
+            if not isinstance(slug, str) or not slug:
+                raise ValueError("Run manifest model_overrides.models keys must be slugs")
+            if not isinstance(meta, dict):
+                raise ValueError(
+                    f"Run manifest model_overrides.models.{slug} must be an object"
+                )
+            for key in (
+                "effective_config_sha256",
+                "base_config_sha256",
+                "provenance_sha256",
+            ):
+                val = meta.get(key)
+                if not isinstance(val, str) or len(val) != 64:
+                    raise ValueError(
+                        f"Run manifest model_overrides.models.{slug}.{key} must be a "
+                        "64-char SHA-256"
+                    )
     if not isinstance(payload["warnings"], list):
         raise ValueError("Run manifest warnings must be a list")
     if not isinstance(payload["fallbacks"], list):

@@ -81,6 +81,18 @@ docs/                             user/configuration/methods/developer docs, val
   `bin/check_results.py --config`, report parameters and `run_manifest` all use
   the plan. Opt-in steps without config are `not_configured`; legacy-inapplicable
   steps are `not_applicable_for_organism`.
+- **Per-model overrides (`model_overrides`, issue #92).**
+  `workflow/scripts/model_overrides.py` owns the versioned whitelist, strict
+  validation and deterministic resolution of `model_overrides[<slug>]`
+  (precedence base config -> profile/registry defaults -> override, never
+  mutating global config). `config_validation.py` validates before the generic
+  schema pass, `analysis_plan.py` exports the effective config/diff/applied
+  overrides/canonical SHA-256, Snakemake helpers in `common.smk` pass effective
+  per-model features/gene-sets/thresholds/options to `modern_de`,
+  `de_comparison` and `de_excel` (per-model and joint), and the same provenance
+  is recorded in per-model manifests, `run_manifest.json` and report
+  parameters. Default/missing/empty `model_overrides` leaves previous behaviour
+  and plan/manifest contracts unchanged; see [model_overrides.md](model_overrides.md).
 - **Step registry.** `workflow/scripts/step_registry.py` owns step order, flag
   specs/defaults, per-model/top-level manifest templates, expected reports and
   publication outputs; `analysis_plan.py`, `common.smk`, `publication.py` and

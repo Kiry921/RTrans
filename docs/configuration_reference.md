@@ -32,6 +32,7 @@ python bin/gen_config_reference.py --check
 | `paired` | no | `object` \| `null` |  |
 | `counts` | yes | `object` |  |
 | `models` | yes | `array` |  |
+| `model_overrides` | no | `object` \| `null` |  |
 | `steps` | no | `object` |  |
 | `modern_de` | no | `object` |  |
 | `wikipathways` | no | `object` |  |
@@ -631,6 +632,13 @@ Root schema constraints:
 - **Type:** `string` | `null`
 - **Constraints:** pattern: `^[0-9a-fA-F]{64}$`
 - **Description:** Optional SHA-256 pin verified against the file.
+
+### `model_overrides`
+
+- **Required:** no
+- **Type:** `object` | `null`
+- **Constraints:** additionalProperties schema: `{"$ref": "#/$defs/model_override"}`
+- **Description:** Declarative per-model overrides keyed by configured model slug (issue #92): mapping slug -> whitelisted analysis/report keys limited to `modern_de.features`, `modern_de.gene_sets`, `de_comparison.padj_cutoff`, `de_comparison.lfc_cutoff`, `de_comparison.max_upset_intersections`, `de_comparison.consensus.{enabled,min_methods,padj_cutoff,lfc_cutoff}` and `de_excel.{top_n,padj_threshold,lfc_threshold,max_genes, max_formatted_cells,compact_visuals,compact_visuals_max_rows, compact_visuals_max_columns}`. Unknown/global keys and unknown model slugs are rejected. Precedence: base config -> profile/registry defaults -> model_overrides; overrides never mutate global config or other models. Empty/null mapping is an explicit no-op (default behaviour unchanged). Effective per-model config, diff, applied overrides and canonical SHA-256 are recorded in analysis_plan.json, per-model manifests, run_manifest.json and report params; see docs/model_overrides.md.
 
 ### `steps`
 

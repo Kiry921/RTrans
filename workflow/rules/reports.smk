@@ -34,8 +34,8 @@ def report_inputs(wildcards):
         "template": os.path.join(ROOT, "reports", "model_report.qmd"),
         "params_file": report_params_path(wildcards.model),
         "scripts": script_list(
-            "report_params.py", "analysis_plan.py", "report_redaction.py",
-            "large_dataset.py"
+            "report_params.py", "analysis_plan.py", "model_overrides.py",
+            "report_redaction.py", "large_dataset.py"
         ),
     }
     for i, (key, path) in enumerate(model_manifests_map(wildcards.model).items()):
@@ -53,8 +53,8 @@ def summary_report_inputs(wildcards=None):
         "template": os.path.join(ROOT, "reports", "summary_report.qmd"),
         "params_file": summary_params_path(),
         "scripts": script_list(
-            "analysis_plan.py", "report_params.py", "report_redaction.py",
-            "large_dataset.py"
+            "analysis_plan.py", "model_overrides.py", "report_params.py",
+            "report_redaction.py", "large_dataset.py"
         ),
     }
     for m in MODELS:
@@ -109,6 +109,7 @@ rule report_params:
         config = os.path.join(ROOT, "config", "config.yaml"),
         script = os.path.join(SCRIPTS_DIR, "report_params.py"),
         plan_script = os.path.join(SCRIPTS_DIR, "analysis_plan.py"),
+        overrides_script = os.path.join(SCRIPTS_DIR, "model_overrides.py"),
         rule_script = os.path.join(SCRIPTS_DIR, "rule_report_params.py"),
     output:
         params_file = os.path.join(RESULTS, "models", "{model}", "report", "report_params.json"),
@@ -119,6 +120,7 @@ rule report_params:
         organism_label = "{} ({})".format(ORGANISM.get("name", ORGANISM_KEY), ORGANISM_KEY),
         manifests = lambda wildcards: model_manifests_map(wildcards.model),
         analysis_plan = lambda wildcards: plan_report_summary(ANALYSIS_PLAN, slug=wildcards.model),
+        model_overrides = lambda wildcards: model_overrides_report_metadata(wildcards.model),
         locale = lambda wildcards: report_locale(),
         redaction = reporting_redaction_config(),
     threads: 1
@@ -171,6 +173,7 @@ rule summary_report_params:
         config = os.path.join(ROOT, "config", "config.yaml"),
         script = os.path.join(SCRIPTS_DIR, "report_params.py"),
         plan_script = os.path.join(SCRIPTS_DIR, "analysis_plan.py"),
+        overrides_script = os.path.join(SCRIPTS_DIR, "model_overrides.py"),
         rule_script = os.path.join(SCRIPTS_DIR, "rule_summary_report_params.py"),
     output:
         params_file = os.path.join(RESULTS, "reports", "summary_report_params.json"),
@@ -180,6 +183,7 @@ rule summary_report_params:
         models = MODELS,
         manifests = summary_manifests_map(),
         analysis_plan = plan_report_summary(ANALYSIS_PLAN),
+        model_overrides = model_overrides_report_summary(),
         locale = report_locale(),
         redaction = reporting_redaction_config(),
     threads: 1

@@ -65,6 +65,10 @@ from large_dataset import (
     policy_table as large_dataset_policy_table,
     resolve_large_dataset_state,
 )
+from model_overrides import (
+    resolution_summary as _model_overrides_summary,
+    resolve_model_overrides as _resolve_model_overrides,
+)
 from step_registry import (
     ENRICHMENT_DBS,
     LEGACY_GLOBAL_STEPS,
@@ -512,6 +516,12 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
     profile_label = profile_key or profile.get("code") or "?"
     models = resolve_models(cfg)
     slugs = [m["slug"] for m in models]
+    model_overrides_resolution = _resolve_model_overrides(
+        cfg, profile=profile, strict=True
+    )
+    model_overrides_meta = _model_overrides_summary(
+        model_overrides_resolution, include_whitelist=True
+    )
     results_dir = str(cfg.get("results_dir", "results") or "results")
     log_dir = str(cfg.get("log_dir", "logs") or "logs")
 
@@ -2760,6 +2770,8 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         }
     if migration["migration_needed"]:
         plan["migration"] = migration
+    if model_overrides_meta is not None:
+        plan["model_overrides"] = model_overrides_meta
     return plan
 
 
@@ -2778,6 +2790,18 @@ def validate_analysis_plan(plan):
             raise ValueError(f"Analysis plan is missing required field {key!r}")
     if not isinstance(plan["steps"], dict):
         raise ValueError("Analysis plan `steps` must be an object")
+    mo = plan.get("model_overrides")
+    if mo is not None:
+        if not isinstance(mo, dict):
+            raise ValueError("Analysis plan `model_overrides` must be an object")
+        if not isinstance(mo.get("whitelist_version"), int) or isinstance(
+            mo.get("whitelist_version"), bool
+        ):
+            raise ValueError(
+                "Analysis plan model_overrides.whitelist_version must be an integer"
+            )
+        if not isinstance(mo.get("models"), dict):
+            raise ValueError("Analysis plan model_overrides.models must be an object")
     return plan
 
 
@@ -2834,6 +2858,14 @@ def plan_report_summary(plan, slug=None):
         out["model_steps"] = list(
             (plan.get("expected_outputs", {}).get("model_manifests", {}) or {}).get(slug, {}).keys()
         )
+    mo = plan.get("model_overrides")
+    if isinstance(mo, dict):
+        if slug is not None:
+            meta = (mo.get("models") or {}).get(slug)
+            if isinstance(meta, dict):
+                out["model_overrides"] = copy.deepcopy(meta)
+        else:
+            out["model_overrides"] = copy.deepcopy(mo)
     return out
 
 

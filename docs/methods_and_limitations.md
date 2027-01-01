@@ -49,6 +49,36 @@ Across the workflow, missing or failed values are never silently replaced:
   substitute for access control and does not re-render raster plots (see
   [report_redaction.md](report_redaction.md)).
 
+## Per-model configuration overrides (issue #92)
+
+**Status:** implemented.
+
+`model_overrides:` is an explicit, opt-in mapping keyed by model slug that can
+set a whitelisted subset of model-scoped analysis/report options:
+`modern_de.features`, `modern_de.gene_sets`, `de_comparison` thresholds and
+consensus settings, and `de_excel` thresholds, `top_n`, limits and compact
+visual options. Precedence is base config -> profile/registry defaults ->
+`model_overrides`; overrides never mutate global config or other models.
+Unknown models/keys, non-whitelisted/global keys (inputs, samples, counts,
+resources, steps, model design, cross-model/report settings, joint-workbook
+gene selection), wrong types/values and conflicts are rejected with actionable
+errors; range/conflict warnings (e.g. consensus thresholds while disabled,
+Top-N capped by `max_genes`, `padj_threshold: 0`) are recorded rather than
+silently dropped.
+
+Effective per-model configuration, diff vs base/profile-derived config, applied
+overrides, canonical SHA-256 hashes and whitelist version are recorded in the
+analysis plan/`rtrans plan`, per-model manifests (`modern_de`, `de_comparison`,
+`de_excel`), `run_manifest.json` and report parameters so reruns are auditable
+and invalidated when overrides change. Missing/`null`/empty `model_overrides`
+is an explicit no-op with unchanged previous behaviour. Per-model overrides
+change analytical/report thresholds and options for the named model only; they
+are not a substitute for documenting model-specific decisions in the analysis
+report, and joint `de_excel` Top-N sheets/global limits remain study-wide (the
+joint manifest records effective per-model options and an explicit
+`model_overrides_applied` warning). See [model_overrides.md](model_overrides.md)
+for the exact whitelist and non-overridable keys.
+
 ## Differential expression (`modern_de` and legacy `de`)
 
 **Status:** implemented (legacy `de` for legacy organisms; `modern_de` for any

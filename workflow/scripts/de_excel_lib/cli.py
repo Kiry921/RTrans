@@ -34,6 +34,42 @@ def _load_optional_plan(path):
     return read_json_file(p)
 
 
+def _normalize_override_metadata(value):
+    if not isinstance(value, dict) or not value.get("configured"):
+        return None
+    return value
+
+
+def _resolve_config_model_overrides(cfg, plan, slug=None):
+    """Resolve model_overrides from a config file (direct CLI calls).
+
+    Returns ``(metadata, effective_section_or_None)``.  The workflow rules pass
+    effective options/metadata directly (computed from the in-memory merged
+    config), so this path is used for direct CLI usage and tests.
+    """
+    if not isinstance(cfg, dict):
+        return None, None
+    raw = cfg.get("model_overrides")
+    if raw is None or raw == {}:
+        return None, None
+    from model_overrides import (
+        effective_model_section,
+        model_metadata,
+        resolution_summary,
+        resolve_model_overrides,
+    )
+
+    profile = plan.get("organism") if isinstance(plan, dict) else None
+    if not isinstance(profile, dict):
+        profile = None
+    resolution = resolve_model_overrides(cfg, profile=profile, strict=True)
+    if slug is not None:
+        meta = model_metadata(resolution, slug)
+        section = effective_model_section(cfg, slug, "de_excel", resolution=resolution)
+        return meta, section
+    return resolution_summary(resolution), None
+
+
 def run_model_step(
     *,
     root,
@@ -49,10 +85,23 @@ def run_model_step(
     legacy_cpm=None,
     legacy_prepare_manifest=None,
     options=None,
+    model_overrides=None,
     workbook_name=WORKBOOK_FILENAME,
 ):
     cfg = load_config(config_path) if config_path else {}
-    opts = normalize_options(options if options is not None else cfg.get("de_excel", {}))
+    plan = _load_optional_plan(plan_path)
+    model_overrides = _normalize_override_metadata(model_overrides)
+    effective_section = None
+    if model_overrides is None or options is None:
+        derived_meta, effective_section = _resolve_config_model_overrides(cfg, plan, slug=slug)
+        if model_overrides is None:
+            model_overrides = derived_meta
+    if options is not None:
+        opts = normalize_options(options)
+    elif effective_section is not None:
+        opts = normalize_options(effective_section)
+    else:
+        opts = normalize_options(cfg.get("de_excel", {}))
     root = Path(root) if root else Path.cwd()
     results_dir = Path(results_dir)
     if not results_dir.is_absolute():
@@ -67,7 +116,6 @@ def run_model_step(
             f"Active modern DE manifest not found: {manifest_path}. "
             "de_excel reads only the active modern_de manifest."
         )
-    plan = _load_optional_plan(plan_path)
     analysis = analyze_model(
         {"name": model or slug, "slug": slug},
         results_dir,
@@ -96,6 +144,7 @@ def run_model_step(
         plan_path=plan_path,
         plan=plan,
         root=root,
+        model_overrides=model_overrides,
     )
 
 
@@ -112,15 +161,41 @@ def run_joint_step(
     legacy_cpm=None,
     legacy_prepare_manifest=None,
     options=None,
+    model_overrides=None,
     workbook_name=WORKBOOK_FILENAME,
 ):
     cfg = load_config(config_path) if config_path else {}
+    plan = _load_optional_plan(plan_path)
+    model_overrides = _normalize_override_metadata(model_overrides)
+    if model_overrides is None:
+        derived_summary, _section = _resolve_config_model_overrides(cfg, plan, slug=None)
+        model_overrides = derived_summary
     opts = normalize_options(options if options is not None else cfg.get("de_excel", {}))
+    model_options = None
+    if isinstance(model_overrides, dict) and model_overrides.get("configured"):
+        model_options = {}
+        for entry in list(models or []):
+            if isinstance(entry, str):
+                entry_slug = entry
+            elif isinstance(entry, dict):
+                entry_slug = str(entry.get("slug") or entry.get("name") or "")
+            else:
+                continue
+            if not entry_slug:
+                continue
+            meta = (model_overrides.get("models") or {}).get(entry_slug)
+            if not isinstance(meta, dict):
+                continue
+            eff = (meta.get("effective_config") or {}).get("de_excel")
+            if not isinstance(eff, dict):
+                continue
+            merged = dict(opts)
+            merged.update(eff)
+            model_options[entry_slug] = normalize_options(merged)
     root = Path(root) if root else Path.cwd()
     results_dir = Path(results_dir)
     if not results_dir.is_absolute():
         results_dir = root / results_dir
-    plan = _load_optional_plan(plan_path)
     if out_dir is None:
         out_dir = results_dir / "de_excel"
     return write_joint_workbook(
@@ -137,6 +212,8 @@ def run_joint_step(
         expected_organism=organism,
         workbook_name=workbook_name,
         plan=plan,
+        model_options=model_options,
+        model_overrides=model_overrides,
     )
 
 
@@ -157,8 +234,10 @@ def main(argv=None):
     ap.add_argument("--legacy-prepare-manifest", default=None)
     ap.add_argument("--models-b64", default=None)
     ap.add_argument("--de-excel-b64", default=None)
+    ap.add_argument("--model-overrides-b64", default=None)
     args = ap.parse_args(argv)
     options = _decode_b64_json(args.de_excel_b64, "--de-excel-b64")
+    overrides_meta = _decode_b64_json(args.model_overrides_b64, "--model-overrides-b64")
     samples = args.samples
     if samples is None and args.config:
         cfg = load_config(args.config)
@@ -183,6 +262,7 @@ def main(argv=None):
                 legacy_cpm=args.legacy_cpm,
                 legacy_prepare_manifest=args.legacy_prepare_manifest,
                 options=options,
+                model_overrides=overrides_meta,
             )
         else:
             models = _decode_b64_json(args.models_b64, "--models-b64")
@@ -201,6 +281,7 @@ def main(argv=None):
                 legacy_cpm=args.legacy_cpm,
                 legacy_prepare_manifest=args.legacy_prepare_manifest,
                 options=options,
+                model_overrides=overrides_meta,
             )
     except Exception as exc:
         print(f"error: {exc}", file=sys.stderr)

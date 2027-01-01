@@ -37,7 +37,7 @@ spec_b64 <- function(spec) {
 run_modern <- function(work, name, model, samples, counts_dir = NULL,
                        counts_table = NULL, features = "", model_spec = NULL,
                        species = "arabidopsis", merge_separator = NULL,
-                       fractional_policy = NULL) {
+                       fractional_policy = NULL, model_overrides = NULL) {
   res_dir <- file.path(work, paste0("results_", name))
   log_file <- file.path(work, paste0("log_", name, ".txt"))
   args <- c(
@@ -53,6 +53,9 @@ run_modern <- function(work, name, model, samples, counts_dir = NULL,
   if (!is.null(merge_separator)) args <- c(args, "--merge-separator", merge_separator)
   if (!is.null(fractional_policy)) args <- c(args, "--fractional-policy", fractional_policy)
   if (!is.null(model_spec)) args <- c(args, "--model-spec-b64", spec_b64(model_spec))
+  if (!is.null(model_overrides)) {
+    args <- c(args, "--model-overrides-b64", spec_b64(model_overrides))
+  }
   qargs <- vapply(args, shQuote, character(1))
   status <- system2(rscript, qargs, stdout = log_file, stderr = log_file)
   log_text <- if (file.exists(log_file)) paste(readLines(log_file, warn = FALSE), collapse = "\n") else ""
@@ -150,6 +153,8 @@ run <- run_modern(work, "base", "Condition", s_design, counts_dir = counts_dir)
 assert_true(run$status == 0, paste("base run failed:", run$log))
 m <- read_manifest(run)
 assert_true(grepl("Condition", m$design_formula, fixed = TRUE), "design_formula recorded")
+assert_true(is.null(m$model_overrides),
+            "default modern_de manifest records no model_overrides provenance")
 assert_true("Conditiontreatment" %in% unlist(m$design_columns), "design column recorded")
 assert_true(grepl("Conditiontreatment", m$effect_description, fixed = TRUE), "effect_description recorded")
 assert_true(length(m$file_sizes) >= 1, "file_sizes recorded")
@@ -481,5 +486,41 @@ assert_true(!any(grepl("tx_", list.files(dirname(file.path(res_human, "models",
                                                           "test", "modern")),
                                          all.files = TRUE, no.. = TRUE))),
             "failed monolithic rerun cleaned staging directories")
+
+# ---- 13. per-model override provenance recorded when passed (issue #92) ------
+overrides_payload <- list(
+  configured = TRUE, model = "test", whitelist_version = 1L,
+  whitelist_sha256 = strrep("e", 64),
+  overrides = list(modern_de = list(features = list("deseq2"))),
+  applied_overrides = stats::setNames(
+    list(list("deseq2")), "modern_de.features"
+  ),
+  effective_config = list(
+    modern_de = list(features = list("deseq2"), gene_sets = list("H"))
+  ),
+  diff = list(
+    modern_de.features = list(base = list("deseq2", "limma_voom"),
+                              effective = list("deseq2"))
+  ),
+  changed_keys = list("modern_de.features"),
+  effective_config_sha256 = strrep("a", 64),
+  base_config_sha256 = strrep("b", 64),
+  override_sha256 = strrep("c", 64),
+  provenance_sha256 = strrep("d", 64),
+  warnings = list()
+)
+run_ov <- run_modern(work, "overrides", "Condition", s_design,
+                     counts_dir = counts_dir, model_overrides = overrides_payload)
+assert_true(run_ov$status == 0, paste("model overrides run failed:", run_ov$log))
+m_ov <- read_manifest(run_ov)
+assert_true(isTRUE(m_ov$model_overrides$configured),
+            "model_overrides provenance recorded when configured")
+assert_true(identical(as.integer(m_ov$model_overrides$whitelist_version), 1L),
+            "model_overrides whitelist_version recorded")
+assert_true(identical(unlist(m_ov$model_overrides$applied_overrides[["modern_de.features"]]),
+                      "deseq2"),
+            "model_overrides applied_overrides recorded")
+assert_true(identical(m_ov$model_overrides$effective_config_sha256, strrep("a", 64)),
+            "model_overrides effective_config_sha256 recorded")
 
 cat("OK: R modern_de tests passed (", work, ")\n", sep = "")

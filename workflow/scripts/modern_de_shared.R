@@ -70,6 +70,15 @@ modern_de_parse_context <- function(root, args, require_organism = FALSE) {
   }
   model_spec <- decode_json_b64(args[["model-spec-b64"]])
   if (is.null(model_spec)) model_spec <- list(name = model, slug = slug)
+  model_overrides_meta <- NULL
+  mo_arg <- args[["model-overrides-b64"]]
+  if (!is.null(mo_arg) && length(mo_arg) && nzchar(as.character(mo_arg)[1])) {
+    model_overrides_meta <- decode_json_b64(as.character(mo_arg)[1])
+  }
+  if (!is.null(model_overrides_meta) &&
+      (!is.list(model_overrides_meta) || !isTRUE(model_overrides_meta$configured))) {
+    model_overrides_meta <- NULL
+  }
   paired_raw <- decode_json_b64(args[["paired-b64"]])
   if (is.null(paired_raw)) paired_raw <- list()
   paired_cfg <- paired_config_normalize(paired_raw)
@@ -87,6 +96,7 @@ modern_de_parse_context <- function(root, args, require_organism = FALSE) {
     gene_set_collections = gene_set_collections,
     org = org,
     model_spec = model_spec,
+    model_overrides = model_overrides_meta,
     paired = paired_cfg,
     out_dir = out_dir,
     state_dir = state_dir

@@ -122,7 +122,7 @@ rule modern_de_de:
         cmd = rscript("step_modern_de_de.R"),
         results_dir = RESULTS,
         model_name = lambda wildcards: SLUG_TO_MODEL[wildcards.model],
-        features = ",".join(modern_de_features()),
+        features = lambda wildcards: ",".join(modern_de_features(wildcards.model)),
         tmpdir = os.path.join(ROOT, "resources", "tmp"),
     threads: config.get("resources", {}).get("modern_de_threads", 1)
     resources:
@@ -148,8 +148,8 @@ rule modern_de_genesets:
         cmd = rscript("step_modern_de_genesets.R"),
         results_dir = RESULTS,
         model_name = lambda wildcards: SLUG_TO_MODEL[wildcards.model],
-        features = ",".join(modern_de_features()),
-        gene_sets = (",".join(modern_gene_sets()) or "none"),
+        features = lambda wildcards: ",".join(modern_de_features(wildcards.model)),
+        gene_sets = lambda wildcards: (",".join(modern_gene_sets(wildcards.model)) or "none"),
         tmpdir = os.path.join(ROOT, "resources", "tmp"),
     threads: config.get("resources", {}).get("modern_de_threads", 1)
     resources:
@@ -175,7 +175,7 @@ rule modern_de_plots:
         cmd = rscript("step_modern_de_plots.R"),
         results_dir = RESULTS,
         model_name = lambda wildcards: SLUG_TO_MODEL[wildcards.model],
-        features = ",".join(modern_de_features()),
+        features = lambda wildcards: ",".join(modern_de_features(wildcards.model)),
         tmpdir = os.path.join(ROOT, "resources", "tmp"),
     threads: 1
     resources:
@@ -200,8 +200,9 @@ rule modern_de:
         cmd = rscript("step_modern_de_manifest.R"),
         results_dir = RESULTS,
         model_name = lambda wildcards: SLUG_TO_MODEL[wildcards.model],
-        features = ",".join(modern_de_features()),
-        gene_sets = (",".join(modern_gene_sets()) or "none"),
+        features = lambda wildcards: ",".join(modern_de_features(wildcards.model)),
+        gene_sets = lambda wildcards: (",".join(modern_gene_sets(wildcards.model)) or "none"),
+        model_overrides_b64 = lambda wildcards: model_overrides_manifest_b64(wildcards.model),
         tmpdir = os.path.join(ROOT, "resources", "tmp"),
     threads: 1
     resources:
@@ -213,5 +214,5 @@ rule modern_de:
     shell:
         """
         mkdir -p "{params.tmpdir}" "{LOGS}/models/{wildcards.model}"
-        TMPDIR={params.tmpdir:q} {params.cmd} --results-dir {params.results_dir:q} --model {params.model_name:q} --slug {wildcards.model:q} --features {params.features:q} --gene-sets {params.gene_sets:q} > {log:q} 2>&1
+        TMPDIR={params.tmpdir:q} {params.cmd} --results-dir {params.results_dir:q} --model {params.model_name:q} --slug {wildcards.model:q} --features {params.features:q} --gene-sets {params.gene_sets:q} --model-overrides-b64 {params.model_overrides_b64:q} > {log:q} 2>&1
         """

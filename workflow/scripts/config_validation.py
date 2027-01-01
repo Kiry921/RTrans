@@ -82,6 +82,10 @@ from step_registry import (
     config_preset,
     migration_report,
 )
+from model_overrides import (
+    WHITELIST_VERSION as MODEL_OVERRIDES_WHITELIST_VERSION,
+    validate_model_overrides as _validate_model_overrides_mapping,
+)
 
 REQUIRED_TOP_LEVEL = ["species", "results_dir", "samples", "counts", "models"]
 
@@ -3549,6 +3553,38 @@ def _effective_model_predictors(model, paired_cfg):
     return preds
 
 
+def _validate_model_overrides_config(config):
+    """Validate ``model_overrides:`` whitelist/model/type/range/conflict rules.
+
+    Returns ``(errors, warnings, detail)``.  Validation never mutates
+    ``config``.  Missing/null/empty ``model_overrides`` is an explicit no-op.
+    """
+    if not isinstance(config, dict):
+        return [], [], "not configured"
+    normalized, errors, warnings, configured = _validate_model_overrides_mapping(config)
+    if "model_overrides" in config:
+        raw = config.get("model_overrides")
+        if raw is None or raw == {}:
+            detail = "explicit empty/null mapping (no-op; default behaviour unchanged)"
+        elif errors:
+            detail = "invalid model_overrides configuration"
+        else:
+            slugs = ", ".join(sorted(normalized))
+            detail = (
+                f"whitelist_version={MODEL_OVERRIDES_WHITELIST_VERSION}; "
+                f"configured models: {slugs or 'none'}"
+            )
+    else:
+        detail = "not configured (default behaviour unchanged)"
+    if not configured and not errors:
+        detail = (
+            "not configured (default behaviour unchanged)"
+            if "model_overrides" not in config
+            else detail
+        )
+    return errors, warnings, detail
+
+
 def _validate_models_and_samples(config, root) -> list:
     errors = []
     models = config.get("models")
@@ -4284,6 +4320,10 @@ def format_validation_report(report, include_checks=True) -> str:
     )
     if report.get("preset"):
         lines.append(f"  preset: {report.get('preset')}")
+    for chk in report.get("checks", []) or []:
+        if chk.get("name") == "model_overrides_config":
+            lines.append(f"  model_overrides: {chk.get('detail')}")
+            break
     design = report.get("effective_design", {}) or {}
     lines.append(
         "  effective design: species={!r}, organism={!r}, samples={!r}, counts={}, "
@@ -4325,6 +4365,7 @@ def format_validation_report(report, include_checks=True) -> str:
             "advanced_clustering_subsets", "unwanted_variation_config",
             "unwanted_variation_metadata", "bias_diagnostics_config",
             "bias_diagnostics_inputs", "large_dataset_config", "preset_config",
+            "model_overrides_config",
         }
         if checks:
             lines.append("  checks:")
@@ -4385,6 +4426,15 @@ def validate_workflow_config(
     --configfile overrides can be classified correctly.  Omitting them validates
     a single effective configuration and enforces its own consistency block.
     """
+    # Validate model_overrides before the generic JSON schema so whitelist,
+    # model-existence, type/range and conflict failures carry explicit
+    # actionable messages (the schema still enforces the same whitelist/type
+    # constraints for direct validate_schema() callers such as check_static).
+    mo_errors, mo_warnings, mo_detail = _validate_model_overrides_config(config)
+    if mo_errors:
+        raise ValueError(
+            "Configuration validation failed:\n  - " + "\n  - ".join(mo_errors)
+        )
     validate_schema(config, root, schema_path=schema_path)
     checks = [{"name": "schema", "status": "passed"}]
     errors = []
@@ -4541,6 +4591,11 @@ def validate_workflow_config(
         "status": "failed" if len(errors) > preset_before else "passed",
         "detail": preset_detail,
     })
+    checks.append({
+        "name": "model_overrides_config",
+        "status": "passed",
+        "detail": mo_detail,
+    })
     locale_before = len(errors)
     errors.extend(_validate_locale_config(config))
     checks.append({
@@ -4609,6 +4664,7 @@ def validate_workflow_config(
         "detail": "explicit Ensembl release/URL/SHA-256 pins validated",
     })
     warnings = []
+    warnings.extend(mo_warnings)
     survival_errors, survival_checks, survival_warnings, _survival_summary = (
         _validate_survival_config(config, root)
     )

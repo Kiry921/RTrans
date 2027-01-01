@@ -13,11 +13,14 @@ import re
 
 from rtrans_core.io import atomic_write_json as _atomic_write_json_core
 from i18n import catalog_relpath, catalog_version, normalize_locale
+from model_overrides import WHITELIST as _OVERRIDE_WHITELIST
+from model_overrides import WHITELIST_VERSION as _OVERRIDE_WHITELIST_VERSION
 from report_redaction import normalize_redaction_config
 
 SCHEMA_VERSION = 1
 SLUG_RE = re.compile(r"^[a-z0-9_]+$")
 STEP_RE = re.compile(r"^[A-Za-z0-9_]+$")
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 
 
@@ -107,7 +110,240 @@ def _validate_analysis_plan_summary(obj, kind="model"):
         ms = obj.get("model_steps")
         if not isinstance(ms, list) or not all(isinstance(x, str) and x for x in ms):
             raise ValueError("Report params: analysis_plan.model_steps must be a list of strings")
+    if "model_overrides" in obj:
+        mo = obj.get("model_overrides")
+        if mo is not None:
+            if not isinstance(mo, dict):
+                raise ValueError("Report params: analysis_plan.model_overrides must be an object")
+            if "models" in mo:
+                _validate_model_overrides_field(
+                    mo, "analysis_plan.model_overrides", kind="summary"
+                )
+            else:
+                _validate_model_overrides_field(
+                    mo, "analysis_plan.model_overrides", kind="model"
+                )
     return obj
+
+
+def _validate_override_hash(value, path, *, nullable=False):
+    if value is None and nullable:
+        return
+    if not isinstance(value, str) or not _SHA256_RE.match(value):
+        raise ValueError(f"Report params {path}: must be a 64-char lowercase SHA-256 hex string")
+
+
+def _validate_override_warnings(warnings, path):
+    if warnings is None:
+        return
+    if not isinstance(warnings, list):
+        raise ValueError(f"Report params {path}: warnings must be a list")
+    for i, item in enumerate(warnings):
+        if not isinstance(item, dict):
+            raise ValueError(f"Report params {path}.warnings[{i}] must be an object")
+        code = item.get("code")
+        message = item.get("message")
+        if not isinstance(code, str) or not code.strip() or _CONTROL_RE.search(code):
+            raise ValueError(f"Report params {path}.warnings[{i}].code is invalid")
+        if not isinstance(message, str) or _CONTROL_RE.search(message):
+            raise ValueError(f"Report params {path}.warnings[{i}].message is invalid")
+
+
+def _validate_override_mapping_keys(mapping, path):
+    if mapping is None:
+        return
+    if not isinstance(mapping, dict):
+        raise ValueError(f"Report params {path}: must be an object")
+    for key, value in mapping.items():
+        if not isinstance(key, str) or key not in _OVERRIDE_WHITELIST:
+            raise ValueError(
+                f"Report params {path}: key {key!r} is not in the model_overrides whitelist"
+            )
+        if isinstance(value, dict):
+            raise ValueError(
+                f"Report params {path}.{key}: expected a whitelisted leaf value, got an object"
+            )
+
+
+def _validate_override_model_meta(meta, path, *, expected_model=None):
+    if not isinstance(meta, dict):
+        raise ValueError(f"Report params {path}: must be an object")
+    allowed = {
+        "configured",
+        "model",
+        "whitelist_version",
+        "whitelist_sha256",
+        "overrides",
+        "applied_overrides",
+        "effective_config",
+        "base_config",
+        "diff",
+        "changed_keys",
+        "effective_config_sha256",
+        "base_config_sha256",
+        "override_sha256",
+        "provenance_sha256",
+        "warnings",
+    }
+    for key in meta:
+        if key not in allowed:
+            raise ValueError(f"Report params {path}: unknown model_overrides field {key!r}")
+    model = meta.get("model")
+    if model is not None:
+        if not isinstance(model, str) or not SLUG_RE.match(model):
+            raise ValueError(f"Report params {path}.model is invalid: {model!r}")
+        if expected_model is not None and model != expected_model:
+            raise ValueError(
+                f"Report params {path}.model {model!r} does not match slug {expected_model!r}"
+            )
+    if "configured" in meta and not isinstance(meta["configured"], bool):
+        raise ValueError(f"Report params {path}.configured must be a boolean")
+    version = meta.get("whitelist_version", _OVERRIDE_WHITELIST_VERSION)
+    if (
+        isinstance(version, bool)
+        or not isinstance(version, int)
+        or version != _OVERRIDE_WHITELIST_VERSION
+    ):
+        raise ValueError(
+            f"Report params {path}.whitelist_version must be integer "
+            f"{_OVERRIDE_WHITELIST_VERSION}"
+        )
+    if "whitelist_sha256" in meta:
+        _validate_override_hash(meta.get("whitelist_sha256"), f"{path}.whitelist_sha256")
+    for key in (
+        "effective_config_sha256",
+        "base_config_sha256",
+        "provenance_sha256",
+    ):
+        if key in meta:
+            _validate_override_hash(meta.get(key), f"{path}.{key}")
+    if "override_sha256" in meta:
+        _validate_override_hash(
+            meta.get("override_sha256"), f"{path}.override_sha256", nullable=True
+        )
+    if "overrides" in meta and not isinstance(meta["overrides"], dict):
+        raise ValueError(f"Report params {path}.overrides must be an object")
+    _validate_override_mapping_keys(meta.get("applied_overrides"), f"{path}.applied_overrides")
+    effective = meta.get("effective_config")
+    if effective is not None:
+        if not isinstance(effective, dict):
+            raise ValueError(f"Report params {path}.effective_config must be an object")
+        for section in ("modern_de", "de_comparison", "de_excel"):
+            if section in effective and not isinstance(effective[section], dict):
+                raise ValueError(
+                    f"Report params {path}.effective_config.{section} must be an object"
+                )
+    base_cfg = meta.get("base_config")
+    if base_cfg is not None and not isinstance(base_cfg, dict):
+        raise ValueError(f"Report params {path}.base_config must be an object")
+    diff = meta.get("diff")
+    if diff is not None:
+        if not isinstance(diff, dict):
+            raise ValueError(f"Report params {path}.diff must be an object")
+        for key, entry in diff.items():
+            if not isinstance(key, str) or key not in _OVERRIDE_WHITELIST:
+                raise ValueError(
+                    f"Report params {path}.diff: key {key!r} is not in the "
+                    "model_overrides whitelist"
+                )
+            if not isinstance(entry, dict) or not {"base", "effective"} <= set(entry):
+                raise ValueError(
+                    f"Report params {path}.diff.{key}: must contain 'base' and 'effective'"
+                )
+    changed = meta.get("changed_keys")
+    if changed is not None:
+        if not isinstance(changed, list) or any(
+            not isinstance(k, str) or k not in _OVERRIDE_WHITELIST for k in changed
+        ):
+            raise ValueError(
+                f"Report params {path}.changed_keys must be a list of whitelisted keys"
+            )
+    _validate_override_warnings(meta.get("warnings"), f"{path}.warnings")
+
+
+def _validate_model_overrides_field(value, path="model_overrides", *, kind=None):
+    """Validate optional model_overrides provenance embedded in report params."""
+    if value is None:
+        return
+    if not isinstance(value, dict):
+        raise ValueError(f"Report params {path}: must be an object")
+    summary_allowed = {
+        "configured",
+        "whitelist_version",
+        "whitelist_sha256",
+        "whitelist",
+        "models",
+        "warnings",
+    }
+    meta_allowed = {
+        "configured",
+        "model",
+        "whitelist_version",
+        "whitelist_sha256",
+        "overrides",
+        "applied_overrides",
+        "effective_config",
+        "base_config",
+        "diff",
+        "changed_keys",
+        "effective_config_sha256",
+        "base_config_sha256",
+        "override_sha256",
+        "provenance_sha256",
+        "warnings",
+    }
+    has_models = "models" in value
+    has_model_meta = "model" in value or "applied_overrides" in value
+    if has_models and has_model_meta:
+        raise ValueError(
+            f"Report params {path}: must contain either per-model metadata or a "
+            "`models` mapping, not both"
+        )
+    if kind == "summary" and not has_models:
+        raise ValueError(f"Report params {path}: summary model_overrides requires `models`")
+    if kind == "model" and not has_model_meta:
+        raise ValueError(
+            f"Report params {path}: model model_overrides requires per-model metadata"
+        )
+    if has_models:
+        for key in value:
+            if key not in summary_allowed:
+                raise ValueError(f"Report params {path}: unknown field {key!r}")
+        version = value.get("whitelist_version")
+        if (
+            isinstance(version, bool)
+            or not isinstance(version, int)
+            or version != _OVERRIDE_WHITELIST_VERSION
+        ):
+            raise ValueError(
+                f"Report params {path}.whitelist_version must be integer "
+                f"{_OVERRIDE_WHITELIST_VERSION}"
+            )
+        if "whitelist_sha256" in value:
+            _validate_override_hash(value.get("whitelist_sha256"), f"{path}.whitelist_sha256")
+        if "configured" in value and not isinstance(value["configured"], bool):
+            raise ValueError(f"Report params {path}.configured must be a boolean")
+        if "whitelist" in value:
+            wl = value.get("whitelist")
+            if not isinstance(wl, list) or any(
+                not isinstance(k, str) or k not in _OVERRIDE_WHITELIST for k in wl
+            ):
+                raise ValueError(
+                    f"Report params {path}.whitelist must be a list of whitelisted keys"
+                )
+        _validate_override_warnings(value.get("warnings"), f"{path}.warnings")
+        models = value.get("models")
+        if not isinstance(models, dict):
+            raise ValueError(f"Report params {path}.models must be an object")
+        for slug, meta in models.items():
+            if not isinstance(slug, str) or not SLUG_RE.match(slug):
+                raise ValueError(f"Report params {path}.models: invalid model slug {slug!r}")
+            _validate_override_model_meta(meta, f"{path}.models.{slug}", expected_model=slug)
+    else:
+        for key in value:
+            if key not in meta_allowed:
+                raise ValueError(f"Report params {path}: unknown field {key!r}")
+        _validate_override_model_meta(value, path)
 
 
 def _validate_locale_fields(obj, path=""):
@@ -208,6 +444,7 @@ def validate_model_params(obj):
             raise ValueError(f"Report params: invalid manifest step key {step!r}")
         _validate_manifest_path(path, f"manifests.{step}")
     _validate_analysis_plan_summary(obj.get("analysis_plan"), kind="model")
+    _validate_model_overrides_field(obj.get("model_overrides"), kind="model")
     _validate_locale_fields(obj, "model")
     _validate_redaction_field(obj, "model")
     return obj
@@ -252,6 +489,7 @@ def validate_summary_params(obj):
                 raise ValueError(f"Report params: manifests.{slug}: invalid step key {step!r}")
             _validate_manifest_path(path, f"manifests.{slug}.{step}")
     _validate_analysis_plan_summary(obj.get("analysis_plan"), kind="summary")
+    _validate_model_overrides_field(obj.get("model_overrides"), kind="summary")
     _validate_locale_fields(obj, "summary")
     _validate_redaction_field(obj, "summary")
     return obj
@@ -295,6 +533,7 @@ def write_model_report_params(
     analysis_plan=None,
     locale=None,
     redaction=None,
+    model_overrides=None,
 ):
     payload = {
         "schema_version": SCHEMA_VERSION,
@@ -309,12 +548,15 @@ def write_model_report_params(
     payload.update(_locale_metadata(locale if locale is not None else "en"))
     if analysis_plan is not None:
         payload["analysis_plan"] = analysis_plan
+    if model_overrides is not None:
+        payload["model_overrides"] = model_overrides
     validate_model_params(payload)
     return _atomic_write_json(path, payload)
 
 
 def write_summary_report_params(
-    path, *, root, results_dir, models, manifests, analysis_plan=None, locale=None, redaction=None
+    path, *, root, results_dir, models, manifests, analysis_plan=None, locale=None,
+    redaction=None, model_overrides=None
 ):
     model_entries = [{"name": str(m["name"]), "slug": str(m["slug"])} for m in models]
     manifest_map = {
@@ -332,6 +574,8 @@ def write_summary_report_params(
     payload.update(_locale_metadata(locale if locale is not None else "en"))
     if analysis_plan is not None:
         payload["analysis_plan"] = analysis_plan
+    if model_overrides is not None:
+        payload["model_overrides"] = model_overrides
     validate_summary_params(payload)
     return _atomic_write_json(path, payload)
 

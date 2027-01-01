@@ -149,6 +149,20 @@ reports`).
 - `models` — список моделей `{name, slug}` для правил `de`/`enrichment`/…;
   у элемента модели можно явно задать дизайн `formula`, `coefficient` или
   `contrast`, `reference_levels` (см. раздел «Корректность расчётов»);
+- `model_overrides` — валидируемые переопределения параметров по моделям
+  (issue #92): mapping по slug модели (`models[].slug`), ограниченный явным
+  whitelist безопасных ключей (`modern_de.features`/`gene_sets`,
+  `de_comparison.*` пороги/consensus, `de_excel.*` пороги/`top_n`/лимиты/
+  compact visuals). Приоритет: базовая конфигурация → значения профиля/
+  умолчаний → `model_overrides`; глобальные входы/образцы/counts/ресурсы/шаги/
+  дизайн моделей и другие модели не изменяются. Неизвестные модели/ключи,
+  защищённые глобальные ключи, неверные типы/диапазоны и конфликты отклоняются
+  с явными ошибками; пустой/`null` блок — явный no-op без изменения поведения.
+  Эффективная конфигурация модели, diff, применённые overrides, SHA-256 и
+  версия whitelist записываются в `analysis_plan.json`/`rtrans plan`,
+  per-model манифесты, `run_manifest.json` и параметры отчётов; примеры,
+  whitelist и непереопределяемые ключи — в
+  [docs/model_overrides.md](../model_overrides.md);
 - `consistency` — контрольные суммы Excel-книги и сгенерированных TSV (их
   пишет конвертер; при расхождении Snakefile/`check_config.py` останавливаются
   с просьбой перегенерировать `config/`);

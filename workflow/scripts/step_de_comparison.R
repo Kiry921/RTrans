@@ -101,6 +101,16 @@ if (is.null(thresholds_raw)) {
 }
 thresholds <- dc_normalize_thresholds(thresholds_raw)
 
+model_overrides_meta <- NULL
+mo_b64 <- args[["model-overrides-b64"]]
+if (!is.null(mo_b64) && length(mo_b64) && nzchar(as.character(mo_b64)[1])) {
+  model_overrides_meta <- decode_json_b64(as.character(mo_b64)[1])
+}
+if (!is.null(model_overrides_meta) &&
+    (!is.list(model_overrides_meta) || !isTRUE(model_overrides_meta$configured))) {
+  model_overrides_meta <- NULL
+}
+
 # ---- output directory -------------------------------------------------------
 final_out_dir <- file.path(results_abs, "models", slug, "de_comparison")
 # Transactional outputs (issue #63): all comparison artifacts are written to a
@@ -337,12 +347,17 @@ consensus_manifest <- list(
   caveat = DC_CONSENSUS_CAVEAT,
   estimator_sensitivity_not_independent_validation = TRUE
 )
+model_overrides_extra <- if (!is.null(model_overrides_meta)) {
+  list(model_overrides = model_overrides_meta)
+} else {
+  list()
+}
 write_manifest(
   file.path(out_dir, "de_comparison.manifest.json"),
   step = "de_comparison",
   model = model,
   files = as.list(produced),
-  extra = list(
+  extra = c(list(
     slug = slug,
     locale = locale_meta$locale,
     locale_version = locale_meta$locale_version,
@@ -417,7 +432,7 @@ write_manifest(
     modern_de_manifest = manifest_path,
     redaction = rtrans_redaction_metadata(redaction_ctx),
     created_files = as.list(produced)
-  )
+  ), model_overrides_extra)
 )
 stage_tx_commit(tx)
 }, error = function(e) {

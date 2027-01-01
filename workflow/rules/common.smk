@@ -30,6 +30,13 @@ from analysis_plan import (
 from correlation_config import effective_correlation_raw
 from step_registry import effective_flag_value
 from i18n import resolve_locale as _resolve_locale
+from model_overrides import (
+    effective_model_section as _effective_model_section,
+    effective_modern_de_settings as _effective_modern_de_settings,
+    model_metadata as _model_overrides_model_metadata,
+    resolution_summary as _model_overrides_resolution_summary,
+    resolve_model_overrides as _resolve_model_overrides,
+)
 
 
 def report_locale():
@@ -197,9 +204,40 @@ ORGANISM_KEY = ORGANISM.get("profile_key", ORGANISM.get("code"))
 ORGANISM_CODE = ORGANISM.get("code")
 LEGACY_ENABLED = bool(ORGANISM.get("legacy", True))
 ANALYSIS_PLAN = build_analysis_plan(config, ROOT, profile=ORGANISM)
+MODEL_OVERRIDES = _resolve_model_overrides(config, profile=ORGANISM, strict=True)
 ORGANISM_B64 = base64.b64encode(
     json.dumps(ORGANISM, ensure_ascii=False, default=str).encode("utf-8")
 ).decode("ascii")
+
+
+def model_overrides_manifest_b64(slug):
+    """Base64 JSON provenance metadata for one model ('' when not configured)."""
+    meta = _model_overrides_model_metadata(MODEL_OVERRIDES, slug)
+    if meta is None:
+        return ""
+    return base64.b64encode(
+        json.dumps(meta, ensure_ascii=False, default=str).encode("utf-8")
+    ).decode("ascii")
+
+
+def model_overrides_joint_b64():
+    """Base64 JSON resolution summary for multi-model (joint) consumers."""
+    summary = _model_overrides_resolution_summary(MODEL_OVERRIDES)
+    if summary is None:
+        return ""
+    return base64.b64encode(
+        json.dumps(summary, ensure_ascii=False, default=str).encode("utf-8")
+    ).decode("ascii")
+
+
+def model_overrides_report_metadata(slug):
+    """Per-model override provenance embedded into model report params."""
+    return _model_overrides_model_metadata(MODEL_OVERRIDES, slug)
+
+
+def model_overrides_report_summary():
+    """All-model override provenance embedded into summary report params."""
+    return _model_overrides_resolution_summary(MODEL_OVERRIDES)
 
 ANNOTATION_CDIR = os.path.join(ROOT, "resources", "annotation_cache", ORGANISM_CODE)
 ANNOTATION_MANIFEST = os.path.join(ANNOTATION_CDIR, "annotation.manifest.json")
@@ -328,8 +366,14 @@ def legacy_step_targets():
 MODERN_FEATURES = PLAN_MODERN_FEATURES
 
 
-def modern_de_features():
-    return _plan_modern_features(config)
+def modern_de_features(slug=None):
+    if slug is None:
+        return _plan_modern_features(config)
+    return list(
+        _effective_modern_de_settings(
+            config, slug, profile=ORGANISM, resolution=MODEL_OVERRIDES
+        )["features"]
+    )
 
 
 def modern_de_targets():
@@ -365,6 +409,16 @@ def de_comparison_config_b64():
     ).decode("ascii")
 
 
+def de_comparison_model_config_b64(slug):
+    """Pass effective `de_comparison:` thresholds for one model (issue #92)."""
+    effective = _effective_model_section(
+        config, slug, "de_comparison", resolution=MODEL_OVERRIDES
+    )
+    return base64.b64encode(
+        json.dumps(effective or {}, ensure_ascii=False, default=str).encode("utf-8")
+    ).decode("ascii")
+
+
 def de_comparison_targets():
     """Per-model manifests of the enabled de_comparison step."""
     return _plan_manifest_targets("de_comparison")
@@ -388,6 +442,16 @@ def de_excel_config_b64():
     return base64.b64encode(
         json.dumps(config.get("de_excel", {}) or {}, ensure_ascii=False,
                    default=str).encode("utf-8")
+    ).decode("ascii")
+
+
+def de_excel_model_config_b64(slug):
+    """Pass effective `de_excel:` options for one model (issue #92)."""
+    effective = _effective_model_section(
+        config, slug, "de_excel", resolution=MODEL_OVERRIDES
+    )
+    return base64.b64encode(
+        json.dumps(effective or {}, ensure_ascii=False, default=str).encode("utf-8")
     ).decode("ascii")
 
 
@@ -445,7 +509,7 @@ def de_excel_inputs(wildcards):
         )),
         "scripts": norm_smk_paths(script_list(
             "step_de_excel.py", "de_excel.py", "rule_de_excel.py",
-            "large_dataset.py"
+            "large_dataset.py", "model_overrides.py"
         )),
     }
     inputs.update(de_excel_selection_inputs())
@@ -461,7 +525,7 @@ def de_excel_joint_inputs(wildcards=None):
         "plan": norm_smk_path(ANALYSIS_PLAN_TARGET),
         "scripts": norm_smk_paths(script_list(
             "step_de_excel.py", "de_excel.py", "rule_de_excel.py",
-            "large_dataset.py"
+            "large_dataset.py", "model_overrides.py"
         )),
     }
     for m in MODELS:
@@ -1300,8 +1364,14 @@ def enrichment_summary_inputs(wildcards=None):
     return inputs
 
 
-def modern_gene_sets():
-    return _plan_modern_gene_sets(config, ORGANISM)
+def modern_gene_sets(slug=None):
+    if slug is None:
+        return _plan_modern_gene_sets(config, ORGANISM)
+    return list(
+        _effective_modern_de_settings(
+            config, slug, profile=ORGANISM, resolution=MODEL_OVERRIDES
+        )["gene_sets"]
+    )
 
 
 def annotation_rule_inputs(wildcards=None):
@@ -1503,7 +1573,7 @@ def run_manifest_inputs(wildcards=None):
         "config": os.path.join(ROOT, "config", "config.yaml"),
         "scripts": script_list(
             "run_manifest.py", "analysis_plan.py", "config_validation.py",
-            "rule_run_manifest.py", "large_dataset.py"
+            "model_overrides.py", "rule_run_manifest.py", "large_dataset.py"
         ),
     }
     base_config = os.path.abspath(os.path.join(ROOT, "config", "config.yaml"))

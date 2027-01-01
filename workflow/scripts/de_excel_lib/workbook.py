@@ -1357,6 +1357,7 @@ def write_model_workbook(
     plan_path=None,
     root=None,
     plan=None,
+    model_overrides=None,
 ):
     """Write the per-model DE/expression workbook and its manifest."""
     options = normalize_options(options)
@@ -1695,6 +1696,28 @@ def write_model_workbook(
             f"{sf.get('path')} (sha256={sf.get('sha256')}; bytes={sf.get('size_bytes')})",
             "",
             "config/de_excel.gene_order_file",
+        )
+    if isinstance(model_overrides, dict) and model_overrides.get("configured"):
+        add_summary(
+            "model_overrides",
+            "whitelist_version",
+            model_overrides.get("whitelist_version"),
+            "",
+            "model_overrides.py",
+        )
+        add_summary(
+            "model_overrides",
+            "effective_config_sha256",
+            model_overrides.get("effective_config_sha256"),
+            "",
+            "model_overrides.py",
+        )
+        add_summary(
+            "model_overrides",
+            "applied_overrides",
+            json.dumps(model_overrides.get("applied_overrides") or {}, sort_keys=True),
+            "",
+            "model_overrides.py",
         )
     initial_warning_keys = {
         (w.get("code"), w.get("message")) for w in warnings if isinstance(w, dict)
@@ -2115,6 +2138,8 @@ def write_model_workbook(
             "selection_files": selection_files_provenance(selection),
         },
     }
+    if isinstance(model_overrides, dict) and model_overrides.get("configured"):
+        manifest["model_overrides"] = model_overrides
     write_json_atomic(manifest_path, manifest)
     return {
         "manifest": manifest,
@@ -2134,6 +2159,7 @@ def _method_instances(model_analyses, options, selection=None):
     for a in model_analyses:
         if a.get("status") != "ok":
             continue
+        model_options = a.get("options") if isinstance(a.get("options"), dict) else options
         for m in a.get("methods", []):
             if m.get("table") is None:
                 continue
@@ -2165,6 +2191,7 @@ def _method_instances(model_analyses, options, selection=None):
                 "n_significant": m["n_significant"],
                 "status": m["status"],
                 "reason": m["reason"],
+                "options": model_options,
             }
             if a["model_class"] == "inferential" and not m["descriptive"]:
                 inferential.append(item)
@@ -2175,11 +2202,12 @@ def _method_instances(model_analyses, options, selection=None):
 
 def _build_ranking(inferential_instances, options):
     """Build deterministic significance ranking and exclusion accounting."""
-    padj_thr = options["padj_threshold"]
-    lfc_thr = options["lfc_threshold"]
     per_gene = {}
     all_genes = set()
     for inst in inferential_instances:
+        inst_options = inst.get("options") if isinstance(inst.get("options"), dict) else options
+        padj_thr = inst_options["padj_threshold"]
+        lfc_thr = inst_options["lfc_threshold"]
         key = f"{inst['slug']}:{inst['method_key']}"
         for rec in inst["table"]["rows"]:
             gid = rec["_gene_id"]
@@ -2391,9 +2419,14 @@ def write_joint_workbook(
     expected_organism=None,
     workbook_name=WORKBOOK_FILENAME,
     plan=None,
+    model_options=None,
+    model_overrides=None,
 ):
     """Write the joint multi-model workbook and its manifest."""
     options = normalize_options(options)
+    normalized_model_options = {}
+    for _slug, _opts in (model_options or {}).items():
+        normalized_model_options[str(_slug)] = normalize_options(_opts)
     selection = load_gene_selection(options, root=root)
     out_dir = clean_output_dir(out_dir)
     results_dir = Path(results_dir)
@@ -2438,10 +2471,12 @@ def write_joint_workbook(
         )
     analyses = []
     for entry in included_models:
+        slug_key = str(entry["slug"])
+        model_opts = normalized_model_options.get(slug_key, options)
         analysis = analyze_model(
             entry,
             results_dir,
-            options,
+            model_opts,
             root=root,
             samples_path=samples_path,
             legacy_cpm=legacy_cpm,
@@ -2451,9 +2486,33 @@ def write_joint_workbook(
             plan=plan,
             config_path=config_path,
         )
+        analysis["options"] = model_opts
         analyses.append(analysis)
         warnings.extend(analysis.get("warnings") or [])
         fallbacks.extend(analysis.get("fallbacks") or [])
+    if (
+        isinstance(model_overrides, dict)
+        and model_overrides.get("configured")
+        and normalized_model_options
+    ):
+        overridden_slugs = [
+            slug
+            for slug, meta in sorted((model_overrides.get("models") or {}).items())
+            if isinstance(meta, dict) and meta.get("applied_overrides")
+        ]
+        if overridden_slugs:
+            warnings.append(
+                {
+                    "code": "model_overrides_applied",
+                    "severity": "info",
+                    "message": (
+                        "per-model model_overrides applied in joint workbook "
+                        "(per-model thresholds/method options and provenance recorded): "
+                        + ", ".join(overridden_slugs)
+                    ),
+                    "details": {"models": overridden_slugs},
+                }
+            )
     samples_table = None
     if samples_path is not None:
         try:
@@ -2749,13 +2808,14 @@ def write_joint_workbook(
             n_sig = "NA"
         elif a["model_class"] == "inferential":
             sig_status = "ok (padj and |log2FC| thresholds)"
+            a_opts = a.get("options") if isinstance(a.get("options"), dict) else options
             n_sig = len(
                 {
                     rec["_gene_id"]
                     for m in a["methods"]
                     if m["table"] is not None and m["status"] == "ok" and not m["descriptive"]
                     for rec in m["table"]["rows"]
-                    if row_is_significant(rec, options["padj_threshold"], options["lfc_threshold"])
+                    if row_is_significant(rec, a_opts["padj_threshold"], a_opts["lfc_threshold"])
                 }
             )
         else:
@@ -3771,6 +3831,21 @@ def write_joint_workbook(
             for ci, val in enumerate(vals):
                 _write_cell(summary_ws, append_row, ci, val, fmt)
             append_row += 1
+    if isinstance(model_overrides, dict) and model_overrides.get("configured"):
+        for slug in sorted((model_overrides.get("models") or {})):
+            meta = (model_overrides.get("models") or {}).get(slug) or {}
+            if not meta.get("applied_overrides"):
+                continue
+            vals = [
+                "model_overrides",
+                slug,
+                json.dumps(meta.get("applied_overrides") or {}, sort_keys=True),
+                "applied",
+                "model_overrides.py",
+            ]
+            for ci, val in enumerate(vals):
+                _write_cell(summary_ws, append_row, ci, val, fmt)
+            append_row += 1
     if group_column:
         vals = [
             "group_summary",
@@ -3976,6 +4051,19 @@ def write_joint_workbook(
             "selection_files": selection_files_provenance(selection),
         },
     }
+    if isinstance(model_overrides, dict) and model_overrides.get("configured"):
+        manifest["model_overrides"] = model_overrides
+        manifest["effective_model_options"] = {
+            slug: {
+                "padj_threshold": opts["padj_threshold"],
+                "lfc_threshold": opts["lfc_threshold"],
+                "top_n": list(opts.get("top_n") or []),
+                "max_genes": opts.get("max_genes"),
+                "max_formatted_cells": opts.get("max_formatted_cells"),
+                "compact_visuals": opts.get("compact_visuals"),
+            }
+            for slug, opts in sorted(normalized_model_options.items())
+        }
     write_json_atomic(manifest_path, manifest)
     return {
         "manifest": manifest,

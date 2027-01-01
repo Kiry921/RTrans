@@ -118,6 +118,47 @@ error. `workflow/schemas/config.schema.yaml` is strict: unknown keys at the top
 level and in models/steps are rejected, and an explicitly named organism
 profile must exist (there is no silent fallback to `species`).
 
+### Per-model overrides (`model_overrides`, issue #92)
+
+A top-level `model_overrides:` mapping keyed by model slug (`models[].slug`)
+can override a small explicit whitelist of model-scoped analysis/report keys
+for individual models without changing global inputs, samples, counts,
+resources, step flags, model design or other models. Precedence is base config
+-> profile/registry defaults -> `model_overrides[<slug>]`.
+
+```yaml
+model_overrides:
+  m1c_vs_m1b:
+    modern_de:
+      features: [deseq2, plots]
+      gene_sets: H,go_bp
+    de_comparison:
+      padj_cutoff: 0.01
+      lfc_cutoff: 0.5
+      consensus:
+        enabled: true
+        min_methods: 3
+    de_excel:
+      top_n: [1000, 100]
+      padj_threshold: 0.05
+      lfc_threshold: 0.5
+      compact_visuals: true
+  bone_vs_ln:
+    de_excel:
+      padj_threshold: 0.1
+```
+
+Unknown model slugs/keys, protected global/file/sample keys, wrong types or
+out-of-range values and conflicting settings are rejected by
+`config_validation.py`/the JSON schema with actionable messages. Missing,
+`null` or `{}` `model_overrides` is an explicit no-op with unchanged defaults.
+Effective per-model config, diff vs base/profile defaults, applied overrides,
+canonical SHA-256 and whitelist version metadata are recorded in
+`analysis_plan.json`/`rtrans plan`, per-model manifests (`modern_de`,
+`de_comparison`, `de_excel`), `run_manifest.json` and report parameters; see
+[model_overrides.md](model_overrides.md) for the exact whitelist, non-overridable
+keys, conflict warnings and hash semantics.
+
 ### Configuration presets
 
 Instead of listing every `steps.*` flag, `config/config.yaml` may select a named

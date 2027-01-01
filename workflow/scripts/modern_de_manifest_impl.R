@@ -98,6 +98,16 @@ modern_de_manifest_stage <- function(ctx, design_state, de_state, genesets_state
          call. = FALSE)
   }
   universe_info <- modern_de_gene_universe_info(rownames(design_state$counts_nz))
+  model_overrides_extra <- if (!is.null(ctx$model_overrides)) {
+    list(model_overrides = ctx$model_overrides)
+  } else {
+    list()
+  }
+  model_overrides_extra <- if (!is.null(ctx$model_overrides)) {
+    list(model_overrides = ctx$model_overrides)
+  } else {
+    list()
+  }
 
   manifest_extra <- list(
     slug = slug,
@@ -169,7 +179,7 @@ modern_de_manifest_stage <- function(ctx, design_state, de_state, genesets_state
     step = "modern_de",
     model = model,
     files = as.list(produced),
-    extra = manifest_extra
+    extra = c(manifest_extra, model_overrides_extra)
   )
   log_msg("modern_de", sprintf("Done: %d files in %s", length(produced), out_dir))
   invisible(file.path(out_dir, "modern_de.manifest.json"))

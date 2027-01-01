@@ -21,4 +21,5 @@ write_model_report_params(
     analysis_plan=snakemake.params.analysis_plan,
     locale=snakemake.params.locale,
     redaction=getattr(snakemake.params, "redaction", None),
+    model_overrides=getattr(snakemake.params, "model_overrides", None),
 )
