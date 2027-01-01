@@ -2299,6 +2299,37 @@
         "detail": "no `unwanted_variation:` configuration block; unwanted-variation factor correction is opt-in and never inferred automatically"
       }
     },
+    "bias_diagnostics": {
+      "id": "bias_diagnostics",
+      "kind": "analysis",
+      "scope": "global",
+      "applicable": true,
+      "enabled": false,
+      "flag": "bias_diagnostics",
+      "flag_value": false,
+      "flag_source": "default",
+      "manifest_key": null,
+      "depends_on": [
+        "modern_de",
+        "annotation_resources"
+      ],
+      "inputs": [
+        "config/samples.tsv",
+        "config/config.yaml",
+        "counts_data/*.txt",
+        "resources/annotation_cache/hsa/annotation.manifest.json",
+        "results/models/m1c_vs_m1b/modern/modern_de.manifest.json",
+        "results/models/days_to_last_follow_up/modern/modern_de.manifest.json",
+        "results/models/days_to_recurrence/modern/modern_de.manifest.json",
+        "results/models/bone_vs_ln/modern/modern_de.manifest.json"
+      ],
+      "outputs": [],
+      "results_outputs": [],
+      "skip_reason": {
+        "code": "not_configured",
+        "detail": "no `bias_diagnostics:` configuration block; transcript-length/expression-level bias diagnostics are opt-in and never inferred automatically"
+      }
+    },
     "reports": {
       "id": "reports",
       "kind": "reports",
@@ -3078,6 +3109,10 @@
     "batch_sensitivity": [],
     "advanced_clustering": [],
     "unwanted_variation": [],
+    "bias_diagnostics": [
+      "modern_de",
+      "annotation_resources"
+    ],
     "reports": [
       "de",
       "heatmaps",
@@ -3304,6 +3339,10 @@
     "unwanted_variation": {
       "code": "not_configured",
       "detail": "no `unwanted_variation:` configuration block; unwanted-variation factor correction is opt-in and never inferred automatically"
+    },
+    "bias_diagnostics": {
+      "code": "not_configured",
+      "detail": "no `bias_diagnostics:` configuration block; transcript-length/expression-level bias diagnostics are opt-in and never inferred automatically"
     }
   },
   "inputs": {
@@ -3391,7 +3430,8 @@
     "time_course": {},
     "batch_sensitivity": {},
     "advanced_clustering": {},
-    "unwanted_variation": {}
+    "unwanted_variation": {},
+    "bias_diagnostics": {}
   },
   "expected_outputs": {
     "model_manifests": {

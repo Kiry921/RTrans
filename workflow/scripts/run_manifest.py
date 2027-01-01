@@ -1130,6 +1130,69 @@ def collect_warnings_and_fallbacks(root, config: dict, plan: dict,
                 severity="info", revert_count=int(uv_manifest.get("revert_count")),
             )
 
+    # Bias diagnostics warnings/report guards (issue #87): diagnostics are
+    # opt-in and read-only; any adjusted branch is exploratory and isolated.
+    bias_manifest = _read_json_if_exists(
+        results_abs / "bias_diagnostics" / "bias_diagnostics.manifest.json"
+    )
+    if isinstance(bias_manifest, dict):
+        for item in bias_manifest.get("warnings") or []:
+            if isinstance(item, dict):
+                code = str(item.get("code") or "bias_diagnostics_warning")
+                msg = str(item.get("message") or "")
+                sev = str(item.get("severity") or "warning")
+                extra_bias = {
+                    k: v for k, v in item.items()
+                    if k not in ("code", "message", "severity")
+                }
+            else:
+                code, msg, sev, extra_bias = (
+                    "bias_diagnostics_warning", str(item), "warning", {}
+                )
+            _add_warning(
+                warnings, code, "bias_diagnostics", msg or code,
+                severity=sev, **extra_bias,
+            )
+        if bias_manifest.get("counts_modified") is True:
+            _add_warning(
+                warnings, "bias_diagnostics_counts_modified", "bias_diagnostics",
+                "bias_diagnostics manifest reports counts_modified=true; counts "
+                "must never be modified silently - review bias_diagnostics outputs",
+                severity="warning",
+            )
+        if bias_manifest.get("default_de_modified") is True:
+            _add_warning(
+                warnings, "bias_diagnostics_default_de_modified", "bias_diagnostics",
+                "bias_diagnostics manifest reports default_de_modified=true; "
+                "canonical DE tables must never be modified - review outputs",
+                severity="warning",
+            )
+        adj_branch = bias_manifest.get("adjusted_branch")
+        if isinstance(adj_branch, dict) and adj_branch.get("enabled") is True:
+            if adj_branch.get("variant") != "transcript_length_adjusted":
+                _add_warning(
+                    warnings, "bias_diagnostics_variant_invalid", "bias_diagnostics",
+                    "bias_diagnostics adjusted_branch must use variant="
+                    "transcript_length_adjusted",
+                    severity="warning",
+                )
+            if adj_branch.get("exploratory") is not True:
+                _add_warning(
+                    warnings, "bias_diagnostics_adjusted_not_exploratory",
+                    "bias_diagnostics",
+                    "bias_diagnostics adjusted_branch must be marked exploratory=true",
+                    severity="warning",
+                )
+            adj_status = str(adj_branch.get("status") or "")
+            if adj_status.startswith("skipped"):
+                _add_warning(
+                    warnings, "bias_diagnostics_adjusted_skipped", "bias_diagnostics",
+                    f"exploratory transcript_length_adjusted branch status={adj_status}"
+                    + (f" ({adj_branch.get('reason')})"
+                       if adj_branch.get("reason") else ""),
+                    severity="warning", status=adj_status,
+                )
+
     # Annotation resource manifest statuses.
     ann = ((plan.get("resources") or {}).get("annotation") or {})
     ann_manifest = ann.get("manifest") if isinstance(ann.get("manifest"), dict) else None

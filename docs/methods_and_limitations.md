@@ -740,6 +740,43 @@ unchanged; all generated files are isolated under `results/peaks_de/`.
   rather than resolved; aggregation is a deterministic summary, not a formal
   gene-level test. See [peaks_de.md](peaks_de.md).
 
+## Transcript-length / expression-level bias diagnostics (`bias_diagnostics`, opt-in)
+
+**Status:** opt-in (issue #87); requires explicit `bias_diagnostics:` config
+and a gene-level transcript-length table (user TSV or annotated organism
+cache table). Without the block the step is skipped with reason
+`not_configured` and default outputs are unchanged.
+
+**Diagnostic evidence (read-only):** validates unique non-empty genes and
+positive finite transcript lengths plus sufficient genes/bins; computes
+gene-level length and expression (`log2(CPM + pseudocount)`) tables,
+deterministic quantile/equal-width bins on log2 length/expression, bin-level
+logFC/stat summaries, Spearman/Pearson correlations and OLS regressions
+(`logFC`/stat vs `log2(transcript_length/1000)` and expression level), plots
+and an offline HTML report. The manifest records input annotation SHA-256
+(`input_annotation_hash`), binning rules/breaks, sample/gene counts,
+parameters, warnings and provenance; `counts_modified` and
+`default_de_modified` are always `false`. Warnings flag length/expression
+associations with logFC, DE-significance confounding with length and
+group-specific length/expression slopes (`bias_expression_confounded_with_group`).
+These are associative diagnostics, not causal evidence, and cannot replace
+experimental design/randomization/blocking.
+
+**Optional exploratory LogFC adjustment:** opt-in `logfc_adjustment` supports
+explicit `strength` in `[0,1]`, `mode: fit` or `mode: force` (forced finite
+slope/intercept, incompatible with fit mode), and `bad_fit_policy: ignore` or
+`error` with recorded skip reasons. Formula:
+`adjusted_logFC = original_logFC - strength * (intercept + slope * log2(transcript_length / 1000))`.
+`strength: 0` is an explicit no-change guard; poor fits under `ignore` leave
+logFC unchanged with `bad_fit:<reasons>` per gene; missing lengths are skipped
+with `missing_transcript_length`. Adjusted tables are written ONLY under
+`results/bias_diagnostics/transcript_length_adjusted/` with
+`variant: transcript_length_adjusted`, `exploratory: true` and
+`pvalues_recomputed: false`; p-values/padj are not recomputed and canonical DE
+tables/counts are never modified. The branch is exploratory and must not
+replace canonical inferential DE results. See
+[bias_diagnostics.md](bias_diagnostics.md).
+
 ## WGCNA
 
 **Status:** implemented (enabled by `steps.wgcna: true` and `wgcna_groups`).

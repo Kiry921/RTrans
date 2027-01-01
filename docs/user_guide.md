@@ -555,6 +555,38 @@ tables, methods, standalone HTML and manifest; no new R dependencies are
 required. See [advanced_clustering.md](advanced_clustering.md) and
 [methods and limitations](methods_and_limitations.md#advanced-sample-clustering-advanced_clustering).
 
+### Bias diagnostics (`bias_diagnostics:`)
+
+```yaml
+steps:
+  bias_diagnostics: true
+bias_diagnostics:
+  transcript_lengths:
+    source: user_tsv          # or organism_annotation
+    path: metadata/gene_transcript_lengths.tsv
+    gene_column: gene_id
+    length_column: transcript_length
+  binning:
+    n_bins: 10
+    method: quantile
+  logfc_adjustment:
+    enabled: false            # opt-in exploratory branch
+    strength: 1.0
+    mode: fit                 # fit | force (forced_slope/forced_intercept)
+    bad_fit_policy: ignore    # ignore | error
+```
+
+Requires an explicit gene-level transcript-length table (user TSV or organism
+annotation cache table with unique genes and positive lengths). The step writes
+`results/bias_diagnostics/` TSV tables, plots, `bias_diagnostics.html` and
+`bias_diagnostics.manifest.json` (input annotation hash, binning rules,
+sample/gene counts, warnings). Diagnostics are read-only and flag length/
+expression associations and biological-group confounding. Optional
+`logfc_adjustment` is exploratory, never recomputes p-values and writes ONLY
+under `results/bias_diagnostics/transcript_length_adjusted/` with
+`variant: transcript_length_adjusted`; default DE tables/counts are untouched.
+See [docs/bias_diagnostics.md](bias_diagnostics.md).
+
 ## 5. Running the workflow
 
 ### Targets
@@ -575,7 +607,7 @@ Common targets:
 | `merged_models_all` | opt-in conservative merged-model consensus tables for configured `merged_models:` groups (`results/merged_models/`; see [merged_models.md](merged_models.md)) |
 | `peaks_de_all` | opt-in standalone peak-level DE and peak-to-gene aggregation for a configured `peaks_de:` block (`results/peaks_de/`; see [peaks_de.md](peaks_de.md)) |
 | `reports_all`, `publication_all`, `run_manifest_all`, `analysis_plan` | Quarto reports, publication package, provenance/archive, analysis plan |
-| `wgcna_all`, `survival_all`, `time_course_all`, `batch_sensitivity_all`, `advanced_clustering_all` | optional/opt-in modules when configured |
+| `wgcna_all`, `survival_all`, `time_course_all`, `batch_sensitivity_all`, `advanced_clustering_all`, `bias_diagnostics_all` | optional/opt-in modules when configured |
 | `benchmark_summary`, `benchmarks_all` | experimental benchmark aggregation (not part of `all`) |
 
 Typical commands:
@@ -680,7 +712,9 @@ results/
   dashboard/dashboard.html, dashboard_data.json, dashboard.manifest.json
   overview/... (overview.manifest.json, overview_data.json, findings.tsv/json, family_summary.tsv)
   publication/... (methods.md, methods.docx, references.bib, manifest)
-  survival/..., time_course/...
+  survival/..., time_course/..., batch_sensitivity/...
+  bias_diagnostics/... (bias_diagnostics.manifest.json, bias_diagnostics.html,
+    TSVs, plots/; optional transcript_length_adjusted/ branch)
   run_manifest.json, runs/<run_id>/..., runs/index.json
   wgcna/..., summaries/..., .modern_de_stages/
 resources/
@@ -695,6 +729,12 @@ Key steps at a glance:
   sample correlations/clustering, metadata gaps, pairing/confounding
   diagnostics, design rank/estimability, unified `warning_summary.tsv`,
   `qc_thresholds.tsv`, plots, self-contained `qc_report.html` and manifest.
+- **`bias_diagnostics` (issue #87, opt-in):** transcript-length and
+  expression-level diagnostic tables, correlation/regression/bin summaries,
+  plots, biological-group confounding warnings and manifest provenance; the
+  optional exploratory transcript-length LogFC adjustment branch is isolated
+  under `results/bias_diagnostics/transcript_length_adjusted/` and never
+  modifies default DE tables or counts ([bias_diagnostics.md](bias_diagnostics.md)).
 - **`de_comparison` (issue #16):** compares DESeq2 (apeglm or explicit MLE
   fallback), limma-voom and limma-trend on the same active manifest-declared
   effect. Outputs include method overview, pairwise correlations/disagreements,

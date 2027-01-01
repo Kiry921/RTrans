@@ -189,6 +189,11 @@ defaults:
     rule: unwanted_variation
     threads: {default: 1}
     mem_mb: {config_key: resources.unwanted_variation_mem_mb, default: 8000}
+  bias_diagnostics:
+    rule_file: workflow/rules/bias_diagnostics.smk
+    rule: bias_diagnostics
+    threads: {default: 1}
+    mem_mb: {config_key: resources.bias_diagnostics_mem_mb, default: 8000}
   run_manifest:
     rule_file: workflow/rules/run_manifest.smk
     rule: run_manifest

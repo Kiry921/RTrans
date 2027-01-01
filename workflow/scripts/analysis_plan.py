@@ -56,6 +56,10 @@ from correlation_config import (
 )
 from enrichment_summary import normalize_options as _normalize_enrichment_summary_options
 from gene_panels import configured_panel_output_files
+from bias_diagnostics_metadata import (
+    adjustment_enabled as bias_adjustment_enabled,
+    resolve_transcript_lengths_path as resolve_bias_transcript_path,
+)
 from step_registry import (
     ENRICHMENT_DBS,
     LEGACY_GLOBAL_STEPS,
@@ -1032,6 +1036,33 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
             )
         skip_reasons["unwanted_variation"] = _skip(_SKIP_NOT_CONFIGURED, detail)
 
+    # bias_diagnostics (opt-in transcript-length/expression-level bias
+    # diagnostics and optional isolated LogFC adjustment; issue #87).
+    flag_path, flag_val, flag_src = flags["bias_diagnostics"]
+    bias_cfg = cfg.get("bias_diagnostics")
+    has_bias_cfg = isinstance(bias_cfg, dict) and bool(bias_cfg)
+    if flag_src == "config" and not flag_val:
+        enabled["bias_diagnostics"] = False
+        skip_reasons["bias_diagnostics"] = _skip(
+            _SKIP_DISABLED, f"{flag_path}=false ({flag_src})"
+        )
+    elif has_bias_cfg:
+        enabled["bias_diagnostics"] = True
+    else:
+        enabled["bias_diagnostics"] = False
+        if flag_src == "config" and flag_val:
+            detail = (
+                "steps.bias_diagnostics=true requires an explicit `bias_diagnostics:` "
+                "configuration block (transcript_lengths table and diagnostics)"
+            )
+        else:
+            detail = (
+                "no `bias_diagnostics:` configuration block; transcript-length/"
+                "expression-level bias diagnostics are opt-in and never inferred "
+                "automatically"
+            )
+        skip_reasons["bias_diagnostics"] = _skip(_SKIP_NOT_CONFIGURED, detail)
+
     # run_manifest (versioned run provenance; organism-independent)
     flag_path, flag_val, flag_src = flags["run_manifest"]
     if flag_val:
@@ -1513,6 +1544,62 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         inputs=unwanted_variation_inputs,
         outputs_results_rel=unwanted_variation_rels,
         outputs_root=[result_root(r) for r in unwanted_variation_rels],
+    )
+
+    # bias_diagnostics (issue #87: opt-in transcript-length/expression-level
+    # bias diagnostics and isolated exploratory LogFC adjustment branch)
+    bias_diagnostics_rels = [
+        "bias_diagnostics/bias_diagnostics.manifest.json",
+        "bias_diagnostics/bias_diagnostics.html",
+        "bias_diagnostics/bias_diagnostics_gene_lengths.tsv",
+        "bias_diagnostics/bias_diagnostics_expression.tsv",
+        "bias_diagnostics/bias_diagnostics_bins.tsv",
+        "bias_diagnostics/bias_diagnostics_associations.tsv",
+        "bias_diagnostics/bias_diagnostics_group_confounding.tsv",
+        "bias_diagnostics/bias_diagnostics_group_bins.tsv",
+        "bias_diagnostics/bias_diagnostics_models.tsv",
+        "bias_diagnostics/bias_diagnostics_diagnostics.tsv",
+        "bias_diagnostics/bias_diagnostics_methods.tsv",
+    ]
+    if bias_adjustment_enabled(cfg):
+        bias_diagnostics_rels.extend([
+            "bias_diagnostics/bias_diagnostics_adjustment_summary.tsv",
+            "bias_diagnostics/transcript_length_adjusted/branch_manifest.json",
+        ])
+    bias_diagnostics_inputs = [samples_in, "config/config.yaml", *counts_inputs]
+    try:
+        _bias_path, _bias_err, _bias_info = resolve_bias_transcript_path(cfg, root)
+        if _bias_path is not None:
+            _shown = _display_path(_bias_path, root)
+            if _shown and _shown not in bias_diagnostics_inputs:
+                bias_diagnostics_inputs.append(_shown)
+        elif _bias_info.get("configured_path"):
+            _shown = cfg_input(_bias_info["configured_path"])
+            if _shown and _shown not in bias_diagnostics_inputs:
+                bias_diagnostics_inputs.append(_shown)
+    except Exception:
+        pass
+    if enabled.get("annotation_resources") and annotation_manifest_in:
+        bias_diagnostics_inputs.append(annotation_manifest_in)
+    if enabled.get("modern_de"):
+        for slug in slugs:
+            bias_diagnostics_inputs.append(
+                result_root(f"models/{slug}/modern/modern_de.manifest.json")
+            )
+    bias_diagnostics_deps = []
+    if enabled.get("modern_de"):
+        bias_diagnostics_deps.append("modern_de")
+    if enabled.get("annotation_resources"):
+        bias_diagnostics_deps.append("annotation_resources")
+    add_step(
+        "bias_diagnostics",
+        kind="analysis",
+        scope="global",
+        applicable=True,
+        depends_on=bias_diagnostics_deps,
+        inputs=bias_diagnostics_inputs,
+        outputs_results_rel=bias_diagnostics_rels,
+        outputs_root=[result_root(r) for r in bias_diagnostics_rels],
     )
 
     # modern_de stages (issue #9): independently rerunnable design -> DE ->
@@ -2254,6 +2341,8 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         )
     if enabled.get("unwanted_variation"):
         reports_inputs.append(result_root("unwanted_variation/unwanted_variation.manifest.json"))
+    if enabled.get("bias_diagnostics"):
+        reports_inputs.append(result_root("bias_diagnostics/bias_diagnostics.manifest.json"))
     report_ids = []
     for sid in legacy_step_ids:
         sd = step_defs.get(sid)
@@ -2287,6 +2376,8 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         report_ids.append("advanced_clustering")
     if enabled.get("unwanted_variation"):
         report_ids.append("unwanted_variation")
+    if enabled.get("bias_diagnostics"):
+        report_ids.append("bias_diagnostics")
     model_report_rels = [
         f"models/{slug}/report/model_report.html" for slug in slugs
     ]
@@ -2503,7 +2594,7 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
             "contrast_meta", "robustness", "isoform_dtu",
             "external_validation", "reporting_checklist", "wgcna",
             "survival", "time_course", "batch_sensitivity",
-            "advanced_clustering", "unwanted_variation", "reports", "dashboard", "overview",
+            "advanced_clustering", "unwanted_variation", "bias_diagnostics", "reports", "dashboard", "overview",
         ]
     )
     run_manifest_deps = [
@@ -2609,6 +2700,7 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
             "batch_sensitivity": copy.deepcopy(cfg.get("batch_sensitivity") or {}),
             "advanced_clustering": copy.deepcopy(cfg.get("advanced_clustering") or {}),
             "unwanted_variation": copy.deepcopy(cfg.get("unwanted_variation") or {}),
+            "bias_diagnostics": copy.deepcopy(cfg.get("bias_diagnostics") or {}),
         },
         "expected_outputs": {
             "model_manifests": model_manifests,

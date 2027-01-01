@@ -69,6 +69,11 @@ from advanced_clustering_metadata import (
     subset_sample_filter as _advanced_clustering_subset_samples,
 )
 from enrichment_summary import normalize_options as _normalize_enrichment_summary_options
+from bias_diagnostics_metadata import (
+    resolve_bias_diagnostics_config as _resolve_bias_diagnostics_config,
+    resolve_transcript_lengths_path as _resolve_bias_transcript_path,
+    validate_transcript_lengths_table as _validate_bias_transcript_table,
+)
 from step_registry import (
     PRESET_NAMES,
     config_preset,
@@ -3302,6 +3307,138 @@ def _validate_unwanted_variation_config(config, root):
     return errors, checks, warnings, summary
 
 
+def _validate_bias_diagnostics_config(config, root):
+    """Validate the opt-in `bias_diagnostics:` block and steps.bias_diagnostics (#87).
+
+    Structural errors (unknown keys, invalid strengths/binning, conflicting
+    forced-fit options) and transcript-length table errors (missing file or
+    columns, missing/duplicate genes, non-positive/non-finite lengths, too few
+    genes/bins/genes-per-bin) are fatal and actionable.  Returns
+    (errors, checks, warnings, summary); the step is diagnostic-only by
+    default and any LogFC adjustment is opt-in and isolated.
+    """
+    errors = []
+    checks = []
+    warnings = []
+    summary = None
+    before = len(errors)
+    steps = config.get("steps")
+    step_flag_val = None
+    if isinstance(steps, dict) and "bias_diagnostics" in steps:
+        step_flag_val = steps.get("bias_diagnostics")
+        if not isinstance(step_flag_val, bool):
+            errors.append("`steps.bias_diagnostics` must be a boolean")
+    bd = config.get("bias_diagnostics")
+    if bd is None:
+        if isinstance(step_flag_val, bool) and step_flag_val:
+            errors.append(
+                "`steps.bias_diagnostics` is true but no `bias_diagnostics:` "
+                "configuration block is defined; bias diagnostics requires an "
+                "explicit transcript-length table (`transcript_lengths`)"
+            )
+        checks.append({
+            "name": "bias_diagnostics_config",
+            "status": "failed" if errors else "passed",
+            "detail": (
+                "not configured (transcript-length/expression-level bias "
+                "diagnostics are opt-in; no automatic adjustment)"
+            ),
+        })
+        return errors, checks, warnings, summary
+    if not isinstance(bd, dict):
+        errors.append("`bias_diagnostics` must be a mapping")
+        checks.append({
+            "name": "bias_diagnostics_config",
+            "status": "failed",
+            "detail": "bias_diagnostics is not a mapping",
+        })
+        return errors, checks, warnings, summary
+
+    resolved, struct_errors = _resolve_bias_diagnostics_config(bd)
+    errors.extend(struct_errors)
+    path_info = {}
+    table_result = None
+    if not struct_errors and resolved is not None:
+        path, path_error, path_info = _resolve_bias_transcript_path(config, root)
+        if path_error:
+            errors.append(path_error)
+        elif path is not None:
+            tl = resolved["transcript_lengths"]
+            binning = resolved["binning"]
+            diag = resolved["diagnostics"]
+            table_result = _validate_bias_transcript_table(
+                path,
+                tl["gene_column"],
+                tl["length_column"],
+                n_bins=binning["n_bins"],
+                method=binning["method"],
+                min_genes=diag["min_genes"],
+                min_bins=diag["min_bins"],
+                min_genes_per_bin=diag["min_genes_per_bin"],
+            )
+            errors.extend(table_result["errors"])
+            summary = dict(table_result.get("summary") or {})
+            summary.update({
+                "source": tl["source"],
+                "configured_path": path_info.get("configured_path"),
+                "resolved_path": path.as_posix(),
+                "gene_column": tl["gene_column"],
+                "length_column": tl["length_column"],
+                "adjustment_enabled": resolved["logfc_adjustment"]["enabled"],
+            })
+    checks_detail = "configured"
+    if resolved is not None:
+        tl = resolved["transcript_lengths"]
+        binning = resolved["binning"]
+        adj = resolved["logfc_adjustment"]
+        checks_detail = (
+            "configured: source={}, path={}, gene_column={}, length_column={}, "
+            "n_bins={}, method={}, min_genes={}, adjustment_enabled={}, "
+            "adjustment_strength={}, adjustment_mode={}"
+        ).format(
+            tl["source"],
+            path_info.get("resolved_path") or tl.get("path") or tl.get("annotation_table"),
+            tl["gene_column"],
+            tl["length_column"],
+            binning["n_bins"],
+            binning["method"],
+            resolved["diagnostics"]["min_genes"],
+            adj["enabled"],
+            adj["strength"],
+            adj["mode"],
+        )
+    if summary:
+        checks_detail += (
+            "; genes={}, bins={}, bin_counts={}".format(
+                summary.get("n_valid_genes"),
+                summary.get("n_bins_observed"),
+                summary.get("bin_counts"),
+            )
+        )
+    checks.append({
+        "name": "bias_diagnostics_config",
+        "status": "failed" if len(errors) > before else "passed",
+        "detail": checks_detail,
+    })
+    if table_result is not None:
+        details = []
+        s = table_result.get("summary") or {}
+        if table_result.get("errors"):
+            details = list(table_result["errors"])
+        checks.append({
+            "name": "bias_diagnostics_inputs",
+            "status": "failed" if table_result.get("errors") else "passed",
+            "detail": (
+                "; ".join(details) if details else (
+                    f"validated {s.get('n_valid_genes')} genes with positive "
+                    f"transcript lengths in {s.get('n_bins_observed')} bins "
+                    f"(input={s.get('path')})"
+                )
+            ),
+        })
+    return errors, checks, warnings, summary
+
+
 def validate_schema(config, root, schema_path=None) -> None:
     schema_path = Path(schema_path) if schema_path else Path(root) / "workflow" / "schemas" / "config.schema.yaml"
     if not schema_path.exists():
@@ -4092,6 +4229,8 @@ def _effective_design(config, predictor_selection):
         design["unwanted_variation"] = copy.deepcopy(config.get("unwanted_variation"))
     if config.get("peaks_de") is not None:
         design["peaks_de"] = copy.deepcopy(config.get("peaks_de"))
+    if config.get("bias_diagnostics") is not None:
+        design["bias_diagnostics"] = copy.deepcopy(config.get("bias_diagnostics"))
     if predictor_selection is not None:
         design["predictors"] = {
             "mode": predictor_selection.get("mode"),
@@ -4158,7 +4297,8 @@ def format_validation_report(report, include_checks=True) -> str:
             "batch_sensitivity_config", "batch_sensitivity_metadata",
             "merged_models_config", "advanced_clustering_config", "peaks_de_config",
             "advanced_clustering_subsets", "unwanted_variation_config",
-            "unwanted_variation_metadata", "preset_config",
+            "unwanted_variation_metadata", "bias_diagnostics_config",
+            "bias_diagnostics_inputs", "preset_config",
         }
         if checks:
             lines.append("  checks:")
@@ -4465,6 +4605,12 @@ def validate_workflow_config(
     errors.extend(uv_errors)
     checks.extend(uv_checks)
     warnings.extend(uv_warnings)
+    bias_errors, bias_checks, bias_warnings, _bias_summary = (
+        _validate_bias_diagnostics_config(config, root)
+    )
+    errors.extend(bias_errors)
+    checks.extend(bias_checks)
+    warnings.extend(bias_warnings)
     resources_cfg = config.get("resources")
     if isinstance(resources_cfg, dict) and "mem_mb" in resources_cfg:
         warnings.append({

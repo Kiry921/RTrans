@@ -63,6 +63,7 @@ python bin/gen_config_reference.py --check
 | `batch_sensitivity` | no | `object` |  |
 | `advanced_clustering` | no | `object` |  |
 | `unwanted_variation` | no | `object` |  |
+| `bias_diagnostics` | no | `object` |  |
 | `run_manifest` | no | `object` |  |
 | `consistency` | no | `object` |  |
 
@@ -868,6 +869,10 @@ Root schema constraints:
 - **Type:** `boolean`
 
 #### `steps.peaks_de`
+
+- **Type:** `boolean`
+
+#### `steps.bias_diagnostics`
 
 - **Type:** `boolean`
 
@@ -3315,6 +3320,202 @@ Root schema constraints:
 - **Default:** `"uvf_adjusted"`
 - **Constraints:** minLength: `1`
 - **Description:** Exploratory adjusted branch label recorded in DE outputs and manifest.
+
+### `bias_diagnostics`
+
+- **Required:** no
+- **Type:** `object`
+- **Constraints:** additionalProperties: not allowed; required: `"transcript_lengths"`
+- **Description:** Opt-in modern transcript-length/expression-level bias diagnostics and optional exploratory transcript-length LogFC adjustment (issue #87, step steps.bias_diagnostics / target bias_diagnostics_all). Requires an explicit gene-level transcript-length table (user TSV or organism annotation cache table) and produces bin-level association tables, correlation/regression diagnostics, plots, group-confounding warnings and a manifest (results/bias_diagnostics/). Any LogFC adjustment is opt-in, writes ONLY under the separate exploratory branch results/bias_diagnostics/transcript_length_adjusted/ (variant transcript_length_adjusted) and never modifies default DE tables or counts. Without a `bias_diagnostics:` block the step is skipped with skip reason `not_configured`.
+
+#### `bias_diagnostics.transcript_lengths`
+
+- **Required:** yes
+- **Type:** `object`
+- **Constraints:** additionalProperties: not allowed; required: `"source"`
+- **Description:** Gene-level transcript-length input. `user_tsv` requires `path` to a tab-delimited table with unique non-empty gene IDs and positive finite lengths; `organism_annotation` uses an explicit `annotation_table` or a cached organism annotation table (`resources/annotation_cache/<code>/transcript_lengths.tsv`, `gene_lengths.tsv`, or `annotation.tsv` with the configured length column). No proxy lengths are invented.
+
+##### `bias_diagnostics.transcript_lengths.source`
+
+- **Required:** yes
+- **Type:** `string`
+- **Constraints:** enum: `"user_tsv"`, `"organism_annotation"`
+
+##### `bias_diagnostics.transcript_lengths.path`
+
+- **Required:** no
+- **Type:** `string` | `null`
+- **Constraints:** minLength: `1`
+- **Description:** Path to the user gene-length TSV (required for user_tsv).
+
+##### `bias_diagnostics.transcript_lengths.annotation_table`
+
+- **Required:** no
+- **Type:** `string` | `null`
+- **Constraints:** minLength: `1`
+- **Description:** Optional explicit gene-length/annotation TSV for organism_annotation.
+
+##### `bias_diagnostics.transcript_lengths.gene_column`
+
+- **Required:** no
+- **Type:** `string`
+- **Default:** `"gene_id"`
+- **Constraints:** minLength: `1`
+
+##### `bias_diagnostics.transcript_lengths.length_column`
+
+- **Required:** no
+- **Type:** `string`
+- **Default:** `"transcript_length"`
+- **Constraints:** minLength: `1`
+
+#### `bias_diagnostics.expression_level`
+
+- **Required:** no
+- **Type:** `object`
+- **Constraints:** additionalProperties: not allowed
+- **Description:** Expression-level calculation from validated raw counts: log2(CPM + pseudocount). Pseudocount 0 is rejected when zero CPM values would produce -Inf.
+
+##### `bias_diagnostics.expression_level.pseudocount`
+
+- **Type:** `number`
+- **Default:** `1.0`
+- **Constraints:** minimum: `0`
+
+#### `bias_diagnostics.binning`
+
+- **Required:** no
+- **Type:** `object`
+- **Constraints:** additionalProperties: not allowed
+- **Description:** Deterministic binning rules on log2 transcript length (and expression level for expression bins). Duplicate breakpoints are collapsed; too few resulting bins or bins below min_genes_per_bin are explicit errors.
+
+##### `bias_diagnostics.binning.n_bins`
+
+- **Type:** `integer`
+- **Default:** `10`
+- **Constraints:** minimum: `2`; maximum: `100`
+
+##### `bias_diagnostics.binning.method`
+
+- **Type:** `string`
+- **Default:** `"quantile"`
+- **Constraints:** enum: `"quantile"`, `"equal_width"`
+
+##### `bias_diagnostics.binning.min_genes_per_bin`
+
+- **Type:** `integer`
+- **Default:** `3`
+- **Constraints:** minimum: `1`
+
+#### `bias_diagnostics.diagnostics`
+
+- **Required:** no
+- **Type:** `object`
+- **Constraints:** additionalProperties: not allowed
+- **Description:** Thresholds and minimum sample/gene guards for bias diagnostics and confounding warnings.
+
+##### `bias_diagnostics.diagnostics.min_genes`
+
+- **Type:** `integer`
+- **Default:** `50`
+- **Constraints:** minimum: `4`
+
+##### `bias_diagnostics.diagnostics.min_bins`
+
+- **Type:** `integer`
+- **Default:** `3`
+- **Constraints:** minimum: `2`
+
+##### `bias_diagnostics.diagnostics.min_genes_per_bin`
+
+- **Type:** `integer`
+- **Default:** `3`
+- **Constraints:** minimum: `1`
+
+##### `bias_diagnostics.diagnostics.confounding_alpha`
+
+- **Type:** `number`
+- **Default:** `0.05`
+- **Constraints:** maximum: `1`; exclusiveMinimum: `0`
+
+##### `bias_diagnostics.diagnostics.confounding_threshold`
+
+- **Type:** `number`
+- **Default:** `0.3`
+- **Constraints:** minimum: `0`; maximum: `1`
+
+##### `bias_diagnostics.diagnostics.padj_threshold`
+
+- **Type:** `number`
+- **Default:** `0.05`
+- **Constraints:** maximum: `1`; exclusiveMinimum: `0`
+
+##### `bias_diagnostics.diagnostics.lfc_threshold`
+
+- **Type:** `number`
+- **Default:** `1.0`
+- **Constraints:** minimum: `0`
+
+##### `bias_diagnostics.diagnostics.plots`
+
+- **Type:** `boolean`
+- **Default:** `true`
+
+#### `bias_diagnostics.logfc_adjustment`
+
+- **Required:** no
+- **Type:** `object`
+- **Constraints:** additionalProperties: not allowed
+- **Description:** Optional exploratory transcript-length LogFC adjustment branch. Disabled by default. Formula: adjusted_logFC = original_logFC - strength * (intercept + slope * log2(transcript_length / 1000)). mode=fit estimates slope/intercept from transcript length vs logFC (guarded by min_fit_genes, min_fit_r2 and max_fit_pvalue); mode=force requires explicit finite forced_slope and forced_intercept and forbids fit-mode values. strength 0 never changes logFC. Poor fits follow bad_fit_policy (ignore = skip and record reasons, error = fail explicitly). Results are written only under results/bias_diagnostics/transcript_length_adjusted/ and mark variant=transcript_length_adjusted; p-values are not recomputed and default DE tables/counts are never modified.
+
+##### `bias_diagnostics.logfc_adjustment.enabled`
+
+- **Type:** `boolean`
+- **Default:** `false`
+
+##### `bias_diagnostics.logfc_adjustment.strength`
+
+- **Type:** `number`
+- **Default:** `1.0`
+- **Constraints:** minimum: `0`; maximum: `1`
+
+##### `bias_diagnostics.logfc_adjustment.mode`
+
+- **Type:** `string`
+- **Default:** `"fit"`
+- **Constraints:** enum: `"fit"`, `"force"`
+
+##### `bias_diagnostics.logfc_adjustment.forced_slope`
+
+- **Type:** `number` | `null`
+
+##### `bias_diagnostics.logfc_adjustment.forced_intercept`
+
+- **Type:** `number` | `null`
+
+##### `bias_diagnostics.logfc_adjustment.bad_fit_policy`
+
+- **Type:** `string`
+- **Default:** `"ignore"`
+- **Constraints:** enum: `"ignore"`, `"error"`
+
+##### `bias_diagnostics.logfc_adjustment.min_fit_genes`
+
+- **Type:** `integer`
+- **Default:** `20`
+- **Constraints:** minimum: `4`
+
+##### `bias_diagnostics.logfc_adjustment.min_fit_r2`
+
+- **Type:** `number`
+- **Default:** `0.01`
+- **Constraints:** minimum: `0`; maximum: `1`
+
+##### `bias_diagnostics.logfc_adjustment.max_fit_pvalue`
+
+- **Type:** `number`
+- **Default:** `0.05`
+- **Constraints:** maximum: `1`; exclusiveMinimum: `0`
 
 ### `run_manifest`
 

@@ -95,6 +95,10 @@ def summary_report_inputs(wildcards=None):
         inputs["unwanted_variation_manifest"] = os.path.join(
             RESULTS, "unwanted_variation", "unwanted_variation.manifest.json"
         )
+    if (plan_step_state("bias_diagnostics") or {}).get("enabled"):
+        inputs["bias_diagnostics_manifest"] = os.path.join(
+            RESULTS, "bias_diagnostics", "bias_diagnostics.manifest.json"
+        )
     return inputs
 
 

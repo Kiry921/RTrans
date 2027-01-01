@@ -2552,6 +2552,36 @@ CI/сервере, а dry-run `time_course_all` — с реальным блок
 | Нерегулярный time-course (0, 2, 11 дней) | [`examples/metadata/time_course_irregular/`](../../examples/metadata/time_course_irregular/) | `Sample names`, `time_days`, `Subject`, `Group`, `Age`, `Batch` |
 | Right-censored survival | [`examples/metadata/survival_right_censored/`](../../examples/metadata/survival_right_censored/) | `Sample names`, `time_days`, `event_status`, `Subject`, `Group`, `Age` |
 
+## Диагностика смещений по длине транскриптов/уровню экспрессии (`bias_diagnostics`, issue #87)
+
+Opt-in шаг `bias_diagnostics` (правило `bias_diagnostics`, цель
+`bias_diagnostics_all`, флаг `steps.bias_diagnostics`, по умолчанию false)
+требует явный блок `bias_diagnostics:` с таблицей длин транскриптов на уровне
+генов (`transcript_lengths.source: user_tsv` + `path` или
+`organism_annotation` с `annotation_table`/кэшем аннотации). Без блока шаг
+пропускается с `not_configured`; валидация отклоняет отсутствующие/дублирующиеся
+гены, неположительные/нечисловые длины, слишком мало генов/бинов и конфликтующие
+опции forced-fit (`forced_slope`/`forced_intercept` несовместимы с `mode: fit`).
+
+Диагностика (read-only) пишет в `results/bias_diagnostics/`: таблицы длин и
+уровня экспрессии (`log2(CPM + pseudocount)`), детерминированные бины,
+корреляции/регрессии logFC/stat против длины/экспрессии, графики,
+`bias_diagnostics.html` и `bias_diagnostics.manifest.json` (SHA-256 входной
+аннотации, правила бининга, число образцов/генов, предупреждения). Предупреждения
+указывают на связь длины/экспрессии с logFC/DE-значимостью и на конфандинг с
+биологическими группами; это ассоциативные доказательства, а не замена
+экспериментальному дизайну/рандомизации/блокировке.
+
+Опциональная ветка `logfc_adjustment` (по умолчанию выключена) поддерживает
+`strength` 0..1 (0 = без изменений), `mode: fit|force`, `bad_fit_policy:
+ignore|error`; формула
+`adjusted_logFC = original_logFC - strength * (intercept + slope * log2(transcript_length / 1000))`.
+Результаты пишутся ТОЛЬКО в `results/bias_diagnostics/transcript_length_adjusted/`
+(маркировка `variant: transcript_length_adjusted`, exploratory; p-value не
+пересчитываются; причины пропуска генов записываются), канонические DE-таблицы и
+counts не изменяются. Ветка является исследовательской и не заменяет
+канонические inferential результаты; подробности — `docs/bias_diagnostics.md`.
+
 ### Paired (`examples/metadata/paired/`)
 
 ```tsv

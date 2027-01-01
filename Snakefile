@@ -33,6 +33,9 @@ include: os.path.join(ROOT, "workflow", "rules", "time_course.smk")
 include: os.path.join(ROOT, "workflow", "rules", "batch_sensitivity.smk")
 include: os.path.join(ROOT, "workflow", "rules", "advanced_clustering.smk")
 include: os.path.join(ROOT, "workflow", "rules", "unwanted_variation.smk")
+
+
+include: os.path.join(ROOT, "workflow", "rules", "bias_diagnostics.smk")
 include: os.path.join(ROOT, "workflow", "rules", "cross_model.smk")
 include: os.path.join(ROOT, "workflow", "rules", "merged_models.smk")
 include: os.path.join(ROOT, "workflow", "rules", "peaks_de.smk")
@@ -206,6 +209,11 @@ rule advanced_clustering_all:
 rule unwanted_variation_all:
     input:
         unwanted_variation_targets()
+
+
+rule bias_diagnostics_all:
+    input:
+        bias_diagnostics_targets()
 
 
 rule cross_model_all:

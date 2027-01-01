@@ -608,6 +608,7 @@ properties:
       advanced_clustering: {type: boolean}
       unwanted_variation: {type: boolean}
       peaks_de: {type: boolean}
+      bias_diagnostics: {type: boolean}
       run_manifest: {type: boolean}
       reports: {type: boolean}
       publication: {type: boolean}
@@ -2813,6 +2814,184 @@ properties:
             minLength: 1
             default: uvf_adjusted
             description: Exploratory adjusted branch label recorded in DE outputs and manifest.
+
+  bias_diagnostics:
+    type: object
+    additionalProperties: false
+    description: >-
+      Opt-in modern transcript-length/expression-level bias diagnostics and
+      optional exploratory transcript-length LogFC adjustment (issue #87,
+      step steps.bias_diagnostics / target bias_diagnostics_all). Requires an
+      explicit gene-level transcript-length table (user TSV or organism
+      annotation cache table) and produces bin-level association tables,
+      correlation/regression diagnostics, plots, group-confounding warnings
+      and a manifest (results/bias_diagnostics/). Any LogFC adjustment is
+      opt-in, writes ONLY under the separate exploratory branch
+      results/bias_diagnostics/transcript_length_adjusted/ (variant
+      transcript_length_adjusted) and never modifies default DE tables or
+      counts. Without a `bias_diagnostics:` block the step is skipped with
+      skip reason `not_configured`.
+    required: [transcript_lengths]
+    properties:
+      transcript_lengths:
+        type: object
+        additionalProperties: false
+        description: >-
+          Gene-level transcript-length input. `user_tsv` requires `path` to a
+          tab-delimited table with unique non-empty gene IDs and positive
+          finite lengths; `organism_annotation` uses an explicit
+          `annotation_table` or a cached organism annotation table
+          (`resources/annotation_cache/<code>/transcript_lengths.tsv`,
+          `gene_lengths.tsv`, or `annotation.tsv` with the configured length
+          column). No proxy lengths are invented.
+        required: [source]
+        properties:
+          source:
+            type: string
+            enum: [user_tsv, organism_annotation]
+          path:
+            type: [string, "null"]
+            minLength: 1
+            description: Path to the user gene-length TSV (required for user_tsv).
+          annotation_table:
+            type: [string, "null"]
+            minLength: 1
+            description: Optional explicit gene-length/annotation TSV for organism_annotation.
+          gene_column:
+            type: string
+            minLength: 1
+            default: gene_id
+          length_column:
+            type: string
+            minLength: 1
+            default: transcript_length
+      expression_level:
+        type: object
+        additionalProperties: false
+        description: >-
+          Expression-level calculation from validated raw counts:
+          log2(CPM + pseudocount). Pseudocount 0 is rejected when zero CPM
+          values would produce -Inf.
+        properties:
+          pseudocount:
+            type: number
+            minimum: 0
+            default: 1.0
+      binning:
+        type: object
+        additionalProperties: false
+        description: >-
+          Deterministic binning rules on log2 transcript length (and
+          expression level for expression bins). Duplicate breakpoints are
+          collapsed; too few resulting bins or bins below min_genes_per_bin
+          are explicit errors.
+        properties:
+          n_bins:
+            type: integer
+            minimum: 2
+            maximum: 100
+            default: 10
+          method:
+            type: string
+            enum: [quantile, equal_width]
+            default: quantile
+          min_genes_per_bin:
+            type: integer
+            minimum: 1
+            default: 3
+      diagnostics:
+        type: object
+        additionalProperties: false
+        description: >-
+          Thresholds and minimum sample/gene guards for bias diagnostics and
+          confounding warnings.
+        properties:
+          min_genes:
+            type: integer
+            minimum: 4
+            default: 50
+          min_bins:
+            type: integer
+            minimum: 2
+            default: 3
+          min_genes_per_bin:
+            type: integer
+            minimum: 1
+            default: 3
+          confounding_alpha:
+            type: number
+            exclusiveMinimum: 0
+            maximum: 1
+            default: 0.05
+          confounding_threshold:
+            type: number
+            minimum: 0
+            maximum: 1
+            default: 0.3
+          padj_threshold:
+            type: number
+            exclusiveMinimum: 0
+            maximum: 1
+            default: 0.05
+          lfc_threshold:
+            type: number
+            minimum: 0
+            default: 1.0
+          plots:
+            type: boolean
+            default: true
+      logfc_adjustment:
+        type: object
+        additionalProperties: false
+        description: >-
+          Optional exploratory transcript-length LogFC adjustment branch.
+          Disabled by default. Formula:
+          adjusted_logFC = original_logFC - strength * (intercept + slope *
+          log2(transcript_length / 1000)). mode=fit estimates slope/intercept
+          from transcript length vs logFC (guarded by min_fit_genes,
+          min_fit_r2 and max_fit_pvalue); mode=force requires explicit finite
+          forced_slope and forced_intercept and forbids fit-mode values.
+          strength 0 never changes logFC. Poor fits follow bad_fit_policy
+          (ignore = skip and record reasons, error = fail explicitly). Results
+          are written only under
+          results/bias_diagnostics/transcript_length_adjusted/ and mark
+          variant=transcript_length_adjusted; p-values are not recomputed and
+          default DE tables/counts are never modified.
+        properties:
+          enabled:
+            type: boolean
+            default: false
+          strength:
+            type: number
+            minimum: 0
+            maximum: 1
+            default: 1.0
+          mode:
+            type: string
+            enum: [fit, force]
+            default: fit
+          forced_slope:
+            type: [number, "null"]
+          forced_intercept:
+            type: [number, "null"]
+          bad_fit_policy:
+            type: string
+            enum: [ignore, error]
+            default: ignore
+          min_fit_genes:
+            type: integer
+            minimum: 4
+            default: 20
+          min_fit_r2:
+            type: number
+            minimum: 0
+            maximum: 1
+            default: 0.01
+          max_fit_pvalue:
+            type: number
+            exclusiveMinimum: 0
+            maximum: 1
+            default: 0.05
 
   run_manifest:
     type: object

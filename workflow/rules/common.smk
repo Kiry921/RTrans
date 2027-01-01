@@ -1175,6 +1175,74 @@ def unwanted_variation_inputs(wildcards=None):
     return inputs
 
 
+def bias_diagnostics_config_b64():
+    """Pass the explicit `bias_diagnostics:` block plus configured models."""
+    payload = {
+        "bias_diagnostics": config.get("bias_diagnostics", {}) or {},
+        "models": config.get("models", []) or [],
+    }
+    return base64.b64encode(
+        json.dumps(payload, ensure_ascii=False, default=str).encode("utf-8")
+    ).decode("ascii")
+
+
+def bias_diagnostics_targets():
+    state = plan_step_state("bias_diagnostics")
+    if state is not None:
+        if state.get("enabled"):
+            return [norm_smk_path(os.path.join(
+                RESULTS, "bias_diagnostics", "bias_diagnostics.manifest.json"
+            ))]
+        return []
+    if not step_enabled("bias_diagnostics"):
+        return []
+    if not isinstance(config.get("bias_diagnostics"), dict) or not config.get("bias_diagnostics"):
+        return []
+    return [norm_smk_path(os.path.join(
+        RESULTS, "bias_diagnostics", "bias_diagnostics.manifest.json"
+    ))]
+
+
+def bias_diagnostics_inputs(wildcards=None):
+    inputs = {
+        "config": norm_smk_path(os.path.join(ROOT, "config", "config.yaml")),
+        "samples": norm_smk_path(os.path.join(ROOT, config["samples"])),
+        "scripts": norm_smk_paths(script_list(
+            "step_bias_diagnostics.R", "bias_diagnostics.R",
+            "bias_diagnostics_metadata.py", "common.R", "count_io.R",
+            "plot_utils.R", "report_redaction.R",
+        )),
+    }
+    try:
+        from bias_diagnostics_metadata import resolve_transcript_lengths_path
+        _p, _err, _info = resolve_transcript_lengths_path(config, ROOT)
+        if _p is not None and os.path.exists(str(_p)):
+            inputs["transcript_lengths"] = norm_smk_path(str(_p))
+        elif _info.get("configured_path"):
+            _raw = str(_info["configured_path"])
+            _abs = _raw if os.path.isabs(_raw) else os.path.join(ROOT, _raw)
+            if os.path.exists(_abs):
+                inputs["transcript_lengths"] = norm_smk_path(_abs)
+    except Exception:
+        pass
+    _modern_state = plan_step_state("modern_de")
+    _modern_on = (_modern_state.get("enabled") if isinstance(_modern_state, dict)
+                  else step_enabled("modern_de"))
+    if _modern_on:
+        for _m in MODELS:
+            _rel = plan_model_manifests(_m["slug"]).get("modern")
+            if _rel:
+                inputs[f"modern_{_m['slug']}"] = norm_smk_path(os.path.join(RESULTS, _rel))
+            else:
+                inputs[f"modern_{_m['slug']}"] = norm_smk_path(os.path.join(
+                    RESULTS, "models", _m["slug"], "modern", "modern_de.manifest.json"
+                ))
+    _ann_state = plan_step_state("annotation_resources")
+    if isinstance(_ann_state, dict) and _ann_state.get("enabled"):
+        inputs["annotation_manifest"] = norm_smk_path(ANNOTATION_MANIFEST)
+    return inputs
+
+
 def report_targets():
     state = plan_step_state("reports")
     if state is None or not state.get("enabled"):
@@ -1325,6 +1393,7 @@ def pipeline_output_targets():
         + batch_sensitivity_targets()
         + advanced_clustering_targets()
         + unwanted_variation_targets()
+        + bias_diagnostics_targets()
         + report_targets()
         + publication_targets()
         + dashboard_targets()

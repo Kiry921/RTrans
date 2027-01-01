@@ -190,6 +190,7 @@ TOP_LEVEL_FLAG_SPECS = (
     StepFlagSpec("batch_sensitivity", "batch_sensitivity", False, "optin"),
     StepFlagSpec("advanced_clustering", "advanced_clustering", False, "optin"),
     StepFlagSpec("unwanted_variation", "unwanted_variation", False, "optin"),
+    StepFlagSpec("bias_diagnostics", "bias_diagnostics", False, "optin"),
     StepFlagSpec("run_manifest", "run_manifest", True, "global"),
     StepFlagSpec("publication", "publication", True, "global"),
 )
@@ -448,6 +449,11 @@ TOP_MANIFEST_SPECS = (
         "(unwanted_variation)",
         "unwanted_variation/unwanted_variation.manifest.json",
     ),
+    (
+        "bias_diagnostics",
+        "(bias_diagnostics)",
+        "bias_diagnostics/bias_diagnostics.manifest.json",
+    ),
     ("cross_model", "(cross_model)", "cross_model/cross_model.manifest.json"),
     ("merged_models", "(merged_models)", "merged_models/merged_models.manifest.json"),
     ("peaks_de", "(peaks_de)", "peaks_de/peaks_de.manifest.json"),
@@ -545,6 +551,7 @@ STEP_ORDER = (
         "batch_sensitivity",
         "advanced_clustering",
         "unwanted_variation",
+        "bias_diagnostics",
         "reports",
         "dashboard",
         "overview",
