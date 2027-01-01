@@ -690,6 +690,23 @@ def _validate_advanced_steps_config(config):
     return errors
 
 
+def _validate_merged_models_config(config):
+    """Validate opt-in merged_models config and steps.merged_models flag (#82)."""
+    errors = []
+    steps = config.get("steps")
+    if isinstance(steps, dict) and "merged_models" in steps and not isinstance(
+        steps["merged_models"], bool
+    ):
+        errors.append("`steps.merged_models` must be a boolean")
+    try:
+        from merged_models import validate_merged_models_config
+    except Exception as exc:  # pragma: no cover - import failure path
+        errors.append(f"cannot validate merged_models configuration: {exc}")
+        return errors
+    errors.extend(validate_merged_models_config(config))
+    return errors
+
+
 def _validate_de_excel_config(config):
     """Validate optional `de_excel:` options and steps.de_excel (issue #27).
 
@@ -3477,6 +3494,8 @@ def _effective_design(config, predictor_selection):
         design["time_course"] = copy.deepcopy(config.get("time_course"))
     if config.get("batch_sensitivity") is not None:
         design["batch_sensitivity"] = copy.deepcopy(config.get("batch_sensitivity"))
+    if config.get("merged_models") is not None:
+        design["merged_models"] = copy.deepcopy(config.get("merged_models"))
     if predictor_selection is not None:
         design["predictors"] = {
             "mode": predictor_selection.get("mode"),
@@ -3541,7 +3560,7 @@ def format_validation_report(report, include_checks=True) -> str:
             "paired_config", "survival_config", "survival_metadata",
             "time_course_config", "time_course_metadata",
             "batch_sensitivity_config", "batch_sensitivity_metadata",
-            "preset_config",
+            "merged_models_config", "preset_config",
         }
         if checks:
             lines.append("  checks:")
@@ -3773,6 +3792,12 @@ def validate_workflow_config(
     checks.append({
         "name": "advanced_steps_config",
         "status": "failed" if len(errors) > adv_before else "passed",
+    })
+    mm_before = len(errors)
+    errors.extend(_validate_merged_models_config(config))
+    checks.append({
+        "name": "merged_models_config",
+        "status": "failed" if len(errors) > mm_before else "passed",
     })
     ov_before = len(errors)
     errors.extend(_validate_overview_config(config))

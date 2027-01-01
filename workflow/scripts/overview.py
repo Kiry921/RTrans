@@ -665,6 +665,9 @@ class OverviewBuilder:
         self.qc_rows = []
         self.cross_info = {}
         self.cross_rows = {}
+        self.merged_info = {}
+        self.merged_summary_rows = []
+        self.merged_groups = []
         self.ann_info = {}
         self.fam_info = {}
         self.family_summaries = []
@@ -1580,6 +1583,98 @@ class OverviewBuilder:
                 model["direction"] = _clean(row.get("direction")) or None
             if not model.get("effect_description"):
                 model["effect_description"] = _clean(row.get("method_label")) or None
+
+    # ------------------------------------------------------------------
+    # Merged-model consensus tables (issue #82, opt-in)
+    # ------------------------------------------------------------------
+    def _load_merged_models(self):
+        mm_dir = self.results_abs / "merged_models"
+        manifest_path = mm_dir / "merged_models.manifest.json"
+        disabled = self._step_disabled_reason("merged_models")
+        if disabled is None and not manifest_path.is_file():
+            # Opt-in step absent/not enabled in an older analysis plan: do not
+            # degrade the overview just because no merged_models output exists.
+            steps = self.plan.get("steps") if isinstance(self.plan, dict) else None
+            if not isinstance(steps, dict) or "merged_models" not in steps:
+                disabled = "not configured (merged_models not enabled in analysis plan)"
+        info = {
+            "status": "unavailable",
+            "status_detail": None,
+            "manifest_path": _rel_display(manifest_path, self.root),
+            "manifest_status": None,
+            "tables_status": {},
+            "summary_loaded": False,
+            "n_groups": 0,
+            "n_groups_ok": 0,
+            "n_groups_incompatible": 0,
+            "groups": [],
+            "caveat": (
+                "Conservative exploratory consensus across compatible models; not "
+                "independent replication and not a formal p-value combination."
+            ),
+        }
+        manifest, st, reason = self._load_manifest_source(
+            manifest_path,
+            "merged_models",
+            disabled_reason=disabled,
+            warning_code="merged_models_manifest_unavailable",
+        )
+        if manifest is None:
+            info["status"] = st
+            info["status_detail"] = reason
+            if st in ("unavailable", "error"):
+                self.degraded.append(f"merged_models manifest: {st}: {reason}")
+            self.merged_info = info
+            return
+        info["manifest_status"] = _clean(manifest.get("status")) or "ok"
+        info["n_groups"] = _opt_int(manifest.get("n_groups")) or 0
+        info["n_groups_ok"] = _opt_int(manifest.get("n_groups_ok")) or 0
+        info["n_groups_incompatible"] = _opt_int(manifest.get("n_groups_incompatible")) or 0
+        if _clean(manifest.get("interpretation")):
+            info["caveat"] = _clean(manifest.get("interpretation"))
+        raw_groups = manifest.get("groups")
+        if isinstance(raw_groups, list):
+            info["groups"] = [g for g in raw_groups if isinstance(g, dict)]
+        data, tst, treason, _fp = self._load_declared_tsv(
+            manifest,
+            mm_dir,
+            "merged_models_summary.tsv",
+            role="merged_models.summary",
+            allow_undeclared=True,
+        )
+        info["tables_status"]["merged_models_summary.tsv"] = tst
+        if tst == "ok" and data is not None:
+            _fields, rows = data
+            info["summary_loaded"] = True
+            info["summary_rows"] = rows
+            info["summary_table"] = "merged_models/merged_models_summary.tsv"
+            self.merged_summary_rows = rows
+        if info["groups"] and not self.merged_groups:
+            self.merged_groups = info["groups"]
+        elif self.merged_summary_rows and not info["groups"]:
+            self.merged_groups = [
+                {
+                    "id": row.get("id"),
+                    "status": row.get("status"),
+                    "status_detail": row.get("status_detail"),
+                    "compatibility_status": row.get("compatibility_status"),
+                    "n_genes_intersection": row.get("n_genes_intersection"),
+                    "merged_de": row.get("merged_de_path"),
+                    "manifest": row.get("manifest_path"),
+                }
+                for row in self.merged_summary_rows
+            ]
+        if tst not in ("ok", "not_declared"):
+            info["status"] = "partial"
+            info["status_detail"] = f"merged_models_summary.tsv {tst}: {treason}"
+            self.degraded.append(f"merged_models: {info['status_detail']}")
+        else:
+            info["status"] = "ok"
+            info["status_detail"] = (
+                f"manifest status={info['manifest_status']}; "
+                f"summary={tst}; n_groups={info['n_groups']}"
+            )
+        self.merged_info = info
 
     # ------------------------------------------------------------------
     # Annotation coverage
@@ -3948,6 +4043,109 @@ class OverviewBuilder:
                 comp_sort,
             )
         )
+        # ---- merged-model consensus groups (issue #82) ----------------------
+        merged_findings = []
+        mm_info = self.merged_info or {}
+        mm_manifest_rel = mm_info.get("manifest_path")
+        mm_summary_file = _rel_display(
+            self.results_abs / "merged_models" / "merged_models_summary.tsv",
+            self.root,
+        )
+        groups = self.merged_groups or mm_info.get("groups") or []
+        for group in groups:
+            if not isinstance(group, dict):
+                continue
+            gid = _clean(group.get("id"))
+            if not gid:
+                continue
+            gstatus = _clean(group.get("status")) or "unknown"
+            comp_status = _clean(group.get("compatibility_status"))
+            n_genes = _opt_int(group.get("n_genes_intersection"))
+            n_same = _opt_int(group.get("n_same_sign"))
+            n_disagree = _opt_int(group.get("n_sign_disagreement"))
+            n_zero = _opt_int(group.get("n_zero_lfc"))
+            n_missing = _opt_int(group.get("n_missing_value"))
+            if gstatus == "ok":
+                severity = "notable"
+            elif gstatus == "empty":
+                severity = "notable"
+            elif gstatus in ("incompatible", "error"):
+                severity = "warning"
+            else:
+                severity = "warning"
+            members = []
+            for m in group.get("members") or []:
+                if isinstance(m, dict):
+                    slug = _clean(m.get("model"))
+                    if slug and slug in self.models_by_slug and slug not in members:
+                        members.append(slug)
+            if not members and isinstance(group.get("members"), str):
+                for part in str(group.get("members")).split(";"):
+                    slug = part.split("=", 1)[-1].split(":", 1)[0].strip()
+                    if slug in self.models_by_slug and slug not in members:
+                        members.append(slug)
+            evidence = {
+                "kind": "merged_models_group",
+                "group_id": gid,
+                "status": gstatus,
+                "status_detail": _clean(group.get("status_detail")),
+                "compatibility_status": comp_status,
+                "n_genes_intersection": n_genes,
+                "n_same_sign": n_same,
+                "n_sign_disagreement": n_disagree,
+                "n_zero_lfc": n_zero,
+                "n_missing_value": n_missing,
+                "merged_de": _clean(group.get("merged_de")),
+                "manifest": _clean(group.get("manifest")),
+                "caveat": mm_info.get("caveat"),
+            }
+            label = f"merged_models group {gid}: {gstatus}"
+            if n_genes is not None:
+                label += (
+                    f" ({n_genes} shared genes; same_sign={n_same}, "
+                    f"sign_disagreement={n_disagree}, zero_lfc={n_zero}, "
+                    f"missing_value={n_missing})"
+                )
+            if comp_status:
+                label += f"; compatibility={comp_status}"
+            merged_findings.append(
+                self._make_finding(
+                    "merged_models_group",
+                    severity,
+                    "group",
+                    gid,
+                    label,
+                    members,
+                    evidence,
+                    mm_info.get("caveat"),
+                    "merged_models",
+                    _clean(group.get("merged_de")) or mm_summary_file,
+                    mm_manifest_rel,
+                    self.href_by_id.get("merged_models"),
+                    discriminator={
+                        "kind": "merged_models_group",
+                        "group_id": gid,
+                        "status": gstatus,
+                    },
+                )
+            )
+
+        def merged_sort(f):
+            ev = f["evidence"]
+            return (
+                _SEVERITY_RANK.get(f["severity"], 9),
+                ev.get("group_id") or "",
+                f["finding_id"],
+            )
+
+        all_findings.extend(
+            self._cap_and_store(
+                "merged_models_groups",
+                merged_findings,
+                cap_qc,
+                merged_sort,
+            )
+        )
         # ---- annotation gaps ------------------------------------------------
         ann_gaps = []
         ann = self.ann_info
@@ -4548,6 +4746,12 @@ class OverviewBuilder:
             caveats.append(f"{_R('seg.s571')}{_R('seg.s572')}{_R('seg.s573')}")
         if (self.consensus_info or {}).get("status") == "ok":
             caveats.append(f"{_R('seg.s614')}")
+        if (self.merged_info or {}).get("status") == "ok":
+            caveats.append(
+                "Conservative merged-model consensus (merged_models) is an exploratory "
+                "sensitivity summary across compatible model specifications; it is not "
+                "independent replication and not a formal p-value combination/meta-analysis."
+            )
         if self.truncation.get("any_truncated"):
             caveats.append(f"{_R('seg.s574')}{_R('seg.s575')}")
         if self.plan_status != "ok":
@@ -4690,6 +4894,12 @@ class OverviewBuilder:
             "families_status_detail": self.fam_info.get("status_detail"),
             "consensus_status": (self.consensus_info or {}).get("status"),
             "n_consensus_rows": (self.consensus_info or {}).get("n_rows", 0),
+            "merged_models_status": (self.merged_info or {}).get("status"),
+            "n_merged_models_groups": (self.merged_info or {}).get("n_groups", 0),
+            "n_merged_models_groups_ok": (self.merged_info or {}).get("n_groups_ok", 0),
+            "n_merged_models_groups_incompatible": (
+                self.merged_info or {}
+            ).get("n_groups_incompatible", 0),
             "plan_status": self.plan_status,
             "plan_status_detail": self.plan_status_detail,
             "thresholds": {
@@ -4711,6 +4921,7 @@ class OverviewBuilder:
             "consensus": dict(self.consensus_info or {}),
             "qc": self.qc_info,
             "cross_model": self.cross_info,
+            "merged_models": dict(self.merged_info or {}),
             "annotation_coverage": {
                 k: v
                 for k, v in self.ann_info.items()
@@ -4744,6 +4955,7 @@ class OverviewBuilder:
             "consensus": quality["consensus"],
             "qc": quality["qc"],
             "cross_model": quality["cross_model"],
+            "merged_models": quality["merged_models"],
             "annotation_coverage": quality["annotation_coverage"],
             "quality": quality,
             "inputs_read": sorted(set(self.inputs_read)),
@@ -4921,6 +5133,62 @@ class OverviewBuilder:
                 )
         parts.append("</section>")
 
+        # Merged-model consensus static table (additive, opt-in)
+        mm = self.merged_info or {}
+        parts.append(
+            "<section id=\"merged-models\"><h2>Merged-model consensus tables "
+            "(merged_models)</h2>"
+        )
+        mm_status = _clean(mm.get("status"))
+        if mm_status not in ("ok", "partial"):
+            detail = _clean(mm.get("status_detail"))
+            parts.append(
+                f"<p>merged_models status: <strong>{_html_text(mm_status or 'unavailable')}</strong>"
+                + (f"; {_html_text(detail)}" if detail else "")
+                + ".</p>"
+            )
+        else:
+            parts.append(
+                "<p>Conservative exploratory consensus across compatible models; not "
+                "independent replication and not a formal p-value combination.</p>"
+            )
+            rows = self.merged_summary_rows or []
+            if rows:
+                th = "".join(
+                    f"<th scope=\"col\">{_html_text(c)}</th>"
+                    for c in (
+                        "id", "status", "compatibility_status",
+                        "n_genes_intersection", "n_same_sign",
+                        "n_sign_disagreement", "n_zero_lfc", "n_missing_value",
+                        "merged_de_path",
+                    )
+                )
+                rows_html = []
+                for r in rows:
+                    rows_html.append(
+                        "<tr>"
+                        f"<td><code>{_html_text(r.get('id'))}</code></td>"
+                        f"<td>{_html_text(r.get('status'))}</td>"
+                        f"<td>{_html_text(r.get('compatibility_status'))}</td>"
+                        f"<td>{_html_text(r.get('n_genes_intersection'))}</td>"
+                        f"<td>{_html_text(r.get('n_same_sign'))}</td>"
+                        f"<td>{_html_text(r.get('n_sign_disagreement'))}</td>"
+                        f"<td>{_html_text(r.get('n_zero_lfc'))}</td>"
+                        f"<td>{_html_text(r.get('n_missing_value'))}</td>"
+                        f"<td>{_html_text(r.get('merged_de_path'))}</td>"
+                        "</tr>"
+                    )
+                parts.append(
+                    '<div class="static-table-wrap"><table class="static-table">'
+                    f"<thead><tr>{th}</tr></thead><tbody>{''.join(rows_html)}</tbody></table></div>"
+                )
+            else:
+                parts.append(
+                    "<p>No merged_models summary rows were loaded from the declared "
+                    "<code>merged_models_summary.tsv</code>.</p>"
+                )
+        parts.append("</section>")
+
         # Reports static links
         parts.append(f"{_R('seg.s607')}")
         links = payload.get("links") or []
@@ -4994,6 +5262,7 @@ class OverviewBuilder:
         self._build_links()
         self._load_qc()
         self._load_cross_model()
+        self._load_merged_models()
         self._load_annotation_coverage()
         self._load_gene_lookup()
         self._load_consensus()
@@ -5108,6 +5377,7 @@ class OverviewBuilder:
             "n_findings": len(self.findings),
             "findings": findings_counts,
             "consensus": dict(self.consensus_info or {}),
+            "merged_models": dict(self.merged_info or {}),
             "families": {
                 "status": families_status,
                 "status_detail": self.fam_info.get("status_detail"),

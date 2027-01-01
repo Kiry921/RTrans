@@ -38,6 +38,7 @@ python bin/gen_config_reference.py --check
 | `resources` | no | `object` |  |
 | `wgcna` | no | `object` |  |
 | `cross_model` | no | `object` |  |
+| `merged_models` | no | `array` \| `null` |  |
 | `qc` | no | `object` |  |
 | `de_comparison` | no | `object` |  |
 | `dashboard` | no | `object` |  |
@@ -755,6 +756,10 @@ Root schema constraints:
 
 - **Type:** `boolean`
 
+#### `steps.merged_models`
+
+- **Type:** `boolean`
+
 #### `steps.run_manifest`
 
 - **Type:** `boolean`
@@ -878,6 +883,57 @@ Root schema constraints:
 - **Type:** `integer`
 - **Default:** `4`
 - **Constraints:** minimum: `2`
+
+### `merged_models`
+
+- **Required:** no
+- **Type:** `array` | `null`
+- **Constraints:** minItems: `1`
+- **Description:** Opt-in declarative conservative merged-model consensus groups (issue #82; step `merged_models`). Each entry requires a unique `id` and explicit member `model` + `method` sources; only `merging_method: min` is supported. Members must reference configured models (slug or name) and registry inferential methods with manifest-declared tables. Compatibility guards (effect direction/contrast orientation, gene identifier space, method comparability, manifest/table integrity) are enforced before merging and opposite/ambiguous contrasts are refused explicitly. Outputs: results/merged_models/<id>/merged_de.tsv, per-id manifests, merged_models_summary.tsv and merged_models.manifest.json. This is a conservative exploratory consensus, not independent replication or a formal p-value combination; see docs/merged_models.md.
+- **Array items:** `object`
+
+#### `merged_models[].id`
+
+- **Required:** yes
+- **Type:** `string`
+- **Constraints:** minLength: `1`; pattern: `^[a-z0-9_]+$`
+- **Description:** Unique group id used as results/merged_models/<id>/ directory.
+
+#### `merged_models[].merging_method`
+
+- **Required:** no
+- **Type:** `string`
+- **Default:** `"min"`
+- **Constraints:** enum: `"min"`
+- **Description:** Conservative merge rule; v1 supports only `min` (same sign -> signed smallest |logFC| and largest p-value/FDR; opposite signs or zero -> selected_logFC=0 and p/FDR=1; missing/non-finite -> NA).
+
+#### `merged_models[].description`
+
+- **Required:** no
+- **Type:** `string` | `null`
+- **Description:** Optional free-text description recorded in the manifest.
+
+#### `merged_models[].members`
+
+- **Required:** yes
+- **Type:** `array`
+- **Constraints:** minItems: `1`
+- **Description:** Explicit member model + method sources. Each entry must reference a configured model (slug or name) and an inferential DE method key from workflow/scripts/de_method_registry.json.
+- **Array items:** `object`
+
+##### `merged_models[].members[].model`
+
+- **Required:** yes
+- **Type:** `string`
+- **Constraints:** minLength: `1`
+- **Description:** Configured model slug (or exact model name).
+
+##### `merged_models[].members[].method`
+
+- **Required:** yes
+- **Type:** `string`
+- **Constraints:** enum: `"deseq2_apeglm"`, `"deseq2_mle"`, `"limma_voom"`, `"limma_trend"`, `"edger_ql"`, `"two_sample_log2fc_only"`
+- **Description:** Registry DE method key. Inferential methods deseq2_apeglm, deseq2_mle, limma_voom, limma_trend and edger_ql are supported; descriptive two_sample_log2fc_only is rejected explicitly by config validation/merge compatibility guards.
 
 ### `qc`
 

@@ -1614,6 +1614,38 @@
       ],
       "skip_reason": null
     },
+    "merged_models": {
+      "id": "merged_models",
+      "kind": "modern",
+      "scope": "global",
+      "applicable": true,
+      "enabled": false,
+      "flag": "merged_models",
+      "flag_value": false,
+      "flag_source": "default",
+      "manifest_key": null,
+      "depends_on": [
+        "modern_de"
+      ],
+      "inputs": [
+        "config/config.yaml",
+        "workflow/scripts/merged_models.py",
+        "workflow/scripts/gene_panels.py",
+        "workflow/scripts/de_method_registry.py",
+        "workflow/scripts/de_method_registry.json",
+        "workflow/rules/merged_models.smk",
+        "results/models/m1c_vs_m1b/modern/modern_de.manifest.json",
+        "results/models/days_to_last_follow_up/modern/modern_de.manifest.json",
+        "results/models/days_to_recurrence/modern/modern_de.manifest.json",
+        "results/models/bone_vs_ln/modern/modern_de.manifest.json"
+      ],
+      "outputs": [],
+      "results_outputs": [],
+      "skip_reason": {
+        "code": "not_configured",
+        "detail": "no `merged_models:` configuration list; conservative merged-model consensus is opt-in and never inferred automatically"
+      }
+    },
     "gene_families": {
       "id": "gene_families",
       "kind": "modern",
@@ -2877,6 +2909,9 @@
     "cross_model": [
       "modern_de"
     ],
+    "merged_models": [
+      "modern_de"
+    ],
     "gene_families": [
       "annotation_resources"
     ],
@@ -3082,6 +3117,10 @@
       "code": "disabled_by_config",
       "detail": "expression_profiles.topgo_enriched=false (config)"
     },
+    "merged_models": {
+      "code": "not_configured",
+      "detail": "no `merged_models:` configuration list; conservative merged-model consensus is opt-in and never inferred automatically"
+    },
     "gene_panels": {
       "code": "disabled_by_config",
       "detail": "gene_panels=false (default)"
@@ -3176,6 +3215,7 @@
     },
     "paired": {},
     "cross_model": {},
+    "merged_models": [],
     "dashboard": {
       "padj_threshold": 0.05,
       "lfc_threshold": 1.0,

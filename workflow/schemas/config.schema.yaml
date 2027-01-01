@@ -517,6 +517,7 @@ properties:
       survival: {type: boolean}
       time_course: {type: boolean}
       batch_sensitivity: {type: boolean}
+      merged_models: {type: boolean}
       run_manifest: {type: boolean}
       reports: {type: boolean}
       publication: {type: boolean}
@@ -608,6 +609,73 @@ properties:
         type: integer
         minimum: 2
         default: 4
+  merged_models:
+    type: [array, "null"]
+    minItems: 1
+    description: >-
+      Opt-in declarative conservative merged-model consensus groups (issue #82;
+      step `merged_models`). Each entry requires a unique `id` and explicit
+      member `model` + `method` sources; only `merging_method: min` is
+      supported. Members must reference configured models (slug or name) and
+      registry inferential methods with manifest-declared tables. Compatibility
+      guards (effect direction/contrast orientation, gene identifier space,
+      method comparability, manifest/table integrity) are enforced before
+      merging and opposite/ambiguous contrasts are refused explicitly. Outputs:
+      results/merged_models/<id>/merged_de.tsv, per-id manifests,
+      merged_models_summary.tsv and merged_models.manifest.json. This is a
+      conservative exploratory consensus, not independent replication or a
+      formal p-value combination; see docs/merged_models.md.
+    items:
+      type: object
+      required: [id, members]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          pattern: "^[a-z0-9_]+$"
+          minLength: 1
+          description: Unique group id used as results/merged_models/<id>/ directory.
+        merging_method:
+          type: string
+          enum: [min]
+          default: min
+          description: >-
+            Conservative merge rule; v1 supports only `min` (same sign ->
+            signed smallest |logFC| and largest p-value/FDR; opposite signs or
+            zero -> selected_logFC=0 and p/FDR=1; missing/non-finite -> NA).
+        description:
+          type: [string, "null"]
+          description: Optional free-text description recorded in the manifest.
+        members:
+          type: array
+          minItems: 1
+          description: >-
+            Explicit member model + method sources. Each entry must reference a
+            configured model (slug or name) and an inferential DE method key
+            from workflow/scripts/de_method_registry.json.
+          items:
+            type: object
+            required: [model, method]
+            additionalProperties: false
+            properties:
+              model:
+                type: string
+                minLength: 1
+                description: Configured model slug (or exact model name).
+              method:
+                type: string
+                enum:
+                  - deseq2_apeglm
+                  - deseq2_mle
+                  - limma_voom
+                  - limma_trend
+                  - edger_ql
+                  - two_sample_log2fc_only
+                description: >-
+                  Registry DE method key. Inferential methods deseq2_apeglm,
+                  deseq2_mle, limma_voom, limma_trend and edger_ql are supported;
+                  descriptive two_sample_log2fc_only is rejected explicitly by
+                  config validation/merge compatibility guards.
   qc:
     type: object
     additionalProperties: false

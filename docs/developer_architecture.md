@@ -241,11 +241,13 @@ developers:
   metadata), `time_course` (mandatory explicit time/unit metadata),
   `batch_sensitivity` (explicit `batch_sensitivity:` config; side-by-side
   unadjusted/known-batch/surrogate sensitivity with guards, counts never
-  modified; #45). All have schema blocks, validators, plan wiring, synthetic
-  fixtures and tests; without their config blocks they are `not_configured`.
-  Optional QC diagnostics (`qc.sex_check`, `qc.sample_identity`; #46) are off
-  by default and report explicit `not_applicable` where markers/metadata are
-  unavailable.
+  modified; #45), `merged_models` (explicit declarative `merged_models:`
+  groups with member model+method sources and `merging_method: min`;
+  compatibility guards and conservative consensus tables, #82). All have schema
+  blocks, validators, plan wiring, synthetic fixtures and tests; without their
+  config blocks they are `not_configured`. Optional QC diagnostics
+  (`qc.sex_check`, `qc.sample_identity`; #46) are off by default and report
+  explicit `not_applicable` where markers/metadata are unavailable.
 - **opt-in advanced interpretation:** `advanced_steps` (issues #69/#70) uses a
   shared manifest status schema (`ok`/`partial`/`empty`/`unavailable`/`error`/
   `skipped`) derived from actual inputs/results across Python and R steps;
@@ -275,7 +277,7 @@ developers:
 | Legacy steps | `prepare`, `de`, `enrichment`, `heatmaps`, `indetails`, `kegg_viz`, `profile`, `summaries` | only legacy organisms; scratch under hidden `results/.legacy/`, canonical links/copies |
 | Modern DE | `modern_de_design` → `modern_de_de` → `modern_de_genesets`/`modern_de_plots` → `modern_de`; monolithic `step_modern_de.R` kept compatible | DESeq2+apeglm/MLE, limma-voom/trend, edgeR QL F-test (`edger_ql`, #73), fgsea/GSVA/ssGSEA, plots; opt-in correlation-aware `camera`/`fry`/`roast` and ORA-like `kegga`/`goana` (#77, one shared TMM DGEList, separate tables/settings, explicit size/applicability/singular-design skips); per-stage manifests/state; transactional staging commits (#63); MSigDB species resolver/cache keys (#65) |
 | Counting | `workflow/scripts/count_io.R`, `count_cache.R`, `rtrans_core/cache.py`, `rtrans_core/cache_adapter.py` | strict validated raw counts; adaptive shared cache `auto`/`"on"`/`"off"` with `bypassed`/`auto_policy` below `counts.cache_auto_max_bytes` (#59); shared `rtrans_core.cache` CLI view (#57) |
-| Advanced (opt-in) | `advanced_steps.py`, `step_pathway_activity_de.R`, `step_robustness.R`, `step_isoform_dtu.R`, `batch_sensitivity.R`, `step_batch_sensitivity.R`, `run_manifest.py` | explicit manifest status schema (#69), exploratory labels/caveats and declared-sample/NA policy for `isoform_dtu` (#70); batch-effect sensitivity workflow with counts untouched and surrogate guards (#45); edgeR/limma robustness and sensitivity extension (#80): registry-driven `de_uncertainty` incl. `edger_ql` with explicit NA CI and dynamic consensus, opt-in edgeR QL LOO/voom sample-weight/correlated-block paired sensitivity in `robustness`, opt-in separate `count_model: edgeR_ql` batch outputs; `docs/advanced_steps.md`, `docs/batch_effects.md` |
+| Advanced (opt-in) | `advanced_steps.py`, `step_pathway_activity_de.R`, `step_robustness.R`, `step_isoform_dtu.R`, `batch_sensitivity.R`, `step_batch_sensitivity.R`, `merged_models.py`, `run_manifest.py` | explicit manifest status schema (#69), exploratory labels/caveats and declared-sample/NA policy for `isoform_dtu` (#70); batch-effect sensitivity workflow with counts untouched and surrogate guards (#45); edgeR/limma robustness and sensitivity extension (#80): registry-driven `de_uncertainty` incl. `edger_ql` with explicit NA CI and dynamic consensus, opt-in edgeR QL LOO/voom sample-weight/correlated-block paired sensitivity in `robustness`, opt-in separate `count_model: edgeR_ql` batch outputs; conservative `merged_models` consensus groups with compatibility guards, per-group/aggregate manifests and overview/run_manifest discovery (#82); `docs/advanced_steps.md`, `docs/batch_effects.md`, `docs/merged_models.md` |
 | Downstream modern | `de_comparison`, `de_excel`, `enrichplot_viz`, `cross_model`, `gene_families`, `gene_lookup`, `qc`, `dashboard`, `overview`, `publication` | manifest-declared inputs only; explicit statuses/caveats; `gene_families` caches external providers with provenance; `overview` writes `results/index.html` and must run before `run_manifest` |
 | Reports | `report_params`, `summary_report_params`, Quarto `reports/*.qmd`, `i18n.py`/`i18n.R`, `report_redaction.py`/`.R` | HTML per model and summary; English-default/Russian-selectable locale catalogs + locale metadata (#50); opt-in shareable-report redaction with manifest metadata (#52) |
 | Verification/CI | `benchmarks/profiles/ci_inferential.yaml`, `bin/check_e2e_fixture.py`, `tests/reference/real_atlant_2026/`, `bin/check_release_readiness.py`, `benchmarks/*_validation*` | offline inferential e2e fixture in pinned lock job (#55); refreshed Atlant baseline + freshness policy (#56); realistic validation artifacts for time-course/power/featureCounts (#58) |
@@ -326,6 +328,7 @@ of issues and outcomes:
 | #73 | First-class opt-in `modern_de` feature `edger_ql`: edgeR quasi-likelihood GLM F-test (`de_edger_ql.tsv`, TMM + `estimateDisp(robust=TRUE)` + `glmQLFit(robust=TRUE, legacy=FALSE)` + `glmQLFTest` + BH `topTags`), harmonized contract columns, manifests/stage state provenance, volcano/MA plots, Bioc fixture + ci_inferential coverage | `docs/methods_and_limitations.md`, `workflow/scripts/modern_de_de_impl.R`, `tests/test_bioc_integration.R`, `bin/check_e2e_fixture.py` |
 | #74 | Synchronized edgeR 4.10.7 / limma 3.68.5 pins across production spec, clean explicit lockfile and Bioc CI; `normLibSizes()` with guarded `calcNormFactors()` fallback; recorded package/normalization provenance in manifests | `docs/environment_upgrade.md`, `tests/test_bioc_ci.py`, `tests/test_bioc_integration.R` |
 | #77 | Opt-in correlation-aware gene-set tests (`camera`, `fry`, `roast`) and ORA-like `kegga`/`goana` with shared TMM DGEList, harmonized separate tables, size/applicability/singular-design statuses, `geneset_settings` provenance and explicit no-human-fallback rules | `docs/correlation_aware_genesets.md`, `tests/test_correlation_genesets*` |
+| #82 | Opt-in conservative merged-model consensus tables (`merged_models:` groups, `merging_method: min`) across compatible inferential models/methods: compatibility guards (inferential manifest-declared tables, effect/contrast orientation, gene identifier space, method comparability, universe/table integrity), deterministic merge (`selected_logFC`/`selected_pvalue`/`selected_padj`, sign/zero/missing/ties), per-group + aggregate manifests/hashes, summary table, overview summary/findings/table and run_manifest warnings | `docs/merged_models.md`, `workflow/scripts/merged_models.py`, `workflow/rules/merged_models.smk`, `tests/test_merged_models.py` |
 
 Where a journal entry is not present in `docs/architecture.md`, the issue
 implementation and tests in the repository are authoritative; the journal is

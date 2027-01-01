@@ -457,6 +457,7 @@ Common targets:
 | `qc_all` | experimental QC and design diagnostics |
 | `de_comparison_all`, `de_excel_all`, `de_excel_joint_all` | DE method comparison and Excel workbooks |
 | `cross_model_all`, `gene_families_all`, `gene_lookup_all`, `dashboard_all`, `overview_all` | study-wide cross-model analysis, external gene-family sources, gene search/card, offline dashboard, unified `results/index.html` overview with findings |
+| `merged_models_all` | opt-in conservative merged-model consensus tables for configured `merged_models:` groups (`results/merged_models/`; see [merged_models.md](merged_models.md)) |
 | `reports_all`, `publication_all`, `run_manifest_all`, `analysis_plan` | Quarto reports, publication package, provenance/archive, analysis plan |
 | `wgcna_all`, `survival_all`, `time_course_all` | optional/opt-in modules when configured |
 | `benchmark_summary`, `benchmarks_all` | experimental benchmark aggregation (not part of `all`) |
@@ -624,6 +625,29 @@ Key steps at a glance:
   and `gene_families.tsv` is exported. See
   [gene search](gene_search.md) for the exact grammar, semantics, caps and URL
   contract.
+- **`merged_models` (issue #82, opt-in via `merged_models:` config or
+  `steps.merged_models`):** builds conservative consensus tables across a
+  declarative group of compatible inferential models/methods while preserving
+  every member's estimate. Each entry declares a unique `id`, optional
+  `merging_method: min` (only supported value), and explicit member `model` +
+  `method` sources (configured model slug/name; registry inferential method such
+  as `deseq2_apeglm`, `deseq2_mle`, `limma_voom`, `limma_trend`, `edger_ql`;
+  descriptive `two_sample_log2fc_only` is refused). Compatibility is checked
+  before merging (manifest-declared readable tables, manifest/table integrity,
+  verified effect direction, same contrast numerator/denominator orientation,
+  same gene identifier space, documented method comparability); opposite or
+  ambiguous contrasts and identifier mismatches are refused explicitly and no
+  merged table is written for that group. For shared genes: same non-zero sign
+  selects the signed smallest `|logFC|` and largest p-value/FDR; opposite signs
+  or zero give `selected_logFC = 0` and p/FDR = 1; missing/non-finite values stay
+  explicit `NA` (never coerced). Outputs are
+  `results/merged_models/<id>/merged_de.tsv`, per-group
+  `merged_de.manifest.json`, `results/merged_models/merged_models_summary.tsv`
+  and `results/merged_models/merged_models.manifest.json`; the overview adds a
+  summary table/findings and `run_manifest` ingests warnings. **This is a
+  conservative exploratory consensus, not independent replication and not a
+  formal p-value combination/meta-analysis**; see
+  [merged_models.md](merged_models.md).
 - **`gene_families` (issue #60, `steps.gene_families` default true):** resolves
   external gene-family resources with caching and provenance (HGNC Gene Groups
   for human, Ensembl BioMart paralogues for Ensembl organisms, eggNOG/PFAM/

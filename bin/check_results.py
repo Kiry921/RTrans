@@ -628,6 +628,11 @@ def main() -> int:
                 probs = probs + check_html(bs_html)
             total_problems += len(probs)
             rows.append(("(batch_sensitivity)", "batch_sensitivity", n_real, n_listed, probs))
+        mm_dir = res / "merged_models"
+        if mm_dir.exists():
+            n_real, n_listed, probs, _ = check_step_dir(mm_dir, args.allow_empty)
+            total_problems += len(probs)
+            rows.append(("(merged_models)", "merged_models", n_real, n_listed, probs))
 
     width = max([len("model")] + [len(str(r[0])) for r in rows]) if rows else 10
     print(f"{'model':<{width}}  {'step':<38} {'real':>5} {'manifest':>8}  status")

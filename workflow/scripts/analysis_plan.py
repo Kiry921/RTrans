@@ -628,6 +628,39 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
     else:
         enabled["cross_model"] = True
 
+    # merged_models (opt-in declarative conservative consensus across
+    # compatible DE models; issue #82).  Requires an explicit `merged_models:`
+    # list and enabled modern_de; never inferred/enabled implicitly.
+    flag_path, flag_val, flag_src = flags["merged_models"]
+    merged_cfg = cfg.get("merged_models")
+    has_merged_cfg = isinstance(merged_cfg, list) and bool(merged_cfg)
+    if flag_src == "config" and not flag_val:
+        enabled["merged_models"] = False
+        skip_reasons["merged_models"] = _skip(
+            _SKIP_DISABLED, f"{flag_path}=false ({flag_src})"
+        )
+    elif has_merged_cfg and not enabled["modern_de"]:
+        enabled["merged_models"] = False
+        skip_reasons["merged_models"] = _skip(
+            _SKIP_PREREQ,
+            "requires enabled step `modern_de` (steps.modern_de=false)",
+        )
+    elif has_merged_cfg:
+        enabled["merged_models"] = True
+    else:
+        enabled["merged_models"] = False
+        if flag_src == "config" and flag_val:
+            detail = (
+                "steps.merged_models=true requires an explicit `merged_models:` "
+                "configuration list (id + members with model and method)"
+            )
+        else:
+            detail = (
+                "no `merged_models:` configuration list; conservative merged-model "
+                "consensus is opt-in and never inferred automatically"
+            )
+        skip_reasons["merged_models"] = _skip(_SKIP_NOT_CONFIGURED, detail)
+
     # gene_families (external gene-family sources + normalized membership
     # tables; reads cached external sources/annotation cache; independent of
     # modern_de but requires the annotation cache)
@@ -1486,6 +1519,65 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         outputs_root=[result_root(r) for r in cross_rels],
     )
 
+    # merged_models (issue #82: opt-in conservative consensus across compatible
+    # DE models; output paths derived from configured group ids)
+    merged_group_ids = []
+    if isinstance(merged_cfg, list):
+        for item in merged_cfg:
+            if isinstance(item, dict):
+                gid = item.get("id")
+                if isinstance(gid, str) and gid.strip() and gid.strip() not in merged_group_ids:
+                    merged_group_ids.append(gid.strip())
+    merged_rels = [
+        "merged_models/merged_models.manifest.json",
+        "merged_models/merged_models_summary.tsv",
+    ]
+    for gid in merged_group_ids:
+        merged_rels.extend(
+            [
+                f"merged_models/{gid}/merged_de.tsv",
+                f"merged_models/{gid}/merged_de.manifest.json",
+            ]
+        )
+    merged_inputs = [
+        "config/config.yaml",
+        "workflow/scripts/merged_models.py",
+        "workflow/scripts/gene_panels.py",
+        "workflow/scripts/de_method_registry.py",
+        "workflow/scripts/de_method_registry.json",
+        "workflow/rules/merged_models.smk",
+    ]
+    merged_refs = set()
+    if isinstance(merged_cfg, list):
+        for item in merged_cfg:
+            if not isinstance(item, dict):
+                continue
+            for member in item.get("members") or []:
+                if isinstance(member, dict):
+                    ref = member.get("model")
+                    if isinstance(ref, str) and ref.strip():
+                        merged_refs.add(ref.strip())
+    merged_slugs = []
+    for m in models:
+        if m.get("slug") in merged_refs or m.get("name") in merged_refs:
+            merged_slugs.append(m["slug"])
+    if not merged_slugs and not merged_refs:
+        merged_slugs = list(slugs)
+    for slug in merged_slugs:
+        rel = result_root(f"models/{slug}/modern/modern_de.manifest.json")
+        if rel and rel not in merged_inputs:
+            merged_inputs.append(rel)
+    add_step(
+        "merged_models",
+        kind="modern",
+        scope="global",
+        applicable=True,
+        depends_on=["modern_de"],
+        inputs=merged_inputs,
+        outputs_results_rel=merged_rels,
+        outputs_root=[result_root(r) for r in merged_rels],
+    )
+
     # gene_families (external gene-family sources + normalized membership)
     gene_families_rels = [
         "gene_families/gene_families.manifest.json",
@@ -1800,6 +1892,8 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         reports_inputs.append(result_root("de_excel/de_excel.manifest.json"))
     if enabled.get("cross_model"):
         reports_inputs.append(result_root("cross_model/cross_model.manifest.json"))
+    if enabled.get("merged_models"):
+        reports_inputs.append(result_root("merged_models/merged_models.manifest.json"))
     if enabled.get("gene_lookup"):
         reports_inputs.append(result_root("gene_lookup/gene_lookup.manifest.json"))
     if enabled.get("survival"):
@@ -1823,6 +1917,8 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         report_ids.append("enrichplot_viz")
     if enabled.get("cross_model"):
         report_ids.append("cross_model")
+    if enabled.get("merged_models"):
+        report_ids.append("merged_models")
     if enabled.get("gene_lookup"):
         report_ids.append("gene_lookup")
     if enabled.get("survival"):
@@ -1969,8 +2065,8 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
     overview_deps = [
         sid for sid in (
             "modern_de", "de_comparison", "gene_families", "gene_lookup",
-            "cross_model", "qc", "annotation_coverage", "wgcna", "survival",
-            "time_course", "dashboard",
+            "cross_model", "merged_models", "qc", "annotation_coverage", "wgcna",
+            "survival", "time_course", "dashboard",
         )
         if enabled.get(sid)
     ]
@@ -1990,6 +2086,7 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         ("gene_families", "gene_families/gene_families.manifest.json"),
         ("gene_lookup", "gene_lookup/gene_lookup.manifest.json"),
         ("cross_model", "cross_model/cross_model.manifest.json"),
+        ("merged_models", "merged_models/merged_models.manifest.json"),
         ("qc", "qc/qc.manifest.json"),
         ("annotation_coverage", "annotation_coverage/annotation_coverage.manifest.json"),
         ("wgcna", "wgcna/wgcna.manifest.json"),
@@ -2034,7 +2131,7 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
             "annotation_coverage",
             "modern_de_design", "modern_de_de", "modern_de_genesets",
             "modern_de_plots", "modern_de", "de_comparison", "de_excel",
-            "enrichplot_viz", "cross_model", "gene_families", "gene_lookup",
+            "enrichplot_viz", "cross_model", "merged_models", "gene_families", "gene_lookup",
             "gene_panels", "de_uncertainty", "enrichment_modules",
             "pathway_activity_de", "plant_annotation", "regulator_activity",
             "contrast_meta", "robustness", "isoform_dtu",
@@ -2123,6 +2220,7 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
             },
             "paired": copy.deepcopy(cfg.get("paired") or {}),
             "cross_model": copy.deepcopy(cfg.get("cross_model") or {}),
+            "merged_models": copy.deepcopy(cfg.get("merged_models") or []),
             "dashboard": copy.deepcopy(cfg.get("dashboard") or {}),
             "gene_families": copy.deepcopy(cfg.get("gene_families") or {}),
             "gene_panels": copy.deepcopy(cfg.get("gene_panels") or {}),

@@ -295,6 +295,30 @@ and the family browser card adds a filtered gene-lookup link
 in [gene_panels.md](gene_panels.md). The offline HTML remains self-contained
 (embedded compact `_sf` facets; no external scripts/CDN).
 
+## Merged-model consensus discovery (`merged_models`, opt-in, #82)
+
+When `merged_models` is enabled and `results/merged_models/merged_models.manifest.json`
+exists, the overview reads only the manifest-declared,
+size-validated `merged_models_summary.tsv` and aggregate manifest (no directory
+scanning) and adds:
+
+- `overview_data.json` / `overview.manifest.json` `merged_models` blocks (status,
+  manifest/summary source statuses, group summaries, caveat) and summary
+  counters (`n_merged_models_groups`, `_ok`, `_incompatible`);
+- a static-fallback HTML table of group `id`/status/compatibility/intersection
+  and selected-rule counts (`same_sign`, `sign_disagreement`, `zero_lfc`,
+  `missing_value`) with the output path;
+- one additive `merged_models_group` finding per configured group (severity
+  `notable` for `ok`/`empty`, `warning` for `incompatible`/`error`) carrying
+  status, compatibility, counts and caveat. Member/image/other findings and
+  thresholds are unchanged; unexplained/missing manifests yield explicit
+  `not_available` status without fabricating consensus results.
+
+`merged_models` remains a conservative exploratory consensus across compatible
+model specifications; it is **not independent replication and not a formal
+p-value combination**. Full rule and compatibility contract:
+[merged_models.md](merged_models.md).
+
 ## Limitations and reproducibility
 
 - External resources change over time: family memberships depend on the

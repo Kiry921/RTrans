@@ -491,6 +491,54 @@ def cross_model_inputs(wildcards=None):
     return inputs
 
 
+def merged_models_targets():
+    """Opt-in conservative merged-model consensus step target (issue #82)."""
+    state = plan_step_state("merged_models")
+    if state is not None:
+        if state.get("enabled"):
+            return [norm_smk_path(os.path.join(
+                RESULTS, "merged_models", "merged_models.manifest.json"
+            ))]
+        return []
+    raw = config.get("merged_models")
+    if step_enabled("merged_models", False) and isinstance(raw, list) and raw:
+        return [norm_smk_path(os.path.join(
+            RESULTS, "merged_models", "merged_models.manifest.json"
+        ))]
+    return []
+
+
+def merged_models_inputs(wildcards=None):
+    """Declared inputs of the merged_models rule (referenced member manifests)."""
+    inputs = {
+        "config": norm_smk_path(os.path.join(ROOT, "config", "config.yaml")),
+        "plan": norm_smk_path(ANALYSIS_PLAN_TARGET),
+        "scripts": norm_smk_paths(script_list(
+            "merged_models.py", "gene_panels.py", "de_method_registry.py",
+            "de_method_registry.json", "analysis_plan.py",
+        )),
+    }
+    for i, cfg_file in enumerate(CONFIG_SOURCES):
+        inputs[f"config_source_{i}"] = norm_smk_path(cfg_file)
+    refs = set()
+    raw = config.get("merged_models")
+    if isinstance(raw, list):
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
+            for member in item.get("members") or []:
+                if isinstance(member, dict):
+                    ref = member.get("model")
+                    if isinstance(ref, str) and ref.strip():
+                        refs.add(ref.strip())
+    for m in MODELS:
+        if not refs or m.get("slug") in refs or m.get("name") in refs:
+            inputs[f"modern_{m['slug']}"] = norm_smk_path(os.path.join(
+                RESULTS, "models", m["slug"], "modern", "modern_de.manifest.json"
+            ))
+    return inputs
+
+
 def gene_families_config():
     """Optional `gene_families:` options mapping passed to the families step."""
     raw = config.get("gene_families", {})
@@ -1049,6 +1097,7 @@ def pipeline_output_targets():
         + de_excel_targets()
         + enrichplot_targets()
         + cross_model_targets()
+        + merged_models_targets()
         + gene_families_targets()
         + gene_lookup_targets()
         + gene_panels_targets()

@@ -517,6 +517,54 @@ change the default DAG or auto-correct counts.
   designs; it is not a substitute for a pre-specified primary count model. See
   [batch_effects.md](batch_effects.md).
 
+## Conservative merged-model consensus (`merged_models`, opt-in)
+
+**Status:** opt-in (issue #82); requires explicit `merged_models:` config
+entries (or `steps.merged_models: true` with the list) and does not alter member
+model outputs or the default DAG.
+
+- **Purpose:** conservative exploratory consensus table across a user-declared
+  group of compatible inferential DE models/methods (e.g. covariate
+  specifications, subgroups, or method choices for the same biological
+  contrast), preserving every member estimate. Only `merging_method: min` is
+  supported; `merging_method` is per group and unsupported values are rejected.
+- **Compatibility guards (refuse before merging):** configured models exist;
+  member methods are implemented registry inferential log2FC methods
+  (`deseq2_apeglm`, `deseq2_mle`, `limma_voom`, `limma_trend`, `edger_ql`;
+  descriptive `two_sample_log2fc_only` rejected explicitly); requested method
+  table is declared in the active `modern_de.manifest.json`, exists with
+  matching size and required registry columns; manifest/table gene-universe
+  hashes agree when declared; effect/contrast direction is verified from
+  manifest metadata following `de_comparison` (`effect_description`,
+  contrast/deseq2_contrast consistency, limma_effect/coefficient consistency,
+  coefficient sign); contrast numerator/denominator orientation matches across
+  members (opposite or different/ambiguous contrasts and mixed
+  contrast/coefficient metadata are refused); gene identifier space matches
+  (organism code and ID class/prefix); methods are comparable log2FC
+  inferential methods (identical methods pass; mixed methods/families or mixed
+  shrunken/unshrunken estimators are accepted with an explicit recorded caveat
+  and info warning). Design/sample-set/tested-universe fingerprints are
+  recorded (not hidden) and may differ for covariate/subgroup sensitivity.
+- **Exact merge rule:** usable gene IDs are intersected across members after
+  dropping duplicate-gene rows and invalid rows (counts/IDs recorded). For each
+  shared gene, per-member values are preserved as `logFC_<member>`,
+  `pvalue_<member>`, `padj_<member>`. Missing/non-finite member
+  logFC/pvalue/padj -> `selected_*` are explicit `NA`
+  (`merge_status=missing_value`, never coerced to 0/1). Any member
+  `logFC == 0` -> `selected_logFC=0`, p/FDR=1 (`zero_lfc`). Opposite signs ->
+  `selected_logFC=0`, p/FDR=1 (`sign_disagreement`). Same non-zero sign ->
+  signed smallest `|logFC|`, largest p-value and largest FDR (`same_sign`);
+  exact ties use the first configured member and the contributing
+  `selected_*_member` columns are recorded.
+- **Limitations:** this is a conservative exploratory consensus summary, **not
+  independent replication and not a formal p-value combination/meta-analysis**.
+  Member models may reuse the same samples/counts/contrast; consensus reflects
+  specification/estimator sensitivity, not external validity. P-values/FDRs are
+  combined only by the max rule above; no multiplicity re-adjustment is applied
+  beyond member raw p/FDR values. Compatibility is limited to manifest metadata
+  and declared tables; legacy manifests without contrast/effect metadata are
+  refused as unverified directions. See [merged_models.md](merged_models.md).
+
 ## WGCNA
 
 **Status:** implemented (enabled by `steps.wgcna: true` and `wgcna_groups`).

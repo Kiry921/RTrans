@@ -1305,6 +1305,74 @@ def collect_warnings_and_fallbacks(root, config: dict, plan: dict,
                 severity=adv_severity, status=adv_status,
             )
 
+    # Merged-model consensus warnings/status (issue #82): aggregate manifest
+    # plus per-group manifests declared under results/merged_models/<id>/.
+    mm_dir = results_abs / "merged_models"
+    mm_manifest = _read_json_if_exists(mm_dir / "merged_models.manifest.json")
+    if isinstance(mm_manifest, dict):
+        for w in mm_manifest.get("warnings") or []:
+            if isinstance(w, dict):
+                code = w.get("code") or "merged_models_warning"
+                msg = w.get("message") or f"merged_models warning {code}"
+                sev = w.get("severity") or "warning"
+                details = w.get("details") if isinstance(w.get("details"), dict) else {}
+                if w.get("group"):
+                    details = {**details, "group": w.get("group")}
+                _add_warning(
+                    warnings, f"merged_models_{code}", "merged_models", msg,
+                    severity=sev, **({"details": details} if details else {}),
+                )
+            elif str(w or "").strip():
+                _add_warning(
+                    warnings, "merged_models_warning", "merged_models", str(w),
+                    severity="warning",
+                )
+        mm_status = str(mm_manifest.get("status") or "").strip().lower()
+        if mm_status and mm_status != "ok":
+            mm_severity = {
+                "error": "error",
+                "skipped": "info",
+                "empty": "info",
+            }.get(mm_status, "warning")
+            _add_warning(
+                warnings, f"merged_models_{mm_status}", "merged_models",
+                mm_manifest.get("status_detail")
+                or f"merged_models status={mm_status}",
+                severity=mm_severity, status=mm_status,
+            )
+        for group in mm_manifest.get("groups") or []:
+            if not isinstance(group, dict):
+                continue
+            gid = str(group.get("id") or "")
+            manifest_rel = group.get("manifest")
+            if not manifest_rel:
+                continue
+            rel = str(manifest_rel)
+            if rel.startswith("merged_models/"):
+                rel = rel[len("merged_models/"):]
+            gm = _read_json_if_exists(mm_dir / rel)
+            if not isinstance(gm, dict):
+                continue
+            for w in gm.get("warnings") or []:
+                if not isinstance(w, dict):
+                    continue
+                code = w.get("code") or "warning"
+                sev = w.get("severity") or "warning"
+                # Aggregate warnings already include per-group entries; avoid
+                # duplicating exact code/message pairs.
+                msg = w.get("message") or f"merged_models group {gid} warning {code}"
+                if any(
+                    x.get("code") == f"merged_models_{code}"
+                    and x.get("source") == "merged_models"
+                    and x.get("message") == msg
+                    for x in warnings
+                ):
+                    continue
+                _add_warning(
+                    warnings, f"merged_models_{code}", "merged_models", msg,
+                    severity=sev, group=gid,
+                )
+
     # Annotation coverage unavailable statuses.
     cov_dir = results_abs / "annotation_coverage"
     cov_manifest = _read_json_if_exists(cov_dir / "annotation_coverage.manifest.json")
@@ -1775,6 +1843,37 @@ def write_run_manifest(root, config=None, results_dir=None, plan=None,
         cache_infos,
         cache_root=Path(root_abs) / "resources" / "cache" / "counts",
     )
+    merged_models_summary = None
+    mm_manifest_probe = _read_json_if_exists(
+        results_abs / "merged_models" / "merged_models.manifest.json"
+    )
+    if isinstance(mm_manifest_probe, dict):
+        merged_models_summary = {
+            "manifest_path": "merged_models/merged_models.manifest.json",
+            "summary_table": mm_manifest_probe.get("summary_table"),
+            "status": mm_manifest_probe.get("status"),
+            "status_detail": mm_manifest_probe.get("status_detail"),
+            "n_groups": mm_manifest_probe.get("n_groups"),
+            "n_groups_ok": mm_manifest_probe.get("n_groups_ok"),
+            "n_groups_incompatible": mm_manifest_probe.get("n_groups_incompatible"),
+            "interpretation": mm_manifest_probe.get("interpretation"),
+            "merge_rules": mm_manifest_probe.get("merge_rules"),
+            "groups": [
+                {
+                    "id": g.get("id"),
+                    "status": g.get("status"),
+                    "compatibility_status": g.get("compatibility_status"),
+                    "n_genes_intersection": g.get("n_genes_intersection"),
+                    "merged_de": g.get("merged_de"),
+                    "merged_de_sha256": g.get("merged_de_sha256"),
+                    "manifest": g.get("manifest"),
+                    "manifest_sha256": g.get("manifest_sha256"),
+                }
+                for g in (mm_manifest_probe.get("groups") or [])
+                if isinstance(g, dict)
+            ],
+            "warnings": mm_manifest_probe.get("warnings") or [],
+        }
     validation_report = validation_report if isinstance(validation_report, dict) else None
     validation_summary = None
     if validation_report is not None:
@@ -1844,6 +1943,7 @@ def write_run_manifest(root, config=None, results_dir=None, plan=None,
         "fallbacks": warnings["fallbacks"],
         "fallback_count": warnings["fallback_count"],
         "skip_reasons": warnings["skip_reasons"],
+        "merged_models": merged_models_summary,
         "validation": validation_summary,
         "archive": {
             "run_dir": f"{RUNS_DIRNAME}/{sid}",
