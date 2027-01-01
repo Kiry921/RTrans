@@ -153,6 +153,7 @@ class ModernDeStageWiringTests(unittest.TestCase):
     def test_design_inputs_declare_sourced_helpers_and_legacy_data(self):
         design_inputs = _func(self.common, "modern_de_inputs")
         self.assertIn('"step_modern_de_design.R"', design_inputs)
+        self.assertIn('"de_method_registry.R"', design_inputs)
         self.assertIn('"modern_de_shared.R"', design_inputs)
         self.assertIn('"modern_de_design_impl.R"', design_inputs)
         self.assertIn('"common.R"', design_inputs)
@@ -179,8 +180,9 @@ class ModernDeStageWiringTests(unittest.TestCase):
         de_rule = _rule(self.smk, "modern_de_de")
         self.assertIn('modern_de_stage_state(wildcards.model, "design")', de_inputs)
         self.assertIn('modern_de_stage_manifest(wildcards.model, "design")', de_inputs)
-        for name in ("step_modern_de_de.R", "modern_de_shared.R",
-                     "modern_de_de_impl.R", "common.R"):
+        for name in ("step_modern_de_de.R", "de_method_registry.R",
+                     "modern_de_shared.R", "modern_de_de_impl.R",
+                     "modern_de_correlation_impl.R", "common.R"):
             self.assertIn(f'"{name}"', de_inputs)
         for forbidden in (
             "step_modern_de_design.R", "modern_de_design_impl.R",
@@ -261,10 +263,12 @@ class ModernDeStageWiringTests(unittest.TestCase):
         expected = {
             "step_modern_de_design.R": [
                 "common.R", "annotation.R", "count_io.R", "count_cache.R",
-                "modern_de_shared.R", "modern_de_design_impl.R",
+                "de_method_registry.R", "modern_de_shared.R",
+                "modern_de_design_impl.R",
             ],
             "step_modern_de_de.R": [
-                "common.R", "modern_de_shared.R", "modern_de_de_impl.R",
+                "common.R", "de_method_registry.R", "modern_de_shared.R",
+                "modern_de_de_impl.R", "modern_de_correlation_impl.R",
             ],
             "step_modern_de_genesets.R": [
                 "common.R", "annotation.R", "modern_de_shared.R",
@@ -278,8 +282,9 @@ class ModernDeStageWiringTests(unittest.TestCase):
             ],
             "step_modern_de.R": [
                 "common.R", "annotation.R", "count_io.R", "count_cache.R",
-                "modern_de_shared.R",
+                "de_method_registry.R", "modern_de_shared.R",
                 "modern_de_design_impl.R", "modern_de_de_impl.R",
+                "modern_de_correlation_impl.R",
                 "modern_de_genesets_impl.R", "modern_de_plots_impl.R",
                 "modern_de_manifest_impl.R",
             ],

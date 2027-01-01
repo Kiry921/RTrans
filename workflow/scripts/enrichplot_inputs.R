@@ -276,10 +276,36 @@ enrichplot_resolve_inputs <- function(modern_dir, model, slug, organism = NULL,
     )))
   }
 
+  if (de_registry_is_correlation_key(m_method)) {
+    cspec <- de_registry_correlation_spec(m_method)
+    fn <- as.character(cspec$output_file)[1]
+    if (!(fn %in% declared)) {
+      stop(sprintf(paste0(
+        "Active modern DE manifest %s records correlation method '%s' but does not declare ",
+        "'%s'"), info$path, m_method, fn), call. = FALSE)
+    }
+    fp <- enrichplot_check_declared_file(manifest, modern_dir, fn,
+                                         "correlation result table")
+    return(c(base_res, list(
+      status = "skipped",
+      method_key = m_method,
+      method_label = as.character(cspec$label)[1],
+      reason = paste0(
+        "correlation main-test mode reports corr_r (r), p_value and BH padj, ",
+        "not log2FC; ORA and GSEA are not applicable"),
+      de_file = fp,
+      de_rel = fn,
+      lfc_col = NA_character_,
+      stat_col = NA_character_,
+      candidates = character(),
+      selection_rule = paste0("manifest method = ", m_method)
+    )))
+  }
+
   if (!identical(m_method, "deseq2/limma")) {
     stop(sprintf(paste0(
       "Unsupported method '%s' in active modern DE manifest %s. Supported methods: ",
-      "'deseq2/limma' and '%s'."), m_method, info$path, desc_key), call. = FALSE)
+      "'deseq2/limma', correlation methods and '%s'."), m_method, info$path, desc_key), call. = FALSE)
   }
 
   candidates <- names(dynamic_methods)[vapply(

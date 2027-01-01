@@ -451,6 +451,91 @@ properties:
             null/omitted means derived formulas include the subject fixed
             effect and explicit formulas are paired iff they include the
             subject column.
+        correlation:
+          type: [object, "null"]
+          description: >-
+            Per-model opt-in correlation main-test override (issue #88). Merged
+            over modern_de.correlation (nested log_pearson/precomputed mappings
+            are deep-merged). Supported methods: spearman, pearson and
+            log_pearson (Pearson correlation of log2(CPM + pseudo_count) with
+            log2(predictor * main_component_ratio + main_component_additive)).
+            A numeric predictor column is required unless a precomputed table
+            is supplied; missing values use an explicit listwise per-gene
+            policy (no imputation) and BH FDR is applied across tested genes.
+          additionalProperties: false
+          properties:
+            enabled:
+              type: boolean
+              default: false
+              description: Explicitly enable correlation mode for this model.
+            method:
+              type: string
+              enum: [spearman, pearson, log_pearson]
+              description: Correlation test method reported in the result table.
+            predictor:
+              type: [string, "null"]
+              description: >-
+                Sample-table column used as the numeric predictor (validated
+                numeric, finite, non-constant; non-numeric values are rejected).
+                Required for computed tests, optional/ignored for precomputed.
+            missing_policy:
+              type: string
+              enum: [listwise]
+              default: listwise
+              description: >-
+                Missing-value policy. listwise drops non-finite expression or
+                predictor values per gene and records the used n (no imputation).
+            min_n:
+              type: integer
+              minimum: 3
+              default: 3
+              description: Minimum complete sample pairs per gene for a finite correlation p-value.
+            padj_method:
+              type: string
+              enum: [BH]
+              default: BH
+              description: Multiple-testing adjustment across tested genes (Benjamini-Hochberg FDR).
+            log_pearson:
+              type: object
+              additionalProperties: false
+              description: >-
+                log_pearson controls mirroring George's pseudo-count and
+                main-component additive/ratio options (all recorded in manifest).
+              properties:
+                pseudo_count:
+                  type: number
+                  exclusiveMinimum: 0
+                  default: 1.0
+                  description: Added to CPM before log2 transform (log2(CPM + pseudo_count)).
+                main_component_additive:
+                  type: number
+                  default: 0.0
+                  description: Additive term applied to the main component before log2.
+                main_component_ratio:
+                  type: number
+                  exclusiveMinimum: 0
+                  default: 1.0
+                  description: >-
+                    Positive multiplier applied to the main component before the
+                    additive term and log2 transform.
+            precomputed:
+              type: [object, "null"]
+              additionalProperties: false
+              required: [path]
+              description: >-
+                Optional precomputed correlation TSV ingestion. The table schema
+                is strictly validated (required gene_id, r, p; optional n,
+                method; no other columns or guessed semantics), its SHA-256 is
+                recorded, and BH padj is recomputed from p.
+              properties:
+                path:
+                  type: string
+                  minLength: 1
+                  description: Path (relative to project root or absolute) to the TSV file.
+                sha256:
+                  type: [string, "null"]
+                  pattern: "^[0-9a-fA-F]{64}$"
+                  description: Optional SHA-256 pin verified against the file.
   steps:
     type: object
     additionalProperties: false
@@ -546,6 +631,84 @@ properties:
           - type: string
           - type: array
             items: {type: string}
+      correlation:
+        type: [object, "null"]
+        description: >-
+          Opt-in correlation main-test mode (issue #88) applied to all models;
+          per-model `models[].correlation` overrides deep-merge over this block.
+          Supports spearman, pearson and log_pearson with a validated numeric
+          predictor, listwise missing-value policy, BH FDR and optional
+          precomputed correlation table ingestion. Correlation results are
+          stored in de_correlation.tsv (corr_r, p_value, padj, n, method) and
+          never labelled or compared as log2 fold changes. No effect when
+          omitted/disabled; default DE outputs are unchanged.
+        additionalProperties: false
+        properties:
+          enabled:
+            type: boolean
+            default: false
+            description: Explicitly enable correlation mode for models using this block.
+          method:
+            type: string
+            enum: [spearman, pearson, log_pearson]
+            description: Correlation test method reported in the result table.
+          predictor:
+            type: [string, "null"]
+            description: >-
+              Numeric sample-table predictor column. Required for computed tests
+              (non-numeric/constant/missing-insufficient predictors are rejected);
+              optional/ignored when precomputed is supplied.
+          missing_policy:
+            type: string
+            enum: [listwise]
+            default: listwise
+            description: >-
+              Explicit missing-value policy: listwise per gene (drop non-finite
+              expression/predictor pairs, record n; no imputation).
+          min_n:
+            type: integer
+            minimum: 3
+            default: 3
+            description: Minimum complete sample pairs per gene for correlation p-values.
+          padj_method:
+            type: string
+            enum: [BH]
+            default: BH
+            description: Multiple-testing adjustment across tested genes (BH FDR).
+          log_pearson:
+            type: object
+            additionalProperties: false
+            description: >-
+              log_pearson controls: pseudo-count, main-component additive term
+              and ratio. Formula: expression log2(CPM + pseudo_count) vs
+              predictor log2(predictor * main_component_ratio + main_component_additive).
+            properties:
+              pseudo_count:
+                type: number
+                exclusiveMinimum: 0
+                default: 1.0
+              main_component_additive:
+                type: number
+                default: 0.0
+              main_component_ratio:
+                type: number
+                exclusiveMinimum: 0
+                default: 1.0
+          precomputed:
+            type: [object, "null"]
+            additionalProperties: false
+            required: [path]
+            description: >-
+              Strictly validated precomputed correlation TSV (required columns
+              gene_id, r, p; optional n, method; no guessing). Source SHA-256
+              and method are recorded; BH padj is recomputed from p.
+            properties:
+              path:
+                type: string
+                minLength: 1
+              sha256:
+                type: [string, "null"]
+                pattern: "^[0-9a-fA-F]{64}$"
   wikipathways:
     type: object
     additionalProperties: false

@@ -537,6 +537,97 @@ Root schema constraints:
 - **Type:** `boolean` | `null`
 - **Description:** Per-model paired override (issue #22). true requires top-level paired.subject_column and a formula containing it; false explicitly opts out (unpaired model even when paired metadata is configured); null/omitted means derived formulas include the subject fixed effect and explicit formulas are paired iff they include the subject column.
 
+#### `models[].correlation`
+
+- **Required:** no
+- **Type:** `object` | `null`
+- **Constraints:** additionalProperties: not allowed
+- **Description:** Per-model opt-in correlation main-test override (issue #88). Merged over modern_de.correlation (nested log_pearson/precomputed mappings are deep-merged). Supported methods: spearman, pearson and log_pearson (Pearson correlation of log2(CPM + pseudo_count) with log2(predictor * main_component_ratio + main_component_additive)). A numeric predictor column is required unless a precomputed table is supplied; missing values use an explicit listwise per-gene policy (no imputation) and BH FDR is applied across tested genes.
+
+##### `models[].correlation.enabled`
+
+- **Type:** `boolean`
+- **Default:** `false`
+- **Description:** Explicitly enable correlation mode for this model.
+
+##### `models[].correlation.method`
+
+- **Type:** `string`
+- **Constraints:** enum: `"spearman"`, `"pearson"`, `"log_pearson"`
+- **Description:** Correlation test method reported in the result table.
+
+##### `models[].correlation.predictor`
+
+- **Type:** `string` | `null`
+- **Description:** Sample-table column used as the numeric predictor (validated numeric, finite, non-constant; non-numeric values are rejected). Required for computed tests, optional/ignored for precomputed.
+
+##### `models[].correlation.missing_policy`
+
+- **Type:** `string`
+- **Default:** `"listwise"`
+- **Constraints:** enum: `"listwise"`
+- **Description:** Missing-value policy. listwise drops non-finite expression or predictor values per gene and records the used n (no imputation).
+
+##### `models[].correlation.min_n`
+
+- **Type:** `integer`
+- **Default:** `3`
+- **Constraints:** minimum: `3`
+- **Description:** Minimum complete sample pairs per gene for a finite correlation p-value.
+
+##### `models[].correlation.padj_method`
+
+- **Type:** `string`
+- **Default:** `"BH"`
+- **Constraints:** enum: `"BH"`
+- **Description:** Multiple-testing adjustment across tested genes (Benjamini-Hochberg FDR).
+
+##### `models[].correlation.log_pearson`
+
+- **Type:** `object`
+- **Constraints:** additionalProperties: not allowed
+- **Description:** log_pearson controls mirroring George's pseudo-count and main-component additive/ratio options (all recorded in manifest).
+
+###### `models[].correlation.log_pearson.pseudo_count`
+
+- **Type:** `number`
+- **Default:** `1.0`
+- **Constraints:** exclusiveMinimum: `0`
+- **Description:** Added to CPM before log2 transform (log2(CPM + pseudo_count)).
+
+###### `models[].correlation.log_pearson.main_component_additive`
+
+- **Type:** `number`
+- **Default:** `0.0`
+- **Description:** Additive term applied to the main component before log2.
+
+###### `models[].correlation.log_pearson.main_component_ratio`
+
+- **Type:** `number`
+- **Default:** `1.0`
+- **Constraints:** exclusiveMinimum: `0`
+- **Description:** Positive multiplier applied to the main component before the additive term and log2 transform.
+
+##### `models[].correlation.precomputed`
+
+- **Type:** `object` | `null`
+- **Constraints:** additionalProperties: not allowed; required: `"path"`
+- **Description:** Optional precomputed correlation TSV ingestion. The table schema is strictly validated (required gene_id, r, p; optional n, method; no other columns or guessed semantics), its SHA-256 is recorded, and BH padj is recomputed from p.
+
+###### `models[].correlation.precomputed.path`
+
+- **Required:** yes
+- **Type:** `string`
+- **Constraints:** minLength: `1`
+- **Description:** Path (relative to project root or absolute) to the TSV file.
+
+###### `models[].correlation.precomputed.sha256`
+
+- **Required:** no
+- **Type:** `string` | `null`
+- **Constraints:** pattern: `^[0-9a-fA-F]{64}$`
+- **Description:** Optional SHA-256 pin verified against the file.
+
 ### `steps`
 
 - **Required:** no
@@ -810,6 +901,91 @@ Root schema constraints:
 
 1. type `string`
 2. type `array` — items type `string`
+
+#### `modern_de.correlation`
+
+- **Type:** `object` | `null`
+- **Constraints:** additionalProperties: not allowed
+- **Description:** Opt-in correlation main-test mode (issue #88) applied to all models; per-model `models[].correlation` overrides deep-merge over this block. Supports spearman, pearson and log_pearson with a validated numeric predictor, listwise missing-value policy, BH FDR and optional precomputed correlation table ingestion. Correlation results are stored in de_correlation.tsv (corr_r, p_value, padj, n, method) and never labelled or compared as log2 fold changes. No effect when omitted/disabled; default DE outputs are unchanged.
+
+##### `modern_de.correlation.enabled`
+
+- **Type:** `boolean`
+- **Default:** `false`
+- **Description:** Explicitly enable correlation mode for models using this block.
+
+##### `modern_de.correlation.method`
+
+- **Type:** `string`
+- **Constraints:** enum: `"spearman"`, `"pearson"`, `"log_pearson"`
+- **Description:** Correlation test method reported in the result table.
+
+##### `modern_de.correlation.predictor`
+
+- **Type:** `string` | `null`
+- **Description:** Numeric sample-table predictor column. Required for computed tests (non-numeric/constant/missing-insufficient predictors are rejected); optional/ignored when precomputed is supplied.
+
+##### `modern_de.correlation.missing_policy`
+
+- **Type:** `string`
+- **Default:** `"listwise"`
+- **Constraints:** enum: `"listwise"`
+- **Description:** Explicit missing-value policy: listwise per gene (drop non-finite expression/predictor pairs, record n; no imputation).
+
+##### `modern_de.correlation.min_n`
+
+- **Type:** `integer`
+- **Default:** `3`
+- **Constraints:** minimum: `3`
+- **Description:** Minimum complete sample pairs per gene for correlation p-values.
+
+##### `modern_de.correlation.padj_method`
+
+- **Type:** `string`
+- **Default:** `"BH"`
+- **Constraints:** enum: `"BH"`
+- **Description:** Multiple-testing adjustment across tested genes (BH FDR).
+
+##### `modern_de.correlation.log_pearson`
+
+- **Type:** `object`
+- **Constraints:** additionalProperties: not allowed
+- **Description:** log_pearson controls: pseudo-count, main-component additive term and ratio. Formula: expression log2(CPM + pseudo_count) vs predictor log2(predictor * main_component_ratio + main_component_additive).
+
+###### `modern_de.correlation.log_pearson.pseudo_count`
+
+- **Type:** `number`
+- **Default:** `1.0`
+- **Constraints:** exclusiveMinimum: `0`
+
+###### `modern_de.correlation.log_pearson.main_component_additive`
+
+- **Type:** `number`
+- **Default:** `0.0`
+
+###### `modern_de.correlation.log_pearson.main_component_ratio`
+
+- **Type:** `number`
+- **Default:** `1.0`
+- **Constraints:** exclusiveMinimum: `0`
+
+##### `modern_de.correlation.precomputed`
+
+- **Type:** `object` | `null`
+- **Constraints:** additionalProperties: not allowed; required: `"path"`
+- **Description:** Strictly validated precomputed correlation TSV (required columns gene_id, r, p; optional n, method; no guessing). Source SHA-256 and method are recorded; BH padj is recomputed from p.
+
+###### `modern_de.correlation.precomputed.path`
+
+- **Required:** yes
+- **Type:** `string`
+- **Constraints:** minLength: `1`
+
+###### `modern_de.correlation.precomputed.sha256`
+
+- **Required:** no
+- **Type:** `string` | `null`
+- **Constraints:** pattern: `^[0-9a-fA-F]{64}$`
 
 ### `wikipathways`
 

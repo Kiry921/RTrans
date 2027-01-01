@@ -18,6 +18,7 @@ if str(_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_DIR))
 
 from de_method_registry import method_specs as _de_method_specs  # noqa: E402
+from de_method_registry import correlation_method_specs as _de_corr_method_specs  # noqa: E402
 
 __all__ = [
     "ENRICHMENT_DBS",
@@ -26,6 +27,7 @@ __all__ = [
     "MODERN_FEATURES",
     "MODERN_OPT_IN_FEATURES",
     "MODERN_FEATURES_DEFAULT",
+    "MODERN_CORRELATION_METHODS",
     "MODERN_DE_STAGE_IDS",
     "LEGACY_MODEL_STEPS",
     "LEGACY_GLOBAL_STEPS",
@@ -94,6 +96,12 @@ def _registry_de_features() -> tuple[str, ...]:
 
 
 MODERN_FEATURES = _registry_de_features() + _NON_DE_MODERN_FEATURES
+# Correlation main-test variants (issue #88) are configured via
+# `modern_de.correlation`/`models[].correlation`, not `modern_de.features`;
+# values are derived from the shared registry correlation_methods section.
+MODERN_CORRELATION_METHODS = tuple(
+    str(spec.get("variant")) for spec in _de_corr_method_specs().values() if spec.get("variant")
+)
 # Opt-in gene-set features (issue #77) and newer DE features (edgeR QL, #73)
 # are accepted by the schema/registry but never enabled implicitly when
 # modern_de.features is omitted (historical default feature list is retained).

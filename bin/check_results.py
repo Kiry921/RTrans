@@ -25,7 +25,9 @@ Exit code 1 if any problem is found.
 from __future__ import annotations
 
 import argparse
+import csv
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -203,6 +205,126 @@ def check_modern_stage_manifests(base_dir: Path, final_manifest: dict):
     return problems
 
 
+def check_modern_correlation_manifest(base_dir: Path, manifest: dict):
+    """Validate correlation-mode manifest metadata and de_correlation.tsv (issue #88)."""
+    problems = []
+    if not isinstance(manifest, dict):
+        return problems
+    from de_method_registry import correlation_method_specs, is_correlation_key
+
+    method = str(manifest.get("method") or "").strip()
+    block = manifest.get("correlation")
+    block_enabled = isinstance(block, dict) and block.get("enabled") is True
+    if not is_correlation_key(method) and not block_enabled:
+        return problems
+    if not is_correlation_key(method):
+        problems.append(
+            f"correlation mode block enabled but manifest method {method!r} is not a registry correlation key"
+        )
+    if not block_enabled:
+        problems.append(
+            f"manifest method {method!r} is a correlation key but correlation block is missing/disabled"
+        )
+        return problems
+    cs = correlation_method_specs().get(method, {})
+    if block.get("method_key") != method:
+        problems.append(
+            f"correlation.method_key {block.get('method_key')!r} does not match manifest method {method!r}"
+        )
+    variant = str(cs.get("variant") or "")
+    if variant and block.get("method") != variant:
+        problems.append(
+            f"correlation.method {block.get('method')!r} does not match registry variant {variant!r}"
+        )
+    if block.get("padj_method") != "BH":
+        problems.append(
+            f"correlation.padj_method must be 'BH', got {block.get('padj_method')!r}"
+        )
+    if block.get("missing_policy") != "listwise":
+        problems.append(
+            f"correlation.missing_policy must be 'listwise', got {block.get('missing_policy')!r}"
+        )
+    min_n = block.get("min_n")
+    if isinstance(min_n, bool) or not isinstance(min_n, int) or min_n < 3:
+        problems.append(f"correlation.min_n must be an integer >= 3, got {min_n!r}")
+    source_type = block.get("source_type")
+    if source_type not in ("computed", "precomputed"):
+        problems.append(f"correlation.source_type must be computed/precomputed, got {source_type!r}")
+    if source_type == "precomputed":
+        pc = block.get("precomputed")
+        if not isinstance(pc, dict):
+            problems.append("correlation.precomputed metadata missing for precomputed source")
+        else:
+            if not pc.get("source_hash"):
+                problems.append("correlation.precomputed.source_hash is missing")
+            if pc.get("source_hash_algorithm") not in ("sha256", "md5"):
+                problems.append(
+                    "correlation.precomputed.source_hash_algorithm must be sha256/md5"
+                )
+            if not (pc.get("path_declared") or pc.get("path")):
+                problems.append("correlation.precomputed source path is missing")
+    else:
+        if block.get("method") == "log_pearson" and not isinstance(block.get("log_pearson"), dict):
+            problems.append("correlation.log_pearson options missing for log_pearson")
+    expected_file = str(block.get("output_file") or cs.get("output_file") or "de_correlation.tsv")
+    declared = set(_as_list(manifest.get("files")))
+    if expected_file not in declared:
+        problems.append(
+            f"correlation result table {expected_file!r} is not declared in manifest files"
+        )
+        return problems
+    fp = base_dir / expected_file
+    if not fp.exists() or fp.is_dir():
+        problems.append(f"correlation result table missing on disk: {expected_file}")
+        return problems
+    required = ["gene_id", "corr_r", "p_value", "padj", "n", "method"]
+    try:
+        with open(fp, "r", encoding="utf-8-sig", newline="") as fh:
+            reader = csv.DictReader(fh, delimiter="\t")
+            fields = [str(f).strip() for f in (reader.fieldnames or [])]
+            missing = [c for c in required if c not in fields]
+            if missing:
+                problems.append(
+                    f"{expected_file} missing required correlation column(s): {', '.join(missing)}"
+                )
+                return problems
+            seen = set()
+            bad_rows = 0
+            for row in reader:
+                gid = str(row.get("gene_id") or "").strip()
+                if not gid:
+                    bad_rows += 1
+                    continue
+                if gid in seen:
+                    problems.append(f"{expected_file} contains duplicate gene_id {gid!r}")
+                    return problems
+                seen.add(gid)
+                mval = str(row.get("method") or "").strip()
+                if variant and mval.lower() != variant.lower():
+                    problems.append(
+                        f"{expected_file} method column value {mval!r} does not match manifest method variant {variant!r}"
+                    )
+                    return problems
+                for col, lo, hi in (("corr_r", -1.0, 1.0), ("p_value", 0.0, 1.0), ("padj", 0.0, 1.0)):
+                    raw = str(row.get(col) or "").strip()
+                    if raw.upper() in ("", "NA", "NAN", "NULL", "N/A"):
+                        continue
+                    try:
+                        val = float(raw)
+                    except ValueError:
+                        bad_rows += 1
+                        continue
+                    if not math.isfinite(val) or val < lo or val > hi:
+                        bad_rows += 1
+            if bad_rows:
+                problems.append(
+                    f"{expected_file} contains {bad_rows} non-numeric/out-of-range correlation value(s)"
+                )
+    except OSError as exc:
+        problems.append(f"cannot read correlation result table {expected_file}: {exc}")
+    return problems
+
+
 def check_manifest_files(manifest_path: Path, base_dir: Path, allow_empty: bool, check_extras: bool = True):
     """Validate one step manifest and its files relative to base_dir."""
     problems = []
@@ -247,6 +369,7 @@ def check_manifest_files(manifest_path: Path, base_dir: Path, allow_empty: bool,
             problems.append(f"{len(extras)} files not listed in manifest (stale/foreign): e.g. {extras[0]!r}")
     if manifest.get("step") == "modern_de":
         problems.extend(check_modern_stage_manifests(base_dir, manifest))
+        problems.extend(check_modern_correlation_manifest(base_dir, manifest))
     redaction = manifest.get("redaction")
     if redaction is not None:
         if not isinstance(redaction, dict):

@@ -9,8 +9,10 @@
 if (!length(.root_idx) || .root_idx == length(.argv)) stop("--root argument is required")
 root <- normalizePath(.argv[.root_idx + 1L], winslash = "/", mustWork = TRUE)
 source(file.path(root, "workflow", "scripts", "common.R"))
+source(file.path(root, "workflow", "scripts", "de_method_registry.R"))
 source(file.path(root, "workflow", "scripts", "modern_de_shared.R"))
 source(file.path(root, "workflow", "scripts", "modern_de_de_impl.R"))
+source(file.path(root, "workflow", "scripts", "modern_de_correlation_impl.R"))
 args <- parse_cli(.argv)
 ctx <- modern_de_parse_context(root, args, require_organism = FALSE)
 
@@ -21,7 +23,7 @@ modern_de_assert_state(design_state, "design", ctx$model, ctx$slug)
 # manifest and the upstream manifest are untouched until commit (issue #63).
 tx <- stage_tx_begin(ctx$out_dir, state_dir = ctx$state_dir,
                      mode = "merge", state_mode = "merge",
-                     owned_patterns = "^de_(deseq2_(apeglm|mle)|limma_voom|limma_trend|edger_ql|log2fc_only)\\.tsv$")
+                     owned_patterns = "^de_(deseq2_(apeglm|mle)|limma_voom|limma_trend|edger_ql|log2fc_only|correlation)\\.tsv$")
 ctx_run <- ctx
 ctx_run$out_dir <- tx$staging_out_dir
 ctx_run$canonical_out_dir <- tx$out_dir

@@ -119,6 +119,49 @@ de_registry_consumer_keys <- function(consumer, root = NULL) {
   keys
 }
 
+de_registry_correlation_methods <- function(root = NULL) {
+  reg <- de_registry_load(root)
+  methods <- reg$correlation_methods
+  if (is.null(methods) || !is.list(methods) || !length(methods)) return(list())
+  for (key in names(methods)) {
+    spec <- methods[[key]]
+    if (!is.list(spec) || !identical(spec$key, key)) {
+      stop("DE method registry correlation entry key mismatch for '", key, "'", call. = FALSE)
+    }
+  }
+  methods
+}
+
+de_registry_correlation_keys <- function(root = NULL) {
+  names(de_registry_correlation_methods(root))
+}
+
+de_registry_is_correlation_key <- function(key, root = NULL) {
+  if (is.null(key) || !length(key) || is.na(key[1]) || !nzchar(as.character(key)[1])) return(FALSE)
+  as.character(key)[1] %in% de_registry_correlation_keys(root)
+}
+
+de_registry_correlation_key_for_variant <- function(variant, root = NULL) {
+  v <- tolower(trimws(as.character(variant)[1]))
+  methods <- de_registry_correlation_methods(root)
+  for (key in names(methods)) {
+    if (identical(tolower(as.character(methods[[key]]$variant)[1]), v)) return(key)
+  }
+  stop("Unknown correlation method variant '", variant, "' (see de_method_registry.json)", call. = FALSE)
+}
+
+de_registry_correlation_spec <- function(key, root = NULL, required = TRUE) {
+  methods <- de_registry_correlation_methods(root)
+  spec <- if (is.null(key) || !length(key) || is.na(key[1])) NULL else methods[[as.character(key)[1]]]
+  if (is.null(spec)) {
+    if (isTRUE(required)) {
+      stop("Unknown correlation method key '", key, "' (see de_method_registry.json)", call. = FALSE)
+    }
+    return(NULL)
+  }
+  spec
+}
+
 de_registry_descriptive_key <- function(root = NULL) {
   keys <- de_registry_keys(root, inferential = FALSE)
   if (length(keys)) keys[1] else "two_sample_log2fc_only"

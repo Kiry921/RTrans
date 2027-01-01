@@ -71,7 +71,9 @@ if str(_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_DIR))
 
 from de_method_registry import (  # noqa: E402
+    correlation_method_specs as _registry_correlation_method_specs,
     descriptive_keys as _registry_descriptive_keys,
+    is_correlation_key as _is_correlation_key,
     method_specs as _registry_method_specs,
 )
 
@@ -122,6 +124,8 @@ GENE_DE_COLUMNS = [
     "log2fc", "padj", "direction", "significance_status", "status", "reason",
     "pvalue", "statistic", "statistic_label", "logcpm", "lfc_se",
     "lfc_ci_low", "lfc_ci_high", "ci_method", "ci_status",
+    "correlation_r", "correlation_p_value", "correlation_padj",
+    "correlation_n", "correlation_method",
 ]
 GENE_AGREEMENT_COLUMNS = [
     "gene_id", "model_slug", "method_key_a", "method_label_a",
@@ -674,6 +678,8 @@ def compute_external_links(gene, organism):
 # Manifest/DE/expression/comparison/WGCNA collection
 # ---------------------------------------------------------------------------
 def _direction_info(manifest):
+    if _is_correlation_key(_clean(manifest.get("method")) or ""):
+        return "", "not_applicable.correlation"
     contrast = manifest.get("contrast")
     if isinstance(contrast, dict):
         f = _clean(contrast.get("factor"))
@@ -725,6 +731,45 @@ def _method_specs(manifest, warnings, slug):
     descriptive = next((s for s in registry.values() if s.get("descriptive")), None)
     descriptive_key = descriptive["key"] if descriptive else "two_sample_log2fc_only"
 
+    if _is_correlation_key(method):
+        cs = _registry_correlation_method_specs().get(method)
+        if cs is None:
+            warnings.append({
+                "code": "unsupported_model_method",
+                "target": slug,
+                "message": f"model '{slug}': correlation method {method!r} missing from registry",
+            })
+            return method, specs
+        spec = {
+            "method_key": cs["key"],
+            "method_label": cs["label"],
+            "model_class": "correlation",
+            "feature": cs.get("feature") or "correlation",
+            "family": cs.get("family") or "correlation",
+            "source_file": cs.get("output_file") or "de_correlation.tsv",
+            "effect_column": cs.get("effect_column") or "corr_r",
+            "padj_column": cs.get("padj_column") or "padj",
+            "pvalue_column": cs.get("pvalue_column") or "p_value",
+            "stat_column": cs.get("stat_column") or "corr_r",
+            "stat_label": cs.get("stat_label") or "r",
+            "is_shrunken": False,
+            "estimate": cs.get("estimate_display") or cs["label"],
+            "significance_status": "inferential (correlation padj; r is not log2FC)",
+        }
+        spec.update(_ci_metadata_from_registry(cs))
+        spec.update({
+            "se_column": None,
+            "logcpm_column": None,
+            "ci_supported": False,
+            "ci_method": "not_applicable",
+            "ci_formula": None,
+            "ci_reason": cs.get(
+                "ci_reason",
+                "not applicable (correlation coefficient r is not a log2fold change)",
+            ),
+        })
+        specs.append(spec)
+        return method, specs
     if method == descriptive_key and descriptive is not None:
         spec = {
             "method_key": descriptive["key"],
@@ -1083,9 +1128,152 @@ def _compute_lfc_ci(spec, lfc, lfc_se, statistic, ci_context):
     }
 
 
+def _read_correlation_table(path, spec, model_name, slug, warnings, results_display):
+    """Read a dedicated correlation table (corr_r/p_value/padj/n/method).
+
+    Correlation records never populate log2fc: log2fc is explicitly None and
+    correlation-specific fields are stored separately so downstream consumers
+    cannot misread r as a log2 fold change.
+    """
+    required = ["gene_id", "corr_r", "p_value", "padj", "n", "method"]
+    try:
+        fields, rows = _read_tsv_rows(path)
+    except Exception as exc:
+        return {}, "error", f"cannot read {spec['source_file']}: {exc}", 0
+    missing = [c for c in required if c not in fields]
+    if missing:
+        return {}, "error", (
+            f"{spec['source_file']} is missing required correlation column(s): "
+            + ", ".join(missing)
+        ), 0
+    records = {}
+    issues = 0
+    for row in rows:
+        gid = _clean(row.get("gene_id"))
+        if not gid:
+            issues += 1
+            continue
+        if gid in records:
+            return {}, "error", (
+                f"{spec['source_file']} contains duplicate gene_id values (ambiguous; table not used)"
+            ), len(rows)
+        r_val, r_text, r_issue = _parse_number(row.get("corr_r"))
+        p_val, p_text, p_issue = _parse_number(row.get("p_value"))
+        padj_val, padj_text, padj_issue = _parse_number(row.get("padj"))
+        n_val, n_text, n_issue = _parse_number(row.get("n"))
+        method_val = _clean(row.get("method")) or ""
+        for col, issue in (
+            ("corr_r", r_issue),
+            ("p_value", p_issue),
+            ("padj", padj_issue),
+            ("n", n_issue),
+        ):
+            if issue:
+                warnings.append({
+                    "code": "non_numeric_correlation_value",
+                    "target": f"{slug}:{spec['method_key']}:{gid}",
+                    "message": f"{spec['source_file']} {col} {issue} (kept as NA)",
+                })
+                issues += 1
+        if r_val is not None and not (-1.0 <= r_val <= 1.0):
+            warnings.append({
+                "code": "out_of_range_correlation_r",
+                "target": f"{slug}:{spec['method_key']}:{gid}",
+                "message": f"{spec['source_file']} corr_r {r_val!r} outside [-1, 1] (kept as NA)",
+            })
+            r_val = None
+            issues += 1
+        if p_val is not None and not (0.0 <= p_val <= 1.0):
+            warnings.append({
+                "code": "out_of_range_correlation_p",
+                "target": f"{slug}:{spec['method_key']}:{gid}",
+                "message": f"{spec['source_file']} p_value {p_val!r} outside [0, 1] (kept as NA)",
+            })
+            p_val = None
+            issues += 1
+        if padj_val is not None and not (0.0 <= padj_val <= 1.0):
+            warnings.append({
+                "code": "out_of_range_correlation_padj",
+                "target": f"{slug}:{spec['method_key']}:{gid}",
+                "message": f"{spec['source_file']} padj {padj_val!r} outside [0, 1] (kept as NA)",
+            })
+            padj_val = None
+            issues += 1
+        n_int = None
+        if n_val is not None:
+            if n_val < 0 or int(n_val) != n_val:
+                warnings.append({
+                    "code": "invalid_correlation_n",
+                    "target": f"{slug}:{spec['method_key']}:{gid}",
+                    "message": f"{spec['source_file']} n {n_val!r} is not a non-negative integer (kept as NA)",
+                })
+                issues += 1
+            else:
+                n_int = int(n_val)
+        symbol = _clean(row.get("symbol"))
+        records[gid] = {
+            "gene_id": gid,
+            "symbol": symbol,
+            "model_slug": slug,
+            "model_name": model_name,
+            "model_class": "correlation",
+            "method_key": spec["method_key"],
+            "method_label": spec["method_label"],
+            "estimate": spec["estimate"],
+            "source_file": spec["source_file"],
+            "source_path": f"{results_display}/models/{slug}/modern/{spec['source_file']}",
+            "effect_column": "corr_r",
+            "padj_column": "padj",
+            "pvalue_column": "p_value",
+            "stat_column": "corr_r",
+            "stat_label": "r",
+            "logcpm_column": None,
+            "se_column": None,
+            "correlation_r": r_val,
+            "correlation_r_text": r_text,
+            "correlation_p_value": p_val,
+            "correlation_p_value_text": p_text,
+            "correlation_padj": padj_val,
+            "correlation_padj_text": padj_text,
+            "correlation_n": n_int,
+            "correlation_n_text": n_text,
+            "correlation_method": method_val or spec.get("variant"),
+            "log2fc": None,
+            "log2fc_text": None,
+            "padj": padj_val,
+            "padj_text": padj_text,
+            "pvalue": p_val,
+            "pvalue_text": p_text,
+            "statistic": r_val,
+            "statistic_text": r_text,
+            "statistic_label": "r",
+            "logcpm": None,
+            "logcpm_text": None,
+            "lfc_se": None,
+            "lfc_se_text": None,
+            "lfc_ci_low": None,
+            "lfc_ci_high": None,
+            "ci_method": "not_applicable",
+            "ci_status": "not applicable (correlation test; r is not a log2 fold change)",
+            "direction": None,
+            "significance_status": "inferential (correlation padj; r is not log2FC)",
+            "status": "ok",
+            "reason": None,
+        }
+    if issues:
+        warnings.append({
+            "code": "correlation_table_row_issues",
+            "target": f"{slug}:{spec['method_key']}",
+            "message": f"{spec['source_file']}: {issues} row issue(s) recorded",
+        })
+    return records, "ok", None, len(rows)
+
+
 def _read_de_table(path, spec, model_name, slug, warnings, results_display,
                    ci_context=None):
     """Read one DE TSV strictly with required columns; returns (map, status, reason, n)."""
+    if spec.get("model_class") == "correlation":
+        return _read_correlation_table(path, spec, model_name, slug, warnings, results_display)
     if spec["model_class"] == "descriptive":
         required = ["gene_id", spec["effect_column"]]
     else:
@@ -3388,6 +3576,17 @@ def _search_vocabulary(genes, models=None, families=None, panels=None):
     method_entries = []
     seen_methods = set()
     for key, spec in (registry.items() if isinstance(registry, dict) else []):
+        label = (spec or {}).get("label") if isinstance(spec, dict) else None
+        if key not in seen_methods:
+            seen_methods.add(key)
+            method_entries.append({"key": str(key), "label": str(label or key)})
+    try:
+        correlation_registry = _registry_correlation_method_specs()
+    except Exception:
+        correlation_registry = {}
+    for key, spec in (
+        correlation_registry.items() if isinstance(correlation_registry, dict) else []
+    ):
         label = (spec or {}).get("label") if isinstance(spec, dict) else None
         if key not in seen_methods:
             seen_methods.add(key)
@@ -8445,7 +8644,15 @@ def generate_gene_lookup(
             meta["residual_df_source"] = ci_context.get("residual_df_source")
             meta["residual_df_reason"] = ci_context.get("residual_df_reason")
             method_name, specs = _method_specs(manifest, warnings, slug)
-            if method_name == _registry_descriptive_keys()[0] or any(
+            if _is_correlation_key(method_name) or any(
+                s.get("model_class") == "correlation" for s in specs
+            ):
+                meta["model_class"] = "correlation"
+                meta["correlation"] = (
+                    manifest.get("correlation")
+                    if isinstance(manifest.get("correlation"), dict) else None
+                )
+            elif method_name == _registry_descriptive_keys()[0] or any(
                 s.get("model_class") == "descriptive" for s in specs
             ):
                 meta["model_class"] = "descriptive"
@@ -8558,6 +8765,11 @@ def generate_gene_lookup(
                             "significance_status": rec["significance_status"],
                             "status": rec["status"],
                             "reason": rec["reason"],
+                            "correlation_r": rec.get("correlation_r"),
+                            "correlation_p_value": rec.get("correlation_p_value"),
+                            "correlation_padj": rec.get("correlation_padj"),
+                            "correlation_n": rec.get("correlation_n"),
+                            "correlation_method": rec.get("correlation_method"),
                         })
                     desc_msg = "not applicable (descriptive two-sample; no p-values)"
                     is_desc = rec["model_class"] == "descriptive"
@@ -9483,6 +9695,7 @@ def _finish_gene_lookup(
             "edger_ql": m.get("edger_ql"),
             "limma_normalization": m.get("limma_normalization"),
             "deseq2_shrinkage": m.get("deseq2_shrinkage"),
+            "correlation": m.get("correlation"),
             "de_methods_run": m.get("de_methods_run") or [],
             "features": m.get("features") or [],
             "residual_df": m.get("residual_df"),

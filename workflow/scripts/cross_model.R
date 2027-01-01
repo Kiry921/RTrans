@@ -636,6 +636,13 @@ cm_analyze_model <- function(entry, results_dir, expected_organism = NULL) {
                 model_name = name, slug = slug))
   }
 
+  if (de_registry_is_correlation_key(method)) {
+    return(fail("ok", sprintf(paste0(
+      "correlation main-test mode (%s): reports corr_r (r), p_value and BH padj ",
+      "rather than log2FC; cross-model log2FC comparison is explicitly not applicable"),
+      method), "correlation_not_log2fc"))
+  }
+
   if (!identical(method, "deseq2/limma")) {
     return(fail("ok", sprintf("unsupported modern_de method '%s'", method), "unsupported_method"))
   }

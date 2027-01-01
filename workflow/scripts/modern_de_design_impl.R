@@ -63,6 +63,10 @@ modern_de_design_stage <- function(ctx) {
   # "A + B" for multi-predictor legacy models).
   formula_explicit <- modern_de_spec_text(model_spec$formula)
   coef_explicit <- modern_de_spec_text(model_spec$coefficient)
+  correlation_cfg <- modern_de_correlation_normalize(
+    model_spec$correlation, model = model, root = root
+  )
+  correlation_enabled <- is.list(correlation_cfg) && isTRUE(correlation_cfg$enabled)
   model_paired_flag <- model_spec$paired
   if (!is.null(model_paired_flag)) {
     if (is.list(model_paired_flag)) model_paired_flag <- unlist(model_paired_flag, use.names = FALSE)
@@ -327,6 +331,11 @@ modern_de_design_stage <- function(ctx) {
     stop("Model '", model, "': paired design with subject_column '", paired_subject_column,
          "' requires at least 3 complete samples; descriptive two-sample log2FC-only mode is not supported for paired models")
   }
+  if (correlation_enabled && nrow(meta2) < correlation_cfg$min_n) {
+    stop(sprintf(
+      "Model '%s': correlation mode requires at least min_n=%d complete samples; got %d",
+      model, correlation_cfg$min_n, nrow(meta2)))
+  }
   two_sample_mode <- nrow(meta2) < 3L
   if (two_sample_mode) {
     if (nrow(meta2) != 2L) {
@@ -433,6 +442,74 @@ modern_de_design_stage <- function(ctx) {
                                if (isTRUE(paired_model)) " [paired: subject fixed effect]" else ""))
 
   use_samples <- rownames(meta2)
+
+  # Opt-in correlation main-test mode (issue #88): validate the numeric
+  # predictor or precomputed table schema early, record provenance/choices.
+  correlation_state <- NULL
+  if (correlation_enabled) {
+    correlation_state <- correlation_cfg
+    if (!is.null(correlation_cfg$precomputed)) {
+      pc_path <- correlation_cfg$precomputed$path
+      if (!grepl("^(/|[A-Za-z]:)", pc_path)) pc_path <- file.path(root, pc_path)
+      pc_res <- modern_de_correlation_validate_precomputed(
+        pc_path, method = correlation_cfg$method,
+        sha256_pin = correlation_cfg$precomputed$sha256, root = root
+      )
+      correlation_state$precomputed$path_declared <- correlation_cfg$precomputed$path
+      correlation_state$precomputed$resolved_path <- pc_res$info$path
+      correlation_state$precomputed$source_hash <- pc_res$info$sha256
+      correlation_state$precomputed$source_hash_algorithm <- pc_res$info$sha256_algorithm
+      correlation_state$precomputed$info <- pc_res$info
+      correlation_state$predictor_values <- NULL
+      correlation_state$predictor_info <- list(
+        status = "not_applicable",
+        reason = "precomputed correlation table supplied; predictor is not used"
+      )
+      correlation_state$samples_predictor_complete <- as.list(use_samples)
+      correlation_state$samples_predictor_missing <- list()
+      log_msg("modern_de", sprintf(
+        "Correlation mode (precomputed): method=%s, table=%s, genes=%d, sha256=%s",
+        correlation_state$method, pc_res$info$path, pc_res$info$n_genes, pc_res$info$sha256))
+    } else {
+      pred_res <- modern_de_correlation_validate_predictor(
+        samples, use_samples, correlation_cfg$predictor,
+        correlation_cfg$method, correlation_cfg$log_pearson,
+        correlation_cfg$min_n
+      )
+      correlation_state$predictor_values <- pred_res$values
+      correlation_state$predictor_info <- pred_res$info
+      correlation_state$samples_predictor_complete <- as.list(use_samples[!is.na(pred_res$values)])
+      correlation_state$samples_predictor_missing <- as.list(use_samples[is.na(pred_res$values)])
+      log_msg("modern_de", sprintf(
+        "Correlation mode: method=%s (%s), predictor=%s, n_complete=%d, min_n=%d, log_pearson options=%s",
+        correlation_state$method, correlation_state$method_key,
+        correlation_state$predictor, length(correlation_state$samples_predictor_complete),
+        correlation_state$min_n,
+        if (correlation_state$log_pearson_options_applied) {
+          sprintf("pseudo_count=%s,main_component_additive=%s,main_component_ratio=%s",
+                  correlation_state$log_pearson$pseudo_count,
+                  correlation_state$log_pearson$main_component_additive,
+                  correlation_state$log_pearson$main_component_ratio)
+        } else "not_applied"))
+    }
+    correlation_state$n_samples_model <- nrow(meta2)
+    correlation_state$samples_model <- as.list(use_samples)
+    correlation_state$interpretation_limits <- list(
+      correlation_is_not_causation = TRUE,
+      continuous_predictor_assumptions = paste0(
+        "numeric predictor validated finite and non-constant; association may be ",
+        "non-linear or driven by confounders/composition; no causal inference"),
+      missing_value_policy = paste0(
+        "listwise per gene: non-finite expression/predictor pairs dropped; ",
+        "used n recorded; no imputation"),
+      tie_handling = paste0(
+        "Spearman uses average ranks via stats::cor.test (exact AS 89 p-value ",
+        "when available, otherwise asymptotic t approximation; ties are not broken)"),
+      fdr = paste0(
+        "Benjamini-Hochberg across genes with finite p-values; genes with ",
+        "insufficient n or constant expression get NA p_value/NA padj")
+    )
+  }
 
   # Paired/repeated-measures diagnostics for the samples actually used by this
   # model (complete predictor rows).  Recorded in the design state and manifests
@@ -637,10 +714,19 @@ modern_de_design_stage <- function(ctx) {
     "legacy Prepare CPMs.tsv + raw counts"
   } else if (is.null(counts_cfg)) "counts_data" else counts_cfg
 
+  analysis_method <- if (correlation_enabled) {
+    correlation_cfg$method_key
+  } else if (two_sample_mode) {
+    "two_sample_log2fc_only"
+  } else {
+    "deseq2/limma"
+  }
   design_state <- list(
     stage = "design",
     model = model,
     slug = slug,
+    analysis_method = analysis_method,
+    correlation = correlation_state,
     species = species,
     org = org,
     root = root,
@@ -693,39 +779,44 @@ modern_de_design_stage <- function(ctx) {
   )
 
   modern_de_save_state(ctx$state_dir, "design", design_state)
+  design_extra <- list(
+    organism = org$code,
+    organism_name = if (is.null(org$name)) "" else as.character(org$name),
+    method = analysis_method,
+    n_samples_used = nrow(meta2),
+    design_formula = design_formula_str,
+    design_formula_used = design_formula_used,
+    design_columns = as.list(colnames(design)),
+    formula_source = formula_source,
+    predictors = as.list(predictors),
+    predictor_map = as.list(predictor_safe),
+    predictor_info = predictor_info,
+    reference_levels = if (length(ref_levels)) as.list(ref_levels) else list(),
+    coefficient = if (!is.null(coef_col)) coef_col else NA_character_,
+    limma_effect = if (!is.null(contrast_info)) {
+      paste0(contrast_info$factor, ":", contrast_info$numerator, "_vs_", contrast_info$denominator)
+    } else coef_col,
+    contrast = if (!is.null(contrast_info)) contrast_info else NA_character_,
+    effect_description = effect_description,
+    effect_estimable = isTRUE(effect_estimable),
+    paired = paired_info,
+    design_scaling = paired_scaling,
+    counts_validation = counts_validation,
+    counts_cache = counts_cache,
+    legacy_cpm_alignment = if (!is.null(legacy_cpm_alignment)) legacy_cpm_alignment else NA_character_,
+    counts_source = counts_source,
+    n_genes_input = nrow(counts_mat),
+    n_genes_tested = nrow(counts_nz)
+  )
+  if (correlation_enabled) {
+    design_extra$analysis_mode <- "correlation"
+    design_extra$correlation <- modern_de_correlation_manifest_block(correlation_state)
+  }
   modern_de_write_stage_manifest(
     out_dir, "design", model, slug,
     files = produced,
     status = "ok",
-    extra = list(
-      organism = org$code,
-      organism_name = if (is.null(org$name)) "" else as.character(org$name),
-      method = if (two_sample_mode) "two_sample_log2fc_only" else "deseq2/limma",
-      n_samples_used = nrow(meta2),
-      design_formula = design_formula_str,
-      design_formula_used = design_formula_used,
-      design_columns = as.list(colnames(design)),
-      formula_source = formula_source,
-      predictors = as.list(predictors),
-      predictor_map = as.list(predictor_safe),
-      predictor_info = predictor_info,
-      reference_levels = if (length(ref_levels)) as.list(ref_levels) else list(),
-      coefficient = if (!is.null(coef_col)) coef_col else NA_character_,
-      limma_effect = if (!is.null(contrast_info)) {
-        paste0(contrast_info$factor, ":", contrast_info$numerator, "_vs_", contrast_info$denominator)
-      } else coef_col,
-      contrast = if (!is.null(contrast_info)) contrast_info else NA_character_,
-      effect_description = effect_description,
-      effect_estimable = isTRUE(effect_estimable),
-      paired = paired_info,
-      design_scaling = paired_scaling,
-      counts_validation = counts_validation,
-      counts_cache = counts_cache,
-      legacy_cpm_alignment = if (!is.null(legacy_cpm_alignment)) legacy_cpm_alignment else NA_character_,
-      counts_source = counts_source,
-      n_genes_input = nrow(counts_mat),
-      n_genes_tested = nrow(counts_nz)
-    )
+    extra = design_extra
   )
   design_state
 }

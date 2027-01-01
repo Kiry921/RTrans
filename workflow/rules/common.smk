@@ -27,6 +27,7 @@ from analysis_plan import (
     resolve_modern_features as _plan_modern_features,
     resolve_modern_gene_sets as _plan_modern_gene_sets,
 )
+from correlation_config import effective_correlation_raw
 from step_registry import effective_flag_value
 from i18n import resolve_locale as _resolve_locale
 
@@ -126,12 +127,33 @@ except OSError:
 
 def model_spec_b64(slug):
     """Pass the per-model design specification (formula/coefficient/contrast/
-    reference_levels) from config to the R scripts."""
+    reference_levels/paired/correlation) from config to the R scripts."""
     m = MODEL_BY_SLUG.get(slug, {"name": SLUG_TO_MODEL.get(slug, slug), "slug": slug})
     spec = {k: m[k] for k in ("name", "slug", "formula", "coefficient", "contrast",
                               "reference_levels", "paired")
             if k in m and m[k] is not None}
+    corr = effective_correlation_raw(config, m)
+    if corr is not None:
+        spec["correlation"] = corr
     return base64.b64encode(json.dumps(spec, ensure_ascii=False, default=str).encode("utf-8")).decode("ascii")
+
+
+def model_correlation_precomputed_inputs(slug):
+    """Declared precomputed correlation table input(s) for a model, if any."""
+    m = MODEL_BY_SLUG.get(slug, {"name": SLUG_TO_MODEL.get(slug, slug), "slug": slug})
+    raw = effective_correlation_raw(config, m)
+    if not isinstance(raw, dict) or not raw.get("enabled", False):
+        return []
+    pc = raw.get("precomputed")
+    if not isinstance(pc, dict):
+        return []
+    path = pc.get("path")
+    if not isinstance(path, str) or not path.strip():
+        return []
+    p = path.strip()
+    if not os.path.isabs(p):
+        p = os.path.join(ROOT, p)
+    return [norm_smk_path(p)]
 
 
 def norm_smk_path(path):
@@ -1358,11 +1380,14 @@ def modern_de_inputs(wildcards):
         "samples": norm_smk_path(os.path.join(ROOT, config["samples"])),
         "annotation": norm_smk_path(ANNOTATION_MANIFEST),
         "scripts": norm_smk_paths(script_list(
-            "step_modern_de_design.R", "modern_de_shared.R",
+            "step_modern_de_design.R", "de_method_registry.R", "modern_de_shared.R",
             "modern_de_design_impl.R", "common.R", "annotation.R",
             "count_io.R", "count_cache.R",
         )),
     }
+    corr_pre = model_correlation_precomputed_inputs(wildcards.model)
+    if corr_pre:
+        inputs["correlation_precomputed"] = corr_pre
     deps = ANALYSIS_PLAN.get("dependencies", {}).get("modern_de_design")
     if deps is None:
         deps = ANALYSIS_PLAN.get("dependencies", {}).get("modern_de", [])

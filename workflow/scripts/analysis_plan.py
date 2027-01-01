@@ -50,6 +50,10 @@ from rtrans_core.hashing import (
     sha256_file,
 )
 from rtrans_core.paths import default_project_root, display_path
+from correlation_config import (
+    correlation_precomputed_paths,
+    effective_correlation_raw,
+)
 from gene_panels import configured_panel_output_files
 from step_registry import (
     ENRICHMENT_DBS,
@@ -288,6 +292,9 @@ def resolve_models(cfg):
         for key in ("formula", "coefficient", "contrast", "reference_levels", "paired"):
             if key in m and m[key] is not None:
                 entry[key] = copy.deepcopy(m[key])
+        corr = effective_correlation_raw(cfg, m)
+        if corr is not None:
+            entry["correlation"] = copy.deepcopy(corr)
         models.append(entry)
     return models
 
@@ -1432,6 +1439,10 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
             result_root("Startup.Data.rds"),
             result_root("CPMs.tsv"),
         ]
+    for p in correlation_precomputed_paths(cfg, root):
+        shown = _display_path(p, root)
+        if shown and shown not in design_inputs:
+            design_inputs.append(shown)
     rels, outs = _stage_rels("design")
     add_step(
         "modern_de_design",
@@ -1451,6 +1462,10 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
             result_root(f"models/{slug}/modern/stages/modern_de_design.manifest.json"),
             result_root(f".modern_de_stages/{slug}/design.rds"),
         ])
+    for p in correlation_precomputed_paths(cfg, root):
+        shown = _display_path(p, root)
+        if shown and shown not in de_inputs:
+            de_inputs.append(shown)
     add_step(
         "modern_de_de",
         kind="modern",

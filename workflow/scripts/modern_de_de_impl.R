@@ -53,6 +53,8 @@ modern_de_de_stage <- function(ctx, design_state) {
   edger_ql_coefficient <- NULL
   edger_ql_contrast <- NULL
   two_sample_groups <- NULL
+  correlation_info <- NULL
+  correlation_table <- NULL
   limma_normalization <- NULL
   software_versions <- modern_de_package_versions(
     c("DESeq2", "apeglm", "limma", "edgeR", "fgsea", "GSVA"))
@@ -165,6 +167,24 @@ modern_de_de_stage <- function(ctx, design_state) {
            "); specify `coefficient` or `contrast` in config")
     }
     list(mode = "name", name = rn_nonint[1], label = rn_nonint[1], sign = 1)
+  }
+
+  # ---- opt-in correlation main test (issue #88) -------------------------------
+  if (!is.null(design_state$correlation) && isTRUE(design_state$correlation$enabled)) {
+    log_msg("modern_de", sprintf(
+      "Running correlation main test (%s; %s) ...",
+      design_state$correlation$method_key, design_state$correlation$source_type))
+    corr_res <- modern_de_run_correlation(ctx, design_state, out_file, ann)
+    if (!is.null(corr_res)) {
+      correlation_table <- corr_res$table
+      correlation_info <- corr_res$info
+      de_results_store[[correlation_info$method_key]] <- correlation_table
+      ts <- correlation_info$table_summary
+      log_msg("modern_de", sprintf(
+        "Correlation main test done: method=%s, genes=%d, finite r=%d, finite p=%d, finite BH padj=%d, insufficient_n=%d, constant_expression=%d",
+        correlation_info$method, ts$n_genes, ts$n_finite_r, ts$n_finite_p,
+        ts$n_finite_padj, ts$n_insufficient_n, ts$n_constant_expression))
+    }
   }
 
   # ---- DESeq2 ------------------------------------------------------------------
@@ -556,10 +576,17 @@ modern_de_de_stage <- function(ctx, design_state) {
       effect_label, edger_ql_version, norm_fn))
   }
 
+  analysis_method <- if (!is.null(design_state$analysis_method)) {
+    design_state$analysis_method
+  } else if (isTRUE(two_sample_mode)) {
+    "two_sample_log2fc_only"
+  } else {
+    "deseq2/limma"
+  }
   status <- if (isTRUE(two_sample_mode)) {
     if ("de_log2fc_only.tsv" %in% produced) "ok (two-sample log2FC-only)" else "skipped (two-sample log2FC-only)"
   } else if (length(produced)) {
-    "ok"
+    if (!is.null(correlation_info)) "ok (correlation mode)" else "ok"
   } else {
     "skipped (no DE features requested)"
   }
@@ -569,6 +596,9 @@ modern_de_de_stage <- function(ctx, design_state) {
     model = model,
     slug = slug,
     features = features,
+    analysis_method = analysis_method,
+    analysis_mode = if (!is.null(correlation_info)) "correlation" else "de",
+    correlation = correlation_info,
     produced = unique(produced),
     de_methods_run = names(de_results_store),
     deseq2_coef_name = deseq2_coef_name,
@@ -588,28 +618,35 @@ modern_de_de_stage <- function(ctx, design_state) {
     status = status
   )
   modern_de_save_state(ctx$state_dir, "de", de_state)
+  de_extra <- list(
+    features = as.list(features),
+    de_methods_run = as.list(de_state$de_methods_run),
+    effect_description = effect_description,
+    deseq2_coefficient = if (!is.null(deseq2_coef_name)) deseq2_coef_name else NA_character_,
+    deseq2_contrast = if (!is.null(deseq2_contrast_used)) as.list(deseq2_contrast_used) else NA_character_,
+    deseq2_output_file = if (!is.null(deseq2_output_file)) deseq2_output_file else NA_character_,
+    deseq2_shrinkage = if (!is.null(deseq2_shrinkage)) deseq2_shrinkage else NA_character_,
+    limma_normalization = if (!is.null(limma_normalization)) limma_normalization else NA_character_,
+    software_versions = software_versions,
+    edger_ql = if (!is.null(edger_ql_info)) edger_ql_info else NA_character_,
+    edger_ql_version = if (!is.null(edger_ql_version)) edger_ql_version else NA_character_,
+    edger_ql_output_file = if (!is.null(edger_ql_output_file)) edger_ql_output_file else NA_character_,
+    edger_ql_effect = if (!is.null(edger_ql_effect)) edger_ql_effect else NA_character_,
+    edger_ql_coefficient = if (!is.null(edger_ql_coefficient)) edger_ql_coefficient else NA_character_,
+    edger_ql_contrast = if (!is.null(edger_ql_contrast)) edger_ql_contrast else NA_character_,
+    two_sample_groups = if (!is.null(two_sample_groups)) two_sample_groups else NA_character_
+  )
+  if (!is.null(correlation_info)) {
+    de_extra$method <- correlation_info$method_key
+    de_extra$analysis_mode <- "correlation"
+    de_extra$correlation <- correlation_info
+    de_extra$correlation_output_file <- "de_correlation.tsv"
+  }
   modern_de_write_stage_manifest(
     out_dir, "de", model, slug,
     files = de_state$produced,
     status = status,
-    extra = list(
-      features = as.list(features),
-      de_methods_run = as.list(de_state$de_methods_run),
-      effect_description = effect_description,
-      deseq2_coefficient = if (!is.null(deseq2_coef_name)) deseq2_coef_name else NA_character_,
-      deseq2_contrast = if (!is.null(deseq2_contrast_used)) as.list(deseq2_contrast_used) else NA_character_,
-      deseq2_output_file = if (!is.null(deseq2_output_file)) deseq2_output_file else NA_character_,
-      deseq2_shrinkage = if (!is.null(deseq2_shrinkage)) deseq2_shrinkage else NA_character_,
-      limma_normalization = if (!is.null(limma_normalization)) limma_normalization else NA_character_,
-      software_versions = software_versions,
-      edger_ql = if (!is.null(edger_ql_info)) edger_ql_info else NA_character_,
-      edger_ql_version = if (!is.null(edger_ql_version)) edger_ql_version else NA_character_,
-      edger_ql_output_file = if (!is.null(edger_ql_output_file)) edger_ql_output_file else NA_character_,
-      edger_ql_effect = if (!is.null(edger_ql_effect)) edger_ql_effect else NA_character_,
-      edger_ql_coefficient = if (!is.null(edger_ql_coefficient)) edger_ql_coefficient else NA_character_,
-      edger_ql_contrast = if (!is.null(edger_ql_contrast)) edger_ql_contrast else NA_character_,
-      two_sample_groups = if (!is.null(two_sample_groups)) two_sample_groups else NA_character_
-    )
+    extra = de_extra
   )
   de_state
 }

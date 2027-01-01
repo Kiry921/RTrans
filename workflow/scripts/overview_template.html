@@ -985,7 +985,9 @@ details summary { cursor: pointer; }
     var rows = (DATA.models || []).map(function (m) {
       var statusText = m.model_class === "descriptive"
         ? (m.descriptive_note || m.status_detail || m.status)
-        : (m.status_detail || m.status || "");
+        : (m.model_class === "correlation"
+          ? (m.correlation_note || m.status_detail || m.status)
+          : (m.status_detail || m.status || ""));
       var report = "—";
       if (m.report_href) {
         report = relLinkOrText(m.report_href, "__TJ_seg.s385__");

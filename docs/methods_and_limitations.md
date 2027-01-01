@@ -149,6 +149,26 @@ organism).
   not independent validation. The legacy `de` path (edgeR QLF) remains tied to
   legacy organisms and is not interchangeable validation of `modern_de`.
 
+### Correlation main-test mode (`modern_de.correlation`, issue #88, opt-in)
+
+`modern_de` can run a correlation-based main test for a validated numeric
+predictor: `spearman`, `pearson` or `log_pearson`
+(`log2(CPM + pseudo_count)` vs
+`log2(predictor * main_component_ratio + main_component_additive)`).  Missing
+values are handled listwise per gene with the used `n` recorded (no
+imputation); constant/insufficient genes get explicit status/NA; BH FDR is
+computed across finite p-values.  Precomputed correlation tables are accepted
+only with the strict schema `gene_id`, `r`, `p` plus optional `n`, `method`;
+their SHA-256 and method are recorded and padj is recomputed by BH.
+`de_correlation.tsv` reports `corr_r`, `p_value`, `padj`, `n`, `method` and
+correlation-specific metadata; `r` is **never** labeled or compared as
+log2FC (de_comparison/cross_model/enrichplot/gene_lookup/overview show
+correlation fields or explicit not-applicable states).  Interpretation limits:
+correlation is not causation, continuous predictor/linearity/outlier
+assumptions apply to Pearson/log-Pearson, Spearman ties use average ranks,
+missing data reduce per-gene n, and multiple testing covers tested genes only
+(see [correlation_test_mode.md](correlation_test_mode.md)).
+
 ## QC and design diagnostics (`qc`)
 
 **Status:** implemented (default `steps.qc: true`; advisory).

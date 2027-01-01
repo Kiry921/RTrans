@@ -47,6 +47,26 @@ active inferential methods (`deseq2_apeglm`, `limma_voom`, `limma_trend`,
 Multi-method consensus uses all usable inferential methods resolved from the
 active `modern_de.manifest.json` (see [consensus_de.md](consensus_de.md)).
 
+### Correlation test methods (issue #88)
+
+Correlation tests live in a separate top-level `correlation_methods` mapping
+(`correlation_spearman`, `correlation_pearson`, `correlation_log_pearson`)
+because their effect is a correlation coefficient `corr_r` (units
+`correlation_r`), not a log2 fold change; they are deliberately excluded from
+`methods`, `inferential_keys()` and `descriptive_keys()`.  Each entry records
+`output_file: de_correlation.tsv`, `effect_column: corr_r`,
+`pvalue_column: p_value`, `padj_column: padj`, `n_column: n`,
+`method_column: method`, `ci_method: not_applicable` (no LFC interval) and
+provenance.  Python accessors: `correlation_method_specs()`,
+`correlation_method_keys()`, `correlation_key_for_variant()`,
+`is_correlation_key()`, `get_correlation_method()`.  R accessors:
+`de_registry_correlation_methods()`, `de_registry_correlation_keys()`,
+`de_registry_is_correlation_key()`,
+`de_registry_correlation_key_for_variant()`,
+`de_registry_correlation_spec()`.  Consumers detect correlation models by
+manifest `method`/registry key and show correlation-specific fields or an
+explicit not-applicable state (see [correlation_test_mode.md](correlation_test_mode.md)).
+
 `edger_ql` (implemented by issue #73): output `de_edger_ql.tsv`, effect `logFC`
 (log2), `padj`, statistic `F` (label `F`), label `edgeR QL F-test`, edgeR
 quasi-likelihood GLM F-test on TMM-normalized counts with empirical Bayes

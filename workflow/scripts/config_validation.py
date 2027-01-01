@@ -716,6 +716,23 @@ def _validate_merged_models_config(config):
     return errors
 
 
+def _validate_modern_de_correlation_config(config, root):
+    """Validate opt-in modern_de correlation mode (issue #88).
+
+    Runs independently of jsonschema so the fallback path rejects non-numeric
+    or constant predictors, insufficient complete samples, invalid log-Pearson
+    options and precomputed-table schema/checksum mismatches.
+    """
+    errors = []
+    try:
+        from correlation_config import validate_correlation_config
+    except Exception as exc:  # pragma: no cover - import failure path
+        return [f"cannot validate correlation configuration: {exc}"]
+    corr_errors, _ = validate_correlation_config(config, root)
+    errors.extend(corr_errors)
+    return errors
+
+
 def _validate_de_excel_config(config):
     """Validate optional `de_excel:` options and steps.de_excel (issue #27).
 
@@ -4181,6 +4198,12 @@ def validate_workflow_config(
     checks.append({
         "name": "gene_lookup_config",
         "status": "failed" if len(errors) > gl_before else "passed",
+    })
+    corr_before = len(errors)
+    errors.extend(_validate_modern_de_correlation_config(config, root))
+    checks.append({
+        "name": "modern_de_correlation_config",
+        "status": "failed" if len(errors) > corr_before else "passed",
     })
 
     de_before = len(errors)

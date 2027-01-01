@@ -350,6 +350,21 @@ python bin/check_config.py examples/metadata/survival_right_censored/config.yaml
 python -m snakemake -n --configfile examples/metadata/paired/config.yaml --cores 1
 ```
 
+### Correlation main-test mode (`modern_de.correlation`, opt-in)
+
+For continuous/ranked phenotypes, `modern_de.correlation` enables an opt-in
+`spearman`, `pearson` or `log_pearson` main test against a validated numeric
+sample-table predictor with explicit `missing_policy: listwise`, `min_n`, BH
+FDR and optional `log_pearson` pseudo-count/main-component additive/ratio
+options.  Precomputed correlation TSVs require the strict `gene_id`, `r`, `p`
+(+ optional `n`, `method`) schema; source hash/method are recorded.  Results
+are written to `de_correlation.tsv` (`corr_r`, `p_value`, `padj`, `n`,
+`method`) and never treated as log2FC.  See
+[docs/correlation_test_mode.md](correlation_test_mode.md) for the full config
+example, manifest fields, downstream behavior and interpretation limits
+(correlation is not causation; continuous-predictor/linearity assumptions;
+ties/missing data).
+
 ### Paired and repeated-measures (`paired:`)
 
 ```yaml

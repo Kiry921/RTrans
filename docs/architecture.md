@@ -165,8 +165,15 @@ docs/                             эта документация
   2026.1), ранжирование по t-статистике limma-voom (или DESeq2 stat);
 - `ssgsea_<collection>.tsv`, `gsva_<collection>.tsv` — оценки GSVA 2.x
   (`ssgseaParam`, `gsvaParam`) по MSigDB;
+- `de_correlation.tsv` — opt-in correlation main test (`corr_r`, `p_value`,
+  `padj`, `n`, `method`; issue #88), только при `modern_de.correlation` /
+  `models[].correlation`; `r` никогда не маркируется как log2FC. Downstream
+  (`de_comparison`, `gene_lookup`, `overview`, `cross_model`, `enrichplot`)
+  показывает correlation-поля или явный not-applicable статус; детали —
+  [correlation_test_mode.md](correlation_test_mode.md);
 - `plots/volcano_<method>.{png,pdf}`, `plots/ma_<method>.{png,pdf}`;
-- `modern_de.manifest.json`.
+- `modern_de.manifest.json` (correlation-режим добавляет `analysis_mode`,
+  `correlation_output_file` и блок `correlation` с параметрами/provenance).
 
 Включение/набор анализов — в `config.yaml`:
 
@@ -174,6 +181,13 @@ docs/                             эта документация
 modern_de:
   features: [deseq2, limma_voom, limma_trend, fgsea, ssgsea, gsva, plots]
   gene_sets: [H]
+  # correlation:            # opt-in correlation main test (issue #88)
+  #   enabled: true
+  #   method: spearman      # spearman | pearson | log_pearson
+  #   predictor: time_hours # validated numeric predictor
+  #   missing_policy: listwise
+  #   min_n: 3
+  #   padj_method: BH
 ```
 
 ### 4.2 WGCNA (правило `wgcna`, цель `wgcna_all`)

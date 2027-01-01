@@ -21,6 +21,220 @@
       "edger_ql"
     ]
   },
+  "correlation_methods": {
+    "correlation_spearman": {
+      "key": "correlation_spearman",
+      "variant": "spearman",
+      "feature": "correlation",
+      "run_token": "correlation",
+      "family": "correlation",
+      "method_class": "correlation",
+      "output_file": "de_correlation.tsv",
+      "label": "Spearman correlation test",
+      "inferential": true,
+      "descriptive": false,
+      "implemented": true,
+      "priority": null,
+      "primary_candidate": false,
+      "is_shrunken": false,
+      "correlation": true,
+      "effect_units": "correlation_r",
+      "effect_column": "corr_r",
+      "effect_columns": [
+        "corr_r"
+      ],
+      "threshold_effect_column": null,
+      "threshold_effect_fallback": "corr_r",
+      "padj_column": "padj",
+      "padj_columns": [
+        "padj"
+      ],
+      "stat_column": "corr_r",
+      "stat_label": "r",
+      "stat_columns": [
+        "corr_r"
+      ],
+      "pvalue_column": "p_value",
+      "se_column": null,
+      "logcpm_column": null,
+      "n_column": "n",
+      "method_column": "method",
+      "ci_supported": false,
+      "ci_method": "not_applicable",
+      "ci_formula": null,
+      "ci_reason": "correlation coefficient r is not a log2 fold change; no LFC/CI is reported or invented",
+      "estimate_type": "Spearman rank correlation r",
+      "estimate_display": "Spearman r",
+      "effect_estimator": "Spearman r",
+      "estimate_label": "Spearman r",
+      "shrinkage": {
+        "applied": "not_applicable",
+        "method": "none",
+        "affects_effect_column_only": false,
+        "policy": "correlation mode reports r (corr_r), p_value, BH padj and listwise n; no log2 fold change or shrinkage is computed"
+      },
+      "estimator_semantics": "Spearman rank correlation between gene expression (CPM or log2(CPM+pseudo_count) for log_pearson) and numeric predictor using stats::cor.test with average ranks for ties; BH FDR across tested genes.",
+      "sheet_name": "Correlation_Spearman",
+      "provenance": {
+        "package": "RTrans",
+        "companion_packages": [
+          "stats"
+        ],
+        "implementation": "workflow/scripts/modern_de_correlation_impl.R",
+        "manifest_fields": [
+          "method",
+          "analysis_mode",
+          "correlation"
+        ],
+        "citation_keys": [],
+        "methods_doc": "docs/correlation_test_mode.md",
+        "issue": "#88"
+      }
+    },
+    "correlation_pearson": {
+      "key": "correlation_pearson",
+      "variant": "pearson",
+      "feature": "correlation",
+      "run_token": "correlation",
+      "family": "correlation",
+      "method_class": "correlation",
+      "output_file": "de_correlation.tsv",
+      "label": "Pearson correlation test",
+      "inferential": true,
+      "descriptive": false,
+      "implemented": true,
+      "priority": null,
+      "primary_candidate": false,
+      "is_shrunken": false,
+      "correlation": true,
+      "effect_units": "correlation_r",
+      "effect_column": "corr_r",
+      "effect_columns": [
+        "corr_r"
+      ],
+      "threshold_effect_column": null,
+      "threshold_effect_fallback": "corr_r",
+      "padj_column": "padj",
+      "padj_columns": [
+        "padj"
+      ],
+      "stat_column": "corr_r",
+      "stat_label": "r",
+      "stat_columns": [
+        "corr_r"
+      ],
+      "pvalue_column": "p_value",
+      "se_column": null,
+      "logcpm_column": null,
+      "n_column": "n",
+      "method_column": "method",
+      "ci_supported": false,
+      "ci_method": "not_applicable",
+      "ci_formula": null,
+      "ci_reason": "correlation coefficient r is not a log2 fold change; no LFC/CI is reported or invented",
+      "estimate_type": "Pearson correlation r",
+      "estimate_display": "Pearson r",
+      "effect_estimator": "Pearson r",
+      "estimate_label": "Pearson r",
+      "shrinkage": {
+        "applied": "not_applicable",
+        "method": "none",
+        "affects_effect_column_only": false,
+        "policy": "correlation mode reports r (corr_r), p_value, BH padj and listwise n; no log2 fold change or shrinkage is computed"
+      },
+      "estimator_semantics": "Pearson correlation between gene expression (CPM or log2(CPM+pseudo_count) for log_pearson) and numeric predictor using stats::cor.test; BH FDR across tested genes.",
+      "sheet_name": "Correlation_Pearson",
+      "provenance": {
+        "package": "RTrans",
+        "companion_packages": [
+          "stats"
+        ],
+        "implementation": "workflow/scripts/modern_de_correlation_impl.R",
+        "manifest_fields": [
+          "method",
+          "analysis_mode",
+          "correlation"
+        ],
+        "citation_keys": [],
+        "methods_doc": "docs/correlation_test_mode.md",
+        "issue": "#88"
+      }
+    },
+    "correlation_log_pearson": {
+      "key": "correlation_log_pearson",
+      "variant": "log_pearson",
+      "feature": "correlation",
+      "run_token": "correlation",
+      "family": "correlation",
+      "method_class": "correlation",
+      "output_file": "de_correlation.tsv",
+      "label": "log-Pearson correlation test",
+      "inferential": true,
+      "descriptive": false,
+      "implemented": true,
+      "priority": null,
+      "primary_candidate": false,
+      "is_shrunken": false,
+      "correlation": true,
+      "effect_units": "correlation_r",
+      "effect_column": "corr_r",
+      "effect_columns": [
+        "corr_r"
+      ],
+      "threshold_effect_column": null,
+      "threshold_effect_fallback": "corr_r",
+      "padj_column": "padj",
+      "padj_columns": [
+        "padj"
+      ],
+      "stat_column": "corr_r",
+      "stat_label": "r",
+      "stat_columns": [
+        "corr_r"
+      ],
+      "pvalue_column": "p_value",
+      "se_column": null,
+      "logcpm_column": null,
+      "n_column": "n",
+      "method_column": "method",
+      "ci_supported": false,
+      "ci_method": "not_applicable",
+      "ci_formula": null,
+      "ci_reason": "correlation coefficient r is not a log2 fold change; no LFC/CI is reported or invented",
+      "estimate_type": "log-Pearson correlation r",
+      "estimate_display": "log-Pearson r",
+      "effect_estimator": "log-Pearson r",
+      "estimate_label": "log-Pearson r",
+      "shrinkage": {
+        "applied": "not_applicable",
+        "method": "none",
+        "affects_effect_column_only": false,
+        "policy": "correlation mode reports r (corr_r), p_value, BH padj and listwise n; no log2 fold change or shrinkage is computed"
+      },
+      "estimator_semantics": "Pearson correlation between log2(CPM + pseudo_count) and log2(predictor * main_component_ratio + main_component_additive) using stats::cor.test; BH FDR across tested genes; all options are recorded in the manifest.",
+      "sheet_name": "Correlation_LogPearson",
+      "provenance": {
+        "package": "RTrans",
+        "companion_packages": [
+          "stats"
+        ],
+        "implementation": "workflow/scripts/modern_de_correlation_impl.R",
+        "manifest_fields": [
+          "method",
+          "analysis_mode",
+          "correlation"
+        ],
+        "citation_keys": [],
+        "methods_doc": "docs/correlation_test_mode.md",
+        "issue": "#88"
+      },
+      "options": [
+        "pseudo_count",
+        "main_component_additive",
+        "main_component_ratio"
+      ]
+    }
+  },
   "methods": {
     "deseq2_apeglm": {
       "key": "deseq2_apeglm",

@@ -72,7 +72,9 @@ from i18n import (  # noqa: E402
 )
 from report_redaction import RedactionContext  # noqa: E402
 from de_method_registry import (  # noqa: E402
+    correlation_method_specs as _de_correlation_method_specs,
     descriptive_keys,
+    is_correlation_key as _de_is_correlation_key,
     label_for as _de_method_label,
     priority_map as _de_method_priority_map,
 )
@@ -525,11 +527,14 @@ def _blank_model(slug, name, manifest_path_rel=None):
         "n_genes_inferential_de": 0,
         "n_significant_genes": 0,
         "n_descriptive_genes": 0,
+        "n_correlation_genes": 0,
         "comparability_status": None,
         "cross_model_model_class": None,
         "report_href": None,
         "report_status": None,
         "descriptive_note": None,
+        "correlation_note": None,
+        "correlation": None,
     }
 
 
@@ -549,6 +554,8 @@ def _empty_gene_data():
         "model_significant_genes": {},
         "descriptive_rows_by_model": {},
         "descriptive_genes_by_model": {},
+        "correlation_rows_by_model": {},
+        "correlation_genes_by_model": {},
         "agreement_rows": [],
         "agreement_fields": [],
         "consensus": {},
@@ -1133,6 +1140,22 @@ class OverviewBuilder:
                 model["descriptive_note"] = (
                     f"Descriptive two-sample model ({_DESCRIPTIVE_METHOD_KEY}): log2FC only, "
                     "no p-values/significance; excluded from inferential findings."
+                )
+            elif method and _de_is_correlation_key(method):
+                corr_spec = _de_correlation_method_specs().get(method, {})
+                model["model_class"] = "correlation"
+                model["method_key"] = method
+                model["method_label"] = (
+                    _clean(corr_spec.get("label")) or f"Correlation test ({method})"
+                )
+                model["correlation"] = (
+                    manifest.get("correlation")
+                    if isinstance(manifest.get("correlation"), dict) else None
+                )
+                model["correlation_note"] = (
+                    f"Correlation main-test model ({method}): reports corr_r (r), p_value and "
+                    "BH padj, not log2FC; excluded from log2FC inferential findings and "
+                    "LFC-oriented comparisons."
                 )
             elif method == "deseq2/limma":
                 model["model_class"] = "inferential"
@@ -1943,7 +1966,9 @@ class OverviewBuilder:
             model = self.models_by_slug.get(slug)
             meta_class = model.get("model_class") if model else "unknown"
             row_class = (_clean(row.get("model_class")) or "").lower()
-            if row_class == "descriptive" or meta_class == "descriptive":
+            if row_class == "correlation" or meta_class == "correlation":
+                cls = "correlation"
+            elif row_class == "descriptive" or meta_class == "descriptive":
                 cls = "descriptive"
             elif row_class == "inferential" or meta_class == "inferential":
                 cls = "inferential"
@@ -1967,6 +1992,8 @@ class OverviewBuilder:
             sig_status = _clean(row.get("significance_status"))
             if cls == "descriptive" and not sig_status:
                 sig_status = "not applicable (descriptive two-sample; no p-values)"
+            if cls == "correlation":
+                sig_status = sig_status or "not applicable (correlation r is not log2FC)"
             padj_thr = self.options["padj_threshold"]
             lfc_thr = self.options["lfc_threshold"]
             significant = bool(
@@ -1993,11 +2020,21 @@ class OverviewBuilder:
                 "source_file": _clean(row.get("source_file")),
                 "effect_column": _clean(row.get("effect_column")),
                 "reason": _clean(row.get("reason")),
+                "correlation_r": _num(row.get("correlation_r")),
+                "correlation_p_value": _num(row.get("correlation_p_value")),
+                "correlation_padj": _num(row.get("correlation_padj")),
+                "correlation_n": _num(row.get("correlation_n")),
+                "correlation_method": _clean(row.get("correlation_method")),
             }
             gd["de_genes"].add(gid)
             gd["universe_de"].add(gid)
             gd["model_de_genes"].setdefault(slug, set()).add(gid)
-            if cls == "inferential":
+            if cls == "correlation":
+                gd["correlation_rows_by_model"][slug] = (
+                    gd["correlation_rows_by_model"].get(slug, 0) + 1
+                )
+                gd["correlation_genes_by_model"].setdefault(slug, set()).add(gid)
+            elif cls == "inferential":
                 gd["model_inferential_genes"].setdefault(slug, set()).add(gid)
                 bucket = raw_methods.setdefault(gid, {}).setdefault(slug, {})
                 if method_key in bucket:
@@ -2314,6 +2351,7 @@ class OverviewBuilder:
             if model.get("model_class") in ("unavailable", "unknown") and cls in (
                 "inferential",
                 "descriptive",
+                "correlation",
             ):
                 model["model_class"] = cls
                 model["model_class_source"] = "gene_lookup.gene_de.tsv"
@@ -2324,9 +2362,19 @@ class OverviewBuilder:
                         f"Descriptive two-sample model ({_DESCRIPTIVE_METHOD_KEY}): log2FC only, "
                         "no p-values/significance; excluded from inferential findings."
                     )
+                if cls == "correlation":
+                    model["method_key"] = method_key
+                    model["method_label"] = method_label or method_key
+                    model["correlation_note"] = (
+                        f"Correlation main-test model ({method_key or 'correlation'}): reports r "
+                        "(corr_r), p_value and BH padj, not log2FC; excluded from log2FC "
+                        "inferential findings and LFC-oriented comparisons."
+                    )
             return
         model = _blank_model(slug, name or slug)
-        model["model_class"] = cls if cls in ("inferential", "descriptive") else "unavailable"
+        model["model_class"] = (
+            cls if cls in ("inferential", "descriptive", "correlation") else "unavailable"
+        )
         model["model_class_source"] = "gene_lookup.gene_de.tsv"
         model["manifest_status"] = "not_checked"
         model["status"] = "derived"
@@ -2339,6 +2387,12 @@ class OverviewBuilder:
             model["descriptive_note"] = (
                 f"Descriptive two-sample model ({_DESCRIPTIVE_METHOD_KEY}): log2FC only, "
                 "no p-values/significance; excluded from inferential findings."
+            )
+        if model["model_class"] == "correlation":
+            model["correlation_note"] = (
+                f"Correlation main-test model ({method_key or 'correlation'}): reports r "
+                "(corr_r), p_value and BH padj, not log2FC; excluded from log2FC "
+                "inferential findings and LFC-oriented comparisons."
             )
         self.models.append(model)
         self.models_by_slug[slug] = model
@@ -2356,6 +2410,9 @@ class OverviewBuilder:
             model["n_genes_inferential_de"] = len(gd["model_inferential_genes"].get(slug, set()))
             model["n_significant_genes"] = len(gd["model_significant_genes"].get(slug, set()))
             model["n_descriptive_genes"] = len(gd["descriptive_genes_by_model"].get(slug, set()))
+            model["n_correlation_genes"] = len(
+                gd["correlation_genes_by_model"].get(slug, set())
+            )
 
     def _maybe_fallback_genes(self):
         gd = self.gene_data

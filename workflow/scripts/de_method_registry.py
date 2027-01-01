@@ -156,6 +156,14 @@ def primary_keys() -> list[str]:
     return inferential_keys(primary_only=True)
 
 
+def correlation_file_table() -> dict[str, str]:
+    return {
+        str(spec.get("output_file")): key
+        for key, spec in correlation_method_specs().items()
+        if spec.get("output_file")
+    }
+
+
 def consumer_method_keys(consumer: str) -> list[str]:
     """Return the registry-defined method subset for a consumer/output contract."""
     reg = load_registry()
@@ -170,6 +178,59 @@ def consumer_method_keys(consumer: str) -> list[str]:
             f"DE method registry consumer subset {consumer!r} references unknown method(s): {missing}"
         )
     return [str(k) for k in keys]
+
+
+def correlation_method_specs() -> dict[str, dict[str, Any]]:
+    """Return correlation-test method metadata keyed by canonical method key.
+
+    Correlation methods are kept in a dedicated registry section because their
+    effect is a correlation coefficient r (``corr_r``), not a log2 fold change;
+    they must never be mixed into the log2FC-oriented ``methods`` list.
+    """
+    reg = load_registry()
+    methods = reg.get("correlation_methods")
+    if not isinstance(methods, dict):
+        return {}
+    for key, spec in methods.items():
+        if not isinstance(spec, dict):
+            raise ValueError(f"DE method registry correlation entry {key!r} is not an object")
+        if spec.get("key") != key:
+            raise ValueError(
+                "DE method registry correlation entry key mismatch: "
+                f"mapping key {key!r}, key field {spec.get('key')!r}"
+            )
+    return methods
+
+
+def correlation_method_keys() -> list[str]:
+    return list(correlation_method_specs().keys())
+
+
+def correlation_key_for_variant(variant: str) -> str:
+    variant = str(variant or "").strip().lower()
+    for key, spec in correlation_method_specs().items():
+        if str(spec.get("variant") or "").lower() == variant:
+            return key
+    raise KeyError(f"Unknown correlation method variant {variant!r} (see {REGISTRY_FILENAME})")
+
+
+def correlation_variant_for_key(key: str) -> str | None:
+    spec = correlation_method_specs().get(str(key or ""))
+    if not spec:
+        return None
+    variant = spec.get("variant")
+    return str(variant) if variant is not None else None
+
+
+def is_correlation_key(key: str) -> bool:
+    return str(key or "") in correlation_method_specs()
+
+
+def get_correlation_method(key: str) -> dict[str, Any]:
+    spec = correlation_method_specs().get(str(key or ""))
+    if spec is None:
+        raise KeyError(f"Unknown correlation method key {key!r} (see {REGISTRY_FILENAME})")
+    return spec
 
 
 def method_for_run_token(token: str) -> dict[str, Any] | None:
@@ -261,6 +322,21 @@ def registry_snapshot() -> dict[str, Any]:
         "schema_version": reg.get("schema_version"),
         "registry_kind": reg.get("registry_kind"),
         "priority_policy": reg.get("priority_policy"),
+        "correlation_methods": {
+            key: {
+                "key": spec.get("key"),
+                "variant": spec.get("variant"),
+                "output_file": spec.get("output_file"),
+                "label": spec.get("label"),
+                "effect_column": spec.get("effect_column"),
+                "pvalue_column": spec.get("pvalue_column"),
+                "padj_column": spec.get("padj_column"),
+                "n_column": spec.get("n_column"),
+                "method_column": spec.get("method_column"),
+                "provenance": spec.get("provenance"),
+            }
+            for key, spec in correlation_method_specs().items()
+        },
         "methods": {
             key: {
                 "key": spec.get("key"),

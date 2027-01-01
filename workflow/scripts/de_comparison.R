@@ -83,6 +83,14 @@ dc_registry_na <- function(x) {
 
 DC_INFERENTIAL_KEYS <- de_registry_inferential_keys()
 DC_DESCRIPTIVE_KEY <- de_registry_descriptive_key()
+DC_CORRELATION_KEYS <- de_registry_correlation_keys()
+DC_CORRELATION_METHOD_KEYS <- DC_CORRELATION_KEYS
+dc_correlation_spec <- function(key) {
+  de_registry_correlation_spec(key, required = FALSE)
+}
+dc_is_correlation_key <- function(key) {
+  is.character(key) && length(key) == 1L && !is.na(key) && key %in% DC_CORRELATION_KEYS
+}
 DC_DESEQ2_KEYS <- Filter(function(k) identical(de_registry_field(k, "family"), "deseq2"),
                          DC_INFERENTIAL_KEYS)
 DC_APEGLM_KEY <- if ("deseq2_apeglm" %in% DC_DESEQ2_KEYS) "deseq2_apeglm" else DC_DESEQ2_KEYS[[1]]
@@ -423,6 +431,41 @@ dc_resolve_methods <- function(manifest, modern_dir) {
                    st, rsn, threshold_lfc_column = dspec$threshold_lfc_column)))
   }
 
+  if (!is.null(m_method) && dc_is_correlation_key(m_method)) {
+    cspec <- dc_correlation_spec(m_method)
+    fn <- as.character(cspec$output_file)[1]
+    if (!(fn %in% declared)) {
+      st <- "missing"
+      rsn <- sprintf(paste0(
+        "correlation main-test mode (%s): %s is not declared in the modern_de manifest; ",
+        "log2FC method comparison is not applicable"), m_method, fn)
+    } else if (!file_present(fn)) {
+      st <- "missing"
+      rsn <- sprintf(paste0(
+        "correlation main-test mode (%s): declared %s is missing on disk; ",
+        "log2FC method comparison is not applicable"), m_method, fn)
+    } else {
+      st <- "skipped"
+      rsn <- sprintf(paste0(
+        "correlation main-test mode (%s): reports corr_r (r), p_value and BH padj ",
+        "rather than log2FC; LFC method comparison/sign/consensus is explicitly ",
+        "not applicable (r is never treated as log2FC)"), m_method)
+    }
+    return(list(mk(
+      as.character(cspec$key)[1],
+      as.character(cspec$label)[1],
+      "correlation",
+      as.character(cspec$estimate_type)[1],
+      FALSE,
+      fn,
+      NA_character_,
+      as.character(cspec$padj_column)[1],
+      as.character(cspec$stat_column)[1],
+      st, rsn,
+      threshold_lfc_column = NA_character_
+    )))
+  }
+
   out <- list()
 
   # ---- DESeq2 (active table: apeglm-shrunken or MLE fallback) -------------
@@ -577,6 +620,13 @@ dc_direction_info <- function(manifest) {
   if (!is.null(method) && identical(method, DC_DESCRIPTIVE_KEY)) {
     base$status <- "skipped"
     base$reason <- "descriptive two-sample log2FC-only mode; no inferential method comparison"
+    return(base)
+  }
+  if (!is.null(method) && dc_is_correlation_key(method)) {
+    base$status <- "skipped"
+    base$reason <- paste0(
+      "correlation main-test mode (", method, "): reports r/padj, not log2FC; ",
+      "direction/LFC method comparison is not applicable")
     return(base)
   }
   if (is.null(method)) {
@@ -1264,9 +1314,15 @@ dc_compute_consensus <- function(methods, prepared, direction, thresholds,
     identical(as.character(m$key), DC_DESCRIPTIVE_KEY) ||
       identical(as.character(m$family), "descriptive")
   }, logical(1)))
+  is_correlation <- any(vapply(methods, function(m) {
+    dc_is_correlation_key(as.character(m$key)) ||
+      identical(as.character(m$family), "correlation")
+  }, logical(1)))
   cand <- Filter(function(m) {
     !identical(as.character(m$key), DC_DESCRIPTIVE_KEY) &&
-      !identical(as.character(m$family), "descriptive")
+      !identical(as.character(m$family), "descriptive") &&
+      !dc_is_correlation_key(as.character(m$key)) &&
+      !identical(as.character(m$family), "correlation")
   }, methods)
   candidate_keys <- vapply(cand, function(m) as.character(m$key), character(1))
   method_by_key <- stats::setNames(cand, candidate_keys)
@@ -1283,6 +1339,12 @@ dc_compute_consensus <- function(methods, prepared, direction, thresholds,
     reason <- paste0(
       "descriptive two-sample log2FC-only mode (no inferential p-values); ",
       "inferential consensus not applicable"
+    )
+  } else if (is_correlation) {
+    status <- "not_applicable"
+    reason <- paste0(
+      "correlation main-test mode (reports corr_r/p_value/BH padj, not log2FC); ",
+      "inferential log2FC consensus not applicable"
     )
   } else if (!isTRUE(policy$enabled)) {
     status <- "disabled"

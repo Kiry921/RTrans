@@ -489,6 +489,17 @@ for (mk in setdiff(de_registry_inferential_keys(),
   if (!is.null(dd)) de_other[[mk]] <- list(spec = sp, data = dd)
 }
 de_lfc <- read_modern(de_registry_output_file(de_registry_descriptive_key()))
+modern_corr_key <- if (!is.null(modern_manifest) && !is.null(modern_manifest$method)) {
+  v <- as.character(unlist(modern_manifest$method, use.names = FALSE))
+  if (length(v) == 1L) v else ""
+} else ""
+modern_corr_spec <- if (nzchar(modern_corr_key) &&
+                          de_registry_is_correlation_key(modern_corr_key)) {
+  de_registry_correlation_spec(modern_corr_key, required = FALSE)
+} else NULL
+de_corr <- if (!is.null(modern_corr_spec)) {
+  read_modern(as.character(modern_corr_spec$output_file)[1])
+} else NULL
 
 if (!is.null(deseq_shrink) && !isTRUE(deseq_shrink$applied)) {
   cat(sprintf("\n**DESeq2 LFC shrinkage:** requested `%s`, actual `%s` (%s). Fallback reason: %s\n\n",
@@ -538,6 +549,21 @@ if (!is.null(de_deseq)) {
 if (!is.null(de_lfc)) {
   cat(rtrans_t("qmd.m31", locale = locale))
   show_table(de_lfc, c("gene_id", "symbol", "baseMean", "log2FoldChange"), n = 15)
+}
+if (!is.null(de_corr) && nrow(de_corr)) {
+  corr_label <- as.character(modern_corr_spec$label)[1]
+  corr_padj_n <- if ("padj" %in% names(de_corr)) sum(de_corr$padj < 0.05, na.rm = TRUE) else NA_integer_
+  cat(sprintf(paste0("\n**Correlation main test (%s):** `corr_r` (r), `p_value`, BH `padj`, ",
+                     "listwise `n` and method are reported; r is a correlation coefficient, ",
+                     "not log2FC, and is excluded from log2FC-oriented comparisons/plots. ",
+                     "Correlation is not causation.\n\n"), corr_label))
+  show_table(data.frame(
+    Method = corr_label, Genes = nrow(de_corr),
+    `FDR < 0.05` = corr_padj_n,
+    `FDR < 0.05 and |log2FC| >= 1` = "not applicable (correlation r is not log2FC)",
+    Note = "corr_r / p_value / BH padj / n; correlation is not causation",
+    check.names = FALSE), caption = rtrans_t("qmd.m26", locale = locale))
+  show_table(de_corr, c("gene_id", "symbol", "corr_r", "p_value", "padj", "n", "method", "status"), n = 15)
 }
 ```
 

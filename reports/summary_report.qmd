@@ -280,6 +280,7 @@ if (!is.null(redaction_ctx) && exists("rtrans_redaction_metadata", mode = "funct
 ```{r summary-table, results='asis'}
 rows <- list()
 sig_sets <- list()
+any_corr_model <- FALSE
 for (m in models) {
   slug <- m$slug
   mi <- model_minfo(slug)
@@ -362,11 +363,35 @@ for (m in models) {
       `FDR<0.05, |log2FC|>=1` = sum(lg[[fdr_col]] < 0.05 & abs(lg[[lfc_col]]) >= 1, na.rm = TRUE),
       check.names = FALSE)
   }
+  corr_key_rep <- if (!is.null(modern_manifest) && !is.null(modern_manifest$method)) {
+    v <- as.character(unlist(modern_manifest$method, use.names = FALSE))
+    if (length(v) == 1L) v else character()
+  } else character()
+  if (length(corr_key_rep) && de_registry_is_correlation_key(corr_key_rep)) {
+    cs_rep <- de_registry_correlation_spec(corr_key_rep, required = FALSE)
+    corr_file_rep <- if (!is.null(cs_rep)) as.character(cs_rep$output_file)[1] else NA_character_
+    if (!is.na(corr_file_rep) && (corr_file_rep %in% modern_files)) {
+      cd_rep <- read_tsv_safe(file.path(modern_dir, corr_file_rep))
+      if (!is.null(cd_rep) && nrow(cd_rep)) {
+        any_corr_model <- TRUE
+        rows[[length(rows) + 1]] <- data.frame(
+          Model = m$name,
+          Method = paste0(as.character(cs_rep$label)[1],
+                          " (corr_r/p_value/BH padj; not log2FC)"),
+          Genes = nrow(cd_rep),
+          `FDR<0.05` = if ("padj" %in% names(cd_rep)) {
+            sum(cd_rep$padj < 0.05, na.rm = TRUE)
+          } else NA_integer_,
+          `FDR<0.05, |log2FC|>=1` = "not applicable (correlation r)",
+          check.names = FALSE)
+      }
+    }
+  }
   desc_file <- de_registry_output_file(de_registry_descriptive_key())
   lf <- if (desc_file %in% modern_files) {
     read_tsv_safe(file.path(modern_dir, desc_file))
   } else NULL
-  if (!any_inf_method && is.null(lg) && !is.null(lf) && nrow(lf)) {
+  if (!any_inf_method && !any_corr_model && is.null(lg) && !is.null(lf) && nrow(lf)) {
     rows[[length(rows) + 1]] <- data.frame(
       Model = m$name, Method = rtrans_t("qmd.s35", locale = locale), Genes = nrow(lf),
       `FDR<0.05` = "—", `FDR<0.05, |log2FC|>=1` = "—",

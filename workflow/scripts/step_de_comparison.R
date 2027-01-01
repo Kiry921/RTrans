@@ -308,7 +308,9 @@ consensus_manifest <- list(
   missing_method_treatment = cons$policy$missing_method_treatment,
   rank_definition = cons$policy$rank_definition,
   n_methods_candidates = length(result$methods[!vapply(result$methods, function(m) {
-    identical(as.character(m$key), DC_DESCRIPTIVE_KEY)
+    identical(as.character(m$key), DC_DESCRIPTIVE_KEY) ||
+      dc_is_correlation_key(as.character(m$key)) ||
+      identical(as.character(m$family), "correlation")
   }, logical(1))]),
   n_methods_usable = length(cons$usable_keys),
   usable_methods = as.list(cons$usable_keys),
@@ -323,7 +325,8 @@ consensus_manifest <- list(
     model_status = paste0(
       "ok = consensus evaluated per gene; disabled = de_comparison.consensus.enabled=false; ",
       "skipped = direction not verified or no usable inferential methods; ",
-      "not_applicable = descriptive two_sample_log2fc_only mode (no inferential p-values)"
+      "not_applicable = descriptive two_sample_log2fc_only mode (no p-values) ",
+      "or correlation main-test mode (r/padj, not log2FC)"
     ),
     counts_for_non_ok_status = paste0(
       "status/status_reason/policy/method counts are explicit; per-gene counts are NA ",

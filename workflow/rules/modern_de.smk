@@ -19,14 +19,18 @@
 # design/DE/gene sets and touching DE code never recomputes CPMs/design.
 
 def modern_de_de_inputs(wildcards):
-    return {
+    inputs = {
         "design_state": modern_de_stage_state(wildcards.model, "design"),
         "design_manifest": modern_de_stage_manifest(wildcards.model, "design"),
         "scripts": norm_smk_paths(script_list(
-            "step_modern_de_de.R", "modern_de_shared.R",
-            "modern_de_de_impl.R", "common.R",
+            "step_modern_de_de.R", "de_method_registry.R", "modern_de_shared.R",
+            "modern_de_de_impl.R", "modern_de_correlation_impl.R", "common.R",
         )),
     }
+    corr_pre = model_correlation_precomputed_inputs(wildcards.model)
+    if corr_pre:
+        inputs["correlation_precomputed"] = corr_pre
+    return inputs
 
 
 def modern_de_genesets_inputs(wildcards):
