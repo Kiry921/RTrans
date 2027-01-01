@@ -73,17 +73,19 @@ keep the raw-data note. Structural checks live in
 `tests/test_real_reference_run.py`.
 
 The current baseline was refreshed on the integrated workflow code
-(`b10ec21`; analytical run executed at `5073be5`, then a formatting/CI
-follow-up restored the consistent lockfile ordering with the same 588
-packages and edgeR 4.10.7 / limma 3.68.5 and re-recorded `run_manifest`;
-no analytical changes; 2026-12-31; 145/145 steps total, resumed after the
-report fix: 64/64 remaining steps in 9m56s on `eimb2-internal`; R 4.5.3,
-lockfile SHA-256 `2bf147ac...`). Previous server outputs were archived as
-`results_issue79_archive/` and `logs_issue79_archive/` (earlier archives
-remain as `results_issue42_archive/` and `logs_issue42_archive/`). The
-detailed comparison with the previous baseline (dataset/design/DE counts
-unchanged; new consensus outputs and provenance metadata; same 117 manifest
-paths) is in
+(`e58799a`, 2027-01-01; analytical run started at `f5f4d84` and resumed
+after a run_manifest warning-detail fix with no analytical changes; 145/145
+steps total, initial clean run 14m15s plus 34/34 remaining steps in 2m32s
+on `eimb2-internal`; R 4.5.3, Python 3.12.16, 588 lockfile packages /
+edgeR 4.10.7 / limma 3.68.5, lockfile SHA-256 `2bf147ac...`). Previous
+server outputs were archived as `results_issue81_archive/` and
+`logs_issue81_archive/` (earlier archives remain as
+`results_issue79_archive/`, `logs_issue79_archive/`,
+`results_issue42_archive/` and `logs_issue42_archive/`). The detailed
+comparison with the previous baseline (dataset/design/DE counts unchanged;
+new opt-in steps reported `not_configured`; run-manifest warnings 535 vs
+527; overview findings 2874 vs 2868; same 117 manifest paths and 1,375
+artifacts) is in
 [`docs/validation/real_atlant_baseline_refresh.md`](../../../docs/validation/real_atlant_baseline_refresh.md).
 
 ## Refresh policy and pre-release check

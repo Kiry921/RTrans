@@ -70,588 +70,588 @@
   "manifest_checksums": [
     {
       "path": "analysis_plan.json",
-      "sha256": "9561689df24085893e9c72c10f52c22edde7342d50f2322871a20d8b29f78ec4",
-      "size": 352518
+      "sha256": "e821fb424c23856c5426e73ab9d09f399cf2427b1e16a3f681575fdef45d2f75",
+      "size": 424639
     },
     {
       "path": "annotation_coverage/annotation_coverage.manifest.json",
-      "sha256": "20c577d95fac2234b2f0f73c2445789d05f8b40139aa564bdbcaac904182dd4b",
-      "size": 2666
+      "sha256": "24625eaeadef9d08863ca8f23fe3c8ef8e8b82ef456a467f57961049fde4c9ba",
+      "size": 2664
     },
     {
       "path": "cross_model/cross_model.manifest.json",
-      "sha256": "793a6ce1e034d9fbfc926a821bb71655601c9cec6750907fef0892fa7a8fc1d1",
+      "sha256": "b0ca944c249237e8ce3cdb6d51d38fc5b529eaf724f62c818618365f14c0a590",
       "size": 163590
     },
     {
       "path": "dashboard/dashboard.manifest.json",
-      "sha256": "85dcfeec2e2197bcbdf46c3e6c16e0972dc14f69867cade028443daeedbf3deb",
-      "size": 270840
+      "sha256": "c7f46b061ec7c7c165d84b3809417853b058bdd617fbdb6ed9bea45226c108c9",
+      "size": 318712
     },
     {
       "path": "de_excel/de_excel.manifest.json",
-      "sha256": "0e0c2952e6e55773b313e04f4b8e6cd6cb85fd74ba1cb2b8ebaef334f4f5c47c",
-      "size": 160942
+      "sha256": "7c17ed700ef0e5874a5d7353e6acf7095edef4962b3f137d46a4a4e0d15238c3",
+      "size": 352906
     },
     {
       "path": "gene_families/gene_families.manifest.json",
-      "sha256": "b496ea2d55923edb386c26b7909a2974be2f73fee52699ec639b418eba3e4636",
+      "sha256": "d2d209614c866c008f4c625e6a863d3defd49a45901a8a6eea7c7934b6d66fd3",
       "size": 1505
     },
     {
       "path": "gene_lookup/gene_lookup.manifest.json",
-      "sha256": "f0c9803891f71b9101e862b5405ee6683ea995bb213832dc110845d2e18c99d8",
-      "size": 203277
+      "sha256": "ce6edf06f98a27dc9f650b29c33773b428134cf153dae9fddac19f5b5cc10cbe",
+      "size": 203139
     },
     {
       "path": "models/drought_all_adj/de_comparison/de_comparison.manifest.json",
-      "sha256": "62de9db45a8885ef7497f47622f110d658535f87335d7b4d590a2ac3bb11ff08",
-      "size": 29571
+      "sha256": "9c5b2ac6820503ac9a83d3fa65c56fc2f5a7271da5d8dbda103aeee7f21d36a1",
+      "size": 29610
     },
     {
       "path": "models/drought_all_adj/de_excel/de_excel.manifest.json",
-      "sha256": "25f0469eb87c729f9a4dcb01d8df8269301270ec4670edf16e69da5d855097f2",
-      "size": 25308
+      "sha256": "4953abdfa6113dd023b362295a11d5237b131c1505f7257704417febb2b625df",
+      "size": 105438
     },
     {
       "path": "models/drought_all_adj/enrichplot/enrichplot.manifest.json",
-      "sha256": "8d377300ebbfb574f236921a06d0a7f298e4092afb77ff43a8fb41b2f8eb3bc7",
+      "sha256": "ee96ffd2a92dfd138f8348c3caec4efb89d1d276a4e365ca7244aa8be6f9d6b8",
       "size": 7853
     },
     {
       "path": "models/drought_all_adj/modern/modern_de.manifest.json",
-      "sha256": "54c3b145f8d4bfaa75aefaa3950dfae2bc611e7150bfe25e56d36de3b450aaf7",
-      "size": 27962
+      "sha256": "d96a33fef7e70843b6fd99ad966d76a57f6769343315130d74540227cde464df",
+      "size": 75885
     },
     {
       "path": "models/drought_all_adj/modern/stages/modern_de_de.manifest.json",
-      "sha256": "e5ee3994b41ccd2629c4f5ec83af641179a4da99b2b877f037249b3ee2502a9c",
+      "sha256": "2e3153ac4c2ed11048c24adee58aa8ada970fb27f77816b840f6e45933bbfc0e",
       "size": 2122
     },
     {
       "path": "models/drought_all_adj/modern/stages/modern_de_design.manifest.json",
-      "sha256": "3ecd885448b0aec4f5933bc77fb496006f6bdec300ad5764e747782852c9dd4d",
-      "size": 10059
+      "sha256": "0f48bf9ff9bf268eed1079156a01dd4ac24da3d895f1d41bdfc0063c3fdbd4f0",
+      "size": 57992
     },
     {
       "path": "models/drought_all_adj/modern/stages/modern_de_genesets.manifest.json",
-      "sha256": "bedb0f09669d49d2ec8e81bf616947f75499dfa7d8c2f282fe7fe425907088c6",
-      "size": 8627
+      "sha256": "f9817ed55b31fcaccf1b52c51d6c449b65eee56c0452317ff20a3ad3cacede8e",
+      "size": 8617
     },
     {
       "path": "models/drought_all_adj/modern/stages/modern_de_plots.manifest.json",
-      "sha256": "c38d0ad1a74e56e60e1edf4458414e9cd0435c319133d803a30dbd8c7df2f365",
+      "sha256": "db525d697d7fc5d44353c59667b73e2c9b24afc10104ef4542f0fab017f84d67",
       "size": 1213
     },
     {
       "path": "models/drought_atlant_paired/de_comparison/de_comparison.manifest.json",
-      "sha256": "8aafafa017df5a301ae06b0ddcef57ea6df8d181e77d23bf2a4ea37a9e4a6d92",
-      "size": 29685
+      "sha256": "d995de2818980c05d826385019bec72bcd5d8e6c8320a69a6bd1d9ffc01a016e",
+      "size": 29724
     },
     {
       "path": "models/drought_atlant_paired/de_excel/de_excel.manifest.json",
-      "sha256": "463136021c388596ae69ae4e1a819c04150922b47818ba1a7225a6730f101994",
-      "size": 19090
+      "sha256": "734c36b13185ca5640c09ec566b1035ab6fecbd2be84ec05ebb1f74a0295da01",
+      "size": 99221
     },
     {
       "path": "models/drought_atlant_paired/enrichplot/enrichplot.manifest.json",
-      "sha256": "661db11f8426163d18063ff17d294db6bc67db0027f68a5f60178e053366bda5",
+      "sha256": "660672d02bc072044274cfe7435a8fd08b7bb919b165cc63d554aeedce971227",
       "size": 7884
     },
     {
       "path": "models/drought_atlant_paired/modern/modern_de.manifest.json",
-      "sha256": "63c71c130d7242a2277dbdfe64e2758384d6a160ede0cf76b7daa85d14214592",
-      "size": 24779
+      "sha256": "dd28401350429236a7253b36d3619c6ab601dd32b499461d07433fb64e5ff695",
+      "size": 72702
     },
     {
       "path": "models/drought_atlant_paired/modern/stages/modern_de_de.manifest.json",
-      "sha256": "184deae7ca9896732886c90e657e02d95570baed465351ab981be9cae4d4a372",
+      "sha256": "f82c5a81692418900097b6ee5379a9fb0e24743bc3ca308581c87e8c9ee1c980",
       "size": 2169
     },
     {
       "path": "models/drought_atlant_paired/modern/stages/modern_de_design.manifest.json",
-      "sha256": "659c23a4b30dce3495ba0d7b2a5a8ab00f658dc9c1c9d22daf30235acd423a03",
-      "size": 8518
+      "sha256": "7417d305a0a1e504e67d91a067147b8006f16b5962239bcace6a1b85b1cb66cb",
+      "size": 56451
     },
     {
       "path": "models/drought_atlant_paired/modern/stages/modern_de_genesets.manifest.json",
-      "sha256": "41682bba92bb946ebb7724d87416503fee2cba085460f228171e0edb5839cc32",
-      "size": 10180
+      "sha256": "af5551e4be6a8a06f96e8a5ae1784ab737313c46b1da4a377690387388fad222",
+      "size": 10170
     },
     {
       "path": "models/drought_atlant_paired/modern/stages/modern_de_plots.manifest.json",
-      "sha256": "62791fef03d276a0fec87e7d07c8a8b15c7c23823f46c76e85bc000f71295701",
+      "sha256": "d3e92403b7f62e70a5ae1a490a53c87da9b2e12d567fbcc5e4bece30f36182ba",
       "size": 1225
     },
     {
       "path": "models/drought_china_1_paired/de_comparison/de_comparison.manifest.json",
-      "sha256": "576350e022b7ebdec294cb8b5936d19a29819a2bcbde9b0d3293eb5e1bc5cffe",
-      "size": 29665
+      "sha256": "72f2e84956f77dc6591a3c8147a38b5b088adac2127556e6f9d3917ae65c5364",
+      "size": 29704
     },
     {
       "path": "models/drought_china_1_paired/de_excel/de_excel.manifest.json",
-      "sha256": "730ac8221d1aa801e24895b3ec8f11ce80611168d5953fe62171749edc2b7620",
-      "size": 19079
+      "sha256": "79c85b915f0054f51bd2dc07275d6344c306434e8c92e41f1dd7acf5c5f5d052",
+      "size": 99211
     },
     {
       "path": "models/drought_china_1_paired/enrichplot/enrichplot.manifest.json",
-      "sha256": "edc45059f469ac9ac4adbab1f9c51341d9b304ca5736bcb13f9c2df0e38beda0",
+      "sha256": "e8e11d133fe71346b6b401b5be9543be449bda42cb17c96d7f9ded914cdda7d5",
       "size": 7561
     },
     {
       "path": "models/drought_china_1_paired/modern/modern_de.manifest.json",
-      "sha256": "81204e0d74b36d6b955c59653ab6cf772b60cc18d422b5e6cb4811cdf3fe6530",
-      "size": 24458
+      "sha256": "85946684b460365be813bb2c9731b10287d64d39f0fa949ae25b0e9a9def45c9",
+      "size": 72381
     },
     {
       "path": "models/drought_china_1_paired/modern/stages/modern_de_de.manifest.json",
-      "sha256": "9981277e0f82efa2801daa3df1f7c107e4d8e8109753ed434a5c7bdce0f73cd0",
+      "sha256": "fb32103bf92694be52a7f0a3cd29f00b17962f2ab78a31c9362d3e3ba5749de2",
       "size": 2166
     },
     {
       "path": "models/drought_china_1_paired/modern/stages/modern_de_design.manifest.json",
-      "sha256": "fdb9a04e62e5d3275e154c3f65f27b026e29925fe7584e02635d7d657a4dd7a4",
-      "size": 8162
+      "sha256": "d0ba938bf8bf4e6a1b07f23791822b25a1ae99cb84e93f94fd077b87910c1205",
+      "size": 56095
     },
     {
       "path": "models/drought_china_1_paired/modern/stages/modern_de_genesets.manifest.json",
-      "sha256": "211fe0f5debcadc0948e71825f7e4e58678ee30134d5a541eeb0455b83cb14fe",
-      "size": 10221
+      "sha256": "ad45f351c48224d80f745d72120846f0102abae12019145718dbe66a292c6f90",
+      "size": 10211
     },
     {
       "path": "models/drought_china_1_paired/modern/stages/modern_de_plots.manifest.json",
-      "sha256": "5a6a47d2a7a48e8475b9de9b03c5a03b5cb1f0ad388894a55812f57cfc20297c",
+      "sha256": "d3b1d622ced7d733cdf856d3e202c7b2c56419824c54679cd7239d4fe26c2913",
       "size": 1227
     },
     {
       "path": "models/drought_hermes_paired/de_comparison/de_comparison.manifest.json",
-      "sha256": "1381d64d7ba9fe7ecf33a41b6bd265a7983d0778a95e861c1f59260c04786bf6",
-      "size": 29666
+      "sha256": "b0a15069b25d07a487a1a51748c2ae4ec1db7201d83a67b82eef1acaaf17b0b6",
+      "size": 29705
     },
     {
       "path": "models/drought_hermes_paired/de_excel/de_excel.manifest.json",
-      "sha256": "4a1e3f9ea3419f7b5fbf95b2a50bdf0081cc214a8f1a97483616fb3a0e29d879",
-      "size": 19087
+      "sha256": "0bf79852aa8322db8f858a2c340a8f6b9e4b28f0bce9112b1efc1961a4b83689",
+      "size": 99214
     },
     {
       "path": "models/drought_hermes_paired/enrichplot/enrichplot.manifest.json",
-      "sha256": "d2f31d5fbfc8df605b6681d4ed64511f0acd70183cbd4276c6763d552608807b",
+      "sha256": "615b425a2637e443c018f1e8315193d244ec8f3846f145c0fd1af6ac30964f7e",
       "size": 7563
     },
     {
       "path": "models/drought_hermes_paired/modern/modern_de.manifest.json",
-      "sha256": "0ff1d956da910e4a38b86a992b2416fc400bcd82752a4346ec89d421f54b6473",
-      "size": 24386
+      "sha256": "be6c74f8e0978ce716dfb47b073217f074321eba58d754c481c389d0e4ea96e2",
+      "size": 72309
     },
     {
       "path": "models/drought_hermes_paired/modern/stages/modern_de_de.manifest.json",
-      "sha256": "abd95f0aff67aeb5461f58992ecfadfb5a1453ba469f3b07863708bda0b8c3dd",
+      "sha256": "aee67f7e48e3b8f23109aa389b255fe2a3e3d2ea1b0400f24fc5e868ff37f34f",
       "size": 2169
     },
     {
       "path": "models/drought_hermes_paired/modern/stages/modern_de_design.manifest.json",
-      "sha256": "e572c6b119f75f1f8e17ea6c268490b1c7523bfdb752f615c63244fee76cd3aa",
-      "size": 8125
+      "sha256": "86c8012e7f69256e6b8c623706b9435b8f56305344e8941c5de56cd418cf9ac3",
+      "size": 56058
     },
     {
       "path": "models/drought_hermes_paired/modern/stages/modern_de_genesets.manifest.json",
-      "sha256": "87bd427d28aa1b002efff4da3a924d63315e43f1b85ab5b2cf35f23c48663196",
-      "size": 10180
+      "sha256": "0a939b0bdd70ff055b6ee9e8f9c8fa30f605f0ed6c4ba7385f618a61c1dacaf9",
+      "size": 10170
     },
     {
       "path": "models/drought_hermes_paired/modern/stages/modern_de_plots.manifest.json",
-      "sha256": "dfcd6376b60df850bbad6f4023a6ef926d46cbda1e75d89429a658a3748372e5",
+      "sha256": "13b0b67e3a771e7dd77cc6a2b453b5df6012f97f63c548111c14fa9afe12050b",
       "size": 1225
     },
     {
       "path": "models/drought_levit_1_paired/de_comparison/de_comparison.manifest.json",
-      "sha256": "470578e5480ac687ea96886cd6181872c06f38d4671ff747a6663d4aaf08f9bf",
-      "size": 29679
+      "sha256": "4745a4303917c1bf1d21d62b0df8678da9928addca095d32774b5c583f6301c0",
+      "size": 29718
     },
     {
       "path": "models/drought_levit_1_paired/de_excel/de_excel.manifest.json",
-      "sha256": "882c6c16a1c0475611f89f37ffaaa01dcb836836104720ce4946027ff9df4ef4",
-      "size": 19082
+      "sha256": "d18008234b1c664317576019af002c99a36a0bd64a00713a48b35868252d2f0b",
+      "size": 99213
     },
     {
       "path": "models/drought_levit_1_paired/enrichplot/enrichplot.manifest.json",
-      "sha256": "c15193579969d80e8742f5d7c66678540402c01053f68f9d19558821d93a3f7b",
-      "size": 8055
+      "sha256": "3a42349d48b6064df99a82239372fedf2f27b324f978635ec9edbb8fb6f78610",
+      "size": 8054
     },
     {
       "path": "models/drought_levit_1_paired/modern/modern_de.manifest.json",
-      "sha256": "9b0c92cb59bbca6549e830cb121eb929740165371de9d43b42c16404317fc023",
-      "size": 24458
+      "sha256": "04dee9c9b51192646b1bec3fef868ebab433725bd717430b076d01fed13078a0",
+      "size": 72381
     },
     {
       "path": "models/drought_levit_1_paired/modern/stages/modern_de_de.manifest.json",
-      "sha256": "ee11f7d03c201df8fda868c7574f27ec39afa007b480ac90d1ffb05fed085de0",
+      "sha256": "5bbaf6ece57c74c5f06437597152c2e476d6d5cfec1777fc7789d25bc1533ea7",
       "size": 2166
     },
     {
       "path": "models/drought_levit_1_paired/modern/stages/modern_de_design.manifest.json",
-      "sha256": "1b5b0c28fe9c4291b235c492c84144910314c018e9df14d99fa190f865edf23a",
-      "size": 8162
+      "sha256": "5f810a183a3515845c9e2a1b6bb9050d92c41adb7a1c0614eca31d315c838457",
+      "size": 56095
     },
     {
       "path": "models/drought_levit_1_paired/modern/stages/modern_de_genesets.manifest.json",
-      "sha256": "f05bfc7e80ab7a93eeca9f58a661b6d281f4a159f65fafd7099779c083610baa",
-      "size": 10221
+      "sha256": "ae3b9ea9cb33e75c91ae6fcf533de2164f23bfb23f28bc6bebe4cedd6a8bde9a",
+      "size": 10211
     },
     {
       "path": "models/drought_levit_1_paired/modern/stages/modern_de_plots.manifest.json",
-      "sha256": "d7643107c5ef0e56ac293691ba7d8a2dff92233abbc4a7cec88e14da55cd200a",
+      "sha256": "594f2c27a0565179b30a3df86871e855aaecccd4f909a6e4726f391c89cf97ac",
       "size": 1227
     },
     {
       "path": "models/genotype_control_atlant_vs_levit_1/de_comparison/de_comparison.manifest.json",
-      "sha256": "8c08f6d51d3ca84a0cd59c13915d1319ecf8398f5ae68e486abc84d028523fac",
-      "size": 29740
+      "sha256": "36f5f664b4e01c6d687a4d8d9357d5405ac699304447757b9bc64f09cb559b68",
+      "size": 29779
     },
     {
       "path": "models/genotype_control_atlant_vs_levit_1/de_excel/de_excel.manifest.json",
-      "sha256": "ee8cc32d3edb252ed183663343889d033058bae9a4af9ab1309d231624ffa6f2",
-      "size": 21467
+      "sha256": "d6ef944fe8b417bf39c38afd7ba3ee65c35b4fa092d2719232fc0e30c4b95fc5",
+      "size": 101544
     },
     {
       "path": "models/genotype_control_atlant_vs_levit_1/enrichplot/enrichplot.manifest.json",
-      "sha256": "b80002923ec2e348c1a1c1c03e9e3f7d556bec914320e0dc8d69e5e57bcbdec1",
+      "sha256": "c9ba5bb442249ad8b7cee7926dd1b650008ce7ca7d2b19cd38b72065c91a674d",
       "size": 6070
     },
     {
       "path": "models/genotype_control_atlant_vs_levit_1/modern/modern_de.manifest.json",
-      "sha256": "460e9f805ef4e95fca23978eee0f70e7f885126aec359abe1f0543acf1587194",
-      "size": 26995
+      "sha256": "5589fd0241189e73b308d60f09b63271118fbfc2d6830d2d528813542b65aa97",
+      "size": 74863
     },
     {
       "path": "models/genotype_control_atlant_vs_levit_1/modern/stages/modern_de_de.manifest.json",
-      "sha256": "f25dd0c4655029ab77a2d46b63db10ea4282e8cfa2e5f54351014072627d85b6",
+      "sha256": "64e02e6ed32846bdbee90a8f1ada4c5b7c7521d6125d573958a8a8e7f13915b7",
       "size": 2190
     },
     {
       "path": "models/genotype_control_atlant_vs_levit_1/modern/stages/modern_de_design.manifest.json",
-      "sha256": "20bbcb9498f8bd932ac64009d8faceff6d2d56e3f0761d2c63982f4b90e992c1",
-      "size": 10987
+      "sha256": "ca110f1f6f175333af3aac5a10f51b9b88abc76381f9870adfee6aa740568e73",
+      "size": 58865
     },
     {
       "path": "models/genotype_control_atlant_vs_levit_1/modern/stages/modern_de_genesets.manifest.json",
-      "sha256": "c52b04ee20965d2d4f9829069c75d9f37b63974804a788fa79f281547ab48d88",
-      "size": 8670
+      "sha256": "91868c088415fc7c6ee88dd0980c3079585f117317135b4e4f36d1edcf0f1a4b",
+      "size": 8660
     },
     {
       "path": "models/genotype_control_atlant_vs_levit_1/modern/stages/modern_de_plots.manifest.json",
-      "sha256": "57fddf28b2481978dc6e7c6d195fcf8d9f93a3fa49b858ca783590a40b47b078",
+      "sha256": "a4dddd3434226ac1b2dd3def16a6fafa126e835102ee3b97b23cc5fdb0fac0ea",
       "size": 1247
     },
     {
       "path": "models/genotype_control_china_1_vs_levit_1/de_comparison/de_comparison.manifest.json",
-      "sha256": "07c6ed435989afee8ed989d36c191d2ba9562c15c6e4c7228ad0ad2c9116c8c4",
-      "size": 29754
+      "sha256": "c6a74e77685d24a1d7255e47edb42504390a15a699984b3cf7b7e395e2781ab2",
+      "size": 29793
     },
     {
       "path": "models/genotype_control_china_1_vs_levit_1/de_excel/de_excel.manifest.json",
-      "sha256": "7d8ad34e84e3f1a57976bb8a898988ef23ca9f688967c1b2a068ce8581026f49",
-      "size": 21483
+      "sha256": "1487edf58a35db1dce62bbf4ddd149e885bf8d390e2233576744fc9a93018bd1",
+      "size": 101560
     },
     {
       "path": "models/genotype_control_china_1_vs_levit_1/enrichplot/enrichplot.manifest.json",
-      "sha256": "66de4d9b29498d9780862e72d27c772cc97fb8c9c123db4e7b8636a97683d136",
+      "sha256": "a33eec262d832edbfd76e14aa39b26f47b8646140d782e6b59e02236fbfbfbfb",
       "size": 5612
     },
     {
       "path": "models/genotype_control_china_1_vs_levit_1/modern/modern_de.manifest.json",
-      "sha256": "96629a9f2d55141cadb430381d3783b20e66abfac57e5018de3860010d4088d8",
-      "size": 27007
+      "sha256": "ce0988ca4d971eafc246f88967b1132268ab0cbcb0bb81889b7e57d23be0dd5e",
+      "size": 74875
     },
     {
       "path": "models/genotype_control_china_1_vs_levit_1/modern/stages/modern_de_de.manifest.json",
-      "sha256": "0c439506b5cd0b91cb412b28cf6175d8ecb1630fcc0fba251bf3745a2e0de3c8",
+      "sha256": "2dc650848e6f39700aed6ed989cecc9165f7698e00fcfebde8f637726c49a564",
       "size": 2197
     },
     {
       "path": "models/genotype_control_china_1_vs_levit_1/modern/stages/modern_de_design.manifest.json",
-      "sha256": "8a1b49c99c5ff5ebb72a4f60bbffedb03835b92a4619ee5bf95f9515513228b4",
-      "size": 10992
+      "sha256": "63fe43e7b3460b4926c75a55950a52b5517649332fd1f13ee662260eaed7bc17",
+      "size": 58870
     },
     {
       "path": "models/genotype_control_china_1_vs_levit_1/modern/stages/modern_de_genesets.manifest.json",
-      "sha256": "d340baf560fbadca25dd5a651f7cd26b90d0218902a69c813a149457ab1c2ad9",
-      "size": 8675
+      "sha256": "e85db5ae94a0a932452ab35fb5cbe4967e720cda26306e66612cd3c0f09eabde",
+      "size": 8665
     },
     {
       "path": "models/genotype_control_china_1_vs_levit_1/modern/stages/modern_de_plots.manifest.json",
-      "sha256": "7c4167d6c4a1a942f0d53a12c6a10e3d3dc6d4d3897222422b136c854f0ad4ee",
+      "sha256": "28176971965509f16b17cc9078ee81fce9c770c542282cae68681cc66f99b2c4",
       "size": 1249
     },
     {
       "path": "models/genotype_control_hermes_vs_levit_1/de_comparison/de_comparison.manifest.json",
-      "sha256": "c25f7b379e3ceb46fe2ffc896fcd2ddb8026d6ebfbfea0e59fd87a61927c5549",
-      "size": 29735
+      "sha256": "58a2f8485d8e9af7becd2e5da82d2473b7089445c06f2f8a1f5c145adf839e40",
+      "size": 29774
     },
     {
       "path": "models/genotype_control_hermes_vs_levit_1/de_excel/de_excel.manifest.json",
-      "sha256": "62c1186a038e19c12cd3725eabea7b463967d1530328baff8de0f0a32ccace65",
-      "size": 21412
+      "sha256": "1fa5dbb4611f33cf4e5ea791f43e27ea2386083d08167c4f916d3eb131ac8c47",
+      "size": 101544
     },
     {
       "path": "models/genotype_control_hermes_vs_levit_1/enrichplot/enrichplot.manifest.json",
-      "sha256": "168283dd867290f1d998307f85ce6175d852c1c837945a07493b5be45a6c81a4",
+      "sha256": "5ea1440ac497f667b885d0c29ff9adc5b3e65e5c2b3ebf4b752482f660cb92c7",
       "size": 6335
     },
     {
       "path": "models/genotype_control_hermes_vs_levit_1/modern/modern_de.manifest.json",
-      "sha256": "47a87f94550045ceab9372456f212cb1cf2788928282ec90e2c0381a3e6ec8c4",
-      "size": 26940
+      "sha256": "87e926bb9aeb9600c9d25c90754d53690f40941096ec9a53b0851558002840ed",
+      "size": 74863
     },
     {
       "path": "models/genotype_control_hermes_vs_levit_1/modern/stages/modern_de_de.manifest.json",
-      "sha256": "f6194b195f2e81d19ce91d3202acb469ab75867fa8faf6d6584a8cbf33f8687c",
+      "sha256": "8b360f2bd9d2537de75d6a6c22d86fface18a4b5309fe665c16a743f1a402136",
       "size": 2190
     },
     {
       "path": "models/genotype_control_hermes_vs_levit_1/modern/stages/modern_de_design.manifest.json",
-      "sha256": "d35b7c425da6241f8d9999a6fa098d21556620c929974f5e908aa889a819ea6d",
-      "size": 10932
+      "sha256": "57dbb2044193476e30b49a440d9fe7765fb9f21482f0bb32970997789a97375a",
+      "size": 58865
     },
     {
       "path": "models/genotype_control_hermes_vs_levit_1/modern/stages/modern_de_genesets.manifest.json",
-      "sha256": "6656809689ee5a4a3312613c3378f04359683f146993aca2b00f32d987aa09bc",
-      "size": 8670
+      "sha256": "010802c4a53e2f239e871c87356f6dc2239b29b064c7952b8344817090ebee09",
+      "size": 8660
     },
     {
       "path": "models/genotype_control_hermes_vs_levit_1/modern/stages/modern_de_plots.manifest.json",
-      "sha256": "1aef11ea89cf16573ffd1058a00e2f6e1f4f21ef64ca30d88ede8d28e7486f8e",
+      "sha256": "b14879c7cf0fc011e84d41d184ab94078594d29d52fd00ec2fc04cf265209954",
       "size": 1247
     },
     {
       "path": "models/genotype_drought_atlant_vs_levit_1/de_comparison/de_comparison.manifest.json",
-      "sha256": "1970fe0e51de686d667717acb0004b215b1fdc839fb269f7fd6e8bf8110eb027",
-      "size": 29741
+      "sha256": "537ac6fbe3a2198442da005697e634c74ba5da478bd7f8af3aa4e8863692bebe",
+      "size": 29780
     },
     {
       "path": "models/genotype_drought_atlant_vs_levit_1/de_excel/de_excel.manifest.json",
-      "sha256": "a7f37fc4eb8690277b591fe918cce6c68b982b90a9bc0ec19f80520c638acc45",
-      "size": 21283
+      "sha256": "5164327f45eed3978cae7d251b3f9eb55568f5523ec952435258068bd1602d9e",
+      "size": 101410
     },
     {
       "path": "models/genotype_drought_atlant_vs_levit_1/enrichplot/enrichplot.manifest.json",
-      "sha256": "e58c9d576d257fad971a6928ad64d6e9c250a5a4ccc27be7043403a932d2e818",
+      "sha256": "9fa44582ff82b75bf22303a8c9e98ffa50a83d45e06d816d0293214c1cd30c0f",
       "size": 7323
     },
     {
       "path": "models/genotype_drought_atlant_vs_levit_1/modern/modern_de.manifest.json",
-      "sha256": "b7fb79c3f0f8ae3d4de4553b5700902a006656caa9f071a54d0db42dd5157e80",
-      "size": 26903
+      "sha256": "3578afd205f72d4861e7f3993c2ac11ad9dee103ce04b3fc9f424ea0b70c45af",
+      "size": 74826
     },
     {
       "path": "models/genotype_drought_atlant_vs_levit_1/modern/stages/modern_de_de.manifest.json",
-      "sha256": "330912e9204374f629c9bf031881fecc557604edbd47a94eab35f1d1ae0e3942",
+      "sha256": "56adb58117f463919183b9592e014ac88d28a06a560a63700baf9f2a78a6537c",
       "size": 2190
     },
     {
       "path": "models/genotype_drought_atlant_vs_levit_1/modern/stages/modern_de_design.manifest.json",
-      "sha256": "325f8490d9fbbb4a18dc6579d914b03ea2f37f809d0b5f9b9acda6f4ffc5ab04",
-      "size": 10987
+      "sha256": "e764f0e216dc790eebdb67d1e73afda589d1227314fcac01b7c44c2fe921fb0b",
+      "size": 58920
     },
     {
       "path": "models/genotype_drought_atlant_vs_levit_1/modern/stages/modern_de_genesets.manifest.json",
-      "sha256": "703343dca8f408c5eb631b7e4e5ebfb672e5167d788fbd9162d87f3ae176e39d",
-      "size": 8670
+      "sha256": "dfe617b5da38e5a7dc93c0b58a377c80ebac150eae680af7d655dacd7a667260",
+      "size": 8660
     },
     {
       "path": "models/genotype_drought_atlant_vs_levit_1/modern/stages/modern_de_plots.manifest.json",
-      "sha256": "e29152f1c32e5b60f78f2494ab1ea62810eb33936b080eee4b66d796be9a587b",
+      "sha256": "9e7776777051f597a234d786ec3725c142f42ee9c0e0f7fe97778697af44b400",
       "size": 1247
     },
     {
       "path": "models/genotype_drought_china_1_vs_levit_1/de_comparison/de_comparison.manifest.json",
-      "sha256": "ccbc19723e33ef8bb1cf61e752b637be0366258033b38ef93bdf6a02e66f108d",
-      "size": 29762
+      "sha256": "d49ca0441304f4923578a6d8cf28c63de0322ebb7d4a3cf75caac454f46ecd89",
+      "size": 29801
     },
     {
       "path": "models/genotype_drought_china_1_vs_levit_1/de_excel/de_excel.manifest.json",
-      "sha256": "2ba99ceafa49cb5d4f45119617a21e9c051dca0730513a9842ca0b9bc3f9f676",
-      "size": 21300
+      "sha256": "2e56f3da52bf680abbda40674cc80b2a1b8d52615e79c5b025d90e9080ba1cbd",
+      "size": 101427
     },
     {
       "path": "models/genotype_drought_china_1_vs_levit_1/enrichplot/enrichplot.manifest.json",
-      "sha256": "a62885b40764443083de8e0fc99914ec8af724d6a96afa2fc1ab1fd89d61b2af",
+      "sha256": "14d904d089f72473599911a511be4fbac209dfeb328deedc944fc15c4565f1b8",
       "size": 7334
     },
     {
       "path": "models/genotype_drought_china_1_vs_levit_1/modern/modern_de.manifest.json",
-      "sha256": "9ff8890c925e474558de8db6e045e1e7bbcd684b3cf2f85b5e46a50eca3967e2",
-      "size": 26919
+      "sha256": "26ad2841173a4e807fa4080cb24737daa7ffe6a3f1685abc4cd136c39f0df922",
+      "size": 74842
     },
     {
       "path": "models/genotype_drought_china_1_vs_levit_1/modern/stages/modern_de_de.manifest.json",
-      "sha256": "0a52135dd6acc8f4cf2da880918cb21edc97658b4d0802b3e4fe1df064c66f34",
+      "sha256": "3dcca256359615c2756d58a1dd87d1b7993a97ff9d4d0485d97941649aeb48e3",
       "size": 2197
     },
     {
       "path": "models/genotype_drought_china_1_vs_levit_1/modern/stages/modern_de_design.manifest.json",
-      "sha256": "96bdc54b2a95198c49a696c3f5db02d04187787f0ffe4250a3bfe59359361487",
-      "size": 10992
+      "sha256": "092484b015441bbfaee5564c1add357d0c6846b95f9b72b2314c7943691947bc",
+      "size": 58925
     },
     {
       "path": "models/genotype_drought_china_1_vs_levit_1/modern/stages/modern_de_genesets.manifest.json",
-      "sha256": "1d78e2b95454250109d6228f0a92ecf779133215dd7edcd461b51c16a4452b1b",
-      "size": 8675
+      "sha256": "f76f2336f6d09622491fba98757a910fc82dd46718690da8cfb142810bbd5c38",
+      "size": 8665
     },
     {
       "path": "models/genotype_drought_china_1_vs_levit_1/modern/stages/modern_de_plots.manifest.json",
-      "sha256": "851eaac3faead07a1269dd6b205b5cf456ac40668d842bd030b81b307d338c63",
+      "sha256": "f3a90f49348ec02e06f49f7b4a6701c3d808c20161cf4a23f17f645a6c4308de",
       "size": 1253
     },
     {
       "path": "models/genotype_drought_hermes_vs_levit_1/de_comparison/de_comparison.manifest.json",
-      "sha256": "8334f1147f8ebc9ed0840eb730bc53f9c989c74fc6e781ee0120a8f50fdebede",
-      "size": 29740
+      "sha256": "f3d5ba417f008c1b47413e36b58f621af0d3ca93935556370e650b363b0a2d3e",
+      "size": 29779
     },
     {
       "path": "models/genotype_drought_hermes_vs_levit_1/de_excel/de_excel.manifest.json",
-      "sha256": "950b7da4b9d9b6a2a5380439ab092f876f9dd3224e44a9645fe03e7c65b3c0a2",
-      "size": 21228
+      "sha256": "110aad398e21d2c27a73d95fd6b73f500f570a901ae6f8295ccb686f524111e2",
+      "size": 101410
     },
     {
       "path": "models/genotype_drought_hermes_vs_levit_1/enrichplot/enrichplot.manifest.json",
-      "sha256": "58c3fcbe3093e42c736dd677298cbbf51d0c0f9742ac5c5119a1b002f0f5e8d4",
+      "sha256": "3dc14bafbb5f41ae46c8e3b0fda7663f4acb8b39b1c89cfad4208240cd7577a7",
       "size": 6694
     },
     {
       "path": "models/genotype_drought_hermes_vs_levit_1/modern/modern_de.manifest.json",
-      "sha256": "2877d73531575a7e99575f6556550a87990b1e1ceccbf789195d97791cc4065d",
-      "size": 26847
+      "sha256": "daf251ed2f0fbf3357629a9d60eb93a511f0bac943ff08330c4eb1ec0cc22ab7",
+      "size": 74825
     },
     {
       "path": "models/genotype_drought_hermes_vs_levit_1/modern/stages/modern_de_de.manifest.json",
-      "sha256": "4eba4d19fad89421b7b8ada0217dbbefc610d00012c4e24d297efe9784cd6eb4",
+      "sha256": "10109a8cf94caa27bddcce04a540d594d70776acef30a06919a2a43e60af8bcf",
       "size": 2190
     },
     {
       "path": "models/genotype_drought_hermes_vs_levit_1/modern/stages/modern_de_design.manifest.json",
-      "sha256": "2b55f40676f7205101f7ff4bd5d7de18bcf1b06acd45adc640f570cd0bfae681",
-      "size": 10932
+      "sha256": "b28e4a54c83591766f457ca620c30dba45488d398b9066462ef1b17f0d327e22",
+      "size": 58920
     },
     {
       "path": "models/genotype_drought_hermes_vs_levit_1/modern/stages/modern_de_genesets.manifest.json",
-      "sha256": "d54a8c035b0ea67d1c38028bbd0f7912c8f9e25412b37414ca0c5635eccb1e89",
-      "size": 8670
+      "sha256": "a867397eae2ded91506cff0dd4d43dc96c9a055e638fc66ff5f8e2a5b672ce64",
+      "size": 8660
     },
     {
       "path": "models/genotype_drought_hermes_vs_levit_1/modern/stages/modern_de_plots.manifest.json",
-      "sha256": "fa22c574565e7c73d35811672849c57f153facdd10f3e9bda8202a7edd16efb4",
+      "sha256": "0f5206816a4c008ff7ef476552152c55df30071a57c89458a85a83992312b7a6",
       "size": 1246
     },
     {
       "path": "models/tolerance_control_resistant_vs_susceptible/de_comparison/de_comparison.manifest.json",
-      "sha256": "4179d91cdd0953a98a48d202208236087e85b80f458ff21d1a3b29c7909044ab",
-      "size": 29854
+      "sha256": "63b28380766cc9088f01df881834c549ceed3dd39bc6e2329c9e5b6aef2f85e5",
+      "size": 29893
     },
     {
       "path": "models/tolerance_control_resistant_vs_susceptible/de_excel/de_excel.manifest.json",
-      "sha256": "c333e40115c34db4b1d2e76ccbf0396bbe95aed74e45daf4c92e163e1dc9a5eb",
-      "size": 21607
+      "sha256": "1ad80941ea1efe2172b13b5571a142b297f4afd75626af2b0f85809617bbbeff",
+      "size": 101740
     },
     {
       "path": "models/tolerance_control_resistant_vs_susceptible/enrichplot/enrichplot.manifest.json",
-      "sha256": "d60a3974507e217b00627c0242e3b090ab25a5f7ef1056b26770129b1c914c10",
+      "sha256": "8db580d54d839896e4927b53133b74ce968a6b2d73e6cfdd2ab7fcdebc916c8c",
       "size": 6118
     },
     {
       "path": "models/tolerance_control_resistant_vs_susceptible/modern/modern_de.manifest.json",
-      "sha256": "1fe2e84043d823775376a19929548d3560603ede27f10ed657552e8948febd37",
-      "size": 26883
+      "sha256": "1443503985d35a5a436b61f396ae5ebae910a9213ef66a2db48bd5814be9e1a3",
+      "size": 74806
     },
     {
       "path": "models/tolerance_control_resistant_vs_susceptible/modern/stages/modern_de_de.manifest.json",
-      "sha256": "25c5fe8e25a36cf3ca7dc0b18777aea1624cedccf3643d3aa15d6593a10b7b44",
+      "sha256": "f4c63a10049ee4bc07fd5378127c401d8da8a17085618ad7215050b3944af225",
       "size": 2246
     },
     {
       "path": "models/tolerance_control_resistant_vs_susceptible/modern/stages/modern_de_design.manifest.json",
-      "sha256": "d0d33707ab3c04ac6cf5b778b2c1d85be70f2308672c4746a093c2bec49f14e9",
-      "size": 10955
+      "sha256": "d69e1f3e1e1fcc7945526bda476aacbcb99dc88b1fea4c2b7fe5d13bdfb59bcc",
+      "size": 58888
     },
     {
       "path": "models/tolerance_control_resistant_vs_susceptible/modern/stages/modern_de_genesets.manifest.json",
-      "sha256": "19b07230a2eed347c4f3a632f1783d42ad0585f54fc6a0f0584ec7279a5232f6",
-      "size": 8574
+      "sha256": "c92bf691210c7beeaa1ac6a549ac37c818afb7d0f0494b7070ad6659dc5d5fba",
+      "size": 8564
     },
     {
       "path": "models/tolerance_control_resistant_vs_susceptible/modern/stages/modern_de_plots.manifest.json",
-      "sha256": "c43002a26327485fa41175e9c94ac63a6c45d8061710879a56225860c75a6451",
+      "sha256": "0582e901019e7aa51129b36b805b1de653266ed78d329f56f7001f01b27ca290",
       "size": 1263
     },
     {
       "path": "models/tolerance_drought_resistant_vs_susceptible/de_comparison/de_comparison.manifest.json",
-      "sha256": "d6ee96ec88d799eaad7844ac2a39fdb3c06b79849050fa3bc65ef0096b6da783",
-      "size": 29857
+      "sha256": "936d12e85054dc5eeebd2f230f4b146264b88c974f500fc5e51eecda057a7693",
+      "size": 29896
     },
     {
       "path": "models/tolerance_drought_resistant_vs_susceptible/de_excel/de_excel.manifest.json",
-      "sha256": "13d95501720fdadddd5c6e633ed4fd9a909333a093b15de4bbe7a9986ca9771d",
-      "size": 21368
+      "sha256": "152dd312b5f3b61a9fd26b3f9a1f35e0fce751ab79783f80f8e7f938de402b52",
+      "size": 101495
     },
     {
       "path": "models/tolerance_drought_resistant_vs_susceptible/enrichplot/enrichplot.manifest.json",
-      "sha256": "577a2430685e2add096235dcaafbe34dcbd90756d92af6c980f7c23d359fe97a",
+      "sha256": "c00f9b52b32fe7fe16df96cda9697b96dfa2b331612ca4fabc66509a1424c456",
       "size": 6579
     },
     {
       "path": "models/tolerance_drought_resistant_vs_susceptible/modern/modern_de.manifest.json",
-      "sha256": "27fb00cadb79770d254fe030478d038d69855369a5b0ff11dda1d13943943f23",
-      "size": 26737
+      "sha256": "e3ff0c2a0180b8286a8bcfd86dd2f8bd2a93e256a8b469c5a2751aafd7ef9992",
+      "size": 74660
     },
     {
       "path": "models/tolerance_drought_resistant_vs_susceptible/modern/stages/modern_de_de.manifest.json",
-      "sha256": "0842d93790d8f71f253a1d78680c665e1c9403e8ec43cfc8e8038b830c069971",
+      "sha256": "db1c55f97e2cc16257eb47d4601caf34558133f38eb2c980fd3e29895c7059ad",
       "size": 2246
     },
     {
       "path": "models/tolerance_drought_resistant_vs_susceptible/modern/stages/modern_de_design.manifest.json",
-      "sha256": "8d3041cd6c8bd9dcf328f586e3f80e827e54418acc9756788ef67c0ccf8aed6e",
-      "size": 10900
+      "sha256": "0164aa194ca92a475af2677267545e218534be974b7b8901520fd8e83144caff",
+      "size": 58833
     },
     {
       "path": "models/tolerance_drought_resistant_vs_susceptible/modern/stages/modern_de_genesets.manifest.json",
-      "sha256": "84d1173a5583dc4571988af8e1581fb8db544aa7e7900926ba758d7e04efa02a",
-      "size": 8574
+      "sha256": "6c1af1f105633afff908b95ffebdabd556fc09b5e76eb49062f616750c89fe1f",
+      "size": 8564
     },
     {
       "path": "models/tolerance_drought_resistant_vs_susceptible/modern/stages/modern_de_plots.manifest.json",
-      "sha256": "07832ff5b8bde12c0e4191412c5d2225c192a8139843272ac22933d8fc4a7eb4",
+      "sha256": "2c9d4de433118d3d792985624499dd9140bc03f04f1829ce6d0c06f94621f7e9",
       "size": 1264
     },
     {
       "path": "overview/overview.manifest.json",
-      "sha256": "b6d4901e266a5c62b9f4ca6fe64dfaffb3555a27c83b3a6150256504e3d58f0f",
-      "size": 59698
+      "sha256": "fe0b024c98e2b48aeda03b657135358d486f6e3665a4105ff6f91b4e2a8ded5c",
+      "size": 110799
     },
     {
       "path": "publication/publication.manifest.json",
-      "sha256": "4090c7a2e4fa5675135f975a08312de0daef4708fd0d919ee3f4145eb5961a83",
-      "size": 23314
+      "sha256": "e2a2b2c1835f9a229d90693778afc4f7e35debd1aa6f67048ceb435c1981e62c",
+      "size": 23315
     },
     {
       "path": "qc/qc.manifest.json",
-      "sha256": "efc54c5622429ee660776f18f5fdac84d139658adfef82682662d6baf7e57b22",
-      "size": 17465
+      "sha256": "15331659b4db91e4ad12f68c0a48004fb65f0472d832217e6c168e888c4f183f",
+      "size": 65362
     },
     {
       "path": "reports/summary_report_params.json",
-      "sha256": "ad22aed3d5aef7a8366951343bf7acac97fd21a70ea2ebc8457a6b251c3840c6",
-      "size": 20293
+      "sha256": "dcba0190f48943b4a00c57f4964f6bb5c58f8d6774e25281378d135985135feb",
+      "size": 27043
     },
     {
       "path": "run_manifest.json",
-      "sha256": "cb6249c31460a131f0a97b3127c19034e6561fb2e2268b955009f3632024f869",
-      "size": 1036615
+      "sha256": "390ff6782e29c5cd50ca2785ddf59dd136b3282890e72b027d6fb117100f34d4",
+      "size": 1149808
     },
     {
       "path": "runs/index.json",
-      "sha256": "1abf37ce9a0eb30dbb3c41cf7d52e8bdeb8210b5f213ec8668d8fcb5db7936b1",
-      "size": 2901
+      "sha256": "7290d82430937dcc3c076d5ef63208b9f66c92a93ef71cab3cb99afd431f8c46",
+      "size": 971
     }
   ],
   "models": [
@@ -684,7 +684,7 @@
       },
       "design_formula": "~ Genotype + Organ + Stage + Condition",
       "design_formula_used": "~Genotype + Organ + Stage + Condition",
-      "manifest_sha256": "54c3b145f8d4bfaa75aefaa3950dfae2bc611e7150bfe25e56d36de3b450aaf7",
+      "manifest_sha256": "d96a33fef7e70843b6fd99ad966d76a57f6769343315130d74540227cde464df",
       "method": "deseq2/limma",
       "n_declared_files": 31,
       "n_genes_tested": 25210,
@@ -862,7 +862,7 @@
       },
       "design_formula": "~ PairBlock + Condition_Atlant",
       "design_formula_used": "~PairBlock + Condition_Atlant",
-      "manifest_sha256": "63c71c130d7242a2277dbdfe64e2758384d6a160ede0cf76b7daa85d14214592",
+      "manifest_sha256": "dd28401350429236a7253b36d3619c6ab601dd32b499461d07433fb64e5ff695",
       "method": "deseq2/limma",
       "n_declared_files": 31,
       "n_genes_tested": 25535,
@@ -986,7 +986,7 @@
       },
       "design_formula": "~ PairBlock + Condition_Levit",
       "design_formula_used": "~PairBlock + Condition_Levit",
-      "manifest_sha256": "9b0c92cb59bbca6549e830cb121eb929740165371de9d43b42c16404317fc023",
+      "manifest_sha256": "04dee9c9b51192646b1bec3fef868ebab433725bd717430b076d01fed13078a0",
       "method": "deseq2/limma",
       "n_declared_files": 31,
       "n_genes_tested": 26701,
@@ -1101,7 +1101,7 @@
       },
       "design_formula": "~ PairBlock + Condition_Hermes",
       "design_formula_used": "~PairBlock + Condition_Hermes",
-      "manifest_sha256": "0ff1d956da910e4a38b86a992b2416fc400bcd82752a4346ec89d421f54b6473",
+      "manifest_sha256": "be6c74f8e0978ce716dfb47b073217f074321eba58d754c481c389d0e4ea96e2",
       "method": "deseq2/limma",
       "n_declared_files": 31,
       "n_genes_tested": 25970,
@@ -1216,7 +1216,7 @@
       },
       "design_formula": "~ PairBlock + Condition_China",
       "design_formula_used": "~PairBlock + Condition_China",
-      "manifest_sha256": "81204e0d74b36d6b955c59653ab6cf772b60cc18d422b5e6cb4811cdf3fe6530",
+      "manifest_sha256": "85946684b460365be813bb2c9731b10287d64d39f0fa949ae25b0e9a9def45c9",
       "method": "deseq2/limma",
       "n_declared_files": 31,
       "n_genes_tested": 27605,
@@ -1331,7 +1331,7 @@
       },
       "design_formula": "~ Genotype_control + Organ + Stage",
       "design_formula_used": "~Genotype_control + Organ + Stage",
-      "manifest_sha256": "460e9f805ef4e95fca23978eee0f70e7f885126aec359abe1f0543acf1587194",
+      "manifest_sha256": "5589fd0241189e73b308d60f09b63271118fbfc2d6830d2d528813542b65aa97",
       "method": "deseq2/limma",
       "n_declared_files": 31,
       "n_genes_tested": 25109,
@@ -1527,7 +1527,7 @@
       },
       "design_formula": "~ Genotype_control + Organ + Stage",
       "design_formula_used": "~Genotype_control + Organ + Stage",
-      "manifest_sha256": "47a87f94550045ceab9372456f212cb1cf2788928282ec90e2c0381a3e6ec8c4",
+      "manifest_sha256": "87e926bb9aeb9600c9d25c90754d53690f40941096ec9a53b0851558002840ed",
       "method": "deseq2/limma",
       "n_declared_files": 31,
       "n_genes_tested": 25109,
@@ -1723,7 +1723,7 @@
       },
       "design_formula": "~ Genotype_control + Organ + Stage",
       "design_formula_used": "~Genotype_control + Organ + Stage",
-      "manifest_sha256": "96629a9f2d55141cadb430381d3783b20e66abfac57e5018de3860010d4088d8",
+      "manifest_sha256": "ce0988ca4d971eafc246f88967b1132268ab0cbcb0bb81889b7e57d23be0dd5e",
       "method": "deseq2/limma",
       "n_declared_files": 31,
       "n_genes_tested": 25109,
@@ -1919,7 +1919,7 @@
       },
       "design_formula": "~ Genotype_drought + Organ + Stage",
       "design_formula_used": "~Genotype_drought + Organ + Stage",
-      "manifest_sha256": "b7fb79c3f0f8ae3d4de4553b5700902a006656caa9f071a54d0db42dd5157e80",
+      "manifest_sha256": "3578afd205f72d4861e7f3993c2ac11ad9dee103ce04b3fc9f424ea0b70c45af",
       "method": "deseq2/limma",
       "n_declared_files": 31,
       "n_genes_tested": 24767,
@@ -2115,7 +2115,7 @@
       },
       "design_formula": "~ Genotype_drought + Organ + Stage",
       "design_formula_used": "~Genotype_drought + Organ + Stage",
-      "manifest_sha256": "2877d73531575a7e99575f6556550a87990b1e1ceccbf789195d97791cc4065d",
+      "manifest_sha256": "daf251ed2f0fbf3357629a9d60eb93a511f0bac943ff08330c4eb1ec0cc22ab7",
       "method": "deseq2/limma",
       "n_declared_files": 31,
       "n_genes_tested": 24767,
@@ -2311,7 +2311,7 @@
       },
       "design_formula": "~ Genotype_drought + Organ + Stage",
       "design_formula_used": "~Genotype_drought + Organ + Stage",
-      "manifest_sha256": "9ff8890c925e474558de8db6e045e1e7bbcd684b3cf2f85b5e46a50eca3967e2",
+      "manifest_sha256": "26ad2841173a4e807fa4080cb24737daa7ffe6a3f1685abc4cd136c39f0df922",
       "method": "deseq2/limma",
       "n_declared_files": 31,
       "n_genes_tested": 24767,
@@ -2507,7 +2507,7 @@
       },
       "design_formula": "~ Tolerance_control + Organ + Stage",
       "design_formula_used": "~Tolerance_control + Organ + Stage",
-      "manifest_sha256": "1fe2e84043d823775376a19929548d3560603ede27f10ed657552e8948febd37",
+      "manifest_sha256": "1443503985d35a5a436b61f396ae5ebae910a9213ef66a2db48bd5814be9e1a3",
       "method": "deseq2/limma",
       "n_declared_files": 31,
       "n_genes_tested": 24551,
@@ -2703,7 +2703,7 @@
       },
       "design_formula": "~ Tolerance_drought + Organ + Stage",
       "design_formula_used": "~Tolerance_drought + Organ + Stage",
-      "manifest_sha256": "27fb00cadb79770d254fe030478d038d69855369a5b0ff11dda1d13943943f23",
+      "manifest_sha256": "e3ff0c2a0180b8286a8bcfd86dd2f8bd2a93e256a8b469c5a2751aafd7ef9992",
       "method": "deseq2/limma",
       "n_declared_files": 31,
       "n_genes_tested": 24129,
@@ -2872,21 +2872,21 @@
     }
   ],
   "provenance": {
-    "code_commit": "b10ec211119dfd3e30100d1090c1b9735975c323",
+    "code_commit": "e58799a636329ea1fd8fc41df2494cfeb48ed3dc",
     "config_path": "tests/reference/real_atlant_2026/config.yaml",
     "config_sha256": "158bfe4c1694e727a8a9c3ed243df9254b7cc833cedca80f7b13c7b10e507220",
-    "generated_at_utc": "2026-12-31T13:25:51Z",
+    "generated_at_utc": "2027-01-01T18:37:18Z",
     "server_project_dir": "/local/klimovKA/rtrans_trials/atlant_clean_2026_ref_issue42",
     "workflow_runner": "Snakemake all --cores 16 in clean pinned environment"
   },
   "run_manifest": {
-    "analysis_plan_sha256": "2538440f3de17e6aa2ff6e3a9f5c7ffa80c8c761427989bf0d4e295c57a8d937",
+    "analysis_plan_sha256": "8c5c2cf6b657a3c6f4b3cbd1824568cb64681b106f579b25130cf13ff7d141fc",
     "artifact_count": 1375,
-    "experiment_fingerprint": "a60b324c825ed401878ea5bc14f2659266e6e2684604d18340a5be915bdf06c0",
+    "experiment_fingerprint": "4375efb9bac151ab9596c46a1cca3451f3eec8c614f65825672f89c217ad3dc1",
     "fallback_count": 1,
     "resolved_config_sha256": "1287e64e5e26ad17ece6c223b7d9019e8f7f5dd1205dbbf5c4b10b38db15a374",
     "status": "completed",
-    "warning_count": 527
+    "warning_count": 535
   },
   "schema_version": 1,
   "steps": {
@@ -2912,11 +2912,25 @@
       "publication"
     ],
     "optional_steps": {
+      "advanced_clustering": {
+        "enabled": false,
+        "reason": {
+          "code": "not_configured",
+          "detail": "no `advanced_clustering:` configuration block; advanced sample clustering is opt-in and default QC/DE inference is unchanged"
+        }
+      },
       "batch_sensitivity": {
         "enabled": false,
         "reason": {
           "code": "not_configured",
           "detail": "no `batch_sensitivity:` configuration block; batch-effect modelling and sensitivity analysis is opt-in and never inferred automatically"
+        }
+      },
+      "bias_diagnostics": {
+        "enabled": false,
+        "reason": {
+          "code": "not_configured",
+          "detail": "no `bias_diagnostics:` configuration block; transcript-length/expression-level bias diagnostics are opt-in and never inferred automatically"
         }
       },
       "contrast_meta": {
@@ -3031,6 +3045,13 @@
           "detail": "not applicable for organism 'custom' (code='atlant', legacy=false); explicit enrichment.reactome_trends=true is ignored"
         }
       },
+      "enrichment_summary": {
+        "enabled": false,
+        "reason": {
+          "code": "not_configured",
+          "detail": "no `enrichment_summary:` configuration block; multiple named gene-set profiles/summary tables are opt-in"
+        }
+      },
       "enrichment_topgo": {
         "enabled": false,
         "reason": {
@@ -3094,11 +3115,25 @@
           "detail": "not applicable for organism 'custom' (code='atlant', legacy=false)"
         }
       },
+      "merged_models": {
+        "enabled": false,
+        "reason": {
+          "code": "not_configured",
+          "detail": "no `merged_models:` configuration list; conservative merged-model consensus is opt-in and never inferred automatically"
+        }
+      },
       "pathway_activity_de": {
         "enabled": false,
         "reason": {
           "code": "disabled_by_config",
           "detail": "pathway_activity_de=false (default)"
+        }
+      },
+      "peaks_de": {
+        "enabled": false,
+        "reason": {
+          "code": "not_configured",
+          "detail": "no `peaks_de:` configuration (peak_table and gtf); peak-level DE is opt-in and never inferred automatically"
         }
       },
       "plant_annotation": {
@@ -3190,6 +3225,13 @@
         "reason": {
           "code": "disabled_by_config",
           "detail": "time_course=false (config)"
+        }
+      },
+      "unwanted_variation": {
+        "enabled": false,
+        "reason": {
+          "code": "not_configured",
+          "detail": "no `unwanted_variation:` configuration block; unwanted-variation factor correction is opt-in and never inferred automatically"
         }
       },
       "wgcna": {
@@ -3295,7 +3337,7 @@
       "status": "ok"
     },
     "overview": {
-      "n_findings": 2868,
+      "n_findings": 2874,
       "n_models": 13,
       "status": "partial"
     },
