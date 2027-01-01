@@ -40,6 +40,8 @@ def report_inputs(wildcards):
     inputs = {
         "config": os.path.join(ROOT, "config", "config.yaml"),
         "template": os.path.join(ROOT, "reports", "model_report.qmd"),
+        "theme_css": os.path.join(ROOT, "reports", "rtrans-report.css"),
+        "theme_js": os.path.join(ROOT, "reports", "rtrans-report.js"),
         "params_file": report_params_path(wildcards.model),
         "scripts": script_list(
             "report_params.py", "analysis_plan.py", "model_overrides.py",
@@ -59,6 +61,8 @@ def summary_report_inputs(wildcards=None):
     inputs = {
         "config": os.path.join(ROOT, "config", "config.yaml"),
         "template": os.path.join(ROOT, "reports", "summary_report.qmd"),
+        "theme_css": os.path.join(ROOT, "reports", "rtrans-report.css"),
+        "theme_js": os.path.join(ROOT, "reports", "rtrans-report.js"),
         "params_file": summary_params_path(),
         "scripts": script_list(
             "analysis_plan.py", "model_overrides.py", "report_params.py",

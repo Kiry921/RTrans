@@ -17,17 +17,6 @@ params:
   manifests_b64: ""
 ---
 
-```{=html}
-<style>
-.table-wrap { overflow-x: auto; max-width: 100%; margin-bottom: 1rem; }
-.table-wrap table { margin-bottom: 0; }
-details { margin: 0.5rem 0 1rem 0; }
-details > summary { cursor: pointer; font-weight: 600; }
-pre.file-list { max-height: 22rem; overflow: auto; white-space: pre-wrap; font-size: 0.8rem; }
-img.rtrans-fig { max-width: 100%; height: auto; border: 1px solid #e5e5e5; margin: 0.25rem 0 0.75rem 0; }
-</style>
-```
-
 ```{r setup, echo=FALSE, message=FALSE, warning=FALSE}
 knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE,
                       fig.width = 9, fig.height = 6, dpi = 120)
@@ -299,6 +288,18 @@ val_or <- function(x, default = "—") {
 ```
 
 ```{r rtrans-locale-meta, echo=FALSE, results='asis'}
+.rtrans_meta_escape <- function(x) {
+  x <- as.character(x)[1]
+  if (is.na(x)) x <- ""
+  x <- gsub("&", "&amp;", x, fixed = TRUE)
+  x <- gsub("\"", "&quot;", x, fixed = TRUE)
+  x <- gsub("<", "&lt;", x, fixed = TRUE)
+  x <- gsub(">", "&gt;", x, fixed = TRUE)
+  x
+}
+.rtrans_meta_attrs <- function(values) {
+  paste(sprintf("%s=\"%s\"", names(values), vapply(values, .rtrans_meta_escape, character(1))), collapse = " ")
+}
 cat(sprintf(
   paste0('<div id="rtrans-locale-meta" hidden data-locale="%s" ',
          'data-locale-version="%s" data-locale-catalog="%s"></div>\n'),
@@ -332,6 +333,45 @@ if (!is.null(report_params) && !is.null(report_params$input_mode)) {
       im_mode, im_chr(im$source, "?"), im_lbl, im_note
     ))
   }
+}
+
+.rtrans_ctx <- c(
+  "data-report-kind" = "model",
+  "data-locale" = locale_meta$locale,
+  "data-model" = as.character(if (exists("model")) model else ""),
+  "data-slug" = as.character(if (exists("slug")) slug else ""),
+  "data-organism" = as.character(if (exists("organism_input")) organism_input else "")
+)
+cat(sprintf('<div id="rtrans-report-context" hidden %s></div>\n', .rtrans_meta_attrs(.rtrans_ctx)))
+.rtrans_labels <- c(
+  "data-label-summary" = rtrans_t("report.theme.summary", locale = locale),
+  "data-label-model" = rtrans_t("report.theme.model", locale = locale),
+  "data-label-models" = rtrans_t("report.theme.models", locale = locale),
+  "data-label-model-label" = rtrans_t("report.theme.model_label", locale = locale),
+  "data-label-organism" = rtrans_t("report.theme.organism", locale = locale),
+  "data-label-slug" = rtrans_t("report.theme.slug", locale = locale),
+  "data-label-sections" = rtrans_t("report.theme.sections", locale = locale),
+  "data-label-tables" = rtrans_t("report.theme.tables", locale = locale),
+  "data-label-figures" = rtrans_t("report.theme.figures", locale = locale),
+  "data-label-filter-placeholder" = rtrans_t("report.theme.filter_placeholder", locale = locale),
+  "data-label-filter-label" = rtrans_t("report.theme.filter_label", locale = locale),
+  "data-label-export-csv" = rtrans_t("report.theme.export_csv", locale = locale),
+  "data-label-rows" = rtrans_t("report.theme.rows", locale = locale),
+  "data-label-no-rows" = rtrans_t("report.theme.no_rows", locale = locale),
+  "data-label-back-to-top" = rtrans_t("report.theme.back_to_top", locale = locale),
+  "data-label-close" = rtrans_t("report.theme.close", locale = locale),
+  "data-label-open-figure" = rtrans_t("report.theme.open_figure", locale = locale),
+  "data-label-local-mode" = rtrans_t("report.theme.local_mode", locale = locale),
+  "data-label-redacted" = rtrans_t("report.theme.redacted", locale = locale),
+  "data-label-nav-label" = rtrans_t("report.theme.nav_label", locale = locale)
+)
+cat(sprintf('<div id="rtrans-report-i18n" hidden %s></div>\n', .rtrans_meta_attrs(.rtrans_labels)))
+```
+
+```{r report-theme-style, echo=FALSE, results='asis'}
+.rtrans_theme_css_path <- file.path(root, "reports", "rtrans-report.css")
+if (file.exists(.rtrans_theme_css_path)) {
+  cat("<style>\n", paste(readLines(.rtrans_theme_css_path, warn = FALSE), collapse = "\n"), "\n</style>\n", sep = "")
 }
 ```
 
@@ -930,5 +970,12 @@ if (length(minfo)) {
     }
   }
   cat("\n</details>\n")
+}
+```
+
+```{r report-theme-script, echo=FALSE, results='asis'}
+.rtrans_theme_js_path <- file.path(root, "reports", "rtrans-report.js")
+if (file.exists(.rtrans_theme_js_path)) {
+  cat("<script>\n", paste(readLines(.rtrans_theme_js_path, warn = FALSE), collapse = "\n"), "\n</script>\n", sep = "")
 }
 ```
