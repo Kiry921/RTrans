@@ -162,6 +162,7 @@ TOP_LEVEL_FLAG_SPECS = (
     StepFlagSpec("de_comparison", "de_comparison", True, "modern"),
     StepFlagSpec("de_excel", "de_excel", True, "modern"),
     StepFlagSpec("enrichplot_viz", "enrichplot_viz", True, "modern"),
+    StepFlagSpec("enrichment_summary", "enrichment_summary", False, "optin"),
     StepFlagSpec("cross_model", "cross_model", True, "modern"),
     StepFlagSpec("merged_models", "merged_models", False, "optin"),
     StepFlagSpec("gene_families", "gene_families", True, "modern"),
@@ -424,6 +425,11 @@ TOP_MANIFEST_SPECS = (
     ),
     ("qc", "(qc)", "qc/qc.manifest.json"),
     ("de_excel", "(de_excel)", "de_excel/de_excel.manifest.json"),
+    (
+        "enrichment_summary",
+        "(enrichment_summary)",
+        "enrichment_summary/enrichment_summary.manifest.json",
+    ),
     ("survival", "(survival)", "survival/survival.manifest.json"),
     ("time_course", "(time_course)", "time_course/time_course.manifest.json"),
     (
@@ -514,6 +520,7 @@ STEP_ORDER = (
         "de_comparison",
         "de_excel",
         "enrichplot_viz",
+        "enrichment_summary",
         "cross_model",
         "merged_models",
         "gene_families",

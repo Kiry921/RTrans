@@ -729,6 +729,54 @@ organism:
   universe. Если в `modern_de.gene_sets` задан явный список, добавьте туда
   кастомные id (или уберите его, чтобы использовался список профиля).
 
+### Несколько именованных GO/генных наборов и сводные таблицы обогащения по моделям (issue #85)
+
+Опциональный шаг `steps.enrichment_summary` (по умолчанию выключен, пресеты
+его не включают) позволяет задать упорядоченный список коллекций — встроенных
+(`go_bp`, `kegg`, ...) и объявленных `custom_gene_sets`/`GO.custom` — и
+построить отдельные профили и сводные таблицы по выбранным моделям:
+
+```yaml
+steps:
+  enrichment_summary: true
+
+enrichment_summary:
+  sets:
+    - id: GO.custom
+      label: Curated GO
+      models: [condition_a, condition_b]   # необязательное подмножество моделей
+      profile:
+        ordering: clustered                # sorted | clustered
+        pvalue_weighting: neg_log10_padj   # neg_log10_padj | none
+        pvalue_floor: 1.0e-300
+        cluster_jaccard_threshold: 0.25
+    - id: kegg
+  padj_threshold: 0.05
+  lfc_threshold: 1.0
+  min_ora_genes: 150
+  ora_top_n: 300
+  min_set_size: 5
+  max_set_size: 500
+  top_terms: 20
+  excel: true
+```
+
+Запуск: `snakemake enrichment_summary_all --cores 1`. Дубликаты/неизвестные id
+коллекций и моделей, пустой список `sets` отклоняются валидацией. Результаты
+лежат в `results/enrichment_summary/`: `enrichment_summary.tsv`,
+`top_terms.tsv`, `set_status.tsv`, `provenance.tsv`, `profile_index.tsv`,
+`direction_consistency.tsv`, `cross_model_terms.tsv`,
+`profiles/<slug>/<set>/profile.tsv` (+ `enrichment.tsv`, `profile_genes.tsv`),
+опциональная `enrichment_summary.xlsx` и `enrichment_summary.manifest.json`.
+Для каждой коллекции записываются источник, SHA-256 кэша/исходника и
+provenance ID-маппинга; пустые/несопоставленные наборы, описательные
+two-sample модели (без p-value) и конфликты направлений между моделями
+показываются явно. Профили описательные: ORA p-value зависят от выбранных DE
+генов, universe и аннотации, иерархия GO не распространяется, а
+p-value-взвешенные значения и Jaccard-кластеры — детерминированные
+описательные порядки, а не независимая валидация. Полный контракт:
+[enrichment_summary.md](../enrichment_summary.md).
+
 Медленные зеркала: при недоступности/низкой скорости источник пропускается со
 статусом `skipped (...)`; файл можно положить вручную в
 `resources/annotation_cache/_raw/` (например, `Ensembl2PlantReactome.txt`,

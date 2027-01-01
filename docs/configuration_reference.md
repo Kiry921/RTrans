@@ -56,6 +56,7 @@ python bin/gen_config_reference.py --check
 | `gene_families` | no | `object` |  |
 | `overview` | no | `object` |  |
 | `de_excel` | no | `object` |  |
+| `enrichment_summary` | no | `object` |  |
 | `survival` | no | `object` |  |
 | `time_course` | no | `object` |  |
 | `batch_sensitivity` | no | `object` |  |
@@ -766,6 +767,10 @@ Root schema constraints:
 - **Type:** `boolean`
 
 #### `steps.de_excel`
+
+- **Type:** `boolean`
+
+#### `steps.enrichment_summary`
 
 - **Type:** `boolean`
 
@@ -2112,6 +2117,194 @@ Root schema constraints:
 - **Default:** `50`
 - **Constraints:** minimum: `0`
 - **Description:** Optional safeguard for compact_visuals: maximum heatmap columns (0 disables heatmap columns); truncated column labels are recorded in the manifest/summary.
+
+### `enrichment_summary`
+
+- **Required:** no
+- **Type:** `object`
+- **Constraints:** additionalProperties: not allowed; required: `"sets"`
+- **Description:** Opt-in multiple named custom GO/gene-set enrichment profiles and cross-model summary tables (issue #85; steps.enrichment_summary default false/opt-in, target enrichment_summary_all, outputs under results/enrichment_summary/). Each entry in `sets` selects a built-in organism collection id or a declared organism.custom_gene_sets id (for example GO.custom from format: go_annotation) from the normalized annotation cache; duplicates, unknown ids and empty lists are rejected and declaration order is preserved. Per-set profiles and cross-model summary TSVs/XLSX carry collection source/SHA-256 and gene-ID mapping provenance; empty/unmatched sets and descriptive two-sample models (no p-values) are reported explicitly and never silently substituted.
+
+#### `enrichment_summary.sets`
+
+- **Required:** yes
+- **Type:** `array`
+- **Constraints:** minItems: `1`
+- **Description:** Ordered non-empty list of named collections/sets to run across the configured models. String shorthand is accepted for `{id: <id>}`; duplicate ids are rejected by config validation.
+- **Array items:** `oneOf`
+
+`enrichment_summary.sets[]` accepts one of the following variants:
+
+1. type `string` — minLength: `1`
+2. type `object` — additionalProperties: not allowed; required: `"id"`
+
+###### `enrichment_summary.sets[].id`
+
+- **Type:** `string`
+- **Constraints:** minLength: `1`
+- **Description:** Collection id present in the organism profile gene_sets or declared custom_gene_sets (e.g. go_bp, kegg, GO.custom).
+
+###### `enrichment_summary.sets[].label`
+
+- **Type:** `string` | `null`
+- **Description:** Optional display label (defaults to the collection id).
+
+###### `enrichment_summary.sets[].models`
+
+- **Type:** `array`
+- **Constraints:** minItems: `1`; uniqueItems: true
+- **Description:** Optional per-set subset of configured model names or slugs (empty lists/unknown models are rejected); models not listed are explicitly reported as skipped_model_not_selected.
+- **Array items:** `string`
+
+###### `enrichment_summary.sets[].min_set_size`
+
+- **Type:** `integer`
+- **Constraints:** minimum: `1`
+- **Description:** Per-set override of the minimum mapped set size (default from top-level min_set_size).
+
+###### `enrichment_summary.sets[].max_set_size`
+
+- **Type:** `integer`
+- **Constraints:** minimum: `1`
+- **Description:** Per-set override of the maximum mapped set size (default from top-level max_set_size).
+
+###### `enrichment_summary.sets[].top_terms`
+
+- **Type:** `integer`
+- **Constraints:** minimum: `1`
+- **Description:** Per-set override of the number of top terms written to top_terms.tsv/workbook.
+
+###### `enrichment_summary.sets[].profile`
+
+- **Type:** `object`
+- **Constraints:** additionalProperties: not allowed
+- **Description:** Per-set expression profile options: ordering (sorted by padj/pvalue/term_id or clustered by term-gene Jaccard connected components), pvalue_weighting (neg_log10_padj or none), pvalue_floor and cluster_jaccard_threshold.
+
+###### `enrichment_summary.sets[].profile.ordering`
+
+- **Type:** `string`
+- **Default:** `"sorted"`
+- **Constraints:** enum: `"sorted"`, `"clustered"`
+- **Description:** Deterministic term ordering for per-set profile rows.
+
+###### `enrichment_summary.sets[].profile.pvalue_weighting`
+
+- **Type:** `string`
+- **Default:** `"neg_log10_padj"`
+- **Constraints:** enum: `"neg_log10_padj"`, `"none"`
+- **Description:** Gene weight used in weighted_logfc: -log10(max(padj, pvalue_floor)) or weight 1 for none.
+
+###### `enrichment_summary.sets[].profile.pvalue_floor`
+
+- **Type:** `number`
+- **Default:** `1e-300`
+- **Constraints:** maximum: `1`; exclusiveMinimum: `0`
+- **Description:** Lower clamp for padj in -log10(padj) weights.
+
+###### `enrichment_summary.sets[].profile.cluster_jaccard_threshold`
+
+- **Type:** `number`
+- **Default:** `0.25`
+- **Constraints:** minimum: `0`; maximum: `1`
+- **Description:** Minimum pairwise term-gene Jaccard similarity for an edge in deterministic connected-component clustering.
+
+#### `enrichment_summary.padj_threshold`
+
+- **Required:** no
+- **Type:** `number`
+- **Default:** `0.05`
+- **Constraints:** maximum: `1`; exclusiveMinimum: `0`
+- **Description:** DE significance threshold (padj < padj_threshold and |log2FC| >= lfc_threshold). If fewer than min_ora_genes pass, the top ora_top_n genes by padj are used (explicitly recorded).
+
+#### `enrichment_summary.lfc_threshold`
+
+- **Required:** no
+- **Type:** `number`
+- **Default:** `1.0`
+- **Constraints:** minimum: `0`
+- **Description:** Absolute log2FC threshold for the strict DE gene list.
+
+#### `enrichment_summary.min_ora_genes`
+
+- **Required:** no
+- **Type:** `integer`
+- **Default:** `150`
+- **Constraints:** minimum: `1`
+- **Description:** Minimum number of strict significant DE genes; below this threshold the top ora_top_n genes by padj are used for ORA/profile selection.
+
+#### `enrichment_summary.ora_top_n`
+
+- **Required:** no
+- **Type:** `integer`
+- **Default:** `300`
+- **Constraints:** minimum: `1`
+- **Description:** Number of top-padj genes used for ORA/profile selection when the strict list is small.
+
+#### `enrichment_summary.min_set_size`
+
+- **Required:** no
+- **Type:** `integer`
+- **Default:** `5`
+- **Constraints:** minimum: `1`
+- **Description:** Global minimum mapped term size (mapped into the model DE gene universe).
+
+#### `enrichment_summary.max_set_size`
+
+- **Required:** no
+- **Type:** `integer`
+- **Default:** `500`
+- **Constraints:** minimum: `1`
+- **Description:** Global maximum mapped term size.
+
+#### `enrichment_summary.top_terms`
+
+- **Required:** no
+- **Type:** `integer`
+- **Default:** `20`
+- **Constraints:** minimum: `1`
+- **Description:** Number of top terms per model x set written to top_terms.tsv and workbook Top_Terms sheet.
+
+#### `enrichment_summary.profile`
+
+- **Required:** no
+- **Type:** `object`
+- **Constraints:** additionalProperties: not allowed
+- **Description:** Global default expression-profile options merged into each set's profile block.
+
+##### `enrichment_summary.profile.ordering`
+
+- **Type:** `string`
+- **Default:** `"sorted"`
+- **Constraints:** enum: `"sorted"`, `"clustered"`
+- **Description:** Global default deterministic term ordering (sorted or clustered).
+
+##### `enrichment_summary.profile.pvalue_weighting`
+
+- **Type:** `string`
+- **Default:** `"neg_log10_padj"`
+- **Constraints:** enum: `"neg_log10_padj"`, `"none"`
+- **Description:** Global default p-value weighting (neg_log10_padj or none).
+
+##### `enrichment_summary.profile.pvalue_floor`
+
+- **Type:** `number`
+- **Default:** `1e-300`
+- **Constraints:** maximum: `1`; exclusiveMinimum: `0`
+- **Description:** Global default lower clamp for padj in -log10(padj) weights.
+
+##### `enrichment_summary.profile.cluster_jaccard_threshold`
+
+- **Type:** `number`
+- **Default:** `0.25`
+- **Constraints:** minimum: `0`; maximum: `1`
+- **Description:** Global default Jaccard threshold for clustered ordering.
+
+#### `enrichment_summary.excel`
+
+- **Required:** no
+- **Type:** `boolean`
+- **Default:** `true`
+- **Description:** Write enrichment_summary.xlsx (sheets Summary, Top_Terms, Set_Status, Provenance, Direction_Consistency, Cross_Model_Terms, Profile_Index, Parameters) using the shared de_excel/xlsxwriter helpers; false records workbook status disabled_by_config.
 
 ### `survival`
 

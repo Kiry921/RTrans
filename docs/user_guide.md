@@ -291,6 +291,54 @@ contract, URL pins (`pins.urls.<id>` / `pins.urls."<id>:descriptions"`), ID
 mapping behavior and ORA/background limitations (no GO ancestor propagation;
 p-values depend on the custom annotation universe).
 
+### Multiple named GO/gene-set profiles and cross-model enrichment summaries (issue #85)
+
+For several named collections (built-in organism collections or declared
+`custom_gene_sets`/`GO.custom` ids) across selected models, enable the opt-in
+`enrichment_summary` step (default off) with an explicit ordered `sets` list:
+
+```yaml
+steps:
+  enrichment_summary: true
+
+enrichment_summary:
+  sets:
+    - id: GO.custom
+      label: Curated GO
+      models: [condition_a, condition_b]   # optional per-model subset
+      profile:
+        ordering: clustered                # sorted | clustered
+        pvalue_weighting: neg_log10_padj   # neg_log10_padj | none
+        pvalue_floor: 1.0e-300
+        cluster_jaccard_threshold: 0.25
+    - id: kegg
+  padj_threshold: 0.05
+  lfc_threshold: 1.0
+  min_ora_genes: 150
+  ora_top_n: 300
+  min_set_size: 5
+  max_set_size: 500
+  top_terms: 20
+  excel: true
+```
+
+Run `snakemake enrichment_summary_all --cores 1` (it is never enabled by
+presets).  Duplicate/unknown collection ids, unknown models and empty `sets`
+lists are rejected by config validation.  Outputs live under
+`results/enrichment_summary/`: `enrichment_summary.tsv`, `top_terms.tsv`,
+`set_status.tsv`, `provenance.tsv`, `profile_index.tsv`,
+`direction_consistency.tsv`, `cross_model_terms.tsv`,
+`profiles/<slug>/<set>/profile.tsv` (+ `enrichment.tsv`, `profile_genes.tsv`),
+optional `enrichment_summary.xlsx` and `enrichment_summary.manifest.json`.
+Every collection carries source/cache SHA-256 and ID-mapping provenance;
+empty/unmatched sets, descriptive two-sample models and cross-model direction
+conflicts are explicit.  Profiles are descriptive (ORA p-values depend on the
+selected DE genes/universe/annotation; GO hierarchy is not propagated; Jaccard
+clusters and p-value weights are descriptive orderings, not independent
+validation or pathway activity estimates).  See
+[enrichment_summary.md](enrichment_summary.md) for the full contract, formulas
+and how to add custom sets.
+
 Gene-family assignments are separate from functional gene sets: configure the
 `gene_families:` block (`sources: auto` by default) to resolve external
 family resources, or import your own table/GMT (`custom_table`) or

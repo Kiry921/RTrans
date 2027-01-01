@@ -1331,6 +1331,14 @@ class OverviewBuilder:
                     "kind": "table",
                 },
                 {
+                    "id": "enrichment_summary",
+                    "label": f"{_R('seg.s618')}",
+                    "description": f"{_R('seg.s619')}",
+                    "path": "enrichment_summary/enrichment_summary.tsv",
+                    "step": "enrichment_summary",
+                    "kind": "table",
+                },
+                {
                     "id": "survival",
                     "label": f"{_R('seg.s502')}",
                     "description": f"{_R('seg.s503')}",

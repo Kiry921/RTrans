@@ -583,6 +583,7 @@ properties:
       modern_de: {type: boolean}
       de_comparison: {type: boolean}
       de_excel: {type: boolean}
+      enrichment_summary: {type: boolean}
       enrichplot_viz: {type: boolean}
       cross_model: {type: boolean}
       gene_families: {type: boolean}
@@ -1665,6 +1666,182 @@ properties:
           Optional safeguard for compact_visuals: maximum heatmap columns
           (0 disables heatmap columns); truncated column labels are recorded in
           the manifest/summary.
+
+  enrichment_summary:
+    type: object
+    additionalProperties: false
+    required: [sets]
+    description: >-
+      Opt-in multiple named custom GO/gene-set enrichment profiles and
+      cross-model summary tables (issue #85; steps.enrichment_summary default
+      false/opt-in, target enrichment_summary_all, outputs under
+      results/enrichment_summary/). Each entry in `sets` selects a built-in
+      organism collection id or a declared organism.custom_gene_sets id (for
+      example GO.custom from format: go_annotation) from the normalized
+      annotation cache; duplicates, unknown ids and empty lists are rejected
+      and declaration order is preserved. Per-set profiles and cross-model
+      summary TSVs/XLSX carry collection source/SHA-256 and gene-ID mapping
+      provenance; empty/unmatched sets and descriptive two-sample models
+      (no p-values) are reported explicitly and never silently substituted.
+    properties:
+      sets:
+        type: array
+        minItems: 1
+        description: >-
+          Ordered non-empty list of named collections/sets to run across the
+          configured models. String shorthand is accepted for `{id: <id>}`;
+          duplicate ids are rejected by config validation.
+        items:
+          oneOf:
+            - type: string
+              minLength: 1
+              description: Collection id (built-in or declared custom_gene_sets id).
+            - type: object
+              required: [id]
+              additionalProperties: false
+              properties:
+                id:
+                  type: string
+                  minLength: 1
+                  description: >-
+                    Collection id present in the organism profile gene_sets or
+                    declared custom_gene_sets (e.g. go_bp, kegg, GO.custom).
+                label:
+                  type: [string, "null"]
+                  description: Optional display label (defaults to the collection id).
+                models:
+                  type: array
+                  minItems: 1
+                  uniqueItems: true
+                  items: {type: string, minLength: 1}
+                  description: >-
+                    Optional per-set subset of configured model names or slugs
+                    (empty lists/unknown models are rejected); models not listed
+                    are explicitly reported as skipped_model_not_selected.
+                min_set_size:
+                  type: integer
+                  minimum: 1
+                  description: Per-set override of the minimum mapped set size (default from top-level min_set_size).
+                max_set_size:
+                  type: integer
+                  minimum: 1
+                  description: Per-set override of the maximum mapped set size (default from top-level max_set_size).
+                top_terms:
+                  type: integer
+                  minimum: 1
+                  description: Per-set override of the number of top terms written to top_terms.tsv/workbook.
+                profile:
+                  type: object
+                  additionalProperties: false
+                  description: >-
+                    Per-set expression profile options: ordering (sorted by
+                    padj/pvalue/term_id or clustered by term-gene Jaccard
+                    connected components), pvalue_weighting
+                    (neg_log10_padj or none), pvalue_floor and
+                    cluster_jaccard_threshold.
+                  properties:
+                    ordering:
+                      type: string
+                      enum: [sorted, clustered]
+                      default: sorted
+                      description: Deterministic term ordering for per-set profile rows.
+                    pvalue_weighting:
+                      type: string
+                      enum: [neg_log10_padj, none]
+                      default: neg_log10_padj
+                      description: >-
+                        Gene weight used in weighted_logfc:
+                        -log10(max(padj, pvalue_floor)) or weight 1 for none.
+                    pvalue_floor:
+                      type: number
+                      exclusiveMinimum: 0
+                      maximum: 1
+                      default: 1.0e-300
+                      description: Lower clamp for padj in -log10(padj) weights.
+                    cluster_jaccard_threshold:
+                      type: number
+                      minimum: 0
+                      maximum: 1
+                      default: 0.25
+                      description: >-
+                        Minimum pairwise term-gene Jaccard similarity for an
+                        edge in deterministic connected-component clustering.
+      padj_threshold:
+        type: number
+        exclusiveMinimum: 0
+        maximum: 1
+        default: 0.05
+        description: >-
+          DE significance threshold (padj < padj_threshold and
+          |log2FC| >= lfc_threshold). If fewer than min_ora_genes pass, the top
+          ora_top_n genes by padj are used (explicitly recorded).
+      lfc_threshold:
+        type: number
+        minimum: 0
+        default: 1.0
+        description: Absolute log2FC threshold for the strict DE gene list.
+      min_ora_genes:
+        type: integer
+        minimum: 1
+        default: 150
+        description: >-
+          Minimum number of strict significant DE genes; below this threshold
+          the top ora_top_n genes by padj are used for ORA/profile selection.
+      ora_top_n:
+        type: integer
+        minimum: 1
+        default: 300
+        description: Number of top-padj genes used for ORA/profile selection when the strict list is small.
+      min_set_size:
+        type: integer
+        minimum: 1
+        default: 5
+        description: Global minimum mapped term size (mapped into the model DE gene universe).
+      max_set_size:
+        type: integer
+        minimum: 1
+        default: 500
+        description: Global maximum mapped term size.
+      top_terms:
+        type: integer
+        minimum: 1
+        default: 20
+        description: Number of top terms per model x set written to top_terms.tsv and workbook Top_Terms sheet.
+      profile:
+        type: object
+        additionalProperties: false
+        description: Global default expression-profile options merged into each set's profile block.
+        properties:
+          ordering:
+            type: string
+            enum: [sorted, clustered]
+            default: sorted
+            description: Global default deterministic term ordering (sorted or clustered).
+          pvalue_weighting:
+            type: string
+            enum: [neg_log10_padj, none]
+            default: neg_log10_padj
+            description: Global default p-value weighting (neg_log10_padj or none).
+          pvalue_floor:
+            type: number
+            exclusiveMinimum: 0
+            maximum: 1
+            default: 1.0e-300
+            description: Global default lower clamp for padj in -log10(padj) weights.
+          cluster_jaccard_threshold:
+            type: number
+            minimum: 0
+            maximum: 1
+            default: 0.25
+            description: Global default Jaccard threshold for clustered ordering.
+      excel:
+        type: boolean
+        default: true
+        description: >-
+          Write enrichment_summary.xlsx (sheets Summary, Top_Terms, Set_Status,
+          Provenance, Direction_Consistency, Cross_Model_Terms, Profile_Index,
+          Parameters) using the shared de_excel/xlsxwriter helpers; false
+          records workbook status disabled_by_config.
 
   survival:
     type: object

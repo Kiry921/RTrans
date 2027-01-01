@@ -26,6 +26,7 @@ include: os.path.join(ROOT, "workflow", "rules", "modern_de.smk")
 include: os.path.join(ROOT, "workflow", "rules", "de_comparison.smk")
 include: os.path.join(ROOT, "workflow", "rules", "de_excel.smk")
 include: os.path.join(ROOT, "workflow", "rules", "enrichplot.smk")
+include: os.path.join(ROOT, "workflow", "rules", "enrichment_summary.smk")
 include: os.path.join(ROOT, "workflow", "rules", "qc.smk")
 include: os.path.join(ROOT, "workflow", "rules", "survival.smk")
 include: os.path.join(ROOT, "workflow", "rules", "time_course.smk")
@@ -166,6 +167,11 @@ rule de_excel_joint_all:
 rule enrichplot_all:
     input:
         enrichplot_targets()
+
+
+rule enrichment_summary_all:
+    input:
+        enrichment_summary_targets()
 
 
 rule wgcna_all:

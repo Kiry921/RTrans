@@ -150,6 +150,34 @@ docs/                             user/configuration/methods/developer docs, val
   labels are localized en/ru and escaped; share-mode redaction applies before
   embedding/exports. Docs: [gene_search.md](gene_search.md); tests:
   `tests/test_gene_search.py`.
+- **Named custom GO/gene-set profiles and cross-model enrichment summary (issue
+  #85).** Opt-in `steps.enrichment_summary` (default false) with an explicit
+  `enrichment_summary.sets` list of built-in/declared collections (e.g.
+  `GO.custom`) in deterministic order; schema/config validation rejects
+  duplicates, unknown ids/models, empty lists and invalid profile options.
+  `workflow/scripts/enrichment_summary.py` (CLI wrapper
+  `workflow/scripts/step_enrichment_summary.py`, rule wrapper
+  `workflow/scripts/rule_enrichment_summary.py`,
+  `workflow/rules/enrichment_summary.smk`)
+  reads only the normalized `load_gene_set_collection()` cache
+  (`sets/<id>.tsv.gz` + `annotation.manifest.json`) and active
+  `modern_de.manifest.json` DE tables; writes `results/enrichment_summary/`
+  TSVs (`enrichment_summary.tsv`, `top_terms.tsv`, `set_status.tsv`,
+  `provenance.tsv`, `profile_index.tsv`, `direction_consistency.tsv`,
+  `cross_model_terms.tsv`), per-set profiles under
+  `profiles/<slug>/<set>/profile.tsv` (+ `enrichment.tsv`,
+  `profile_genes.tsv`), optional `enrichment_summary.xlsx` via
+  `de_excel`/xlsxwriter helpers and a manifest with collection/source/ID-map
+  hashes, parameters and generated files.  ORA is one-sided hypergeometric
+  with BH per model x set; `weighted_logfc` uses documented
+  `-log10(max(padj, pvalue_floor))` weights (or `none`); ordering is
+  deterministic `sorted` or Jaccard connected-component `clustered`;
+  `direction_consistency=(de_up-de_down)/(de_up+de_down)`.  Empty/unmatched/
+  unavailable sets, descriptive models (no p-values) and cross-model direction
+  conflicts are explicit; no ID-space substitution.  Plan/registry/check_results/
+  run_manifest/reports/overview discovery and docs are wired; see
+  [enrichment_summary.md](enrichment_summary.md) and
+  `tests/test_enrichment_summary.py` / `tests/test_enrichment_summary.R`.
 - **Canonical outputs and manifests.** Every step writes explicit outputs under
   `results/` and a manifest containing `files`/`file_sizes`, statuses and
   provenance. Reports and downstream steps read only active manifest-declared
@@ -255,7 +283,9 @@ developers:
   `unwanted_variation` (explicit `unwanted_variation:` config and factors TSV;
   deterministic weighted sequential log-CPM/CPM correction, max correction
   ratio/revert-if-worse guards, before/after diagnostics, isolated exploratory
-  `variant: uvf` corrected branch; canonical counts/DE never modified; #81). All
+  `variant: uvf` corrected branch; canonical counts/DE never modified; #81), and
+  `enrichment_summary` (explicit named `sets` list with per-set
+  profiles, cross-model TSVs/workbook and provenance; #85). All
   have schema blocks, validators, plan wiring, synthetic fixtures and tests;
   without their config blocks they are `not_configured`. Optional QC
   diagnostics (`qc.sex_check`, `qc.sample_identity`; #46) are off by default
@@ -290,7 +320,7 @@ developers:
 | Modern DE | `modern_de_design` → `modern_de_de` → `modern_de_genesets`/`modern_de_plots` → `modern_de`; monolithic `step_modern_de.R` kept compatible | DESeq2+apeglm/MLE, limma-voom/trend, edgeR QL F-test (`edger_ql`, #73), fgsea/GSVA/ssGSEA, plots; opt-in correlation-aware `camera`/`fry`/`roast` and ORA-like `kegga`/`goana` (#77, one shared TMM DGEList, separate tables/settings, explicit size/applicability/singular-design skips); per-stage manifests/state; transactional staging commits (#63); MSigDB species resolver/cache keys (#65) |
 | Counting | `workflow/scripts/count_io.R`, `count_cache.R`, `rtrans_core/cache.py`, `rtrans_core/cache_adapter.py` | strict validated raw counts; adaptive shared cache `auto`/`"on"`/`"off"` with `bypassed`/`auto_policy` below `counts.cache_auto_max_bytes` (#59); shared `rtrans_core.cache` CLI view (#57) |
 | Advanced (opt-in) | `advanced_steps.py`, `step_pathway_activity_de.R`, `step_isoform_dtu.R`, `batch_sensitivity.R`, `step_batch_sensitivity.R`, `step_robustness.R`, `merged_models.py`, `unwanted_variation.R`, `step_unwanted_variation.R`, `run_manifest.py` | explicit manifest status schema (#69), exploratory labels/caveats and declared-sample/NA policy for `isoform_dtu` (#70); batch-effect sensitivity workflow with counts untouched and surrogate guards (#45); edgeR/limma robustness and sensitivity extension (#80): registry-driven `de_uncertainty` incl. `edger_ql` with explicit NA CI and dynamic consensus, opt-in edgeR QL LOO/voom sample-weight/correlated-block paired sensitivity in `robustness`, opt-in separate `count_model: edgeR_ql` batch outputs; conservative `merged_models` consensus groups with compatibility guards, per-group/aggregate manifests and overview/run_manifest discovery (#82); unwanted-variation factor correction with isolated `variant: uvf` corrected branch and canonical counts/DE untouched (#81); `docs/advanced_steps.md`, `docs/batch_effects.md`, `docs/merged_models.md`, `docs/unwanted_variation.md` |
-| Downstream modern | `de_comparison`, `de_excel`, `enrichplot_viz`, `cross_model`, `gene_families`, `gene_lookup`, `qc`, `dashboard`, `overview`, `publication` | manifest-declared inputs only; explicit statuses/caveats; `gene_families` caches external providers with provenance; `overview` writes `results/index.html` and must run before `run_manifest`; `de_excel` (#27/#86) adds optional custom gene selection/order (`include_genes`/`exclude_genes`/`gene_order_file` with hash provenance and unmatched/excluded/capped ID accounting), descriptive `group_column` mean/median CPM/log2CPM sheets (no p-values/explicit NA policy) and off-by-default compact sparklines/micro-heatmaps with documented scales and row/column safeguards (see [docs/de_excel.md](de_excel.md)) |
+| Downstream modern | `de_comparison`, `de_excel`, `enrichplot_viz`, `enrichment_summary`, `cross_model`, `gene_families`, `gene_lookup`, `qc`, `dashboard`, `overview`, `publication` | manifest-declared inputs only; explicit statuses/caveats; `gene_families` caches external providers with provenance; `enrichment_summary` profiles named collections and cross-model TSVs/workbook with provenance (#85); `overview` writes `results/index.html` and must run before `run_manifest`; `de_excel` (#27/#86) adds optional custom gene selection/order (`include_genes`/`exclude_genes`/`gene_order_file` with hash provenance and unmatched/excluded/capped ID accounting), descriptive `group_column` mean/median CPM/log2CPM sheets (no p-values/explicit NA policy) and off-by-default compact sparklines/micro-heatmaps with documented scales and row/column safeguards (see [docs/de_excel.md](de_excel.md)) |
 | Reports | `report_params`, `summary_report_params`, Quarto `reports/*.qmd`, `i18n.py`/`i18n.R`, `report_redaction.py`/`.R` | HTML per model and summary; English-default/Russian-selectable locale catalogs + locale metadata (#50); opt-in shareable-report redaction with manifest metadata (#52) |
 | Verification/CI | `benchmarks/profiles/ci_inferential.yaml`, `bin/check_e2e_fixture.py`, `tests/reference/real_atlant_2026/`, `bin/check_release_readiness.py`, `benchmarks/*_validation*` | offline inferential e2e fixture in pinned lock job (#55); refreshed Atlant baseline + freshness policy (#56); realistic validation artifacts for time-course/power/featureCounts (#58) |
 | Provenance | `run_manifest`, `check_run.py`, `rtrans compare` (`bin/rtrans.py`), `publication` | archives, integrity, comparison and editable publication package |
@@ -344,6 +374,8 @@ of issues and outcomes:
 | #77 | Opt-in correlation-aware gene-set tests (`camera`, `fry`, `roast`) and ORA-like `kegga`/`goana` with shared TMM DGEList, harmonized separate tables, size/applicability/singular-design statuses, `geneset_settings` provenance and explicit no-human-fallback rules | `docs/correlation_aware_genesets.md`, `tests/test_correlation_genesets*` |
 | #82 | Opt-in conservative merged-model consensus tables (`merged_models:` groups, `merging_method: min`) across compatible inferential models/methods: compatibility guards (inferential manifest-declared tables, effect/contrast orientation, gene identifier space, method comparability, universe/table integrity), deterministic merge (`selected_logFC`/`selected_pvalue`/`selected_padj`, sign/zero/missing/ties), per-group + aggregate manifests/hashes, summary table, overview summary/findings/table and run_manifest warnings | `docs/merged_models.md`, `workflow/scripts/merged_models.py`, `workflow/rules/merged_models.smk`, `tests/test_merged_models.py` |
 | #86 | `de_excel` extensions: custom gene selection/order (`include_genes`/`exclude_genes`/`gene_order_file` with SHA-256 provenance and unmatched/excluded/capped ID accounting), descriptive sample-group mean/median CPM/log2CPM sheets (`group_column`, no p-values, explicit NA policy), off-by-default compact sparklines/micro-heatmaps with documented scales and row/column safeguards; defaults preserve existing sheets/columns | `docs/de_excel.md`, `tests/test_de_excel.py`, `tests/test_de_excel_wiring.py` |
+| #83 | George-compatible gene-to-GO annotation/term-description adapter (`format: go_annotation` / `GO.custom`) normalized to cached TERM2GENE/TERM2NAME with source hashes, row-level parser counts and declared inputs | `docs/annotation_reproducibility.md`, `tests/test_go_custom.py`, `tests/test_go_custom.R` |
+| #85 | Opt-in multiple named custom GO/gene-set profiles + cross-model enrichment summary TSVs/workbook; deterministic p-value weighted sorted/clustered profiles, explicit empty/unmatched/descriptive/direction-conflict statuses and collection/source/ID-mapping provenance | `docs/enrichment_summary.md`, `tests/test_enrichment_summary.py`, `tests/test_enrichment_summary.R` |
 
 Where a journal entry is not present in `docs/architecture.md`, the issue
 implementation and tests in the repository are authoritative; the journal is
@@ -403,6 +435,7 @@ Rscript tests/test_paired_designs.R
 Rscript tests/test_survival.R
 Rscript tests/test_time_course.R
 Rscript tests/test_custom_annotation.R
+Rscript tests/test_enrichment_summary.R
 ```
 
 Pre-release additionally run `python bin/check_release_readiness.py --require-fresh`

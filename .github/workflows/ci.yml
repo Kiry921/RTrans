@@ -200,6 +200,8 @@ jobs:
         run: Rscript tests/test_custom_annotation.R
       - name: R gene-to-GO annotation adapter (GO.custom) tests
         run: Rscript tests/test_go_custom.R
+      - name: R named gene-set enrichment summary tests
+        run: Rscript tests/test_enrichment_summary.R
       - name: R annotation resource pin/provenance and bundle tests
         run: Rscript tests/test_annotation_pins.R
       - name: R QC diagnostics tests

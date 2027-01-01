@@ -68,6 +68,7 @@ from advanced_clustering_metadata import (
     resolve_advanced_clustering_config as _resolve_advanced_clustering_config,
     subset_sample_filter as _advanced_clustering_subset_samples,
 )
+from enrichment_summary import normalize_options as _normalize_enrichment_summary_options
 from step_registry import (
     PRESET_NAMES,
     config_preset,
@@ -840,6 +841,98 @@ def _validate_de_excel_config(config):
             val = section[key]
             if isinstance(val, bool) or not isinstance(val, int) or val < 0:
                 errors.append(f"`de_excel.{key}` must be an integer >= 0")
+    return errors
+
+
+_CANONICAL_BUILTIN_COLLECTION_IDS = frozenset({
+    "go", "go_bp", "go_cc", "go_mf", "kegg", "reactome", "plant_reactome",
+    "mapman", "wikipathways", "interpro", "hallmark", "dgn", "ncg", "do",
+    "disease_ontology", "disgenet",
+})
+
+
+def _known_collection_ids(config, root):
+    """Built-in collection ids (all shipped profiles) + effective custom ids."""
+    ids = set(_CANONICAL_BUILTIN_COLLECTION_IDS)
+    root_path = Path(root)
+    for candidate in (
+        root_path / "config" / "organisms.yaml",
+        root_path / "workflow" / "organisms.yaml",
+    ):
+        if candidate.is_file():
+            try:
+                data = yaml.safe_load(candidate.read_text(encoding="utf-8")) or {}
+                profiles = data.get("profiles", data) if isinstance(data, dict) else {}
+                if isinstance(profiles, dict):
+                    for prof in profiles.values():
+                        if isinstance(prof, dict):
+                            for key in ("gene_sets", "special_sets"):
+                                for item in prof.get(key) or []:
+                                    if isinstance(item, str) and item.strip():
+                                        ids.add(item.strip())
+            except Exception:
+                pass
+    profile = {}
+    try:
+        from analysis_plan import resolve_organism_profile
+        resolved = resolve_organism_profile(config, root)
+        if isinstance(resolved, dict):
+            profile = resolved
+    except Exception:
+        profile = _custom_effective_organism(config, root)
+    custom_ids = set()
+    if isinstance(profile, dict):
+        for key in ("gene_sets", "special_sets"):
+            for item in profile.get(key) or []:
+                if isinstance(item, str) and item.strip():
+                    ids.add(item.strip())
+        raw_custom = profile.get("custom_gene_sets")
+        entries = []
+        if isinstance(raw_custom, list):
+            entries = raw_custom
+        elif isinstance(raw_custom, dict):
+            entries = [raw_custom] if "id" in raw_custom else list(raw_custom.values())
+        for ent in entries:
+            if isinstance(ent, dict):
+                sid = ent.get("id")
+                if isinstance(sid, str) and sid.strip():
+                    ids.add(sid.strip())
+                    custom_ids.add(sid.strip())
+    return ids, custom_ids
+
+
+def _validate_enrichment_summary_config(config, root):
+    """Validate optional `enrichment_summary:` named sets and step flag (#85).
+
+    Runs independently of jsonschema so the fallback check rejects the same
+    invalid values.  Duplicates, unknown collection/model ids, empty lists and
+    invalid per-set profile options are explicit errors; declaration order is
+    preserved.
+    """
+    errors = []
+    steps = config.get("steps")
+    step_flag_present = isinstance(steps, dict) and "enrichment_summary" in steps
+    step_flag_val = None
+    if step_flag_present:
+        step_flag_val = steps.get("enrichment_summary")
+        if not isinstance(step_flag_val, bool):
+            errors.append("`steps.enrichment_summary` must be a boolean")
+    raw = config.get("enrichment_summary")
+    if raw is None:
+        if step_flag_val is True:
+            errors.append(
+                "`steps.enrichment_summary` is true but no `enrichment_summary:` "
+                "configuration block is defined; provide a non-empty `sets` list"
+            )
+        return errors
+    known_ids, custom_ids = _known_collection_ids(config, root)
+    _normalized, norm_errors = _normalize_enrichment_summary_options(
+        raw,
+        models=config.get("models"),
+        known_collection_ids=known_ids,
+        custom_collection_ids=custom_ids,
+    )
+    errors.extend(norm_errors)
     return errors
 
 
@@ -4211,6 +4304,12 @@ def validate_workflow_config(
     checks.append({
         "name": "de_excel_config",
         "status": "failed" if len(errors) > de_before else "passed",
+    })
+    es_before = len(errors)
+    errors.extend(_validate_enrichment_summary_config(config, root))
+    checks.append({
+        "name": "enrichment_summary_config",
+        "status": "failed" if len(errors) > es_before else "passed",
     })
     rm_before = len(errors)
     errors.extend(_validate_run_manifest_config(config))

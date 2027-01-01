@@ -734,6 +734,14 @@ def main() -> int:
             n_real, n_listed, probs, _ = check_step_dir(de_excel_dir, args.allow_empty)
             total_problems += len(probs)
             rows.append(("(de_excel)", "de_excel", n_real, n_listed, probs))
+        enrichment_summary_dir = res / "enrichment_summary"
+        if enrichment_summary_dir.exists():
+            n_real, n_listed, probs, _ = check_step_dir(
+                enrichment_summary_dir, args.allow_empty
+            )
+            total_problems += len(probs)
+            rows.append(("(enrichment_summary)", "enrichment_summary",
+                         n_real, n_listed, probs))
         sv_dir = res / "survival"
         if sv_dir.exists():
             n_real, n_listed, probs, _ = check_step_dir(sv_dir, args.allow_empty)

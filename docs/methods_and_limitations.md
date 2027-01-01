@@ -909,6 +909,31 @@ configuration, outputs and caveats are in
   never described as performed; versions are taken from `run_manifest`/lock
   files or marked `not_recorded`/`not_available`.
 
+## Multiple named custom GO/gene-set profiles and enrichment summaries (issue #85)
+
+**Status:** opt-in (`steps.enrichment_summary`, default false).  The step runs
+several named collections (built-in organism collections and declared
+`custom_gene_sets`/`GO.custom` ids) across selected models, writing per-set
+`profiles/<slug>/<set>/profile.tsv` (+ `enrichment.tsv`, `profile_genes.tsv`)
+and `results/enrichment_summary/` cross-model TSVs plus an optional
+`enrichment_summary.xlsx`.  Each row carries collection id/source/SHA-256 and
+ID-mapping provenance from `annotation.manifest.json`; empty, unmatched,
+unavailable and descriptive (two-sample log2FC-only, no p-values)
+sets/models are reported explicitly and never substituted.  ORA uses a
+one-sided hypergeometric test with BH FDR per model x set; profile
+`weighted_logfc` uses `-log10(max(padj, pvalue_floor))` weights (or weight 1
+when `pvalue_weighting: none`), and ordering is deterministic `sorted`
+(`padj`, `pvalue`, `term_id`) or `clustered` (connected components of term-gene
+Jaccard `>= cluster_jaccard_threshold`).  Direction consistency is
+`(de_up - de_down)/(de_up + de_down)` and cross-model conflicts are explicit in
+`cross_model_terms.tsv`.  **Limits:** these are descriptive summaries, not
+independent validation; ORA p-values depend on the selected DE gene list,
+tested universe, annotation completeness and explicit collection; GO hierarchy
+is not propagated; FDR is not pooled across sets/models; Jaccard clusters and
+p-value weighted profiles are descriptive orderings, not pathway activity
+estimates; custom annotations/mappings remain experimental.  Full contract and
+layout: [enrichment_summary.md](enrichment_summary.md).
+
 ## Experimental capabilities
 
 - **Custom gene sets and ID/orthology mapping (issue #28):** declarative

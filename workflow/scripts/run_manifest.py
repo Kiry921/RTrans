@@ -1352,6 +1352,36 @@ def collect_warnings_and_fallbacks(root, config: dict, plan: dict,
                 **({"details": entry.get("details")} if isinstance(entry.get("details"), dict) else {}),
             )
 
+    # Opt-in enrichment summary (issue #85): surface explicit empty/unmatched
+    # statuses and warnings recorded by the step manifest.
+    es_manifest = _read_json_if_exists(
+        results_abs / "enrichment_summary" / "enrichment_summary.manifest.json"
+    )
+    if isinstance(es_manifest, dict):
+        es_status = str(es_manifest.get("status") or "").strip()
+        if es_status and es_status != "ok":
+            _add_warning(
+                warnings, "enrichment_summary_status", "enrichment_summary",
+                f"enrichment_summary status={es_status}: "
+                f"{es_manifest.get('status_detail') or ''}".strip(),
+                severity="warning",
+                status=es_status,
+            )
+        for entry in es_manifest.get("warnings") or []:
+            if not isinstance(entry, dict):
+                continue
+            code = entry.get("code") or "enrichment_summary_warning"
+            details = {
+                k: entry.get(k) for k in ("collection_id", "model", "status")
+                if entry.get(k) is not None
+            }
+            _add_warning(
+                warnings, f"enrichment_summary_{code}", "enrichment_summary",
+                entry.get("message") or f"enrichment_summary warning {code}",
+                severity=entry.get("severity") or "warning",
+                **({"details": details} if details else {}),
+            )
+
     # Advanced interpretation step warnings (generic manifest ingestion).
     for adv_step in (
         "de_uncertainty", "enrichment_modules", "pathway_activity_de",

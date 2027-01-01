@@ -54,6 +54,7 @@ from correlation_config import (
     correlation_precomputed_paths,
     effective_correlation_raw,
 )
+from enrichment_summary import normalize_options as _normalize_enrichment_summary_options
 from gene_panels import configured_panel_output_files
 from step_registry import (
     ENRICHMENT_DBS,
@@ -620,6 +621,54 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
     else:
         enabled["enrichplot_viz"] = True
 
+    # enrichment_summary (opt-in multiple named custom GO/gene-set profiles and
+    # cross-model summary tables; issue #85). Requires an explicit
+    # `enrichment_summary:` block with a non-empty named sets list.
+    es_raw = cfg.get("enrichment_summary")
+    has_es_cfg = isinstance(es_raw, dict) and bool(es_raw)
+    es_normalized = None
+    es_norm_errors: list[str] = []
+    if has_es_cfg:
+        es_normalized, es_norm_errors = _normalize_enrichment_summary_options(
+            es_raw, models=resolve_models(cfg)
+        )
+    flag_path, flag_val, flag_src = flags["enrichment_summary"]
+    if flag_src == "config" and not flag_val:
+        enabled["enrichment_summary"] = False
+        skip_reasons["enrichment_summary"] = _skip(
+            _SKIP_DISABLED, f"{flag_path}=false ({flag_src})"
+        )
+    elif has_es_cfg:
+        if es_normalized is not None and es_normalized.get("sets") and not es_norm_errors:
+            if not enabled["modern_de"]:
+                enabled["enrichment_summary"] = False
+                skip_reasons["enrichment_summary"] = _skip(
+                    _SKIP_PREREQ,
+                    "requires enabled step `modern_de` (steps.modern_de=false)",
+                )
+            else:
+                enabled["enrichment_summary"] = True
+        else:
+            enabled["enrichment_summary"] = False
+            detail = "; ".join(es_norm_errors) or "block has no configured sets"
+            skip_reasons["enrichment_summary"] = _skip(
+                _SKIP_NOT_CONFIGURED,
+                f"invalid `enrichment_summary` configuration: {detail}",
+            )
+    else:
+        enabled["enrichment_summary"] = False
+        if flag_src == "config" and flag_val:
+            detail = (
+                "steps.enrichment_summary=true requires an explicit "
+                "`enrichment_summary:` configuration block with a non-empty `sets` list"
+            )
+        else:
+            detail = (
+                "no `enrichment_summary:` configuration block; multiple named "
+                "gene-set profiles/summary tables are opt-in"
+            )
+        skip_reasons["enrichment_summary"] = _skip(_SKIP_NOT_CONFIGURED, detail)
+
     # cross_model (global study-wide comparison across all configured models;
     # reads only the active modern_de manifests declared by the plan)
     flag_path, flag_val, flag_src = flags["cross_model"]
@@ -969,6 +1018,7 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
     annotation_needed = bool(
         enabled["modern_de"]
         or enabled["enrichplot_viz"]
+        or enabled.get("enrichment_summary")
         or enabled["annotation_coverage"]
         or enabled["gene_families"]
         or enabled["gene_panels"]
@@ -1636,6 +1686,43 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         manifest_key="enrichplot",
     )
 
+    # enrichment_summary (issue #85): per-set profiles + cross-model summary
+    # tables/workbook read normalized annotation caches and active modern DE
+    # manifests only.
+    es_rels = [
+        "enrichment_summary/enrichment_summary.manifest.json",
+        "enrichment_summary/enrichment_summary.tsv",
+        "enrichment_summary/top_terms.tsv",
+        "enrichment_summary/set_status.tsv",
+        "enrichment_summary/provenance.tsv",
+        "enrichment_summary/profile_index.tsv",
+        "enrichment_summary/direction_consistency.tsv",
+        "enrichment_summary/cross_model_terms.tsv",
+    ]
+    if es_normalized is None or es_normalized.get("excel", True):
+        es_rels.append("enrichment_summary/enrichment_summary.xlsx")
+    es_inputs = ["config/config.yaml", profile_file_path]
+    if annotation_manifest_in:
+        es_inputs.append(annotation_manifest_in)
+    for slug in slugs:
+        es_inputs.append(
+            result_root(f"models/{slug}/modern/modern_de.manifest.json")
+        )
+    for local_input in custom_annotation_local_inputs(profile, root):
+        shown = _display_path(local_input, root)
+        if shown and shown not in es_inputs:
+            es_inputs.append(shown)
+    add_step(
+        "enrichment_summary",
+        kind="modern",
+        scope="global",
+        applicable=True,
+        depends_on=["modern_de", "annotation_resources"],
+        inputs=es_inputs,
+        outputs_results_rel=es_rels,
+        outputs_root=[result_root(r) for r in es_rels],
+    )
+
     # cross_model
     cross_rels = [
         "cross_model/cross_model.manifest.json",
@@ -2029,6 +2116,10 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
             for slug in slugs
         )
         reports_inputs.append(result_root("de_excel/de_excel.manifest.json"))
+    if enabled.get("enrichment_summary"):
+        reports_inputs.append(
+            result_root("enrichment_summary/enrichment_summary.manifest.json")
+        )
     if enabled.get("cross_model"):
         reports_inputs.append(result_root("cross_model/cross_model.manifest.json"))
     if enabled.get("merged_models"):
@@ -2060,6 +2151,8 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         report_ids.append("de_excel")
     if enabled.get("enrichplot_viz"):
         report_ids.append("enrichplot_viz")
+    if enabled.get("enrichment_summary"):
+        report_ids.append("enrichment_summary")
     if enabled.get("cross_model"):
         report_ids.append("cross_model")
     if enabled.get("merged_models"):
@@ -2216,7 +2309,7 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
             "modern_de", "de_comparison", "gene_families", "gene_lookup",
             "cross_model", "merged_models", "qc", "annotation_coverage", "wgcna",
             "survival", "time_course", "batch_sensitivity", "advanced_clustering",
-            "dashboard",
+            "enrichment_summary", "dashboard",
         )
         if enabled.get(sid)
     ]
@@ -2244,6 +2337,7 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
             "advanced_clustering",
             "advanced_clustering/advanced_clustering.manifest.json",
         ),
+        ("enrichment_summary", "enrichment_summary/enrichment_summary.manifest.json"),
     ):
         if enabled.get(sid):
             overview_inputs.append(result_root(rel))
@@ -2285,7 +2379,7 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
             "annotation_coverage",
             "modern_de_design", "modern_de_de", "modern_de_genesets",
             "modern_de_plots", "modern_de", "de_comparison", "de_excel",
-            "enrichplot_viz", "cross_model", "merged_models", "gene_families", "gene_lookup",
+            "enrichplot_viz", "enrichment_summary", "cross_model", "merged_models", "gene_families", "gene_lookup",
             "gene_panels", "de_uncertainty", "enrichment_modules",
             "pathway_activity_de", "plant_annotation", "regulator_activity",
             "contrast_meta", "robustness", "isoform_dtu",
@@ -2390,6 +2484,7 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
             "reporting_checklist": copy.deepcopy(cfg.get("reporting_checklist") or {}),
             "overview": copy.deepcopy(cfg.get("overview") or {}),
             "de_excel": copy.deepcopy(cfg.get("de_excel") or {}),
+            "enrichment_summary": copy.deepcopy(es_normalized or {}),
             "survival": copy.deepcopy(cfg.get("survival") or {}),
             "time_course": copy.deepcopy(cfg.get("time_course") or {}),
             "batch_sensitivity": copy.deepcopy(cfg.get("batch_sensitivity") or {}),

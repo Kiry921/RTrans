@@ -1141,6 +1141,47 @@ def enrichplot_targets():
     return _plan_manifest_targets("enrichplot")
 
 
+def enrichment_summary_targets():
+    """Opt-in named gene-set profiles/cross-model summary manifest target."""
+    state = plan_step_state("enrichment_summary")
+    if state is not None:
+        if state.get("enabled"):
+            return [norm_smk_path(os.path.join(
+                RESULTS, "enrichment_summary", "enrichment_summary.manifest.json"
+            ))]
+        return []
+    if not step_enabled("enrichment_summary", False):
+        return []
+    if not isinstance(config.get("enrichment_summary"), dict) or not config.get("enrichment_summary"):
+        return []
+    return [norm_smk_path(os.path.join(
+        RESULTS, "enrichment_summary", "enrichment_summary.manifest.json"
+    ))]
+
+
+def enrichment_summary_inputs(wildcards=None):
+    """Declared inputs of the enrichment_summary rule (active manifests only)."""
+    inputs = {
+        "config": norm_smk_path(os.path.join(ROOT, "config", "config.yaml")),
+        "plan": norm_smk_path(ANALYSIS_PLAN_TARGET),
+        "scripts": norm_smk_paths(script_list(
+            "enrichment_summary.py", "step_enrichment_summary.py",
+            "rule_enrichment_summary.py", "analysis_plan.py"
+        )),
+    }
+    for i, cfg_file in enumerate(CONFIG_SOURCES):
+        inputs[f"config_source_{i}"] = norm_smk_path(cfg_file)
+    for m in MODELS:
+        inputs["modern_" + m["slug"]] = norm_smk_path(os.path.join(
+            RESULTS, "models", m["slug"], "modern", "modern_de.manifest.json"
+        ))
+    if (plan_step_state("annotation_resources") or {}).get("enabled"):
+        inputs["annotation_manifest"] = norm_smk_path(ANNOTATION_MANIFEST)
+    for i, p in enumerate(custom_annotation_local_inputs(ORGANISM, ROOT)):
+        inputs[f"custom_input_{i}"] = norm_smk_path(p)
+    return inputs
+
+
 def modern_gene_sets():
     return _plan_modern_gene_sets(config, ORGANISM)
 
@@ -1221,6 +1262,7 @@ def pipeline_output_targets():
         + de_comparison_targets()
         + de_excel_targets()
         + enrichplot_targets()
+        + enrichment_summary_targets()
         + cross_model_targets()
         + merged_models_targets()
         + gene_families_targets()

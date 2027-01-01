@@ -1584,6 +1584,36 @@
       ],
       "skip_reason": null
     },
+    "enrichment_summary": {
+      "id": "enrichment_summary",
+      "kind": "modern",
+      "scope": "global",
+      "applicable": true,
+      "enabled": false,
+      "flag": "enrichment_summary",
+      "flag_value": false,
+      "flag_source": "default",
+      "manifest_key": null,
+      "depends_on": [
+        "modern_de",
+        "annotation_resources"
+      ],
+      "inputs": [
+        "config/config.yaml",
+        "workflow/organisms.yaml",
+        "resources/annotation_cache/hsa/annotation.manifest.json",
+        "results/models/m1c_vs_m1b/modern/modern_de.manifest.json",
+        "results/models/days_to_last_follow_up/modern/modern_de.manifest.json",
+        "results/models/days_to_recurrence/modern/modern_de.manifest.json",
+        "results/models/bone_vs_ln/modern/modern_de.manifest.json"
+      ],
+      "outputs": [],
+      "results_outputs": [],
+      "skip_reason": {
+        "code": "not_configured",
+        "detail": "no `enrichment_summary:` configuration block; multiple named gene-set profiles/summary tables are opt-in"
+      }
+    },
     "cross_model": {
       "id": "cross_model",
       "kind": "modern",
@@ -2952,6 +2982,10 @@
       "annotation_resources",
       "de"
     ],
+    "enrichment_summary": [
+      "modern_de",
+      "annotation_resources"
+    ],
     "cross_model": [
       "modern_de"
     ],
@@ -3165,6 +3199,10 @@
       "code": "disabled_by_config",
       "detail": "expression_profiles.topgo_enriched=false (config)"
     },
+    "enrichment_summary": {
+      "code": "not_configured",
+      "detail": "no `enrichment_summary:` configuration block; multiple named gene-set profiles/summary tables are opt-in"
+    },
     "merged_models": {
       "code": "not_configured",
       "detail": "no `merged_models:` configuration list; conservative merged-model consensus is opt-in and never inferred automatically"
@@ -3317,6 +3355,7 @@
       "max_genes": null,
       "max_models": null
     },
+    "enrichment_summary": {},
     "survival": {},
     "time_course": {},
     "batch_sensitivity": {},

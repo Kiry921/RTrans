@@ -3502,3 +3502,50 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   обновлены README, `docs/user_guide.md`, `docs/developer_architecture.md`,
   `docs/architecture.md`.
 
+## 50. Issue #85: несколько именованных custom GO-наборов и сводные таблицы обогащения по моделям
+
+- **Конфигурация.** Опциональный шаг `steps.enrichment_summary` (default
+  false, пресеты не включают) с явным блоком `enrichment_summary.sets`:
+  упорядоченный список встроенных коллекций и объявленных
+  `custom_gene_sets`/`GO.custom` id с опциями `label`, `models` (подмножество
+  моделей), `min_set_size`, `max_set_size`, `top_terms` и `profile`
+  (`ordering: sorted|clustered`, `pvalue_weighting: neg_log10_padj|none`,
+  `pvalue_floor`, `cluster_jaccard_threshold`). Валидация
+  `enrichment_summary_config` отклоняет дубликаты, неизвестные id
+  коллекций/моделей, пустые списки и некорректные опции; порядок объявления
+  сохраняется.
+- **Реализация.** `workflow/scripts/enrichment_summary.py` (+
+  `rule_enrichment_summary.py`, `workflow/rules/enrichment_summary.smk`,
+  `enrichment_summary_all`, запись в `step_registry`/`analysis_plan`/
+  `common.smk`/`check_results`/`run_manifest`/reports/overview). Читает только
+  нормализованный кэш `sets/<id>.tsv.gz` (`term_id/term_name/namespace/gene_id`,
+  общий с `load_gene_set_collection()`) и активные
+  `modern_de.manifest.json`; сырые GMT/GO-форматы не парсит.
+- **Расчёты.** Односторонний гипергеометрический ORA `P(X >= overlap)` с BH
+  FDR внутри модель×набор; `direction_consistency=(de_up-de_down)/(de_up+de_down)`;
+  `weighted_logfc = sum(weight*log2FC)/sum(weight)` с
+  `weight=-log10(max(padj,pvalue_floor))` (или 1 при `none`); порядок
+  `sorted` по `(padj,pvalue,term_id)` или `clustered` по связным компонентам
+  Jaccard `>= cluster_jaccard_threshold`. Описательные two-sample модели
+  явно `descriptive_no_pvalues`; пустые/несопоставленные наборы —
+  `empty_collection`/`unmatched`/`empty_after_filter`; конфликты направлений
+  по моделям — `direction_consensus=conflict`/`direction_conflict=TRUE`.
+- **Артефакты.** `results/enrichment_summary/`:
+  `enrichment_summary.tsv`, `top_terms.tsv`, `set_status.tsv`,
+  `provenance.tsv`, `profile_index.tsv`, `direction_consistency.tsv`,
+  `cross_model_terms.tsv`, `profiles/<slug>/<set>/profile.tsv`
+  (+ `enrichment.tsv`, `profile_genes.tsv`), опциональная
+  `enrichment_summary.xlsx` (через `de_excel_lib`/xlsxwriter) и
+  `enrichment_summary.manifest.json` с хэшами коллекций/источников,
+  provenance ID-маппинга, параметрами и списком файлов.
+- **Документация и тесты.** `docs/enrichment_summary.md`,
+  `docs/user_guide.md`, `docs/ru/user_guide.md`,
+  `docs/methods_and_limitations.md`, `docs/developer_architecture.md`,
+  `docs/configuration_reference.md`, `workflow/schemas/config.schema.yaml`;
+  `tests/test_enrichment_summary.py` (валидация/план, два набора в одном
+  фикстуре, counts/overlap/p-value/consistency/top-term ordering, empty/
+  unmatched/descriptive/subset, provenance, workbook openpyxl) и
+  `tests/test_enrichment_summary.R` (R-кэш/clusterProfiler на сервере, если
+  доступен). Ограничения: описательные профили, ORA зависит от DE-списка/
+  universe/аннотации, иерархия GO не распространяется, FDR не пулится между
+  моделями/наборами; кастомные аннотации остаются experimental.

@@ -948,6 +948,8 @@
     "seg.s615": "Open these family genes in gene lookup (filtered by family)",
     "seg.s616": "Advanced sample clustering",
     "seg.s617": "Bootstrap cluster support and parameter selection report (opt-in)",
+    "seg.s618": "Enrichment summary (TSV)",
+    "seg.s619": "Cross-model named custom GO/gene-set profiles and enrichment summary tables (issue #85)",
     "ui.locale_en": "English",
     "ui.locale_label": "Interface language",
     "ui.locale_ru": "Russian"
