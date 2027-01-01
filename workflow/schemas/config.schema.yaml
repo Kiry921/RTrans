@@ -231,6 +231,182 @@ properties:
             type: [array, object, "null"]
         additionalProperties: true
       - type: "null"
+  input_type:
+    type: [string, "null"]
+    enum: [mrna, mirna, null]
+    description: >-
+      Explicit input feature mode (issue #91): `mrna` (gene/transcript
+      expression, default historical behaviour) or `mirna` (mature/pre-miRNA/
+      pri-miRNA small-RNA counts). Omit or set null to let `mirna_mode: auto`
+      detect the mode deterministically from configured count feature IDs.
+      Explicit `input_type` and `mirna_mode: true|false` must agree; conflicts
+      are rejected with a validation error.
+  mirna_mode:
+    description: >-
+      George-compatible miRNA mode alias (issue #91): `auto` (default when both
+      keys are omitted), `true` (equivalent to `input_type: mirna`) or `false`
+      (equivalent to `input_type: mrna`). YAML booleans true/false are
+      accepted. Conflicting explicit `input_type`/`mirna_mode` values are a
+      validation error. Auto detection inspects feature IDs only and never
+      switches to miRNA mode because an organism lacks biomaRt/annotation
+      resources.
+    oneOf:
+      - type: string
+        enum: [auto, "true", "false"]
+      - type: boolean
+      - type: "null"
+  mirna_detection:
+    type: [object, "null"]
+    additionalProperties: false
+    description: >-
+      Deterministic auto-detection rules (issue #91). Detection classifies
+      count-matrix feature IDs with the configured regex patterns and compares
+      the matching fraction to `threshold`: fraction >= threshold resolves
+      `input_type: mirna`; below threshold resolves `mrna`. For the custom/
+      unresolved `species: other` profile an observed fraction in
+      [ambiguous_min_fraction, threshold) is ambiguous and requires an explicit
+      `input_type`/`mirna_mode` choice (validation error; no silent switch).
+    properties:
+      threshold:
+        type: number
+        exclusiveMinimum: 0
+        maximum: 1
+        default: 0.7
+        description: >-
+          Minimum fraction of feature IDs matching miRNA patterns required to
+          auto-resolve miRNA mode (default 0.70, matching the George >70%
+          convention). Boundary: fraction == threshold resolves miRNA.
+      ambiguous_min_fraction:
+        type: number
+        minimum: 0
+        maximum: 1
+        default: 0.1
+        description: >-
+          Lower bound of the ambiguous band for unsupported/custom organism
+          profiles (`species: other`). A detected fraction >= this value and
+          < threshold requires an explicit mode instead of silently resolving
+          mRNA. Must not exceed `threshold`.
+      minimum_features:
+        type: integer
+        minimum: 1
+        default: 1
+        description: >-
+          Minimum number of feature IDs required for a conclusive auto
+          detection; fewer features produce status `unavailable` (explicit
+          mode recommended).
+      patterns:
+        description: >-
+          Optional custom miRNA identifier regex patterns. Either a mapping of
+          class (`mature`, `precursor`, `primary`) to regex/list of regexes, or
+          a flat list treated as mature miRNA patterns (replacing the defaults).
+          Default patterns distinguish mature (e.g. hsa-miR-21-5p,
+          mmu-miR-29b-3p, hsa-let-7a-5p) from pre-miRNA precursors (hsa-mir-21,
+          hsa-pre-mir-21) and pri-miRNA (pri-miR-21, hsa-pri-mir-21); patterns
+          are case-sensitive so mouse gene symbols like Mir21 are not
+          misclassified as mature miRNAs.
+        oneOf:
+          - type: array
+            items: {type: string, minLength: 1}
+          - type: object
+            additionalProperties:
+              oneOf:
+                - type: string
+                  minLength: 1
+                - type: array
+                  items: {type: string, minLength: 1}
+            properties:
+              mature: {}
+              precursor: {}
+              primary: {}
+  mirna_annotation:
+    type: [object, "null"]
+    additionalProperties: false
+    description: >-
+      Optional miRBase-style/custom miRNA annotation inputs accepted in miRNA
+      mode (issue #91). mRNA annotation assumptions (biomaRt/Ensembl/OrgDb,
+      GO/pathway gene sets, orthology, gene-family/panel steps) are bypassed in
+      miRNA mode and recorded as explicitly skipped/not-applicable in the plan
+      and manifests. Tables are local paths or http(s) URLs with optional
+      SHA-256/release pins; local files are validated for required columns.
+      Pre-miRNA and mature identifiers are preserved as separate identifiers
+      and are never collapsed or relabelled. Target prediction/enrichment is
+      out of scope: `target_genes` maps target gene -> miRNA (label
+      `gene -> miRNA`) and is never labelled as direct miRNA GO enrichment;
+      `direct_annotation` is a separate optional direct miRNA annotation table.
+    properties:
+      format:
+        type: [string, "null"]
+        enum: [mirbase_tsv, custom_tsv, null]
+        default: mirbase_tsv
+        description: Input table format (TSV, header required).
+      table:
+        description: >-
+          miRBase-style/custom annotation table: path/URL string or mapping
+          {path|url, sha256?, release?}.
+        oneOf:
+          - type: string
+            minLength: 1
+          - type: object
+            additionalProperties: false
+            properties:
+              path: {type: [string, "null"]}
+              url: {type: [string, "null"]}
+              sha256: {type: [string, "null"]}
+              release: {type: [string, integer, "null"]}
+      id_column:
+        type: string
+        minLength: 1
+        default: mirna_id
+        description: Identifier column in `table` (default mirna_id).
+      type_column:
+        type: [string, "null"]
+        minLength: 1
+        description: >-
+          Optional identifier-type column with values mature / precursor
+          (pre-miRNA) / primary (pri-miRNA). When absent, types are inferred
+          from the configured ID patterns and preserved per identifier.
+      symbol_column:
+        type: [string, "null"]
+        minLength: 1
+        description: Optional symbol/name column preserved in annotation outputs (no fabrication when absent).
+      sequence_column:
+        type: [string, "null"]
+        minLength: 1
+        description: Optional mature/precursor sequence column preserved as metadata.
+      target_genes:
+        type: [object, "null"]
+        additionalProperties: false
+        description: >-
+          Optional TSV mapping target gene -> miRNA (label `gene -> miRNA`).
+          Used only as configured provenance/annotation input; target-gene
+          enrichment or target prediction is not computed by RTrans.
+        properties:
+          path: {type: [string, "null"]}
+          url: {type: [string, "null"]}
+          sha256: {type: [string, "null"]}
+          release: {type: [string, integer, "null"]}
+          gene_column: {type: string, minLength: 1, default: gene}
+          mirna_column: {type: string, minLength: 1, default: mirna}
+          direction:
+            type: string
+            enum: [gene_to_mirna]
+            default: gene_to_mirna
+            description: Mapping direction; only gene -> miRNA is accepted.
+      direct_annotation:
+        type: [object, "null"]
+        additionalProperties: false
+        description: >-
+          Optional direct miRNA annotation table (e.g. miRNA -> term). Kept
+          distinct from target-gene mappings; direct miRNA GO enrichment is not
+          inferred when absent and is never fabricated.
+        properties:
+          path: {type: [string, "null"]}
+          url: {type: [string, "null"]}
+          sha256: {type: [string, "null"]}
+          release: {type: [string, integer, "null"]}
+          mirna_column: {type: string, minLength: 1, default: mirna_id}
+          term_column: {type: string, minLength: 1, default: term_id}
+          term_name_column: {type: [string, "null"], minLength: 1}
   results_dir:
     type: string
     minLength: 1

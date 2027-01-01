@@ -68,6 +68,14 @@ modern_de_parse_context <- function(root, args, require_organism = FALSE) {
       !is.null(species)) {
     org <- organism_from_cli(args, root, species)
   }
+  input_mode_meta <- decode_json_b64(args[["input-mode-b64"]])
+  if (is.null(input_mode_meta) || !is.list(input_mode_meta)) {
+    input_mode_meta <- list(mode = "mrna", source = "default")
+  }
+  if (is.null(input_mode_meta$mode) || !nzchar(as.character(input_mode_meta$mode)[1])) {
+    input_mode_meta$mode <- "mrna"
+  }
+  if (is.list(org)) org$input_mode <- as.character(input_mode_meta$mode)[1]
   model_spec <- decode_json_b64(args[["model-spec-b64"]])
   if (is.null(model_spec)) model_spec <- list(name = model, slug = slug)
   model_overrides_meta <- NULL
@@ -95,6 +103,7 @@ modern_de_parse_context <- function(root, args, require_organism = FALSE) {
     features = features,
     gene_set_collections = gene_set_collections,
     org = org,
+    input_mode = input_mode_meta,
     model_spec = model_spec,
     model_overrides = model_overrides_meta,
     paired = paired_cfg,

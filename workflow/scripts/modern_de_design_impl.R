@@ -702,11 +702,24 @@ modern_de_design_stage <- function(ctx) {
                                nrow(counts_mat), ncol(counts_mat), sum(!nz)))
   counts_nz <- counts_mat[nz, , drop = FALSE]
 
-  # Annotation for output tables (loaded once and passed through stage states)
+  # Annotation for output tables (loaded once and passed through stage states).
+  # In miRNA mode the cache is built only from a configured miRBase-style/custom
+  # table; missing annotation is explicit (never a biomaRt/legacy fallback).
+  input_mode_ctx <- ctx$input_mode
+  if (is.null(input_mode_ctx) || !is.list(input_mode_ctx)) {
+    input_mode_ctx <- list(mode = "mrna")
+  }
   ann <- tryCatch(load_modern_annotation(root, org), error = function(e) {
     warning("Annotation table unavailable: ", conditionMessage(e))
     NULL
   })
+  annotation_status <- if (!is.null(ann) && is.data.frame(ann) && nrow(ann) > 0) {
+    "available"
+  } else if (identical(as.character(input_mode_ctx$mode)[1], "mirna")) {
+    "unavailable_in_mirna_mode_no_mirna_annotation"
+  } else {
+    "unavailable"
+  }
 
   counts_source <- if (!is.null(counts_table) && nzchar(counts_table) && counts_table != "null") {
     counts_table
@@ -771,6 +784,8 @@ modern_de_design_stage <- function(ctx) {
     merge_sep = merge_sep,
     fractional_policy = fractional_policy,
     ann = ann,
+    input_mode = input_mode_ctx,
+    annotation_status = annotation_status,
     n_genes_input = nrow(counts_mat),
     n_genes_tested = nrow(counts_nz),
     counts_source = counts_source,
@@ -805,6 +820,9 @@ modern_de_design_stage <- function(ctx) {
     counts_cache = counts_cache,
     legacy_cpm_alignment = if (!is.null(legacy_cpm_alignment)) legacy_cpm_alignment else NA_character_,
     counts_source = counts_source,
+    input_mode = input_mode_ctx,
+    annotation_status = annotation_status,
+    feature_label = if (identical(as.character(input_mode_ctx$mode)[1], "mirna")) "gene -> miRNA" else "gene",
     n_genes_input = nrow(counts_mat),
     n_genes_tested = nrow(counts_nz)
   )

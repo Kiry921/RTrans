@@ -28,7 +28,10 @@ from analysis_plan import (
     resolve_modern_gene_sets as _plan_modern_gene_sets,
 )
 from correlation_config import effective_correlation_raw
-from step_registry import effective_flag_value
+from input_mode import (
+    mirna_annotation_local_inputs as _plan_mirna_annotation_local_inputs,
+)
+from step_registry import MIRNA_SKIPPED_MODERN_FEATURES, effective_flag_value
 from i18n import resolve_locale as _resolve_locale
 from model_overrides import (
     effective_model_section as _effective_model_section,
@@ -208,6 +211,23 @@ MODEL_OVERRIDES = _resolve_model_overrides(config, profile=ORGANISM, strict=True
 ORGANISM_B64 = base64.b64encode(
     json.dumps(ORGANISM, ensure_ascii=False, default=str).encode("utf-8")
 ).decode("ascii")
+INPUT_MODE = (ANALYSIS_PLAN.get("input_mode") or {}).get("mode", "mrna")
+
+
+def input_mode_b64():
+    """Base64 compact input-mode metadata (mode/source/detection/labels)."""
+    return base64.b64encode(
+        json.dumps(ANALYSIS_PLAN.get("input_mode") or {}, ensure_ascii=False,
+                   default=str).encode("utf-8")
+    ).decode("ascii")
+
+
+def mirna_annotation_config_b64():
+    """Base64 configured `mirna_annotation` block for R annotation builder."""
+    return base64.b64encode(
+        json.dumps(config.get("mirna_annotation") or {}, ensure_ascii=False,
+                   default=str).encode("utf-8")
+    ).decode("ascii")
 
 
 def model_overrides_manifest_b64(slug):
@@ -368,12 +388,15 @@ MODERN_FEATURES = PLAN_MODERN_FEATURES
 
 def modern_de_features(slug=None):
     if slug is None:
-        return _plan_modern_features(config)
-    return list(
+        return _plan_modern_features(config, input_mode=INPUT_MODE)
+    feats = list(
         _effective_modern_de_settings(
             config, slug, profile=ORGANISM, resolution=MODEL_OVERRIDES
         )["features"]
     )
+    if str(INPUT_MODE).lower() == "mirna":
+        feats = [f for f in feats if f not in MIRNA_SKIPPED_MODERN_FEATURES]
+    return feats
 
 
 def modern_de_targets():
@@ -1365,8 +1388,10 @@ def enrichment_summary_inputs(wildcards=None):
 
 
 def modern_gene_sets(slug=None):
+    if str(INPUT_MODE).lower() == "mirna":
+        return []
     if slug is None:
-        return _plan_modern_gene_sets(config, ORGANISM)
+        return _plan_modern_gene_sets(config, ORGANISM, input_mode=INPUT_MODE)
     return list(
         _effective_modern_de_settings(
             config, slug, profile=ORGANISM, resolution=MODEL_OVERRIDES
@@ -1395,10 +1420,15 @@ def annotation_rule_inputs(wildcards=None):
         inputs[f"custom_input_{i}"] = norm_smk_path(p)
     for i, p in enumerate(annotation_pin_local_inputs(ORGANISM, ROOT)):
         inputs[f"pin_input_{i}"] = norm_smk_path(p)
+    for i, p in enumerate(_plan_mirna_annotation_local_inputs(config, ROOT)):
+        inputs[f"mirna_input_{i}"] = norm_smk_path(p)
     return inputs
 
 
 def annotation_coverage_targets():
+    state = plan_step_state("annotation_coverage")
+    if state is not None:
+        return [ANNOTATION_COVERAGE_MANIFEST] if state.get("enabled") else []
     if not step_enabled("annotation_coverage"):
         return []
     return [ANNOTATION_COVERAGE_MANIFEST]
@@ -1610,7 +1640,6 @@ def modern_de_inputs(wildcards):
     """Design-stage inputs (shared by rule modern_de_design)."""
     inputs = {
         "samples": norm_smk_path(os.path.join(ROOT, config["samples"])),
-        "annotation": norm_smk_path(ANNOTATION_MANIFEST),
         "scripts": norm_smk_paths(script_list(
             "step_modern_de_design.R", "de_method_registry.R", "modern_de_shared.R",
             "modern_de_design_impl.R", "common.R", "annotation.R",
@@ -1620,6 +1649,8 @@ def modern_de_inputs(wildcards):
     corr_pre = model_correlation_precomputed_inputs(wildcards.model)
     if corr_pre:
         inputs["correlation_precomputed"] = corr_pre
+    if (plan_step_state("annotation_resources") or {}).get("enabled"):
+        inputs["annotation"] = norm_smk_path(ANNOTATION_MANIFEST)
     deps = ANALYSIS_PLAN.get("dependencies", {}).get("modern_de_design")
     if deps is None:
         deps = ANALYSIS_PLAN.get("dependencies", {}).get("modern_de", [])

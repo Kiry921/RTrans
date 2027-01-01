@@ -2907,6 +2907,34 @@ overview ограничиваются по явным cap. Каждая подв
 активации, таблица политики по артефактам, компромиссы и поля манифестов — в
 [large_dataset.md](../large_dataset.md).
 
+## Режим miRNA / small-RNA (`input_type`, `mirna_mode`)
+
+Явный режим малых РНК (issue #91) задаётся `input_type: mrna|mirna` или
+George-совместимым `mirna_mode: auto|true|false`; конфликтующие значения
+отклоняются валидацией. При отсутствии обоих ключей выполняется детерминированное
+автоопределение по ID признаков в счётчиках (`mirna_detection.threshold`,
+`ambiguous_min_fraction`, `minimum_features`, настраиваемые regex-паттерны
+`mature`/`precursor`/`primary`); автоопределение никогда не включает miRNA-режим
+из-за отсутствия biomaRt/OrgDB/аннотации. Для `species: other` неоднозначная доля
+miRNA-подобных ID требует явного выбора режима; однозначное большинство
+сопровождается предупреждением.
+
+В miRNA-режиме mRNA-ориентированные шаги и ресурсы (legacy prepare/de/enrichment,
+GO/KEGG/Reactome/WikiPathways/MSigDB генные наборы, orthology/gene families,
+gene_panels, annotation_coverage, enrichplot) явно пропускаются со статусами
+`not_applicable_for_input_mode` / `annotation_unavailable_in_mirna_mode`; modern DE
+(`deseq2`/`limma`/`edger_ql`, plots) работает с исходными miRNA ID. Поддерживаются
+miRBase-style/пользовательские таблицы `mirna_annotation` (mature/pre-miRNA/
+pri-miRNA ID сохраняются раздельно; типы не склеиваются) с опциональными
+SHA-256/release пинами и отдельными `target_genes` (направление `gene -> miRNA`)
+и `direct_annotation`. Целевая аннотация (`gene -> miRNA`) не выдаётся за прямую
+GO-аннотацию miRNA; предсказание/обогащение целей вне области проекта. Режим,
+источник (`explicit`/`auto`), причина/пороги детекции и пропущенные ресурсы
+записываются в `analysis_plan.json`, `run_manifest.json`, параметры отчётов,
+Excel и overview/dashboard; метки используют `gene -> miRNA` (локаль ru:
+`ген -> miRNA`). Подробности и ограничения:
+[mirna_mode.md](../mirna_mode.md).
+
 ## Лицензия
 
 Оригинальный RTrans не содержал файла лицензии; форк сохраняет это состояние до

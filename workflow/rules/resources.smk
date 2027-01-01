@@ -35,7 +35,10 @@ rule annotation_resources:
         species = config["species"],
         organism_b64 = ORGANISM_B64,
         wp_arg = (f'--wikipathways-gmt "{WIKIPATHWAYS_GMT}"'
-                  if "wikipathways" in [str(g) for g in (ORGANISM.get("gene_sets", []) or [])] else ""),
+                  if "mirna" != (ANALYSIS_PLAN.get("input_mode") or {}).get("mode")
+                  and "wikipathways" in [str(g) for g in (ORGANISM.get("gene_sets", []) or [])] else ""),
+        input_mode_b64 = input_mode_b64(),
+        mirna_annotation_b64 = mirna_annotation_config_b64(),
         logs = os.path.join(LOGS, "annotation"),
     threads: 1
     resources:
@@ -47,5 +50,5 @@ rule annotation_resources:
     shell:
         """
         mkdir -p {params.logs:q}
-        {params.cmd} --species {params.species:q} --organism-profile-b64 {params.organism_b64} {params.wp_arg} > {log:q} 2>&1
+        {params.cmd} --species {params.species:q} --organism-profile-b64 {params.organism_b64} --input-mode-b64 {params.input_mode_b64:q} --mirna-annotation-b64 {params.mirna_annotation_b64:q} {params.wp_arg} > {log:q} 2>&1
         """

@@ -15,6 +15,10 @@ python bin/gen_config_reference.py --check
 | --- | --- | --- | --- |
 | `species` | yes | `string` |  |
 | `organism` | no | `oneOf` |  |
+| `input_type` | no | `string` \| `null` |  |
+| `mirna_mode` | no | `oneOf` |  |
+| `mirna_detection` | no | `object` \| `null` |  |
+| `mirna_annotation` | no | `object` \| `null` |  |
 | `results_dir` | yes | `string` | `"results"` |
 | `log_dir` | no | `string` | `"logs"` |
 | `preset` | no | `string` \| `null` |  |
@@ -180,6 +184,220 @@ Root schema constraints:
 
 - **Type:** `array` | `object` | `null`
 - **Description:** Alias for organism.id_mappings (single mapping or list).
+
+### `input_type`
+
+- **Required:** no
+- **Type:** `string` | `null`
+- **Constraints:** enum: `"mrna"`, `"mirna"`, `null`
+- **Description:** Explicit input feature mode (issue #91): `mrna` (gene/transcript expression, default historical behaviour) or `mirna` (mature/pre-miRNA/ pri-miRNA small-RNA counts). Omit or set null to let `mirna_mode: auto` detect the mode deterministically from configured count feature IDs. Explicit `input_type` and `mirna_mode: true|false` must agree; conflicts are rejected with a validation error.
+
+### `mirna_mode`
+
+- **Required:** no
+- **Type:** `oneOf`
+- **Description:** George-compatible miRNA mode alias (issue #91): `auto` (default when both keys are omitted), `true` (equivalent to `input_type: mirna`) or `false` (equivalent to `input_type: mrna`). YAML booleans true/false are accepted. Conflicting explicit `input_type`/`mirna_mode` values are a validation error. Auto detection inspects feature IDs only and never switches to miRNA mode because an organism lacks biomaRt/annotation resources.
+
+`mirna_mode` accepts one of the following variants:
+
+1. type `string` — enum: `"auto"`, `"true"`, `"false"`
+2. type `boolean`
+3. type `null`
+
+### `mirna_detection`
+
+- **Required:** no
+- **Type:** `object` | `null`
+- **Constraints:** additionalProperties: not allowed
+- **Description:** Deterministic auto-detection rules (issue #91). Detection classifies count-matrix feature IDs with the configured regex patterns and compares the matching fraction to `threshold`: fraction >= threshold resolves `input_type: mirna`; below threshold resolves `mrna`. For the custom/ unresolved `species: other` profile an observed fraction in [ambiguous_min_fraction, threshold) is ambiguous and requires an explicit `input_type`/`mirna_mode` choice (validation error; no silent switch).
+
+#### `mirna_detection.threshold`
+
+- **Type:** `number`
+- **Default:** `0.7`
+- **Constraints:** maximum: `1`; exclusiveMinimum: `0`
+- **Description:** Minimum fraction of feature IDs matching miRNA patterns required to auto-resolve miRNA mode (default 0.70, matching the George >70% convention). Boundary: fraction == threshold resolves miRNA.
+
+#### `mirna_detection.ambiguous_min_fraction`
+
+- **Type:** `number`
+- **Default:** `0.1`
+- **Constraints:** minimum: `0`; maximum: `1`
+- **Description:** Lower bound of the ambiguous band for unsupported/custom organism profiles (`species: other`). A detected fraction >= this value and < threshold requires an explicit mode instead of silently resolving mRNA. Must not exceed `threshold`.
+
+#### `mirna_detection.minimum_features`
+
+- **Type:** `integer`
+- **Default:** `1`
+- **Constraints:** minimum: `1`
+- **Description:** Minimum number of feature IDs required for a conclusive auto detection; fewer features produce status `unavailable` (explicit mode recommended).
+
+#### `mirna_detection.patterns`
+
+- **Type:** `oneOf`
+- **Description:** Optional custom miRNA identifier regex patterns. Either a mapping of class (`mature`, `precursor`, `primary`) to regex/list of regexes, or a flat list treated as mature miRNA patterns (replacing the defaults). Default patterns distinguish mature (e.g. hsa-miR-21-5p, mmu-miR-29b-3p, hsa-let-7a-5p) from pre-miRNA precursors (hsa-mir-21, hsa-pre-mir-21) and pri-miRNA (pri-miR-21, hsa-pri-mir-21); patterns are case-sensitive so mouse gene symbols like Mir21 are not misclassified as mature miRNAs.
+
+`mirna_detection.patterns` accepts one of the following variants:
+
+1. type `array` — items type `string`
+2. type `object` — additionalProperties schema: `{"oneOf": [{"minLength": 1, "type": "string"}, {"items": {"minLength": 1, "type": "string"}, "type": "array"}]}`
+
+##### `mirna_detection.patterns.mature`
+
+- **Type:** `any`
+
+##### `mirna_detection.patterns.precursor`
+
+- **Type:** `any`
+
+##### `mirna_detection.patterns.primary`
+
+- **Type:** `any`
+
+### `mirna_annotation`
+
+- **Required:** no
+- **Type:** `object` | `null`
+- **Constraints:** additionalProperties: not allowed
+- **Description:** Optional miRBase-style/custom miRNA annotation inputs accepted in miRNA mode (issue #91). mRNA annotation assumptions (biomaRt/Ensembl/OrgDb, GO/pathway gene sets, orthology, gene-family/panel steps) are bypassed in miRNA mode and recorded as explicitly skipped/not-applicable in the plan and manifests. Tables are local paths or http(s) URLs with optional SHA-256/release pins; local files are validated for required columns. Pre-miRNA and mature identifiers are preserved as separate identifiers and are never collapsed or relabelled. Target prediction/enrichment is out of scope: `target_genes` maps target gene -> miRNA (label `gene -> miRNA`) and is never labelled as direct miRNA GO enrichment; `direct_annotation` is a separate optional direct miRNA annotation table.
+
+#### `mirna_annotation.format`
+
+- **Type:** `string` | `null`
+- **Default:** `"mirbase_tsv"`
+- **Constraints:** enum: `"mirbase_tsv"`, `"custom_tsv"`, `null`
+- **Description:** Input table format (TSV, header required).
+
+#### `mirna_annotation.table`
+
+- **Type:** `oneOf`
+- **Description:** miRBase-style/custom annotation table: path/URL string or mapping {path|url, sha256?, release?}.
+
+`mirna_annotation.table` accepts one of the following variants:
+
+1. type `string` — minLength: `1`
+2. type `object` — additionalProperties: not allowed
+
+##### `mirna_annotation.table.path`
+
+- **Type:** `string` | `null`
+
+##### `mirna_annotation.table.url`
+
+- **Type:** `string` | `null`
+
+##### `mirna_annotation.table.sha256`
+
+- **Type:** `string` | `null`
+
+##### `mirna_annotation.table.release`
+
+- **Type:** `string` | `integer` | `null`
+
+#### `mirna_annotation.id_column`
+
+- **Type:** `string`
+- **Default:** `"mirna_id"`
+- **Constraints:** minLength: `1`
+- **Description:** Identifier column in `table` (default mirna_id).
+
+#### `mirna_annotation.type_column`
+
+- **Type:** `string` | `null`
+- **Constraints:** minLength: `1`
+- **Description:** Optional identifier-type column with values mature / precursor (pre-miRNA) / primary (pri-miRNA). When absent, types are inferred from the configured ID patterns and preserved per identifier.
+
+#### `mirna_annotation.symbol_column`
+
+- **Type:** `string` | `null`
+- **Constraints:** minLength: `1`
+- **Description:** Optional symbol/name column preserved in annotation outputs (no fabrication when absent).
+
+#### `mirna_annotation.sequence_column`
+
+- **Type:** `string` | `null`
+- **Constraints:** minLength: `1`
+- **Description:** Optional mature/precursor sequence column preserved as metadata.
+
+#### `mirna_annotation.target_genes`
+
+- **Type:** `object` | `null`
+- **Constraints:** additionalProperties: not allowed
+- **Description:** Optional TSV mapping target gene -> miRNA (label `gene -> miRNA`). Used only as configured provenance/annotation input; target-gene enrichment or target prediction is not computed by RTrans.
+
+##### `mirna_annotation.target_genes.path`
+
+- **Type:** `string` | `null`
+
+##### `mirna_annotation.target_genes.url`
+
+- **Type:** `string` | `null`
+
+##### `mirna_annotation.target_genes.sha256`
+
+- **Type:** `string` | `null`
+
+##### `mirna_annotation.target_genes.release`
+
+- **Type:** `string` | `integer` | `null`
+
+##### `mirna_annotation.target_genes.gene_column`
+
+- **Type:** `string`
+- **Default:** `"gene"`
+- **Constraints:** minLength: `1`
+
+##### `mirna_annotation.target_genes.mirna_column`
+
+- **Type:** `string`
+- **Default:** `"mirna"`
+- **Constraints:** minLength: `1`
+
+##### `mirna_annotation.target_genes.direction`
+
+- **Type:** `string`
+- **Default:** `"gene_to_mirna"`
+- **Constraints:** enum: `"gene_to_mirna"`
+- **Description:** Mapping direction; only gene -> miRNA is accepted.
+
+#### `mirna_annotation.direct_annotation`
+
+- **Type:** `object` | `null`
+- **Constraints:** additionalProperties: not allowed
+- **Description:** Optional direct miRNA annotation table (e.g. miRNA -> term). Kept distinct from target-gene mappings; direct miRNA GO enrichment is not inferred when absent and is never fabricated.
+
+##### `mirna_annotation.direct_annotation.path`
+
+- **Type:** `string` | `null`
+
+##### `mirna_annotation.direct_annotation.url`
+
+- **Type:** `string` | `null`
+
+##### `mirna_annotation.direct_annotation.sha256`
+
+- **Type:** `string` | `null`
+
+##### `mirna_annotation.direct_annotation.release`
+
+- **Type:** `string` | `integer` | `null`
+
+##### `mirna_annotation.direct_annotation.mirna_column`
+
+- **Type:** `string`
+- **Default:** `"mirna_id"`
+- **Constraints:** minLength: `1`
+
+##### `mirna_annotation.direct_annotation.term_column`
+
+- **Type:** `string`
+- **Default:** `"term_id"`
+- **Constraints:** minLength: `1`
+
+##### `mirna_annotation.direct_annotation.term_name_column`
+
+- **Type:** `string` | `null`
+- **Constraints:** minLength: `1`
 
 ### `results_dir`
 

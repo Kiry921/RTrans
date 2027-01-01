@@ -85,6 +85,10 @@ read_model_report_params <- function(path) {
     if (!is.list(payload$redaction)) stop("Report parameter file ", path, ": redaction must be an object")
     out$redaction <- payload$redaction
   }
+  if (!is.null(payload$input_mode)) {
+    if (!is.list(payload$input_mode)) stop("Report parameter file ", path, ": input_mode must be an object")
+    out$input_mode <- payload$input_mode
+  }
   out
 }
 
@@ -307,6 +311,27 @@ if (!is.null(redaction_ctx) && exists("rtrans_redaction_metadata", mode = "funct
            'data-redaction-mode="%s"></div>\n'),
     rmeta$redaction_status, rmeta$mode
   ))
+}
+if (!is.null(report_params) && !is.null(report_params$input_mode)) {
+  im <- report_params$input_mode
+  im_chr <- function(x, default = "?") {
+    if (is.null(x) || !length(x) || is.na(x[1]) || !nzchar(as.character(x[1]))) default else as.character(x[1])
+  }
+  im_mode <- im_chr(im$mode, "")
+  if (nzchar(im_mode)) {
+    im_labels <- im$labels
+    im_lbl <- if (is.list(im_labels)) im_chr(im_labels$feature_transition, "") else ""
+    if (!nzchar(im_lbl)) im_lbl <- if (identical(im_mode, "mirna")) "gene -> miRNA" else "gene"
+    im_note <- if (identical(im_mode, "mirna")) {
+      paste0(" miRNA mode: mRNA annotation/GO/orthology resources are skipped or ",
+             "not applicable; target-gene enrichment is not direct miRNA GO enrichment.")
+    } else ""
+    cat(sprintf(
+      paste0('<p class="rtrans-input-mode"><strong>Input mode:</strong> <code>%s</code> ',
+             '(source: <code>%s</code>; feature label: <code>%s</code>).%s</p>\n'),
+      im_mode, im_chr(im$source, "?"), im_lbl, im_note
+    ))
+  }
 }
 ```
 

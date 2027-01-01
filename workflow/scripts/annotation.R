@@ -214,6 +214,14 @@ load_modern_annotation <- function(root, org) {
     }
     return(ann)
   }
+  if (identical(as.character(org$input_mode)[1], "mirna")) {
+    stop(sprintf(paste0("miRNA annotation cache not found for organism '%s' (%s). ",
+                        "miRNA mode does not fall back to biomaRt/Ensembl/OrgDb mRNA ",
+                        "annotation; configure mirna_annotation.table or ",
+                        "organism.annotation_tsv."),
+                 if (is.null(org$profile_key)) org$code else org$profile_key, f),
+         call. = FALSE)
+  }
   if (isTRUE(org$legacy)) {
     old <- build_species_annotation(org$code, root)
     names(old)[names(old) == "ensembl_gene_id"] <- "gene_id"

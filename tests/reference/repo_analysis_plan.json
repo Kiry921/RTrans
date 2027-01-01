@@ -66,6 +66,102 @@
     },
     "profile_key": "human"
   },
+  "input_mode": {
+    "mode": "mrna",
+    "source": "auto",
+    "configured": {
+      "input_type": null,
+      "mirna_mode": null,
+      "auto_requested": true
+    },
+    "labels": {
+      "feature": "gene",
+      "feature_plural": "genes",
+      "feature_title": "Gene",
+      "feature_id": "gene_id",
+      "feature_transition": "gene",
+      "target_relation": "gene -> gene",
+      "direct_annotation": "direct gene annotation",
+      "target_gene_enrichment": "gene-set enrichment"
+    },
+    "detection": {
+      "status": "unavailable",
+      "method": "feature_id_pattern_fraction",
+      "threshold": 0.7,
+      "ambiguous_min_fraction": 0.1,
+      "minimum_features": 1,
+      "n_features": null,
+      "n_mirna_features": null,
+      "mirna_fraction": null,
+      "identifier_classes": {
+        "primary": 0,
+        "precursor": 0,
+        "mature": 0
+      },
+      "feature_source": null,
+      "unsupported_organism": false,
+      "ambiguous": false,
+      "reason": "auto detection unavailable: count input unavailable for input-mode detection (counts.dir='counts_data', counts.table=None); defaulting to mRNA (set input_type: mrna|mirna explicitly to remove ambiguity)",
+      "patterns": {
+        "primary": [
+          "^(?:[a-z]{2,5}-)?pri-(?:miR|mir|let)-[0-9]+[A-Za-z0-9*-]*(?:-[A-Za-z0-9*]+)*$"
+        ],
+        "precursor": [
+          "^(?:[a-z]{2,5}-)?(?:pre-mi(?:R|r)|mir)-[0-9]+[A-Za-z0-9*-]*(?:-[A-Za-z0-9*]+)*$"
+        ],
+        "mature": [
+          "^(?:[a-z]{2,5}-)?(?:miR|let)-[0-9]+[A-Za-z0-9*-]*(?:-[A-Za-z0-9*]+)*$"
+        ]
+      },
+      "identifier_class_examples": {
+        "primary": [],
+        "precursor": [],
+        "mature": []
+      },
+      "feature_source_files": [],
+      "warnings": [],
+      "errors": []
+    },
+    "annotation": {
+      "configured": false,
+      "status": "not_configured",
+      "format": null,
+      "id_column": null,
+      "type_column": null,
+      "symbol_column": null,
+      "sequence_column": null,
+      "table": null,
+      "n_rows": 0,
+      "n_unique_ids": 0,
+      "n_duplicate_ids": 0,
+      "identifier_classes": {},
+      "target_genes": {
+        "configured": false,
+        "status": "not_configured",
+        "direction": "gene_to_mirna",
+        "label": "gene -> miRNA",
+        "path": null,
+        "url": null,
+        "n_rows": 0,
+        "n_genes": 0,
+        "n_mirnas": 0
+      },
+      "direct_annotation": {
+        "configured": false,
+        "status": "not_configured",
+        "path": null,
+        "url": null,
+        "n_rows": 0
+      },
+      "enrichment_policy": {
+        "direct_mirna_go_enrichment": "not_applicable",
+        "target_gene_enrichment": "not_computed",
+        "target_relation_label": "gene -> miRNA",
+        "note": "miRNA mode never treats miRNA target genes as direct miRNA GO annotation; target-gene enrichment/network inference is out of scope unless explicitly configured and labeled gene -> miRNA"
+      }
+    },
+    "warnings": []
+  },
   "profile_source": {
     "path": "workflow/organisms.yaml",
     "sha256": "2369125f05c84785dba70cda52c9250ee053e975af2e173663ce2663a6583644",
@@ -3605,7 +3701,14 @@
       ],
       "gene_sets": [
         "H"
-      ]
+      ],
+      "skipped_features": []
+    },
+    "mirna_annotation": {},
+    "input_mode": {
+      "input_type": null,
+      "mirna_mode": null,
+      "mirna_detection": {}
     },
     "paired": {},
     "cross_model": {},
@@ -4087,7 +4190,8 @@
       "code": "hsa",
       "name": "Homo sapiens",
       "kingdom": "animal",
-      "legacy": true
+      "legacy": true,
+      "input_mode": "mrna"
     },
     "annotation": {
       "step": "annotation_resources",
@@ -4125,6 +4229,45 @@
         "taxid": 9606
       }
     },
+    "mirna_annotation": {
+      "configured": false,
+      "status": "not_configured",
+      "format": null,
+      "id_column": null,
+      "type_column": null,
+      "symbol_column": null,
+      "sequence_column": null,
+      "table": null,
+      "n_rows": 0,
+      "n_unique_ids": 0,
+      "n_duplicate_ids": 0,
+      "identifier_classes": {},
+      "target_genes": {
+        "configured": false,
+        "status": "not_configured",
+        "direction": "gene_to_mirna",
+        "label": "gene -> miRNA",
+        "path": null,
+        "url": null,
+        "n_rows": 0,
+        "n_genes": 0,
+        "n_mirnas": 0
+      },
+      "direct_annotation": {
+        "configured": false,
+        "status": "not_configured",
+        "path": null,
+        "url": null,
+        "n_rows": 0
+      },
+      "enrichment_policy": {
+        "direct_mirna_go_enrichment": "not_applicable",
+        "target_gene_enrichment": "not_computed",
+        "target_relation_label": "gene -> miRNA",
+        "note": "miRNA mode never treats miRNA target genes as direct miRNA GO annotation; target-gene enrichment/network inference is out of scope unless explicitly configured and labeled gene -> miRNA"
+      }
+    },
+    "skipped_mrna_only_resources": [],
     "wikipathways": {
       "gmt_file": "resources/wikipathways/wikipathways-current.gmt",
       "exists": false,

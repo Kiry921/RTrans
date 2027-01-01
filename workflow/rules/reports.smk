@@ -28,6 +28,14 @@ def model_manifests_map(slug):
     return {key: os.path.join(RESULTS, rel) for key, rel in manifests.items()}
 
 
+def model_report_input_mode(slug):
+    return plan_report_summary(ANALYSIS_PLAN, slug=slug).get("input_mode")
+
+
+def summary_report_input_mode():
+    return plan_report_summary(ANALYSIS_PLAN).get("input_mode")
+
+
 def report_inputs(wildcards):
     inputs = {
         "config": os.path.join(ROOT, "config", "config.yaml"),
@@ -121,6 +129,7 @@ rule report_params:
         manifests = lambda wildcards: model_manifests_map(wildcards.model),
         analysis_plan = lambda wildcards: plan_report_summary(ANALYSIS_PLAN, slug=wildcards.model),
         model_overrides = lambda wildcards: model_overrides_report_metadata(wildcards.model),
+        input_mode = lambda wildcards: model_report_input_mode(wildcards.model),
         locale = lambda wildcards: report_locale(),
         redaction = reporting_redaction_config(),
     threads: 1
@@ -184,6 +193,7 @@ rule summary_report_params:
         manifests = summary_manifests_map(),
         analysis_plan = plan_report_summary(ANALYSIS_PLAN),
         model_overrides = model_overrides_report_summary(),
+        input_mode = summary_report_input_mode(),
         locale = report_locale(),
         redaction = reporting_redaction_config(),
     threads: 1

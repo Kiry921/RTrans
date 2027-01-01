@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import copy
 import csv
 import hashlib
 import html
@@ -660,6 +661,7 @@ class OverviewBuilder:
         self.plan_status_detail = None
         self.plan_info = {}
         self.organism = {}
+        self.input_mode = {}
         self.models = []
         self.models_by_slug = {}
         self.links = []
@@ -962,6 +964,8 @@ class OverviewBuilder:
             if code:
                 org = {"code": code, "profile_key": code}
         self.organism = org
+        if isinstance(self.plan.get("input_mode"), dict):
+            self.input_mode = copy.deepcopy(self.plan.get("input_mode"))
         # options: explicit argument > config.overview > plan.inputs.overview
         raw_opts = None
         if self.options_arg is not None:
@@ -5284,6 +5288,7 @@ class OverviewBuilder:
             "status_detail": status_detail,
             "generated_at": self.created,
             "organism": organism_payload,
+            "input_mode": copy.deepcopy(self.input_mode),
             "n_models": len(self.models),
             "n_inferential_models": n_inferential,
             "n_descriptive_models": n_descriptive,
@@ -5357,6 +5362,7 @@ class OverviewBuilder:
             "generated_at": self.created,
             "title": f"{_R('seg.s580')}",
             "organism": organism_payload,
+            "input_mode": copy.deepcopy(self.input_mode),
             "overview": overview,
             "options": options,
             "limits": limits,
@@ -5405,8 +5411,27 @@ class OverviewBuilder:
             f"{_R('seg.s581')}{_R('seg.s582')}{_R('seg.s583')}",
         ]
         org = payload.get("organism") or {}
+        im = payload.get("input_mode") or ov.get("input_mode") or {}
+        im_labels = im.get("labels") or {}
+        im_det = im.get("detection") or {}
+        im_line = ""
+        if im:
+            im_line = (
+                f"input_mode: {_html_text(str(im.get('mode')))} "
+                f"(source: {_html_text(str(im.get('source')))})"
+            )
+            if im.get("mode") == "mirna":
+                im_line += (
+                    f"; {_html_text(str(im_labels.get('feature_transition') or 'gene -> miRNA'))}"
+                    "; miRNA mode: mRNA annotation/GO/orthology resources skipped or "
+                    "not applicable; target-gene enrichment is not direct miRNA GO enrichment"
+                )
+            if im_det.get("reason"):
+                im_line += f"; {_html_text(str(im_det.get('reason')))}"
+            im_line = '<p class="note" id="overview-input-mode">' + im_line + "</p>"
         parts.append(
-            f"{_R('seg.s438')}{_html_text(org.get('profile_key') or org.get('code') or '?')}</code>; "
+            im_line
+            + f"{_R('seg.s438')}{_html_text(org.get('profile_key') or org.get('code') or '?')}</code>; "
             f"{_R('seg.s584')}{_html_text(ov.get('status'))}</strong>; "
             f"{_R('seg.s585')}{_html_text(format_int(ov.get('n_models')))}</strong> "
             f"(inferential: {_html_text(format_int(ov.get('n_inferential_models')))}, "
@@ -5768,6 +5793,8 @@ class OverviewBuilder:
         org_code = org.get("code") or org.get("profile_key")
         if org_code:
             title += f" ({org_code})"
+        if (self.input_mode or {}).get("mode") == "mirna":
+            title += " — gene -> miRNA"
         static_html = self._render_static_fallback(payload)
         values = {
             "TITLE": html.escape(title, quote=True),
@@ -5888,6 +5915,7 @@ class OverviewBuilder:
             "organism": organism_code,
             "organism_name": self.organism.get("name"),
             "organism_profile_key": self.organism.get("profile_key"),
+            "input_mode": copy.deepcopy(self.input_mode),
             "results_dir": _rel_display(self.results_abs, self.root),
             "out_dir": _rel_display(self.out_abs, self.root),
             "html_path": _rel_display(self.html_abs, self.root),

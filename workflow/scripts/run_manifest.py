@@ -605,6 +605,12 @@ def collect_input_snapshot(root, config: dict, plan: dict, config_files=None) ->
             add(_input_entry(root, "custom_annotation", _rel_path(cp, root)))
     except Exception:
         pass
+    try:
+        from input_mode import mirna_annotation_local_inputs
+        for cp in mirna_annotation_local_inputs(config, root):
+            add(_input_entry(root, "mirna_annotation", _rel_path(cp, root)))
+    except Exception:
+        pass
 
     entries.sort(key=lambda e: (e["role"], e["path"]))
     return {
@@ -632,6 +638,10 @@ def collect_annotation_versions(plan: dict, root) -> dict:
                 else:
                     collections[key] = {"status": value}
     organism = plan.get("organism") or {}
+    input_mode = plan.get("input_mode") or {}
+    mirna_annotation = (plan.get("resources") or {}).get("mirna_annotation") or (
+        input_mode.get("annotation") or {}
+    )
     return {
         "organism": {
             "profile_key": organism.get("profile_key"),
@@ -640,6 +650,16 @@ def collect_annotation_versions(plan: dict, root) -> dict:
             "kingdom": organism.get("kingdom"),
             "legacy": organism.get("legacy"),
         },
+        "input_mode": {
+            "mode": input_mode.get("mode"),
+            "source": input_mode.get("source"),
+            "detection": copy.deepcopy(input_mode.get("detection") or {}),
+            "labels": copy.deepcopy(input_mode.get("labels") or {}),
+            "skipped_mrna_only_resources": copy.deepcopy(
+                (plan.get("resources") or {}).get("skipped_mrna_only_resources") or []
+            ),
+        },
+        "mirna_annotation": copy.deepcopy(mirna_annotation),
         "profile_source": copy.deepcopy(plan.get("profile_source")),
         "annotation_manifest": {
             "path": ann.get("path"),
@@ -895,6 +915,32 @@ def collect_warnings_and_fallbacks(root, config: dict, plan: dict,
                 severity="warning",
                 mode=mode_val if isinstance(mode_val, str) else "local",
             )
+
+    # Input mode detection/unsupported-organism warnings (issue #91).
+    input_mode_meta = plan.get("input_mode") or {}
+    for item in input_mode_meta.get("warnings") or []:
+        if isinstance(item, dict):
+            code = str(item.get("code") or "input_mode_warning")
+            msg = str(item.get("message") or code)
+        else:
+            code, msg = "input_mode_warning", str(item)
+        _add_warning(
+            warnings, code, "input_mode", msg,
+            severity="warning", mode=input_mode_meta.get("mode"),
+            source=input_mode_meta.get("source"),
+        )
+    if input_mode_meta.get("mode") == "mirna":
+        _add_warning(
+            warnings, "input_mode_mirna", "input_mode",
+            "miRNA input mode active: mRNA annotation/GO/gene-set/orthology "
+            "resources are explicitly skipped/not applicable; requested label "
+            "convention is 'gene -> miRNA'",
+            severity="info",
+            mode="mirna",
+            source=input_mode_meta.get("source"),
+            detection_reason=(input_mode_meta.get("detection") or {}).get("reason"),
+            annotation_status=(input_mode_meta.get("annotation") or {}).get("status"),
+        )
 
     # Analysis plan skip reasons.
     for sid, reason in sorted((plan.get("skip_reasons") or {}).items()):
@@ -2388,6 +2434,27 @@ def write_run_manifest(root, config=None, results_dir=None, plan=None,
         "resolved_config": ctx["config"],
         "resolved_config_sha256": ctx["resolved_config_sha256"],
         "config_sources": ctx["config_sources"],
+        "input_mode": {
+            "mode": (ctx["plan"].get("input_mode") or {}).get("mode"),
+            "source": (ctx["plan"].get("input_mode") or {}).get("source"),
+            "detection": copy.deepcopy(
+                (ctx["plan"].get("input_mode") or {}).get("detection") or {}
+            ),
+            "labels": copy.deepcopy(
+                (ctx["plan"].get("input_mode") or {}).get("labels") or {}
+            ),
+            "annotation": copy.deepcopy(
+                (ctx["plan"].get("input_mode") or {}).get("annotation") or {}
+            ),
+            "annotation_source": copy.deepcopy(
+                (ctx["plan"].get("resources") or {}).get("mirna_annotation") or {}
+            ),
+            "skipped_mrna_only_resources": copy.deepcopy(
+                (ctx["plan"].get("resources") or {}).get(
+                    "skipped_mrna_only_resources"
+                ) or []
+            ),
+        },
         "analysis_plan": analysis_plan_block,
         "git": ctx["git"],
         "environment": env_view,

@@ -68,6 +68,7 @@ def analysis_plan_rule_inputs(wildcards=None):
         "script": os.path.join(SCRIPTS_DIR, "analysis_plan.py"),
         "large_dataset": os.path.join(SCRIPTS_DIR, "large_dataset.py"),
         "overrides_script": os.path.join(SCRIPTS_DIR, "model_overrides.py"),
+        "input_mode_script": os.path.join(SCRIPTS_DIR, "input_mode.py"),
         "rule_script": os.path.join(SCRIPTS_DIR, "rule_analysis_plan.py"),
     }
 

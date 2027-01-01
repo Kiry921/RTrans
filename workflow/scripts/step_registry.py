@@ -28,6 +28,8 @@ __all__ = [
     "MODERN_OPT_IN_FEATURES",
     "MODERN_FEATURES_DEFAULT",
     "MODERN_CORRELATION_METHODS",
+    "MIRNA_SKIPPED_MODERN_FEATURES",
+    "MIRNA_SKIPPED_ADVANCED_STEP_IDS",
     "MODERN_DE_STAGE_IDS",
     "LEGACY_MODEL_STEPS",
     "LEGACY_GLOBAL_STEPS",
@@ -109,6 +111,27 @@ MODERN_CORRELATION_METHODS = tuple(
 MODERN_OPT_IN_FEATURES = ("camera", "fry", "roast", "kegga", "goana")
 MODERN_FEATURES_DEFAULT = tuple(
     f for f in MODERN_FEATURES if f not in MODERN_OPT_IN_FEATURES and f != "edger_ql"
+)
+# Input-mode (miRNA) policy shared by plan/validation/docs (issue #91): these
+# mRNA-specific features/steps are explicitly skipped in miRNA mode rather than
+# approximated or allowed to crash on incompatible annotation assumptions.
+MIRNA_SKIPPED_MODERN_FEATURES = (
+    "fgsea",
+    "gsva",
+    "ssgsea",
+    "camera",
+    "fry",
+    "roast",
+    "kegga",
+    "goana",
+)
+MIRNA_SKIPPED_ADVANCED_STEP_IDS = (
+    "enrichment_modules",
+    "pathway_activity_de",
+    "plant_annotation",
+    "regulator_activity",
+    "external_validation",
+    "isoform_dtu",
 )
 MODERN_DE_STAGE_IDS = (
     "modern_de_design",

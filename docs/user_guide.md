@@ -628,6 +628,48 @@ under `results/bias_diagnostics/transcript_length_adjusted/` with
 `variant: transcript_length_adjusted`; default DE tables/counts are untouched.
 See [docs/bias_diagnostics.md](bias_diagnostics.md).
 
+### miRNA / small-RNA input mode (`input_type`, `mirna_mode`)
+
+Small-RNA count matrices can be analysed with the organism-independent modern
+DE stack by setting an explicit mode or relying on deterministic auto
+detection (issue #91):
+
+```yaml
+input_type: mirna        # mrna | mirna (explicit); omit for auto detection
+mirna_mode: auto         # auto | true | false (George-compatible alias)
+mirna_detection:
+  threshold: 0.7         # fraction >= threshold resolves miRNA
+  ambiguous_min_fraction: 0.1
+  minimum_features: 1
+mirna_annotation:
+  table:
+    path: resources/mirna/mirbase_mature_precursor.tsv
+  id_column: mirna_id
+  type_column: mirna_type
+  target_genes:           # optional target gene -> miRNA (label: gene -> miRNA)
+    path: resources/mirna/targets.tsv
+    direction: gene_to_mirna
+```
+
+- Resolved mode, source (`explicit`/`auto`), detection reason/thresholds and
+  skipped mRNA-only resources are recorded in `analysis_plan.json`,
+  `run_manifest.json`, report params, Excel manifests and overview/dashboard
+  payloads.
+- Auto detection inspects count feature IDs only (mature `hsa-miR-21-5p`/
+  `mmu-miR-29b-3p`/`hsa-let-7a-5p`, pre-miRNA `hsa-mir-21`, pri-miRNA
+  `hsa-pri-mir-21`) and never switches to miRNA merely because biomaRt/OrgDB/
+  annotation resources are missing. For `species: other` an ambiguous fraction
+  fails validation and requires an explicit mode; clear majorities warn.
+- miRNA mode explicitly skips mRNA annotation/GO/pathway/gene-set/orthology/
+  gene-family/panel/annotation-coverage resources (`not_applicable_for_input_mode`
+  or `annotation_unavailable_in_mirna_mode`), leaves `gene_id` data columns
+  unchanged, accepts miRBase-style/custom `mirna_annotation` tables (with
+  SHA-256/release pins) and preserves mature/pre-miRNA/pri-miRNA IDs separately.
+- Reports, Excel summaries, overview and dashboard use locale-aware
+  `gene -> miRNA` labels and keep target-gene mappings (`gene -> miRNA`)
+  distinct from direct miRNA annotation; target prediction/enrichment is out of
+  scope. See [mirna_mode.md](mirna_mode.md).
+
 ## 5. Running the workflow
 
 ### Targets

@@ -345,6 +345,58 @@ def _validate_model_overrides_field(value, path="model_overrides", *, kind=None)
                 raise ValueError(f"Report params {path}: unknown field {key!r}")
         _validate_override_model_meta(value, path)
 
+def _validate_input_mode_field(obj, path=""):
+    if "input_mode" not in obj:
+        return
+    mode = obj.get("input_mode")
+    if mode is None:
+        return
+    if not isinstance(mode, dict):
+        raise ValueError(f"Report params {path}: input_mode must be an object")
+    allowed = {
+        "mode", "source", "labels", "detection", "annotation", "configured",
+        "warnings", "validation_reason",
+    }
+    for key in mode:
+        if key not in allowed:
+            raise ValueError(
+                f"Report params {path}: unknown input_mode field {key!r}"
+            )
+    if mode.get("mode") not in ("mrna", "mirna"):
+        raise ValueError(
+            f"Report params {path}: input_mode.mode must be 'mrna' or 'mirna'"
+        )
+    if mode.get("source") not in ("explicit", "auto"):
+        raise ValueError(
+            f"Report params {path}: input_mode.source must be 'explicit' or 'auto'"
+        )
+    labels = mode.get("labels")
+    if labels is not None:
+        if not isinstance(labels, dict):
+            raise ValueError(f"Report params {path}: input_mode.labels must be an object")
+        for key, val in labels.items():
+            if not isinstance(key, str) or not isinstance(val, str) or _CONTROL_RE.search(val):
+                raise ValueError(
+                    f"Report params {path}: input_mode.labels.{key} is invalid"
+                )
+    detection = mode.get("detection")
+    if detection is not None:
+        if not isinstance(detection, dict):
+            raise ValueError(
+                f"Report params {path}: input_mode.detection must be an object"
+            )
+        if "reason" in detection and detection.get("reason") is not None:
+            if not isinstance(detection["reason"], str) or _CONTROL_RE.search(detection["reason"]):
+                raise ValueError(
+                    f"Report params {path}: input_mode.detection.reason is invalid"
+                )
+    annotation = mode.get("annotation")
+    if annotation is not None and not isinstance(annotation, dict):
+        raise ValueError(
+            f"Report params {path}: input_mode.annotation must be an object"
+        )
+    return
+
 
 def _validate_locale_fields(obj, path=""):
     for key in ("locale", "locale_version", "locale_catalog"):
@@ -445,6 +497,7 @@ def validate_model_params(obj):
         _validate_manifest_path(path, f"manifests.{step}")
     _validate_analysis_plan_summary(obj.get("analysis_plan"), kind="model")
     _validate_model_overrides_field(obj.get("model_overrides"), kind="model")
+    _validate_input_mode_field(obj, "model")
     _validate_locale_fields(obj, "model")
     _validate_redaction_field(obj, "model")
     return obj
@@ -490,6 +543,7 @@ def validate_summary_params(obj):
             _validate_manifest_path(path, f"manifests.{slug}.{step}")
     _validate_analysis_plan_summary(obj.get("analysis_plan"), kind="summary")
     _validate_model_overrides_field(obj.get("model_overrides"), kind="summary")
+    _validate_input_mode_field(obj, "summary")
     _validate_locale_fields(obj, "summary")
     _validate_redaction_field(obj, "summary")
     return obj
@@ -531,6 +585,7 @@ def write_model_report_params(
     organism,
     manifests,
     analysis_plan=None,
+    input_mode=None,
     locale=None,
     redaction=None,
     model_overrides=None,
@@ -550,13 +605,15 @@ def write_model_report_params(
         payload["analysis_plan"] = analysis_plan
     if model_overrides is not None:
         payload["model_overrides"] = model_overrides
+    if input_mode is not None:
+        payload["input_mode"] = input_mode
     validate_model_params(payload)
     return _atomic_write_json(path, payload)
 
 
 def write_summary_report_params(
-    path, *, root, results_dir, models, manifests, analysis_plan=None, locale=None,
-    redaction=None, model_overrides=None
+    path, *, root, results_dir, models, manifests, analysis_plan=None,
+    model_overrides=None, input_mode=None, locale=None, redaction=None
 ):
     model_entries = [{"name": str(m["name"]), "slug": str(m["slug"])} for m in models]
     manifest_map = {
@@ -576,6 +633,8 @@ def write_summary_report_params(
         payload["analysis_plan"] = analysis_plan
     if model_overrides is not None:
         payload["model_overrides"] = model_overrides
+    if input_mode is not None:
+        payload["input_mode"] = input_mode
     validate_summary_params(payload)
     return _atomic_write_json(path, payload)
 

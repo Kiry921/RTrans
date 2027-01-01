@@ -824,6 +824,49 @@ tables/counts are never modified. The branch is exploratory and must not
 replace canonical inferential DE results. See
 [bias_diagnostics.md](bias_diagnostics.md).
 
+## miRNA / small-RNA input mode (`input_type`, `mirna_mode`)
+
+**Status:** implemented (issue #91). Generic input mode; default mRNA behaviour
+and historical outputs for gene/transcript feature IDs are unchanged.
+
+- **Mode resolution:** canonical explicit keys `input_type: mrna|mirna` and
+  `mirna_mode: auto|true|false` (alias); conflicting explicit values are fatal.
+  With both omitted, deterministic auto detection classifies count-matrix
+  feature IDs against configurable regex patterns (mature `hsa-miR-21-5p`/
+  `mmu-miR-29b-3p`/`hsa-let-7a-5p`, pre-miRNA `hsa-mir-21`/`pre-miR-21`,
+  pri-miRNA `hsa-pri-mir-21`) with default fraction threshold `0.70` (boundary
+  `>=` resolves miRNA), `minimum_features: 1` and `ambiguous_min_fraction:
+  0.1`. Detection inspects feature IDs only; it never switches to miRNA mode
+  because biomaRt/OrgDB/annotation resources are unavailable. For the custom/
+  unresolved `species: other` profile an ambiguous fraction
+  `[ambiguous_min_fraction, threshold)` fails validation requiring an explicit
+  mode; clear majorities warn and are recorded.
+- **miRNA semantics:** mature, pre-miRNA and pri-miRNA IDs are preserved
+  verbatim as separate identifier classes (never collapsed or relabelled).
+  mRNA-only steps/resources (legacy pipeline, GO/KEGG/Reactome/WikiPathways/
+  MSigDB gene sets, enrichment, gene families/orthology, gene panels,
+  annotation coverage) are explicitly skipped with
+  `not_applicable_for_input_mode`/`annotation_unavailable_in_mirna_mode`;
+  modern DE inference still runs on the miRNA features. Configured
+  miRBase-style/custom `mirna_annotation` tables (with column validation and
+  optional SHA-256/release pins; `organism.annotation_tsv` also accepted) build
+  the annotation cache with class biotypes and explicit skipped collection
+  statuses; missing annotation stays explicit/unavailable.
+- **Enrichment interpretation:** `target_genes` maps target gene -> miRNA
+  (`gene -> miRNA` label) and is never treated as direct miRNA GO enrichment;
+  `direct_annotation` is a separate optional direct miRNA annotation table.
+  Direct miRNA GO enrichment is `unavailable_no_direct_mirna_annotation` unless
+  configured; target-gene enrichment/target prediction is out of scope
+  (`not_computed_out_of_scope*`). Reports/Excel/overview/dashboard use
+  locale-aware `gene -> miRNA` labels and record mode/source/reason/thresholds
+  in plans, manifests, report params and run manifest.
+- **Limitations:** no target prediction (miRanda/TargetScan) or target network
+  inference; no automatic ID conversion between mature/precursor/primary;
+  machine output columns remain gene-centric (`gene_id` etc.); auto detection
+  does not use read length/sequence/genome context; full Bioconductor DE and
+  Quarto rendering on miRNA datasets require server validation. See
+  [mirna_mode.md](mirna_mode.md).
+
 ## WGCNA
 
 **Status:** implemented (enabled by `steps.wgcna: true` and `wgcna_groups`).

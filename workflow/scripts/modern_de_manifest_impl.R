@@ -103,11 +103,6 @@ modern_de_manifest_stage <- function(ctx, design_state, de_state, genesets_state
   } else {
     list()
   }
-  model_overrides_extra <- if (!is.null(ctx$model_overrides)) {
-    list(model_overrides = ctx$model_overrides)
-  } else {
-    list()
-  }
 
   manifest_extra <- list(
     slug = slug,
@@ -153,6 +148,11 @@ modern_de_manifest_stage <- function(ctx, design_state, de_state, genesets_state
     paired = if (exists("paired_info", inherits = FALSE) && !is.null(paired_info)) paired_info else list(configured = FALSE),
     samples_used = as.list(rownames(meta2)),
     counts_source = counts_source,
+    input_mode = if (exists("input_mode", inherits = FALSE)) input_mode else list(mode = "mrna"),
+    annotation_status = if (exists("annotation_status", inherits = FALSE)) annotation_status else NA_character_,
+    feature_label = if (exists("input_mode", inherits = FALSE) &&
+                         is.list(input_mode) &&
+                         identical(as.character(input_mode$mode)[1], "mirna")) "gene -> miRNA" else "gene",
     n_genes_input = n_genes_input,
     n_genes_tested = n_genes_tested,
     gene_universe_hash = universe_info$gene_universe_hash,

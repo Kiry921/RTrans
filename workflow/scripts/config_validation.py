@@ -86,6 +86,10 @@ from model_overrides import (
     WHITELIST_VERSION as MODEL_OVERRIDES_WHITELIST_VERSION,
     validate_model_overrides as _validate_model_overrides_mapping,
 )
+from input_mode import (
+    input_mode_metadata as _input_mode_metadata,
+    resolve_input_mode as _resolve_input_mode,
+)
 
 REQUIRED_TOP_LEVEL = ["species", "results_dir", "samples", "counts", "models"]
 
@@ -104,6 +108,10 @@ EXPERIMENT_KEYS = frozenset({
     "counts",
     "merge_samples_separator",
     "paired",
+    "input_type",
+    "mirna_mode",
+    "mirna_detection",
+    "mirna_annotation",
 })
 
 _MISSING_TOKENS = {"", "NA", "NAN", "NULL", "N/A"}
@@ -3466,6 +3474,62 @@ def _validate_bias_diagnostics_config(config, root):
         })
     return errors, checks, warnings, summary
 
+def _validate_input_mode_config(config, root):
+    """Validate explicit mRNA/miRNA mode, detection rules and annotation (issue #91).
+
+    Returns ``(errors, warnings, summary)`` where summary is the compact
+    resolved input-mode metadata recorded in validation reports/plans.
+    Unlike other config blocks this function may inspect count feature IDs
+    (first configured count file) to run deterministic auto detection; it
+    never switches to miRNA mode merely because organism annotation/biomaRt
+    resources are unavailable.
+    """
+    errors: list[str] = []
+    warnings: list[dict] = []
+    try:
+        from analysis_plan import resolve_organism_profile
+        profile = resolve_organism_profile(
+            config, root, allow_unresolved=not (config.get("organism") or config.get("species"))
+        )
+    except Exception:
+        profile = None
+    try:
+        from i18n import resolve_locale
+        locale = resolve_locale(config)
+    except Exception:
+        locale = "en"
+    result = _resolve_input_mode(config, root, profile=profile, locale=locale)
+    errors.extend(result.get("errors") or [])
+    for item in (result.get("detection") or {}).get("warnings") or []:
+        if isinstance(item, dict):
+            warnings.append({
+                "code": item.get("code") or "input_mode_warning",
+                "component": "input_mode",
+                "message": item.get("message") or "",
+            })
+    for item in result.get("warnings") or []:
+        if isinstance(item, str):
+            if not any(w.get("message") == item for w in warnings):
+                warnings.append({
+                    "code": "input_mode_warning",
+                    "component": "input_mode",
+                    "message": item,
+                })
+    ann = result.get("annotation") or {}
+    if result.get("mode") == "mrna" and ann.get("configured"):
+        warnings.append({
+            "code": "mirna_annotation_ignored_in_mrna_mode",
+            "component": "input_mode",
+            "message": (
+                "`mirna_annotation` is configured but resolved input mode is mRNA; "
+                "miRNA annotation/target tables are ignored (set input_type: mirna "
+                "or mirna_mode: true to use them)"
+            ),
+        })
+    summary = _input_mode_metadata(result, compact=True)
+    summary["validation_reason"] = (result.get("detection") or {}).get("reason")
+    return errors, warnings, summary
+
 
 def validate_schema(config, root, schema_path=None) -> None:
     schema_path = Path(schema_path) if schema_path else Path(root) / "workflow" / "schemas" / "config.schema.yaml"
@@ -4324,6 +4388,14 @@ def format_validation_report(report, include_checks=True) -> str:
         if chk.get("name") == "model_overrides_config":
             lines.append(f"  model_overrides: {chk.get('detail')}")
             break
+    im = report.get("input_mode") or {}
+    if im:
+        det = im.get("detection") or {}
+        lines.append(
+            "  input mode: mode={!r}, source={!r}, detection={!r}".format(
+                im.get("mode"), im.get("source"), det.get("reason")
+            )
+        )
     design = report.get("effective_design", {}) or {}
     lines.append(
         "  effective design: species={!r}, organism={!r}, samples={!r}, counts={}, "
@@ -4438,6 +4510,7 @@ def validate_workflow_config(
     validate_schema(config, root, schema_path=schema_path)
     checks = [{"name": "schema", "status": "passed"}]
     errors = []
+    warnings = []
     waivers = []
 
     ctx_errors, ctx = _resolve_override_context(
@@ -4656,6 +4729,20 @@ def validate_workflow_config(
         "name": "custom_annotation_config",
         "status": "failed" if len(errors) > ca_before else "passed",
     })
+    im_before = len(errors)
+    im_errors, im_warnings, input_mode_summary = _validate_input_mode_config(config, root)
+    errors.extend(im_errors)
+    warnings.extend(im_warnings)
+    im_detail = (
+        f"mode={input_mode_summary.get('mode')} "
+        f"source={input_mode_summary.get('source')} "
+        f"reason={input_mode_summary.get('validation_reason')}"
+    )
+    checks.append({
+        "name": "input_mode_config",
+        "status": "failed" if len(errors) > im_before else "passed",
+        "detail": im_detail,
+    })
     pin_before = len(errors)
     errors.extend(_validate_annotation_pins_config(config, root))
     checks.append({
@@ -4663,7 +4750,6 @@ def validate_workflow_config(
         "status": "failed" if len(errors) > pin_before else "passed",
         "detail": "explicit Ensembl release/URL/SHA-256 pins validated",
     })
-    warnings = []
     warnings.extend(mo_warnings)
     survival_errors, survival_checks, survival_warnings, _survival_summary = (
         _validate_survival_config(config, root)
@@ -4818,6 +4904,7 @@ def validate_workflow_config(
             "consistency_source": ctx.get("consistency_source"),
         },
         "effective_design": _effective_design(config, selection),
+        "input_mode": input_mode_summary,
         "predictor_selection": selection,
         "preset": migration["preset"],
         "migration": migration,

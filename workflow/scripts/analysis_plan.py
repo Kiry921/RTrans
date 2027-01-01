@@ -69,6 +69,12 @@ from model_overrides import (
     resolution_summary as _model_overrides_summary,
     resolve_model_overrides as _resolve_model_overrides,
 )
+from input_mode import (
+    input_mode_metadata,
+    mirna_annotation_local_inputs,
+    resolve_input_mode,
+)
+from i18n import resolve_locale as _resolve_input_locale
 from step_registry import (
     ENRICHMENT_DBS,
     LEGACY_GLOBAL_STEPS,
@@ -76,6 +82,8 @@ from step_registry import (
     MODERN_DE_STAGE_IDS,
     MODERN_FEATURES,
     MODERN_FEATURES_DEFAULT,
+    MIRNA_SKIPPED_ADVANCED_STEP_IDS,
+    MIRNA_SKIPPED_MODERN_FEATURES,
     PRESETS,
     PROFILE_DBS,
     PUBLICATION_STEP_OUTPUTS,
@@ -92,10 +100,14 @@ PLAN_SCHEMA_VERSION = 1
 PLAN_FILENAME = "analysis_plan.json"
 
 _SKIP_NOT_APPLICABLE = "not_applicable_for_organism"
+_SKIP_NOT_APPLICABLE_MODE = "not_applicable_for_input_mode"
+_SKIP_ANNOTATION_UNAVAILABLE = "annotation_unavailable_in_mirna_mode"
 _SKIP_DISABLED = "disabled_by_config"
 _SKIP_PREREQ = "missing_prerequisite"
 _SKIP_NOT_CONFIGURED = "not_configured"
 _SKIP_NOT_REQUIRED = "not_required"
+_MIRNA_SKIPPED_MODERN_FEATURES = MIRNA_SKIPPED_MODERN_FEATURES
+_MIRNA_SKIPPED_ADVANCED_STEPS = MIRNA_SKIPPED_ADVANCED_STEP_IDS
 
 
 # ---------------------------------------------------------------------------
@@ -271,17 +283,27 @@ def resolve_organism_profile(cfg, root, allow_unresolved=False):
     return prof
 
 
-def resolve_modern_features(cfg):
+def resolve_modern_features(cfg, input_mode="mrna"):
     md = cfg.get("modern_de", {}) if isinstance(cfg.get("modern_de"), dict) else {}
     feats = md.get("features", MODERN_FEATURES_DEFAULT)
     if isinstance(feats, str):
         feats = [f.strip() for f in feats.split(",") if f.strip()]
     feats = list(feats or [])
-    return [f for f in MODERN_FEATURES if f in feats]
+    resolved = [f for f in MODERN_FEATURES if f in feats]
+    if str(input_mode).lower() == "mirna":
+        resolved = [f for f in resolved if f not in _MIRNA_SKIPPED_MODERN_FEATURES]
+    return resolved
 
 
-def resolve_modern_gene_sets(cfg, profile):
-    """Effective gene set collections for modern DE (organism-aware)."""
+def resolve_modern_gene_sets(cfg, profile, input_mode="mrna"):
+    """Effective gene set collections for modern DE (organism-aware).
+
+    miRNA mode returns no mRNA-specific gene-set collections (GO/KEGG/MSigDB
+    gene sets are explicitly skipped/not applicable; see plan input_mode and
+    modern_de skipped_features).
+    """
+    if str(input_mode).lower() == "mirna":
+        return []
     md = cfg.get("modern_de", {}) if isinstance(cfg.get("modern_de"), dict) else {}
     gs = md.get("gene_sets", ["H"])
     if isinstance(gs, str):
@@ -447,7 +469,7 @@ def _annotation_resource_info(cfg, root, profile):
         "gene_sets", "special_sets", "msigdb", "msigdb_species",
         "taxid", "go_quickgo_taxid", "custom_gene_sets", "id_mappings",
         "id_mapping", "pins", "annotation_tsv", "annotation_tsv_sha256",
-        "go_quickgo_sha256",
+        "go_quickgo_sha256", "mirna_annotation",
     ]
     info["expected_profile_sources"] = {
         k: copy.deepcopy(profile[k]) for k in source_fields if k in profile
@@ -511,7 +533,28 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
     else:
         profile = copy.deepcopy(profile)
 
-    legacy_applicable = bool(profile.get("legacy", True))
+    legacy_profile = bool(profile.get("legacy", True))
+    try:
+        input_locale = _resolve_input_locale(cfg)
+    except Exception:
+        input_locale = "en"
+    input_resolution = resolve_input_mode(
+        cfg, root, profile=profile, locale=input_locale
+    )
+    if input_resolution.get("errors"):
+        raise ValueError(
+            "Invalid input mode configuration: "
+            + "; ".join(str(e) for e in input_resolution["errors"])
+        )
+    input_mode = input_resolution.get("mode") or "mrna"
+    input_mode_meta = input_mode_metadata(input_resolution, compact=False)
+    mirna_mode = input_mode == "mirna"
+    annotation_cfg = input_resolution.get("annotation") or {}
+    mirna_annotation_available = bool(
+        annotation_cfg.get("configured")
+        and annotation_cfg.get("status") != "invalid"
+    ) or bool(profile.get("annotation_tsv"))
+    legacy_applicable = legacy_profile and not mirna_mode
     profile_key = profile.get("profile_key")
     profile_label = profile_key or profile.get("code") or "?"
     models = resolve_models(cfg)
@@ -543,7 +586,17 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
 
     for sid in legacy_step_ids:
         flag_path, flag_val, flag_src = flags[sid]
-        if not legacy_applicable:
+        if mirna_mode:
+            enabled[sid] = False
+            detail = (
+                "miRNA mode: legacy gene-centric study pipeline (Excel parameters/"
+                "biomaRt annotation/legacy DE/enrichment/profiles) is not applicable; "
+                f"input_mode={input_mode} ({input_resolution.get('source')})"
+            )
+            if flag_src == "config" and flag_val:
+                detail += f"; explicit {flag_path}=true is ignored"
+            skip_reasons[sid] = _skip(_SKIP_NOT_APPLICABLE_MODE, detail)
+        elif not legacy_applicable:
             enabled[sid] = False
             detail = (
                 f"not applicable for organism '{profile_label}' "
@@ -626,7 +679,15 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
 
     # enrichplot_viz depends on modern_de (inputs come from its manifest only)
     flag_path, flag_val, flag_src = flags["enrichplot_viz"]
-    if not flag_val:
+    if mirna_mode:
+        enabled["enrichplot_viz"] = False
+        skip_reasons["enrichplot_viz"] = _skip(
+            _SKIP_NOT_APPLICABLE_MODE,
+            "miRNA mode: gene-set enrichment visualisations are not applicable "
+            "(mRNA GO/KEGG/MSigDB gene sets are skipped; direct miRNA GO "
+            "enrichment is not assumed)",
+        )
+    elif not flag_val:
         enabled["enrichplot_viz"] = False
         skip_reasons["enrichplot_viz"] = _skip(
             _SKIP_DISABLED, f"{flag_path}=false ({flag_src})"
@@ -788,7 +849,14 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
     # tables; reads cached external sources/annotation cache; independent of
     # modern_de but requires the annotation cache)
     flag_path, flag_val, flag_src = flags["gene_families"]
-    if not flag_val:
+    if mirna_mode:
+        enabled["gene_families"] = False
+        skip_reasons["gene_families"] = _skip(
+            _SKIP_NOT_APPLICABLE_MODE,
+            "miRNA mode: protein-family/orthology gene-family resources are "
+            "mRNA-specific and not applicable to small-RNA feature IDs",
+        )
+    elif not flag_val:
         enabled["gene_families"] = False
         skip_reasons["gene_families"] = _skip(
             _SKIP_DISABLED, f"{flag_path}=false ({flag_src})"
@@ -824,7 +892,13 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
     else:
         gp_flag_val = flag_val
         gp_flag_src = flag_src
-    if not gp_flag_val:
+    if mirna_mode:
+        enabled["gene_panels"] = False
+        skip_reasons["gene_panels"] = _skip(
+            _SKIP_NOT_APPLICABLE_MODE,
+            "miRNA mode: mRNA-specific gene-family/panel exports are not applicable",
+        )
+    elif not gp_flag_val:
         enabled["gene_panels"] = False
         skip_reasons["gene_panels"] = _skip(
             _SKIP_DISABLED, f"{flag_path}=false ({gp_flag_src})"
@@ -848,7 +922,14 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
     )
     for sid in advanced_step_ids:
         flag_path, flag_val, flag_src = flags[sid]
-        if not flag_val:
+        if mirna_mode and sid in _MIRNA_SKIPPED_ADVANCED_STEPS:
+            enabled[sid] = False
+            skip_reasons[sid] = _skip(
+                _SKIP_NOT_APPLICABLE_MODE,
+                f"miRNA mode: {sid} relies on mRNA gene annotation/pathways/"
+                "orthology/gene sets and is not applicable to small-RNA features",
+            )
+        elif not flag_val:
             enabled[sid] = False
             skip_reasons[sid] = _skip(
                 _SKIP_DISABLED, f"{flag_path}=false ({flag_src})"
@@ -896,7 +977,16 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
 
     # annotation_coverage (organism-independent annotation/mapping quality report)
     flag_path, flag_val, flag_src = flags["annotation_coverage"]
-    if flag_val:
+    if mirna_mode:
+        enabled["annotation_coverage"] = False
+        skip_reasons["annotation_coverage"] = _skip(
+            _SKIP_NOT_APPLICABLE_MODE,
+            "miRNA mode: mRNA annotation coverage/identifier-mapping report "
+            "(biomaRt/Ensembl/OrgDb/GO/gene sets) is not applicable; miRNA "
+            "annotation source/provenance is recorded in analysis_plan.json and "
+            "annotation.manifest.json",
+        )
+    elif flag_val:
         enabled["annotation_coverage"] = True
     else:
         enabled["annotation_coverage"] = False
@@ -1107,36 +1197,57 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         enabled["wgcna"] = True
 
     # resource steps
-    annotation_needed = bool(
-        enabled["modern_de"]
-        or enabled["enrichplot_viz"]
-        or enabled.get("enrichment_summary")
-        or enabled["annotation_coverage"]
-        or enabled["gene_families"]
-        or enabled["gene_panels"]
-        or enabled.get("plant_annotation")
-        or enabled.get("regulator_activity")
-        or (enabled["wgcna"] and not legacy_applicable)
-    )
+    if mirna_mode:
+        annotation_needed = bool(mirna_annotation_available)
+    else:
+        annotation_needed = bool(
+            enabled["modern_de"]
+            or enabled["enrichplot_viz"]
+            or enabled.get("enrichment_summary")
+            or enabled["annotation_coverage"]
+            or enabled["gene_families"]
+            or enabled["gene_panels"]
+            or enabled.get("plant_annotation")
+            or enabled.get("regulator_activity")
+            or (enabled["wgcna"] and not legacy_applicable)
+        )
     enabled["annotation_resources"] = annotation_needed
     if not annotation_needed:
-        skip_reasons["annotation_resources"] = _skip(
-            _SKIP_NOT_REQUIRED, "no enabled step requires the annotation cache"
-        )
+        if mirna_mode:
+            skip_reasons["annotation_resources"] = _skip(
+                _SKIP_ANNOTATION_UNAVAILABLE,
+                "miRNA mode: mRNA annotation resources (biomaRt/Ensembl/OrgDb/GO/"
+                "gene sets) are bypassed and no miRNA annotation table is "
+                "configured (`mirna_annotation.table` or organism.annotation_tsv); "
+                "miRNA-specific annotation is explicitly unavailable, not fabricated",
+            )
+        else:
+            skip_reasons["annotation_resources"] = _skip(
+                _SKIP_NOT_REQUIRED, "no enabled step requires the annotation cache"
+            )
     gene_sets_profile = [str(g) for g in (profile.get("gene_sets", []) or [])]
     legacy_wp = any(
         enabled.get(f"enrichment_wikipathways_{kind}", False)
         for kind in ("classic", "trends")
     )
     wp_needed = bool(
-        legacy_wp
-        or (annotation_needed and "wikipathways" in gene_sets_profile)
+        (not mirna_mode)
+        and (
+            legacy_wp
+            or (annotation_needed and "wikipathways" in gene_sets_profile)
+        )
     )
     enabled["wikipathways_gmt"] = wp_needed
     if not wp_needed:
-        skip_reasons["wikipathways_gmt"] = _skip(
-            _SKIP_NOT_REQUIRED, "no enabled step requires the WikiPathways GMT"
-        )
+        if mirna_mode:
+            skip_reasons["wikipathways_gmt"] = _skip(
+                _SKIP_NOT_APPLICABLE_MODE,
+                "miRNA mode: WikiPathways gene sets are mRNA-specific and not applicable",
+            )
+        else:
+            skip_reasons["wikipathways_gmt"] = _skip(
+                _SKIP_NOT_REQUIRED, "no enabled step requires the WikiPathways GMT"
+            )
 
     # ---- path helpers ----------------------------------------------------
     def cfg_input(path):
@@ -1366,6 +1477,10 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         if dp not in ann_inputs:
             ann_inputs.append(dp)
     for p in annotation_pin_local_inputs(profile, root):
+        dp = _display_path(p, root)
+        if dp not in ann_inputs:
+            ann_inputs.append(dp)
+    for p in mirna_annotation_local_inputs(cfg, root):
         dp = _display_path(p, root)
         if dp not in ann_inputs:
             ann_inputs.append(dp)
@@ -1631,7 +1746,9 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
                 outs.append(result_root(rel))
         return rels, outs
 
-    design_inputs = [samples_in, *counts_inputs, annotation_manifest_in]
+    design_inputs = [samples_in, *counts_inputs]
+    if enabled.get("annotation_resources") and annotation_manifest_in:
+        design_inputs.append(annotation_manifest_in)
     if legacy_applicable:
         design_inputs += [
             result_root("Startup.Data.rds"),
@@ -1641,13 +1758,18 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         shown = _display_path(p, root)
         if shown and shown not in design_inputs:
             design_inputs.append(shown)
+    design_deps = []
+    if enabled.get("annotation_resources"):
+        design_deps.append("annotation_resources")
+    if legacy_applicable:
+        design_deps.append("prepare")
     rels, outs = _stage_rels("design")
     add_step(
         "modern_de_design",
         kind="modern",
         scope="per_model",
         applicable=True,
-        depends_on=["annotation_resources"] + (["prepare"] if legacy_applicable else []),
+        depends_on=design_deps,
         inputs=design_inputs,
         outputs_results_rel=rels,
         outputs_root=outs,
@@ -1684,7 +1806,8 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
             result_root(f"models/{slug}/modern/stages/modern_de_de.manifest.json"),
             result_root(f".modern_de_stages/{slug}/de.rds"),
         ])
-    genesets_inputs.append(annotation_manifest_in)
+    if enabled.get("annotation_resources") and annotation_manifest_in:
+        genesets_inputs.append(annotation_manifest_in)
     add_step(
         "modern_de_genesets",
         kind="modern",
@@ -1721,7 +1844,9 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
     rels = [
         f"models/{slug}/modern/modern_de.manifest.json" for slug in slugs
     ]
-    modern_inputs = [samples_in, *counts_inputs, annotation_manifest_in]
+    modern_inputs = [samples_in, *counts_inputs]
+    if enabled.get("annotation_resources") and annotation_manifest_in:
+        modern_inputs.append(annotation_manifest_in)
     if legacy_applicable:
         modern_inputs += [
             result_root("Startup.Data.rds"),
@@ -1813,13 +1938,16 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         enrichplot_inputs.append(
             result_root(f"models/{slug}/modern/modern_de.manifest.json")
         )
-    enrichplot_inputs.append(annotation_manifest_in)
+    if enabled.get("annotation_resources") and annotation_manifest_in:
+        enrichplot_inputs.append(annotation_manifest_in)
     if legacy_applicable and enabled.get("de"):
         for slug in slugs:
             enrichplot_inputs.append(
                 result_root(f"models/{slug}/de/de.manifest.json")
             )
-    enrichplot_deps = ["modern_de", "annotation_resources"]
+    enrichplot_deps = ["modern_de"]
+    if enabled.get("annotation_resources"):
+        enrichplot_deps.append("annotation_resources")
     if legacy_applicable and enabled.get("de"):
         enrichplot_deps.append("de")
     add_step(
@@ -2288,14 +2416,20 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
             result_root("CPMs.tsv"),
             result_root("Startup.Data.rds"),
         ]
+        wgcna_deps = ["prepare"]
     else:
-        wgcna_inputs += [annotation_manifest_in, samples_in, *counts_inputs]
+        wgcna_inputs += [samples_in, *counts_inputs]
+        if enabled.get("annotation_resources") and annotation_manifest_in:
+            wgcna_inputs.append(annotation_manifest_in)
+            wgcna_deps = ["annotation_resources"]
+        else:
+            wgcna_deps = []
     add_step(
         "wgcna",
         kind="wgcna",
         scope="global",
         applicable=True,
-        depends_on=["prepare"] if legacy_applicable else ["annotation_resources"],
+        depends_on=wgcna_deps,
         inputs=wgcna_inputs,
         outputs_results_rel=["wgcna/wgcna.manifest.json"],
         outputs_root=[result_root("wgcna/wgcna.manifest.json")],
@@ -2319,7 +2453,7 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
                 p for p in step_defs.get(sid, {}).get("inputs", [])
                 if p and p.endswith(".manifest.json")
             )
-    if enabled.get("modern_de") or enabled.get("enrichplot_viz"):
+    if (enabled.get("modern_de") or enabled.get("enrichplot_viz")) and enabled.get("annotation_resources"):
         reports_inputs.append(annotation_manifest_in)
     if enabled.get("de_comparison"):
         reports_inputs.extend(
@@ -2669,6 +2803,7 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         "results_dir": results_dir,
         "log_dir": log_dir,
         "organism": copy.deepcopy(profile),
+        "input_mode": input_mode_meta,
         "profile_source": profile_meta,
         "models": models,
         "model_slugs": slugs,
@@ -2697,8 +2832,34 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
                 "resolved_inputs": counts_inputs,
             },
             "modern_de": {
-                "features": resolve_modern_features(cfg),
-                "gene_sets": resolve_modern_gene_sets(cfg, profile),
+                "features": resolve_modern_features(cfg, input_mode=input_mode),
+                "gene_sets": resolve_modern_gene_sets(
+                    cfg, profile, input_mode=input_mode
+                ),
+                "skipped_features": (
+                    [
+                        {
+                            "feature": f,
+                            "status": "not_applicable_for_input_mode",
+                            "reason": (
+                                "miRNA mode: mRNA gene-set/pathway enrichment features "
+                                "are skipped (direct miRNA GO enrichment is not assumed)"
+                            ),
+                        }
+                        for f in _MIRNA_SKIPPED_MODERN_FEATURES
+                        if f in (cfg.get("modern_de") or {}).get(
+                            "features", MODERN_FEATURES_DEFAULT
+                        ) or f in MODERN_FEATURES_DEFAULT
+                    ]
+                    if mirna_mode
+                    else []
+                ),
+            },
+            "mirna_annotation": copy.deepcopy(cfg.get("mirna_annotation") or {}),
+            "input_mode": {
+                "input_type": cfg.get("input_type"),
+                "mirna_mode": cfg.get("mirna_mode"),
+                "mirna_detection": copy.deepcopy(cfg.get("mirna_detection") or {}),
             },
             "paired": copy.deepcopy(cfg.get("paired") or {}),
             "cross_model": copy.deepcopy(cfg.get("cross_model") or {}),
@@ -2752,9 +2913,28 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
                 "code": profile.get("code"),
                 "name": profile.get("name"),
                 "kingdom": profile.get("kingdom"),
-                "legacy": legacy_applicable,
+                "legacy": legacy_profile,
+                "input_mode": input_mode,
             },
             "annotation": _annotation_resource_info(cfg, root, profile),
+            "mirna_annotation": copy.deepcopy(input_resolution.get("annotation") or {}),
+            "skipped_mrna_only_resources": (
+                [
+                    {
+                        "step": sid,
+                        "status": "not_applicable_for_input_mode",
+                        "reason": (skip_reasons.get(sid) or {}).get("detail"),
+                    }
+                    for sid in sorted(skip_reasons)
+                    if (skip_reasons.get(sid) or {}).get("code")
+                    in (
+                        _SKIP_NOT_APPLICABLE_MODE,
+                        _SKIP_ANNOTATION_UNAVAILABLE,
+                    )
+                ]
+                if mirna_mode
+                else []
+            ),
             "wikipathways": _wikipathways_resource_info(cfg, root),
             "consistency": _consistency_info(cfg),
         },
@@ -2783,11 +2963,23 @@ def validate_analysis_plan(plan):
     if isinstance(version, bool) or not isinstance(version, int) or version != PLAN_SCHEMA_VERSION:
         raise ValueError(f"Analysis plan schema_version must be integer {PLAN_SCHEMA_VERSION}")
     for key in (
-        "organism", "models", "steps", "enabled_steps", "dependencies",
+        "organism", "input_mode", "models", "steps", "enabled_steps", "dependencies",
         "inputs", "expected_outputs", "resources", "skip_reasons",
     ):
         if key not in plan:
             raise ValueError(f"Analysis plan is missing required field {key!r}")
+    mode_meta = plan.get("input_mode")
+    if not isinstance(mode_meta, dict):
+        raise ValueError("Analysis plan `input_mode` must be an object")
+    if mode_meta.get("mode") not in ("mrna", "mirna"):
+        raise ValueError(
+            f"Analysis plan input_mode.mode must be 'mrna' or 'mirna', got {mode_meta.get('mode')!r}"
+        )
+    if mode_meta.get("source") not in ("explicit", "auto"):
+        raise ValueError(
+            "Analysis plan input_mode.source must be 'explicit' or 'auto', "
+            f"got {mode_meta.get('source')!r}"
+        )
     if not isinstance(plan["steps"], dict):
         raise ValueError("Analysis plan `steps` must be an object")
     mo = plan.get("model_overrides")
@@ -2821,6 +3013,9 @@ def plan_report_summary(plan, slug=None):
                 "detail": reason.get("detail"),
             })
     organism = plan.get("organism", {}) or {}
+    mode_meta = plan.get("input_mode", {}) or {}
+    detection = mode_meta.get("detection") or {}
+    annotation = mode_meta.get("annotation") or {}
     out = {
         "schema_version": plan.get("schema_version"),
         "organism": {
@@ -2828,6 +3023,39 @@ def plan_report_summary(plan, slug=None):
             "code": organism.get("code"),
             "name": organism.get("name"),
             "legacy": bool(organism.get("legacy", True)),
+        },
+        "input_mode": {
+            "mode": mode_meta.get("mode", "mrna"),
+            "source": mode_meta.get("source", "auto"),
+            "labels": mode_meta.get("labels")
+            or {"feature": "gene", "feature_transition": "gene"},
+            "detection": {
+                "status": detection.get("status"),
+                "threshold": detection.get("threshold"),
+                "ambiguous_min_fraction": detection.get("ambiguous_min_fraction"),
+                "minimum_features": detection.get("minimum_features"),
+                "n_features": detection.get("n_features"),
+                "n_mirna_features": detection.get("n_mirna_features"),
+                "mirna_fraction": detection.get("mirna_fraction"),
+                "identifier_classes": detection.get("identifier_classes") or {},
+                "feature_source": detection.get("feature_source"),
+                "unsupported_organism": bool(detection.get("unsupported_organism")),
+                "ambiguous": bool(detection.get("ambiguous")),
+                "reason": detection.get("reason"),
+            },
+            "annotation": {
+                "configured": bool(annotation.get("configured")),
+                "status": annotation.get("status"),
+                "table_path": (annotation.get("table") or {}).get("path"),
+                "table_url": (annotation.get("table") or {}).get("url"),
+                "target_genes_configured": bool(
+                    (annotation.get("target_genes") or {}).get("configured")
+                ),
+                "direct_annotation_configured": bool(
+                    (annotation.get("direct_annotation") or {}).get("configured")
+                ),
+                "enrichment_policy": annotation.get("enrichment_policy") or {},
+            },
         },
         "enabled_steps": enabled,
         "skipped_steps": skipped,

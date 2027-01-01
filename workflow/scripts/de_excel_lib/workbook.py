@@ -1456,6 +1456,41 @@ def write_model_workbook(
     add_summary("model", "model", analysis["name"], analysis["status"], "config")
     add_summary("model", "slug", analysis["slug"], analysis["status"], "config")
     add_summary("model", "organism", analysis.get("organism"), "", "modern_de.manifest.json")
+    _input_mode = analysis.get("input_mode") if isinstance(analysis.get("input_mode"), dict) else {}
+    if _input_mode:
+        _im_labels = _input_mode.get("labels") or {}
+        add_summary(
+            "model",
+            "input_mode",
+            _input_mode.get("mode"),
+            _input_mode.get("source") or "",
+            "analysis_plan.json",
+        )
+        add_summary(
+            "model",
+            "feature_label",
+            _im_labels.get("feature_transition") or _im_labels.get("feature"),
+            "",
+            "analysis_plan.json",
+        )
+        _im_det = _input_mode.get("detection") or {}
+        if _im_det.get("reason"):
+            add_summary(
+                "model",
+                "input_mode_detection_reason",
+                _im_det.get("reason"),
+                _im_det.get("status") or "",
+                "analysis_plan.json",
+            )
+    if analysis.get("input_mode") and analysis["input_mode"].get("mode") == "mirna":
+        _im_ann = analysis["input_mode"].get("annotation") or {}
+        add_summary(
+            "model",
+            "mirna_annotation_status",
+            _im_ann.get("status") or "not_configured",
+            "",
+            "analysis_plan.json",
+        )
     add_summary(
         "model",
         "model_class",
@@ -2096,6 +2131,7 @@ def write_model_workbook(
         "samples_used": analysis.get("samples_used"),
         "features": analysis.get("features"),
         "gene_sets": analysis.get("gene_sets"),
+        "input_mode": analysis.get("input_mode"),
         "expression": expr_info,
         "gene_selection": selection_report,
         "group_summary": group_manifest,
@@ -3913,11 +3949,17 @@ def write_joint_workbook(
         status_detail_parts.append("unavailable models: " + ", ".join(unavailable))
     if excluded_models:
         status_detail_parts.append("models excluded by max_models")
+    joint_input_mode = None
+    for _a in analyses:
+        if isinstance(_a.get("input_mode"), dict):
+            joint_input_mode = _a.get("input_mode")
+            break
     manifest = {
         "schema_version": SCHEMA_VERSION,
         "step": "de_excel",
         "scope": "joint",
         "model": None,
+        "input_mode": joint_input_mode,
         "status": "ok",
         "status_detail": "; ".join(status_detail_parts) if status_detail_parts else "ok",
         "workbook": workbook_name,

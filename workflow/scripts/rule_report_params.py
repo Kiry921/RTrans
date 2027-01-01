@@ -19,6 +19,7 @@ write_model_report_params(
     organism=snakemake.params.organism_label,
     manifests=snakemake.params.manifests,
     analysis_plan=snakemake.params.analysis_plan,
+    input_mode=getattr(snakemake.params, "input_mode", None),
     locale=snakemake.params.locale,
     redaction=getattr(snakemake.params, "redaction", None),
     model_overrides=getattr(snakemake.params, "model_overrides", None),

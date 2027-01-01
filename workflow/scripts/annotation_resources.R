@@ -4214,3 +4214,353 @@ build_annotation_resources <- function(root, org, gmt_path = NULL, force = FALSE
                          }, character(1)), collapse = "; ")))
   invisible(manifest)
 }
+
+# ---------------------------------------------------------------------------
+# miRNA annotation mode (issue #91)
+# ---------------------------------------------------------------------------
+# Builds the minimal cache contract (annotation.tsv + annotation.manifest.json)
+# from a configured miRBase-style/custom miRNA table without touching biomaRt,
+# Ensembl, OrgDb, GO, KEGG or orthology resources.  Mature, pre-miRNA and
+# pri-miRNA identifiers are preserved verbatim as separate identifiers/types.
+mirna_classify_ids <- function(ids) {
+  ids <- as.character(ids)
+  cls <- rep("other", length(ids))
+  ok <- !is.na(ids) & nzchar(ids)
+  cls[ok] <- "other"
+  rx_pri <- "^(?:[a-z]{2,5}-)?pri-(?:miR|mir|let)-[0-9]+"
+  rx_pre <- "^(?:[a-z]{2,5}-)?(?:pre-mi(?:R|r)|mir)-[0-9]+"
+  rx_mat <- "^(?:[a-z]{2,5}-)?(?:miR|let)-[0-9]+"
+  is_pre <- ok & grepl(rx_pre, ids, perl = TRUE)
+  is_mat <- ok & grepl(rx_mat, ids, perl = TRUE)
+  is_pri <- ok & grepl(rx_pri, ids, perl = TRUE)
+  cls[is_mat] <- "mature"
+  cls[is_pre] <- "precursor"
+  cls[is_pri] <- "primary"
+  cls
+}
+
+mirna_normalize_type <- function(x) {
+  v <- tolower(trimws(as.character(x)))
+  out <- rep(NA_character_, length(v))
+  out[!is.na(v) & v %in% c("mature", "mature_mirna", "mature mirna", "mirna",
+                           "mirna_mature")] <- "mature"
+  out[!is.na(v) & v %in% c("precursor", "pre_mirna", "pre-mirna", "premirna",
+                           "pre_mirna", "precursor_mirna")] <- "precursor"
+  out[!is.na(v) & v %in% c("primary", "pri_mirna", "pri-mirna", "primirna",
+                           "primary_transcript")] <- "primary"
+  out[!is.na(v) & v %in% c("other", "unclassified", "unknown")] <- "other"
+  out
+}
+
+mirna_cfg_ref <- function(entry) {
+  if (is.null(entry) || length(entry) == 0) return(list(path = NULL, url = NULL, sha256 = NULL, release = NULL))
+  if (is.character(entry)) {
+    s <- trimws(as.character(entry)[1])
+    if (!nzchar(s)) return(list(path = NULL, url = NULL, sha256 = NULL, release = NULL))
+    if (grepl("^https?://", s, ignore.case = TRUE)) {
+      return(list(path = NULL, url = s, sha256 = NULL, release = NULL))
+    }
+    return(list(path = s, url = NULL, sha256 = NULL, release = NULL))
+  }
+  if (is.list(entry)) {
+    g <- function(k) if (is.null(entry[[k]]) || length(entry[[k]]) == 0) NULL else as.character(entry[[k]])[1]
+    return(list(path = g("path"), url = g("url"), sha256 = g("sha256"), release = g("release")))
+  }
+  list(path = NULL, url = NULL, sha256 = NULL, release = NULL)
+}
+
+mirna_resolve_local <- function(root, ref, raw_dir, label) {
+  if (!is.null(ref$path) && nzchar(ref$path)) {
+    p <- ref$path
+    if (!grepl("^(/|[A-Za-z]:)", p)) p <- file.path(root, p)
+    if (!file.exists(p)) stop(sprintf("miRNA annotation %s not found: %s", label, p), call. = FALSE)
+    if (!is.null(ref$sha256) && nzchar(ref$sha256)) {
+      ann_verify_sha256(p, ref$sha256, label = label)
+    }
+    return(normalizePath(p, winslash = "/", mustWork = TRUE))
+  }
+  if (!is.null(ref$url) && nzchar(ref$url)) {
+    dest <- file.path(raw_dir, "mirna", basename(sub("[?#].*$", "", ref$url)))
+    download_cached(ref$url, dest, expected_sha256 = ref$sha256, label = label)
+    return(normalizePath(dest, winslash = "/", mustWork = TRUE))
+  }
+  stop(sprintf("miRNA annotation %s: no path/url configured", label), call. = FALSE)
+}
+
+mirna_read_table <- function(path, label) {
+  df <- tryCatch(
+    as.data.frame(data.table::fread(path, sep = "\t", header = TRUE,
+                                    data.table = FALSE, check.names = FALSE,
+                                    showProgress = FALSE)),
+    error = function(e) stop(sprintf("Cannot read miRNA %s table %s: %s", label, path, conditionMessage(e)), call. = FALSE)
+  )
+  if (!nrow(df)) stop(sprintf("miRNA %s table is empty: %s", label, path), call. = FALSE)
+  df
+}
+
+mirna_source_record <- function(path, url = NULL, release = NULL, label = NULL) {
+  rec <- list(
+    label = label,
+    path = ann_rel_path(path),
+    url = url,
+    release = release,
+    sha256 = if (!is.null(path) && file.exists(path)) ann_sha256_file(path) else NULL,
+    bytes = if (!is.null(path) && file.exists(path)) as.numeric(file.info(path)$size) else NULL
+  )
+  rec
+}
+
+build_mirna_annotation_resources <- function(root, org, mirna_cfg = NULL, force = FALSE) {
+  root <- normalizePath(root, winslash = "/", mustWork = TRUE)
+  cache_dir <- organism_cache_dir(root, org)
+  raw_dir <- raw_cache_dir(root)
+  sets_dir <- file.path(cache_dir, "sets")
+  dir.create(cache_dir, recursive = TRUE, showWarnings = FALSE)
+  dir.create(sets_dir, recursive = TRUE, showWarnings = FALSE)
+  if (is.null(mirna_cfg) || !is.list(mirna_cfg)) mirna_cfg <- list()
+  # Optional custom annotation configured on the organism profile is accepted
+  # as a fallback source when mirna_annotation.table is absent.
+  table_ref <- mirna_cfg$table
+  if (is.null(table_ref) || length(table_ref) == 0) table_ref <- org$annotation_tsv
+  ref <- mirna_cfg_ref(table_ref)
+  table_path <- mirna_resolve_local(root, ref, raw_dir, "table")
+  tab <- mirna_read_table(table_path, "annotation")
+
+  id_col <- if (!is.null(mirna_cfg$id_column) && nzchar(as.character(mirna_cfg$id_column)[1])) {
+    as.character(mirna_cfg$id_column)[1]
+  } else {
+    cand <- c("mirna_id", "mature_id", "precursor_id", "mirna", "id", "gene_id", "feature_id")
+    hit <- cand[cand %in% names(tab)]
+    if (!length(hit)) cand[1] else hit[1]
+  }
+  if (!(id_col %in% names(tab))) {
+    stop(sprintf("miRNA annotation table %s lacks ID column '%s' (columns: %s)",
+                 table_path, id_col, paste(names(tab), collapse = ", ")), call. = FALSE)
+  }
+  ids <- trimws(as.character(tab[[id_col]]))
+  if (any(is.na(ids) | !nzchar(ids))) {
+    stop("miRNA annotation table contains empty identifier(s)", call. = FALSE)
+  }
+  type_col <- if (!is.null(mirna_cfg$type_column) && nzchar(as.character(mirna_cfg$type_column)[1])) {
+    as.character(mirna_cfg$type_column)[1]
+  } else {
+    tc <- c("mirna_type", "type", "id_type", "molecule_type")
+    hit <- tc[tc %in% names(tab)]
+    if (length(hit)) hit[1] else NULL
+  }
+  if (!is.null(type_col) && !(type_col %in% names(tab))) {
+    stop(sprintf("miRNA annotation table %s lacks type_column '%s'", table_path, type_col), call. = FALSE)
+  }
+  inferred <- mirna_classify_ids(ids)
+  classes <- rep(NA_character_, length(ids))
+  if (!is.null(type_col)) {
+    raw_types <- as.character(tab[[type_col]])
+    has_type <- !is.na(raw_types) & nzchar(trimws(raw_types))
+    if (any(has_type)) {
+      norm <- mirna_normalize_type(raw_types[has_type])
+      bad <- has_type
+      bad[has_type] <- is.na(norm)
+      if (any(bad)) {
+        stop(sprintf("miRNA annotation table %s has unknown identifier type(s): %s",
+                     table_path, paste(unique(raw_types[bad]), collapse = ", ")), call. = FALSE)
+      }
+      classes[has_type] <- norm
+    }
+  }
+  missing_type <- is.na(classes)
+  classes[missing_type] <- inferred[missing_type]
+  # Preserve identifiers: duplicate rows must not conflict on type.
+  dup <- duplicated(ids) | duplicated(ids, fromLast = TRUE)
+  n_duplicate_ids <- length(unique(ids[dup]))
+  if (any(dup)) {
+    first_cls <- tapply(classes, ids, function(z) unique(z)[1])
+    conflict <- vapply(seq_along(ids), function(i) {
+      length(unique(classes[ids == ids[i]])) > 1L
+    }, logical(1))
+    if (any(conflict)) {
+      stop("miRNA annotation table has conflicting types for duplicate identifiers; ",
+           "pre-miRNA/mature identifiers must remain separate", call. = FALSE)
+    }
+  }
+  sym_col <- if (!is.null(mirna_cfg$symbol_column) && nzchar(as.character(mirna_cfg$symbol_column)[1])) {
+    as.character(mirna_cfg$symbol_column)[1]
+  } else NULL
+  if (!is.null(sym_col) && !(sym_col %in% names(tab))) {
+    stop(sprintf("miRNA annotation table %s lacks symbol_column '%s'", table_path, sym_col), call. = FALSE)
+  }
+  seq_col <- if (!is.null(mirna_cfg$sequence_column) && nzchar(as.character(mirna_cfg$sequence_column)[1])) {
+    as.character(mirna_cfg$sequence_column)[1]
+  } else NULL
+  if (!is.null(seq_col) && !(seq_col %in% names(tab))) {
+    stop(sprintf("miRNA annotation table %s lacks sequence_column '%s'", table_path, seq_col), call. = FALSE)
+  }
+  symbols <- if (!is.null(sym_col)) as.character(tab[[sym_col]]) else rep(NA_character_, length(ids))
+  symbols[!nzchar(symbols)] <- NA_character_
+  sequences <- if (!is.null(seq_col)) as.character(tab[[seq_col]]) else rep(NA_character_, length(ids))
+  # Normalized cache annotation contract expected by modern_de: annotation.tsv
+  # with gene_id/symbol/description/biotype/entrez.  Missing values stay NA
+  # (never fabricated).  `biotype` records the preserved miRNA identifier class.
+  ann <- data.frame(
+    gene_id = ids,
+    symbol = symbols,
+    description = NA_character_,
+    biotype = paste0("mirna_", classes),
+    entrez = NA_character_,
+    stringsAsFactors = FALSE
+  )
+  # Keep one row per unique identifier (duplicates already confirmed same type).
+  ann <- ann[!duplicated(ann$gene_id), , drop = FALSE]
+  ann_path <- file.path(cache_dir, "annotation.tsv")
+  data.table::fwrite(ann, ann_path, sep = "\t")
+  mirna_detail <- data.frame(
+    mirna_id = ids,
+    mirna_type = classes,
+    symbol = symbols,
+    sequence = sequences,
+    stringsAsFactors = FALSE
+  )
+  mirna_detail <- mirna_detail[!duplicated(mirna_detail$mirna_id), , drop = FALSE]
+  mirna_table_path <- file.path(cache_dir, "mirna_annotation.tsv")
+  data.table::fwrite(mirna_detail, mirna_table_path, sep = "\t")
+
+  class_counts <- as.list(vapply(c("mature", "precursor", "primary", "other"), function(cl) {
+    as.integer(sum(classes == cl))
+  }, integer(1)))
+  names(class_counts) <- c("mature", "precursor", "primary", "other")
+
+  # Optional target-gene mapping (target gene -> miRNA; label 'gene -> miRNA').
+  tg_out <- list(configured = FALSE, status = "not_configured",
+                 direction = "gene_to_mirna", label = "gene -> miRNA")
+  if (!is.null(mirna_cfg$target_genes) && length(mirna_cfg$target_genes)) {
+    tg <- mirna_cfg$target_genes
+    if (is.character(tg)) tg <- list(path = tg[1])
+    tg_ref <- mirna_cfg_ref(list(path = tg$path, url = tg$url,
+                                 sha256 = tg$sha256, release = tg$release))
+    tg_path <- mirna_resolve_local(root, tg_ref, raw_dir, "target_genes")
+    tg_tab <- mirna_read_table(tg_path, "target_genes")
+    gene_col <- if (!is.null(tg$gene_column) && nzchar(as.character(tg$gene_column)[1])) as.character(tg$gene_column)[1] else "gene"
+    mirna_col <- if (!is.null(tg$mirna_column) && nzchar(as.character(tg$mirna_column)[1])) as.character(tg$mirna_column)[1] else "mirna"
+    if (!(gene_col %in% names(tg_tab)) || !(mirna_col %in% names(tg_tab))) {
+      stop(sprintf("miRNA target_genes table %s must contain '%s' and '%s' columns",
+                   tg_path, gene_col, mirna_col), call. = FALSE)
+    }
+    tg_out <- list(
+      configured = TRUE,
+      status = "configured_not_evaluated",
+      direction = "gene_to_mirna",
+      label = "gene -> miRNA",
+      gene_column = gene_col,
+      mirna_column = mirna_col,
+      n_rows = as.integer(nrow(tg_tab)),
+      n_genes = as.integer(length(unique(as.character(tg_tab[[gene_col]])))),
+      n_mirnas = as.integer(length(unique(as.character(tg_tab[[mirna_col]])))),
+      source = mirna_source_record(tg_path, url = tg_ref$url, release = tg_ref$release,
+                                   label = "target_genes")
+    )
+  }
+  da_out <- list(configured = FALSE, status = "not_configured")
+  if (!is.null(mirna_cfg$direct_annotation) && length(mirna_cfg$direct_annotation)) {
+    da <- mirna_cfg$direct_annotation
+    if (is.character(da)) da <- list(path = da[1])
+    da_ref <- mirna_cfg_ref(list(path = da$path, url = da$url,
+                                 sha256 = da$sha256, release = da$release))
+    da_path <- mirna_resolve_local(root, da_ref, raw_dir, "direct_annotation")
+    da_tab <- mirna_read_table(da_path, "direct_annotation")
+    mirna_col <- if (!is.null(da$mirna_column) && nzchar(as.character(da$mirna_column)[1])) as.character(da$mirna_column)[1] else "mirna_id"
+    term_col <- if (!is.null(da$term_column) && nzchar(as.character(da$term_column)[1])) as.character(da$term_column)[1] else "term_id"
+    if (!(mirna_col %in% names(da_tab)) || !(term_col %in% names(da_tab))) {
+      stop(sprintf("miRNA direct_annotation table %s must contain '%s' and '%s' columns",
+                   da_path, mirna_col, term_col), call. = FALSE)
+    }
+    da_out <- list(
+      configured = TRUE,
+      status = "configured_not_evaluated",
+      mirna_column = mirna_col,
+      term_column = term_col,
+      n_rows = as.integer(nrow(da_tab)),
+      source = mirna_source_record(da_path, url = da_ref$url, release = da_ref$release,
+                                   label = "direct_annotation")
+    )
+  }
+  skipped_status <- list(
+    status = "skipped (not applicable in miRNA mode: mRNA gene sets/GO/KEGG/wikipathways bypassed)",
+    n_terms = 0L, n_genes = 0L
+  )
+  collection_status <- list(
+    go = skipped_status, go_bp = skipped_status, go_cc = skipped_status,
+    go_mf = skipped_status, kegg = skipped_status, reactome = skipped_status,
+    wikipathways = skipped_status, plant_reactome = skipped_status,
+    interpro = skipped_status, mapman = skipped_status
+  )
+  org_out <- org
+  org_out$input_mode <- "mirna"
+  org_out$mirna_annotation <- mirna_cfg
+  write_json_file(org_out, file.path(cache_dir, "organism_profile.json"))
+
+  source_cfg <- mirna_source_record(table_path, url = ref$url, release = ref$release,
+                                    label = "miRNA annotation table")
+  manifest <- list(
+    step = "annotation_resources",
+    input_mode = "mirna",
+    organism = if (is.null(org$profile_key)) org$code else org$profile_key,
+    code = org$code,
+    name = if (is.null(org$name)) "" else org$name,
+    taxid = if (is.null(org$taxid)) NULL else org$taxid,
+    kingdom = if (is.null(org$kingdom)) NULL else org$kingdom,
+    legacy = isTRUE(org$legacy),
+    created = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"),
+    n_genes = nrow(ann),
+    n_mirnas = nrow(ann),
+    n_genes_with_symbol = sum(!is.na(ann$symbol) & nzchar(ann$symbol)),
+    n_genes_with_entrez = 0L,
+    gene_sets = list(),
+    pins = list(configured = list()),
+    annotation = list(
+      table = "annotation.tsv",
+      sha256 = ann_sha256_file(ann_path),
+      bytes = as.numeric(file.info(ann_path)$size),
+      sources = list(source_cfg),
+      tool = ann_tool_version_full(),
+      mrna_annotation_bypassed = TRUE
+    ),
+    mirna = list(
+      format = if (!is.null(mirna_cfg$format)) as.character(mirna_cfg$format)[1] else "mirbase_tsv",
+      id_column = id_col,
+      type_column = type_col,
+      identifier_classes = class_counts,
+      n_duplicate_ids = as.integer(n_duplicate_ids),
+      annotation_table = "mirna_annotation.tsv",
+      annotation_table_sha256 = ann_sha256_file(mirna_table_path),
+      target_genes = tg_out,
+      direct_annotation = da_out,
+      enrichment_policy = list(
+        direct_mirna_go_enrichment = if (isTRUE(da_out$configured)) "configured_not_evaluated" else "unavailable_no_direct_mirna_annotation",
+        target_gene_enrichment = if (isTRUE(tg_out$configured)) "not_computed_out_of_scope_target_table_configured" else "not_computed_out_of_scope",
+        target_relation_label = "gene -> miRNA",
+        note = paste0("miRNA mode never treats target genes as direct miRNA GO annotation; ",
+                      "target-gene enrichment/target prediction is out of scope unless explicitly configured and labeled gene -> miRNA")
+      ),
+      reference = list(
+        table = source_cfg,
+        release = ref$release
+      )
+    ),
+    collections = collection_status,
+    id_mappings = list(status = "skipped (not applicable in miRNA mode: orthology/ID mapping bypassed)"),
+    tool_versions = ann_tool_versions(),
+    provenance_policy = list(
+      checksum_algorithm = "sha256",
+      checksum_mismatch = "fatal (rtrans_pin_error)",
+      release_mismatch = "fatal (rtrans_pin_error)",
+      fetched_utc = "UTC ISO-8601 from _raw/<file>.meta.json sidecar or file mtime",
+      unpinned_sources = "recorded with observed values; drift is visible in this manifest"
+    )
+  )
+  write_json_file(manifest, file.path(cache_dir, "annotation.manifest.json"))
+  annotation_log(sprintf("miRNA annotation cache built: %d identifiers (mature=%d, precursor=%d, primary=%d, other=%d)",
+                         nrow(ann), as.integer(class_counts$mature),
+                         as.integer(class_counts$precursor),
+                         as.integer(class_counts$primary),
+                         as.integer(class_counts$other)))
+  invisible(manifest)
+}

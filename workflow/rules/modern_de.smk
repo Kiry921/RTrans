@@ -34,17 +34,19 @@ def modern_de_de_inputs(wildcards):
 
 
 def modern_de_genesets_inputs(wildcards):
-    return {
+    inputs = {
         "design_state": modern_de_stage_state(wildcards.model, "design"),
         "design_manifest": modern_de_stage_manifest(wildcards.model, "design"),
         "de_state": modern_de_stage_state(wildcards.model, "de"),
         "de_manifest": modern_de_stage_manifest(wildcards.model, "de"),
-        "annotation": norm_smk_path(ANNOTATION_MANIFEST),
         "scripts": norm_smk_paths(script_list(
             "step_modern_de_genesets.R", "modern_de_shared.R",
             "modern_de_genesets_impl.R", "common.R", "annotation.R",
         )),
     }
+    if (plan_step_state("annotation_resources") or {}).get("enabled"):
+        inputs["annotation"] = norm_smk_path(ANNOTATION_MANIFEST)
+    return inputs
 
 
 def modern_de_plots_inputs(wildcards):
@@ -86,6 +88,7 @@ rule modern_de_design:
         results_dir = RESULTS,
         species = config["species"],
         organism_b64 = ORGANISM_B64,
+        input_mode_b64 = input_mode_b64(),
         model_name = lambda wildcards: SLUG_TO_MODEL[wildcards.model],
         model_spec_b64 = lambda wildcards: model_spec_b64(wildcards.model),
         paired_b64 = paired_config_b64(),
@@ -108,7 +111,7 @@ rule modern_de_design:
     shell:
         """
         mkdir -p "{params.tmpdir}" "{LOGS}/models/{wildcards.model}"
-        TMPDIR={params.tmpdir:q} {params.cmd} --results-dir {params.results_dir:q} --species {params.species:q} --organism-profile-b64 {params.organism_b64} --model {params.model_name:q} --slug {wildcards.model:q} --model-spec-b64 {params.model_spec_b64:q} --paired-b64 {params.paired_b64:q} --samples {params.samples:q} --counts-dir {params.counts_dir:q} --counts-suffix {params.counts_suffix:q} --counts-table {params.counts_table:q} --merge-separator {params.merge_sep:q} --fractional-policy {params.fractional_policy:q} --counts-cache {params.counts_cache:q} --counts-cache-auto-max-bytes {params.counts_cache_auto_max_bytes} > {log:q} 2>&1
+        TMPDIR={params.tmpdir:q} {params.cmd} --results-dir {params.results_dir:q} --species {params.species:q} --organism-profile-b64 {params.organism_b64} --input-mode-b64 {params.input_mode_b64:q} --model {params.model_name:q} --slug {wildcards.model:q} --model-spec-b64 {params.model_spec_b64:q} --paired-b64 {params.paired_b64:q} --samples {params.samples:q} --counts-dir {params.counts_dir:q} --counts-suffix {params.counts_suffix:q} --counts-table {params.counts_table:q} --merge-separator {params.merge_sep:q} --fractional-policy {params.fractional_policy:q} --counts-cache {params.counts_cache:q} --counts-cache-auto-max-bytes {params.counts_cache_auto_max_bytes} > {log:q} 2>&1
         """
 
 

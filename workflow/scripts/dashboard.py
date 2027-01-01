@@ -2173,11 +2173,18 @@ class DashboardBuilder:
         }
 
         gene_search = self._build_gene_search()
+        input_mode = plan.get("input_mode") if isinstance(plan.get("input_mode"), dict) else {}
+        input_mode_labels = input_mode.get("labels") or {}
+        is_mirna = input_mode.get("mode") == "mirna"
 
         payload = {
             "schema_version": DASHBOARD_SCHEMA_VERSION,
             "generated_at": self.created,
-            "title": "RTrans results dashboard",
+            "title": (
+                "RTrans results dashboard (gene -> miRNA)"
+                if is_mirna else "RTrans results dashboard"
+            ),
+            "input_mode": input_mode,
             "organism": {
                 "profile_key": (plan.get("organism") or {}).get("profile_key"),
                 "code": (plan.get("organism") or {}).get("code"),
@@ -2222,7 +2229,16 @@ class DashboardBuilder:
             "samples_metadata": sample_meta or {"columns": [], "rows": {}},
             "links": links,
             "inputs_read": sorted(set(self.inputs_read)),
-            "caveats": [
+            "caveats": ([
+                (
+                    "miRNA input mode is active "
+                    f"(source: {input_mode.get('source')}; feature label: "
+                    f"{input_mode_labels.get('feature_transition') or 'gene -> miRNA'}); "
+                    "mRNA annotation/GO/gene-set/orthology resources are explicitly "
+                    "skipped/not applicable and direct miRNA GO enrichment is never "
+                    "inferred from target genes."
+                )
+            ] if is_mirna else []) + [
                 "Only active manifests declared by analysis_plan.json and the "
                 "TSV/JSON files declared inside those manifests are read; "
                 "directory scans/stale files are never used.",
@@ -2488,6 +2504,24 @@ def _render_static_fallback(payload):
         + _html_text(str(payload.get("locale_version") or ""))
         + ")</p>"
     )
+    im = payload.get("input_mode") or {}
+    if im:
+        im_labels = im.get("labels") or {}
+        det = im.get("detection") or {}
+        im_text = (
+            f"input_mode: {im.get('mode')} (source: {im.get('source')})"
+        )
+        if im.get("mode") == "mirna":
+            im_text += (
+                f" · {im_labels.get('feature_transition') or 'gene -> miRNA'}"
+                " · miRNA mode: mRNA annotation/GO/orthology resources skipped or "
+                "not applicable; target-gene enrichment is not direct miRNA GO enrichment"
+            )
+        if det.get("reason"):
+            im_text += f" · {det.get('reason')}"
+        parts.append(
+            '<p class="note" id="static-input-mode">' + _html_text(im_text) + "</p>"
+        )
     trunc = payload.get("truncation") or {}
     if trunc.get("any_truncated"):
         parts.append(
@@ -3047,6 +3081,7 @@ def write_dashboard(
         "model": None,
         "schema_version": DASHBOARD_SCHEMA_VERSION,
         "created": payload["generated_at"],
+        "input_mode": payload.get("input_mode"),
         "locale": resolved_locale,
         "locale_version": catalog_version(resolved_locale),
         "locale_catalog": catalog_relpath(resolved_locale),

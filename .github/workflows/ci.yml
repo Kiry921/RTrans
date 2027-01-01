@@ -186,6 +186,8 @@ jobs:
         run: Rscript tests/test_count_cache.R
       - name: R modern_de integration tests
         run: Rscript tests/test_modern_de.R
+      - name: R miRNA input mode tests
+        run: Rscript tests/test_mirna_mode.R
       - name: R modern_de stage tests
         run: Rscript tests/test_modern_de_stages.R
       - name: R correlation-aware gene-set tests

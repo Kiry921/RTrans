@@ -43,4 +43,10 @@ if (!is.null(org_hash) && !identical(old_hash, org_hash)) {
 tryCatch(write_json_file(org, file.path(cache_dir, "organism_profile.json")),
          error = function(e) NULL)
 
-build_annotation_resources(root, org, gmt_path = gmt, force = force)
+input_mode_meta <- decode_json_b64(args[["input-mode-b64"]])
+mirna_cfg <- decode_json_b64(args[["mirna-annotation-b64"]])
+if (identical(tolower(as.character(if (is.null(input_mode_meta$mode)) "" else input_mode_meta$mode)[1]), "mirna")) {
+  build_mirna_annotation_resources(root, org, mirna_cfg = mirna_cfg, force = force)
+} else {
+  build_annotation_resources(root, org, gmt_path = gmt, force = force)
+}

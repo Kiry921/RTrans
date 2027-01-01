@@ -328,10 +328,14 @@ def analyze_model(
         "config_path": str(config_path) if config_path else None,
         "plan_path": None,
         "skipped_steps": [],
+        "input_mode": None,
         "root": str(root) if root else None,
     }
     if plan and isinstance(plan, dict):
         analysis["plan_path"] = analysis.get("plan_path")
+        im = plan.get("input_mode")
+        if isinstance(im, dict):
+            analysis["input_mode"] = im
         for sid, reason in sorted((plan.get("skip_reasons") or {}).items()):
             if isinstance(reason, dict):
                 analysis["skipped_steps"].append(

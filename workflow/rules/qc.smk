@@ -19,6 +19,7 @@ rule qc:
         results_dir = RESULTS,
         species = config["species"],
         organism_b64 = ORGANISM_B64,
+        input_mode_b64 = input_mode_b64(),
         samples = config["samples"],
         counts_dir = config.get("counts", {}).get("dir", "counts_data"),
         counts_suffix = config.get("counts", {}).get("suffix", ".txt"),
@@ -43,5 +44,5 @@ rule qc:
     shell:
         """
         mkdir -p {params.tmpdir:q} {params.logs:q}
-        TMPDIR={params.tmpdir:q} {params.cmd} --results-dir {params.results_dir:q} --species {params.species:q} --organism-profile-b64 {params.organism_b64:q} --samples {params.samples:q} --counts-dir {params.counts_dir:q} --counts-suffix {params.counts_suffix:q} --counts-table {params.counts_table:q} --merge-separator {params.merge_sep:q} --fractional-policy {params.fractional_policy:q} --counts-cache {params.counts_cache:q} --counts-cache-auto-max-bytes {params.counts_cache_auto_max_bytes} --models-b64 {params.models_b64:q} --qc-b64 {params.qc_b64:q} --paired-b64 {params.paired_b64:q} --redaction-b64 {params.redaction_b64:q} > {log:q} 2>&1
+        TMPDIR={params.tmpdir:q} {params.cmd} --results-dir {params.results_dir:q} --species {params.species:q} --organism-profile-b64 {params.organism_b64:q} --input-mode-b64 {params.input_mode_b64:q} --samples {params.samples:q} --counts-dir {params.counts_dir:q} --counts-suffix {params.counts_suffix:q} --counts-table {params.counts_table:q} --merge-separator {params.merge_sep:q} --fractional-policy {params.fractional_policy:q} --counts-cache {params.counts_cache:q} --counts-cache-auto-max-bytes {params.counts_cache_auto_max_bytes} --models-b64 {params.models_b64:q} --qc-b64 {params.qc_b64:q} --paired-b64 {params.paired_b64:q} --redaction-b64 {params.redaction_b64:q} > {log:q} 2>&1
         """

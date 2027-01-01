@@ -40,6 +40,10 @@ results_abs <- if (grepl("^(/|[A-Za-z]:)", results_dir)) norm_path(results_dir) 
 species <- if (is.null(args[["species"]])) "" else as.character(args[["species"]])[1]
 org <- organism_from_cli(args, root, if (nzchar(species)) species else NULL)
 org_name <- if (is.null(org$name) || !length(org$name)) "" else as.character(org$name)[1]
+input_mode_meta <- decode_json_b64(args[["input-mode-b64"]])
+if (is.null(input_mode_meta) || !is.list(input_mode_meta)) {
+  input_mode_meta <- list(mode = "mrna", source = "default")
+}
 
 # ---- helpers -----------------------------------------------------------------
 as_chr1 <- function(x) {
@@ -2674,6 +2678,9 @@ write_manifest(
     organism = org$code,
     organism_name = org_name,
     species = species,
+    input_mode = input_mode_meta,
+    feature_label = if (is.list(input_mode_meta) &&
+                        identical(as.character(input_mode_meta$mode)[1], "mirna")) "gene -> miRNA" else "gene",
     samples_source = samples_file,
     counts_source = counts_source,
     merge_separator = merge_sep,
