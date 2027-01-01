@@ -989,9 +989,7 @@ class OverviewBuilder:
                         "max_family_findings",
                         "max_qc_findings",
                     ):
-                        self.options[key] = min(
-                            int(self.options[key]), int(caps["max_findings"])
-                        )
+                        self.options[key] = min(int(self.options[key]), int(caps["max_findings"]))
                 if isinstance(caps.get("max_families_embedded"), int):
                     self.options["max_families_embedded"] = min(
                         int(self.options["max_families_embedded"]),
@@ -1190,7 +1188,8 @@ class OverviewBuilder:
                 )
                 model["correlation"] = (
                     manifest.get("correlation")
-                    if isinstance(manifest.get("correlation"), dict) else None
+                    if isinstance(manifest.get("correlation"), dict)
+                    else None
                 )
                 model["correlation_note"] = (
                     f"Correlation main-test model ({method}): reports corr_r (r), p_value and "
@@ -2565,9 +2564,7 @@ class OverviewBuilder:
             model["n_genes_inferential_de"] = len(gd["model_inferential_genes"].get(slug, set()))
             model["n_significant_genes"] = len(gd["model_significant_genes"].get(slug, set()))
             model["n_descriptive_genes"] = len(gd["descriptive_genes_by_model"].get(slug, set()))
-            model["n_correlation_genes"] = len(
-                gd["correlation_genes_by_model"].get(slug, set())
-            )
+            model["n_correlation_genes"] = len(gd["correlation_genes_by_model"].get(slug, set()))
 
     def _maybe_fallback_genes(self):
         gd = self.gene_data
@@ -5268,13 +5265,9 @@ class OverviewBuilder:
                 self.large_dataset_state, self._large_dataset_records()
             )
             limits["large_dataset_mode"] = self.large_dataset_state.get("mode")
-            limits["large_dataset_active"] = bool(
-                self.large_dataset_state.get("active")
-            )
+            limits["large_dataset_active"] = bool(self.large_dataset_state.get("active"))
             limits["large_dataset_seed"] = self.large_dataset_state.get("seed")
-            limits["large_dataset_reason_code"] = self.large_dataset_state.get(
-                "reason_code"
-            )
+            limits["large_dataset_reason_code"] = self.large_dataset_state.get("reason_code")
         organism_payload = {
             "profile_key": self.organism.get("profile_key"),
             "code": self.organism.get("code"),
@@ -5394,9 +5387,7 @@ class OverviewBuilder:
                 "reason_code": large_dataset_block.get("reason_code"),
                 "reason": large_dataset_block.get("reason"),
                 "seed": large_dataset_block.get("seed"),
-                "n_records": (large_dataset_block.get("summary") or {}).get(
-                    "n_records", 0
-                ),
+                "n_records": (large_dataset_block.get("summary") or {}).get("n_records", 0),
             }
             quality["large_dataset"] = large_dataset_block
         return payload, limits
@@ -5959,13 +5950,11 @@ class OverviewBuilder:
             "truncation": self.truncation,
             **(
                 {"large_dataset": payload["large_dataset"]}
-                if "large_dataset" in payload else (
-                    {
-                        "large_dataset": large_dataset_manifest_block(
-                            self.large_dataset_state, []
-                        )
-                    }
-                    if state_is_configured(self.large_dataset_state) else {}
+                if "large_dataset" in payload
+                else (
+                    {"large_dataset": large_dataset_manifest_block(self.large_dataset_state, [])}
+                    if state_is_configured(self.large_dataset_state)
+                    else {}
                 )
             ),
             "links": [link["href"] for link in self.links],
