@@ -59,6 +59,7 @@ python bin/gen_config_reference.py --check
 | `survival` | no | `object` |  |
 | `time_course` | no | `object` |  |
 | `batch_sensitivity` | no | `object` |  |
+| `advanced_clustering` | no | `object` |  |
 | `run_manifest` | no | `object` |  |
 | `consistency` | no | `object` |  |
 
@@ -193,7 +194,7 @@ Root schema constraints:
 - **Required:** no
 - **Type:** `string` | `null`
 - **Constraints:** enum: `"minimal"`, `"core"`, `"full"`, `null`
-- **Description:** Named step preset expanded from workflow/scripts/step_registry.py (issue #48): "minimal" (legacy prepare/de when applicable + modern_de), "core" (minimal + legacy heatmaps/indetails/kegg_viz/summaries + de_comparison/enrichplot_viz/qc/annotation_coverage/reports/run_manifest) or "full" (all non-opt-in steps, including de_excel/cross_model/ gene_lookup/dashboard/publication and all legacy enrichment/expression- profile flags). Explicit steps.* flags always override the preset; opt-in wgcna/survival/time_course steps are never enabled by a preset. Omit or null to keep historical registry defaults (a migration report then lists implicitly default-enabled steps).
+- **Description:** Named step preset expanded from workflow/scripts/step_registry.py (issue #48): "minimal" (legacy prepare/de when applicable + modern_de), "core" (minimal + legacy heatmaps/indetails/kegg_viz/summaries + de_comparison/enrichplot_viz/qc/annotation_coverage/reports/run_manifest) or "full" (all non-opt-in steps, including de_excel/cross_model/ gene_lookup/dashboard/publication and all legacy enrichment/expression- profile flags). Explicit steps.* flags always override the preset; opt-in wgcna/survival/time_course/batch_sensitivity/advanced_clustering steps are never enabled by a preset. Omit or null to keep historical registry defaults (a migration report then lists implicitly default-enabled steps).
 
 ### `parameters_file`
 
@@ -757,6 +758,10 @@ Root schema constraints:
 - **Type:** `boolean`
 
 #### `steps.merged_models`
+
+- **Type:** `boolean`
+
+#### `steps.advanced_clustering`
 
 - **Type:** `boolean`
 
@@ -2377,6 +2382,143 @@ Root schema constraints:
 - **Default:** `"none"`
 - **Constraints:** enum: `"none"`, `"edgeR_ql"`
 - **Description:** Optional count/QL sensitivity model (exploratory, separate outputs). none (default) preserves OLS-only outputs. edgeR_ql fits the same unadjusted/known_batch/surrogate/batch_surrogate designs on validated raw counts with edgeR::DGEList -> TMM normLibSizes (recorded calcNormFactors fallback) -> estimateDisp(robust=TRUE) -> glmQLFit(robust=TRUE, legacy=FALSE) -> glmQLFTest for the tested contrast, BH FDR, residual df >= min_residual_df. Counts are never modified; missing edgeR/guarded designs yield explicit skipped/unavailable/error statuses in separate batch_sensitivity_count_*.tsv outputs and manifest, never a silent fallback.
+
+### `advanced_clustering`
+
+- **Required:** no
+- **Type:** `object`
+- **Constraints:** additionalProperties: not allowed
+- **Description:** Opt-in advanced sample clustering with bootstrap branch support and deterministic automatic parameter selection (issue #84, step steps.advanced_clustering / target advanced_clustering_all). Without an `advanced_clustering:` block (or with steps.advanced_clustering=false) the step is skipped with skip reason `not_configured` / `disabled_by_config` and default QC/DE inference is unchanged. Reads validated raw counts (log2(CPM+1), same count_io.R rules as other steps), selects top-variable genes across samples, builds sample distance matrices (Pearson 1-cor, Spearman 1-rho, Euclidean, Manhattan, Canberra, maximum), computes hierarchical clustering over a gene-count x method x k grid, selects gene count/method/k deterministically by mean silhouette width (documented tie-breaks), and computes bootstrap branch support (BP, fraction of bootstrap gene-resampled dendrograms containing the clade; a stability measure, not a p-value). Supports optional explicit per-model sample subsets, manual overrides of k and/or gene count with recorded rationale, and deterministic per-replicate seeding (parallel execution produces identical results). Edge cases (too few samples, zero-variance genes, constant/all-identical samples, singular distances, empty subsets) yield explicit skipped/warning states in results/advanced_clustering/advanced_clustering.manifest.json, never fabricated output. See docs/advanced_clustering.md.
+
+#### `advanced_clustering.distance_metric`
+
+- **Type:** `string`
+- **Default:** `"pearson"`
+- **Constraints:** enum: `"pearson"`, `"spearman"`, `"euclidean"`, `"manhattan"`, `"canberra"`, `"maximum"`
+- **Description:** Sample distance metric computed across selected top-variable genes: pearson = 1 - Pearson correlation, spearman = 1 - Spearman correlation, euclidean, manhattan, canberra or maximum (stats::dist).
+
+#### `advanced_clustering.gene_counts`
+
+- **Type:** `array`
+- **Default:** `[500, 1000, 2000]`
+- **Constraints:** minItems: `1`; uniqueItems: true
+- **Description:** Grid/list of top-variable gene counts evaluated during automatic selection (genes ordered by variance across the scope samples with gene_id as deterministic tie-break; zero-variance genes excluded). Requested counts exceeding the number of variable genes are capped explicitly and recorded. Ignored when `gene_count` manual override is set.
+- **Array items:** `integer`
+- **Item minimum:** `2`
+
+#### `advanced_clustering.methods`
+
+- **Type:** `array`
+- **Default:** `["ward.D2", "average", "complete"]`
+- **Constraints:** minItems: `1`; uniqueItems: true
+- **Description:** Hierarchical clustering methods (stats::hclust) evaluated in the selection grid; configured order is the final tie-break.
+- **Array items:** `string` (enum: `"ward.D2"`, `"ward.D"`, `"single"`, `"complete"`, `"average"`, `"mcquitty"`, `"median"`, `"centroid"`)
+
+#### `advanced_clustering.bootstrap_replicates`
+
+- **Type:** `integer`
+- **Default:** `100`
+- **Constraints:** minimum: `2`
+- **Description:** Number of bootstrap replicates for branch support (BP = fraction of valid bootstrap dendrograms containing the original clade). Cost is O(bootstrap_replicates * gene_count * n_samples^2) per analyzed scope; each replicate is seeded deterministically as seed + b - 1.
+
+#### `advanced_clustering.seed`
+
+- **Type:** `integer`
+- **Default:** `1`
+- **Constraints:** minimum: `0`
+- **Description:** Master seed recorded in the manifest; replicate b uses set.seed(seed + b - 1), so results are identical across runs and thread counts.
+
+#### `advanced_clustering.threads`
+
+- **Type:** `integer`
+- **Default:** `1`
+- **Constraints:** minimum: `1`
+- **Description:** Internal worker count for bootstrap replicates (mclapply on Unix; explicit serial fallback recorded on Windows/unsupported platforms). Results are independent of the thread count because each replicate has a fixed seed and results are aggregated in replicate order.
+
+#### `advanced_clustering.min_cluster_size`
+
+- **Type:** `integer`
+- **Default:** `2`
+- **Constraints:** minimum: `1`
+- **Description:** Minimum cluster size required for automatic k candidates. If no candidate satisfies the constraint, the automatic selection falls back explicitly (recorded warning) to the best silhouette candidate ignoring min_cluster_size; manual k overrides are kept with a warning when violated.
+
+#### `advanced_clustering.k_range`
+
+- **Type:** `array`
+- **Default:** `[2, 6]`
+- **Constraints:** minItems: `2`; maxItems: `2`
+- **Description:** Candidate cluster-count range [k_min, k_max] for automatic selection; values are clamped explicitly to the analyzed sample count (k <= n_samples - 1).
+- **Array items:** `integer`
+- **Item minimum:** `2`
+
+#### `advanced_clustering.k`
+
+- **Type:** `integer` | `null`
+- **Constraints:** minimum: `2`
+- **Description:** Manual k override; when set, only this cluster count is evaluated (recorded in the manifest with override_reason).
+
+#### `advanced_clustering.gene_count`
+
+- **Type:** `integer` | `null`
+- **Constraints:** minimum: `2`
+- **Description:** Manual top-variable gene-count override; when set, only this gene count is evaluated (recorded with override_reason).
+
+#### `advanced_clustering.override_reason`
+
+- **Type:** `string` | `null`
+- **Description:** Rationale recorded in the manifest when manual k/gene_count overrides are used (a validation warning is emitted if omitted).
+
+#### `advanced_clustering.min_samples`
+
+- **Type:** `integer`
+- **Default:** `4`
+- **Constraints:** minimum: `3`
+- **Description:** Minimum non-empty samples required per analyzed scope; scopes below this threshold are skipped explicitly with skip reason `too_few_samples`.
+
+#### `advanced_clustering.subsets`
+
+- **Type:** `array`
+- **Description:** Optional explicit sample subsets (e.g. per-model sample selections) analyzed in addition to the all-samples `global` scope. Each subset must define either `samples` (explicit sample IDs) or `column` + `values` (samples-table metadata filter); subsets resolving to zero samples are skipped explicitly (`empty_subset`).
+- **Array items:** `object`
+
+##### `advanced_clustering.subsets[].name`
+
+- **Required:** yes
+- **Type:** `string`
+- **Constraints:** pattern: `^[A-Za-z0-9][A-Za-z0-9_.-]*$`
+- **Description:** Subset scope name (safe directory name; not 'global').
+
+##### `advanced_clustering.subsets[].model`
+
+- **Required:** no
+- **Type:** `string` | `null`
+- **Description:** Optional configured model slug this subset belongs to.
+
+##### `advanced_clustering.subsets[].description`
+
+- **Required:** no
+- **Type:** `string` | `null`
+- **Description:** Optional free-text subset description.
+
+##### `advanced_clustering.subsets[].samples`
+
+- **Required:** no
+- **Type:** `array`
+- **Description:** Explicit sample IDs (must exist in samples table).
+- **Array items:** `string`
+
+##### `advanced_clustering.subsets[].column`
+
+- **Required:** no
+- **Type:** `string` | `null`
+- **Description:** Samples-table metadata column for a filter subset.
+
+##### `advanced_clustering.subsets[].values`
+
+- **Required:** no
+- **Type:** `array`
+- **Description:** Allowed values of `column` (non-empty list).
+- **Array items:** `string` | `number`
 
 ### `run_manifest`
 

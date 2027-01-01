@@ -1044,6 +1044,31 @@ def collect_warnings_and_fallbacks(root, config: dict, plan: dict,
                 severity="warning", status=surr.get("status"),
             )
 
+    # Advanced sample clustering warnings/skips (issue #84).  The step is
+    # opt-in; explicit skipped/warning scope states are surfaced here.
+    ac_manifest = _read_json_if_exists(
+        results_abs / "advanced_clustering" / "advanced_clustering.manifest.json"
+    )
+    if isinstance(ac_manifest, dict):
+        for item in ac_manifest.get("warnings") or []:
+            if isinstance(item, dict):
+                code = str(item.get("code") or "advanced_clustering_warning")
+                msg = str(item.get("message") or "")
+                sev = str(item.get("severity") or "warning")
+            else:
+                code, msg, sev = "advanced_clustering_warning", str(item), "warning"
+            _add_warning(
+                warnings, code, "advanced_clustering", msg or code, severity=sev
+            )
+        if str(ac_manifest.get("status") or "") == "skipped":
+            _add_warning(
+                warnings, "advanced_clustering_all_scopes_skipped",
+                "advanced_clustering",
+                "advanced_clustering step completed with all scopes skipped; "
+                "see advanced_clustering_diagnostics.tsv and manifest",
+                severity="warning",
+            )
+
     # Annotation resource manifest statuses.
     ann = ((plan.get("resources") or {}).get("annotation") or {})
     ann_manifest = ann.get("manifest") if isinstance(ann.get("manifest"), dict) else None

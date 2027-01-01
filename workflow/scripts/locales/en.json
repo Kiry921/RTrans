@@ -946,6 +946,8 @@
     "seg.s613": "; consensus status: ",
     "seg.s614": "Method consensus across methods on the same samples measures estimator sensitivity, not independent validation.",
     "seg.s615": "Open these family genes in gene lookup (filtered by family)",
+    "seg.s616": "Advanced sample clustering",
+    "seg.s617": "Bootstrap cluster support and parameter selection report (opt-in)",
     "ui.locale_en": "English",
     "ui.locale_label": "Interface language",
     "ui.locale_ru": "Russian"

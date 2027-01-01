@@ -32,6 +32,7 @@ pipeline (kept in `legacy/` as a reference implementation).
 | [docs/localization.md](docs/localization.md) | users/developers | English-default locale catalog, Russian translations and locale-safe report formatting (#50) |
 | [docs/report_redaction.md](docs/report_redaction.md) | users/reviewers | opt-in redaction of sensitive metadata in shareable HTML/report copies (#52) |
 | [docs/batch_effects.md](docs/batch_effects.md) | users | opt-in batch-effect/surrogate sensitivity workflow (`batch_sensitivity`, #45; opt-in separate `count_model: edgeR_ql` count/QL sensitivity outputs, #80) |
+| [docs/advanced_clustering.md](docs/advanced_clustering.md) | users | opt-in advanced sample clustering with bootstrap branch support (stability, not a p-value), deterministic gene-count/method/k selection by mean silhouette, manual overrides and per-model subsets (`advanced_clustering`, #84) |
 | [docs/qc_sex_swap.md](docs/qc_sex_swap.md) | users | opt-in sex-marker and sample-identity/duplicate-expression QC diagnostics (#46) |
 | [docs/architecture_refactor.md](docs/architecture_refactor.md) | developers | package decomposition, shared cache adapter parity and ratchet policy (#57) |
 | [docs/power_validation.md](docs/power_validation.md), [docs/featurecounts_validation.md](docs/featurecounts_validation.md) | reviewers | realistic/offline validation for power analysis and featureCounts import (#58); see also `docs/validation/` |
@@ -89,6 +90,7 @@ Every capability is explicitly labelled with one of these statuses:
 | Survival analysis (`survival_all`, `steps.survival`) | opt-in | issue #24; mandatory explicit time/units/event/censor metadata; Cox PH per gene, no event inference, no hidden dichotomization |
 | Longitudinal / time-course analysis (`time_course_all`, `steps.time_course`) | opt-in | issue #23; mandatory explicit time/units; linear/spline trends, fixed subject effects only, explicit warnings for sparse/missing timepoints |
 | Batch-effect sensitivity analysis (`batch_sensitivity_all`, `steps.batch_sensitivity`) | opt-in | issue #45; explicit `batch_sensitivity:` config; unadjusted vs known-batch/surrogate (`residual_svd`/`sva`) side-by-side OLS sensitivity summaries, confounding diagnostics and guards; counts are never modified; opt-in `count_model: edgeR_ql` separate exploratory edgeR QL outputs with explicit skipped/error statuses (issue #80); see [docs/batch_effects.md](docs/batch_effects.md) |
+| Advanced sample clustering (`advanced_clustering_all`, `steps.advanced_clustering`) | opt-in | issue #84; explicit `advanced_clustering:` config; distance metrics (Pearson/Spearman 1-cor, Euclidean, Manhattan, Canberra, maximum), top-variable gene grid, hclust methods, deterministic mean-silhouette selection, bootstrap branch support BP (cluster stability, not a p-value), manual k/gene_count overrides with rationale, per-model sample subsets, MDS views and explicit skipped/warning states; base R only (no new dependencies); see [docs/advanced_clustering.md](docs/advanced_clustering.md) |
 | Custom gene sets and ID/orthology mapping (`custom_gene_sets`, `id_mappings`) | experimental | issue #28/#83; declarative GMT/TERM2GENE collections and table/DIAMOND mappings; George-compatible gene-to-GO annotation/term-description adapter (`format: go_annotation`, e.g. `GO.custom`); validate external mappings/annotations before production use; see [docs/annotation_reproducibility.md](docs/annotation_reproducibility.md) |
 | Prospective power/sample-size analysis (`bin/rtrans-power.py`) | experimental | issue #44; standalone stdlib NB2 simulation for two-group, paired and multi-group designs with explicit contrasts/effect sizes; not part of `all`/config schema; see `docs/power_analysis.md` |
 | Optional featureCounts counts import (`bin/rtrans-import-counts.py`) | experimental | issue #47; standalone featureCounts matrix/tables adapter with sample/ID/annotation validation and provenance; not part of `all`/default environment; see `docs/import_counts.md` |
@@ -195,7 +197,9 @@ descriptions are in the generated
   parts.
 - Opt-in designs require explicit metadata: see `paired:` (fixed subject
   effects), `survival:` (time, unit, event/censor codes), `time_course:`
-  (time column/unit) and the synthetic templates in `examples/metadata/`.
+  (time column/unit), `advanced_clustering:` (distance metric, gene-count grid,
+  methods, bootstrap replicates, manual overrides/subsets; #84) and the synthetic
+  templates in `examples/metadata/`.
   Scientific assumptions and restrictions are documented in
   [docs/methods_and_limitations.md](docs/methods_and_limitations.md).
 
@@ -205,7 +209,8 @@ Configs may select a named preset (`preset: minimal|core|full` in
 `config/config.yaml`) instead of listing every `steps.*` flag: `minimal` runs
 the core analysis, `core` adds standard QC/reporting, and `full` enables all
 non-opt-in steps. Explicit `steps.*` flags always override the preset; opt-in
-modules (`wgcna`, `survival`, `time_course`) are never enabled by a preset.
+modules (`wgcna`, `survival`, `time_course`, `batch_sensitivity`,
+`advanced_clustering`) are never enabled by a preset.
 Old configs without a preset keep previous defaults, and validation/plan
 reports list default-enabled additions for migration review. See
 [docs/configuration_reference.md](docs/configuration_reference.md),

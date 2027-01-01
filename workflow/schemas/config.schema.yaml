@@ -151,7 +151,8 @@ properties:
       or "full" (all non-opt-in steps, including de_excel/cross_model/
       gene_lookup/dashboard/publication and all legacy enrichment/expression-
       profile flags). Explicit steps.* flags always override the preset; opt-in
-      wgcna/survival/time_course steps are never enabled by a preset. Omit or
+      wgcna/survival/time_course/batch_sensitivity/advanced_clustering steps
+      are never enabled by a preset. Omit or
       null to keep historical registry defaults (a migration report then lists
       implicitly default-enabled steps).
   parameters_file:
@@ -518,6 +519,7 @@ properties:
       time_course: {type: boolean}
       batch_sensitivity: {type: boolean}
       merged_models: {type: boolean}
+      advanced_clustering: {type: boolean}
       run_manifest: {type: boolean}
       reports: {type: boolean}
       publication: {type: boolean}
@@ -1915,6 +1917,170 @@ properties:
           skipped/unavailable/error statuses in separate
           batch_sensitivity_count_*.tsv outputs and manifest, never a silent
           fallback.
+
+  advanced_clustering:
+    type: object
+    additionalProperties: false
+    description: >-
+      Opt-in advanced sample clustering with bootstrap branch support and
+      deterministic automatic parameter selection (issue #84, step
+      steps.advanced_clustering / target advanced_clustering_all). Without an
+      `advanced_clustering:` block (or with steps.advanced_clustering=false)
+      the step is skipped with skip reason `not_configured` /
+      `disabled_by_config` and default QC/DE inference is unchanged. Reads
+      validated raw counts (log2(CPM+1), same count_io.R rules as other
+      steps), selects top-variable genes across samples, builds sample
+      distance matrices (Pearson 1-cor, Spearman 1-rho, Euclidean, Manhattan,
+      Canberra, maximum), computes hierarchical clustering over a gene-count x
+      method x k grid, selects gene count/method/k deterministically by mean
+      silhouette width (documented tie-breaks), and computes bootstrap
+      branch support (BP, fraction of bootstrap gene-resampled dendrograms
+      containing the clade; a stability measure, not a p-value). Supports
+      optional explicit per-model sample subsets, manual overrides of k and/or
+      gene count with recorded rationale, and deterministic per-replicate
+      seeding (parallel execution produces identical results). Edge cases
+      (too few samples, zero-variance genes, constant/all-identical samples,
+      singular distances, empty subsets) yield explicit skipped/warning states
+      in results/advanced_clustering/advanced_clustering.manifest.json, never
+      fabricated output. See docs/advanced_clustering.md.
+    properties:
+      distance_metric:
+        type: string
+        enum: [pearson, spearman, euclidean, manhattan, canberra, maximum]
+        default: pearson
+        description: >-
+          Sample distance metric computed across selected top-variable genes:
+          pearson = 1 - Pearson correlation, spearman = 1 - Spearman
+          correlation, euclidean, manhattan, canberra or maximum (stats::dist).
+      gene_counts:
+        type: array
+        minItems: 1
+        uniqueItems: true
+        items: {type: integer, minimum: 2}
+        default: [500, 1000, 2000]
+        description: >-
+          Grid/list of top-variable gene counts evaluated during automatic
+          selection (genes ordered by variance across the scope samples with
+          gene_id as deterministic tie-break; zero-variance genes excluded).
+          Requested counts exceeding the number of variable genes are capped
+          explicitly and recorded. Ignored when `gene_count` manual override is
+          set.
+      methods:
+        type: array
+        minItems: 1
+        uniqueItems: true
+        items:
+          type: string
+          enum: [ward.D2, ward.D, single, complete, average, mcquitty, median, centroid]
+        default: [ward.D2, average, complete]
+        description: >-
+          Hierarchical clustering methods (stats::hclust) evaluated in the
+          selection grid; configured order is the final tie-break.
+      bootstrap_replicates:
+        type: integer
+        minimum: 2
+        default: 100
+        description: >-
+          Number of bootstrap replicates for branch support (BP = fraction of
+          valid bootstrap dendrograms containing the original clade). Cost is
+          O(bootstrap_replicates * gene_count * n_samples^2) per analyzed
+          scope; each replicate is seeded deterministically as seed + b - 1.
+      seed:
+        type: integer
+        minimum: 0
+        default: 1
+        description: >-
+          Master seed recorded in the manifest; replicate b uses
+          set.seed(seed + b - 1), so results are identical across runs and
+          thread counts.
+      threads:
+        type: integer
+        minimum: 1
+        default: 1
+        description: >-
+          Internal worker count for bootstrap replicates (mclapply on Unix;
+          explicit serial fallback recorded on Windows/unsupported platforms).
+          Results are independent of the thread count because each replicate
+          has a fixed seed and results are aggregated in replicate order.
+      min_cluster_size:
+        type: integer
+        minimum: 1
+        default: 2
+        description: >-
+          Minimum cluster size required for automatic k candidates. If no
+          candidate satisfies the constraint, the automatic selection falls
+          back explicitly (recorded warning) to the best silhouette candidate
+          ignoring min_cluster_size; manual k overrides are kept with a
+          warning when violated.
+      k_range:
+        type: array
+        minItems: 2
+        maxItems: 2
+        items: {type: integer, minimum: 2}
+        default: [2, 6]
+        description: >-
+          Candidate cluster-count range [k_min, k_max] for automatic
+          selection; values are clamped explicitly to the analyzed sample
+          count (k <= n_samples - 1).
+      k:
+        type: [integer, "null"]
+        minimum: 2
+        description: >-
+          Manual k override; when set, only this cluster count is evaluated
+          (recorded in the manifest with override_reason).
+      gene_count:
+        type: [integer, "null"]
+        minimum: 2
+        description: >-
+          Manual top-variable gene-count override; when set, only this gene
+          count is evaluated (recorded with override_reason).
+      override_reason:
+        type: [string, "null"]
+        description: >-
+          Rationale recorded in the manifest when manual k/gene_count
+          overrides are used (a validation warning is emitted if omitted).
+      min_samples:
+        type: integer
+        minimum: 3
+        default: 4
+        description: >-
+          Minimum non-empty samples required per analyzed scope; scopes below
+          this threshold are skipped explicitly with skip reason
+          `too_few_samples`.
+      subsets:
+        type: array
+        description: >-
+          Optional explicit sample subsets (e.g. per-model sample selections)
+          analyzed in addition to the all-samples `global` scope. Each subset
+          must define either `samples` (explicit sample IDs) or `column` +
+          `values` (samples-table metadata filter); subsets resolving to zero
+          samples are skipped explicitly (`empty_subset`).
+        items:
+          type: object
+          additionalProperties: false
+          required: [name]
+          properties:
+            name:
+              type: string
+              pattern: "^[A-Za-z0-9][A-Za-z0-9_.-]*$"
+              description: Subset scope name (safe directory name; not 'global').
+            model:
+              type: [string, "null"]
+              description: Optional configured model slug this subset belongs to.
+            description:
+              type: [string, "null"]
+              description: Optional free-text subset description.
+            samples:
+              type: array
+              items: {type: string, minLength: 1}
+              description: Explicit sample IDs (must exist in samples table).
+            column:
+              type: [string, "null"]
+              description: Samples-table metadata column for a filter subset.
+            values:
+              type: array
+              items: {type: [string, number]}
+              description: Allowed values of `column` (non-empty list).
 
   run_manifest:
     type: object

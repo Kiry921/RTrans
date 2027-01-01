@@ -2198,6 +2198,29 @@
         "detail": "no `batch_sensitivity:` configuration block; batch-effect modelling and sensitivity analysis is opt-in and never inferred automatically"
       }
     },
+    "advanced_clustering": {
+      "id": "advanced_clustering",
+      "kind": "analysis",
+      "scope": "global",
+      "applicable": true,
+      "enabled": false,
+      "flag": "advanced_clustering",
+      "flag_value": false,
+      "flag_source": "default",
+      "manifest_key": null,
+      "depends_on": [],
+      "inputs": [
+        "config/samples.tsv",
+        "config/config.yaml",
+        "counts_data/*.txt"
+      ],
+      "outputs": [],
+      "results_outputs": [],
+      "skip_reason": {
+        "code": "not_configured",
+        "detail": "no `advanced_clustering:` configuration block; advanced sample clustering is opt-in and default QC/DE inference is unchanged"
+      }
+    },
     "reports": {
       "id": "reports",
       "kind": "reports",
@@ -2970,6 +2993,7 @@
     "survival": [],
     "time_course": [],
     "batch_sensitivity": [],
+    "advanced_clustering": [],
     "reports": [
       "de",
       "heatmaps",
@@ -3180,6 +3204,10 @@
     "batch_sensitivity": {
       "code": "not_configured",
       "detail": "no `batch_sensitivity:` configuration block; batch-effect modelling and sensitivity analysis is opt-in and never inferred automatically"
+    },
+    "advanced_clustering": {
+      "code": "not_configured",
+      "detail": "no `advanced_clustering:` configuration block; advanced sample clustering is opt-in and default QC/DE inference is unchanged"
     }
   },
   "inputs": {
@@ -3263,7 +3291,8 @@
     },
     "survival": {},
     "time_course": {},
-    "batch_sensitivity": {}
+    "batch_sensitivity": {},
+    "advanced_clustering": {}
   },
   "expected_outputs": {
     "model_manifests": {

@@ -83,6 +83,10 @@ def summary_report_inputs(wildcards=None):
         inputs["batch_sensitivity_manifest"] = os.path.join(
             RESULTS, "batch_sensitivity", "batch_sensitivity.manifest.json"
         )
+    if (plan_step_state("advanced_clustering") or {}).get("enabled"):
+        inputs["advanced_clustering_manifest"] = os.path.join(
+            RESULTS, "advanced_clustering", "advanced_clustering.manifest.json"
+        )
     return inputs
 
 

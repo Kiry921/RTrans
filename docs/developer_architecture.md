@@ -45,6 +45,8 @@ workflow/scripts/i18n.py, i18n.R, locales/{en,ru}.json  locale catalogs + safe f
 workflow/scripts/report_redaction.py, report_redaction.R  opt-in shareable-report redaction (#52)
 workflow/scripts/annotation_resources.R pin/provenance layer (#37)
 workflow/scripts/batch_sensitivity.R, batch_sensitivity_metadata.py  opt-in batch sensitivity (#45)
+workflow/scripts/advanced_clustering.R, step_advanced_clustering.R,
+workflow/scripts/advanced_clustering_metadata.py  opt-in advanced sample clustering (#84)
 workflow/scripts/analysis_plan.py unified organism-aware plan (analysis_plan.json)
 workflow/scripts/gene_families.py external gene-family providers + cache/normalized tables (#60)
 workflow/scripts/overview.py, overview_template.html unified results/index.html overview + findings (#61)
@@ -243,11 +245,16 @@ developers:
   unadjusted/known-batch/surrogate sensitivity with guards, counts never
   modified; #45), `merged_models` (explicit declarative `merged_models:`
   groups with member model+method sources and `merging_method: min`;
-  compatibility guards and conservative consensus tables, #82). All have schema
-  blocks, validators, plan wiring, synthetic fixtures and tests; without their
-  config blocks they are `not_configured`. Optional QC diagnostics
-  (`qc.sex_check`, `qc.sample_identity`; #46) are off by default and report
-  explicit `not_applicable` where markers/metadata are unavailable.
+  compatibility guards and conservative consensus tables, #82), and
+  `advanced_clustering` (explicit `advanced_clustering:` config; distance
+  metrics, top-variable gene grid, hclust methods, deterministic
+  mean-silhouette selection, bootstrap branch support BP measuring cluster
+  stability not a p-value, manual k/gene_count overrides, per-model subsets and
+  explicit skipped/warning states; base R only, no new dependencies; #84). All
+  have schema blocks, validators, plan wiring, synthetic fixtures and tests;
+  without their config blocks they are `not_configured`. Optional QC
+  diagnostics (`qc.sex_check`, `qc.sample_identity`; #46) are off by default
+  and report explicit `not_applicable` where markers/metadata are unavailable.
 - **opt-in advanced interpretation:** `advanced_steps` (issues #69/#70) uses a
   shared manifest status schema (`ok`/`partial`/`empty`/`unavailable`/`error`/
   `skipped`) derived from actual inputs/results across Python and R steps;
@@ -282,7 +289,7 @@ developers:
 | Reports | `report_params`, `summary_report_params`, Quarto `reports/*.qmd`, `i18n.py`/`i18n.R`, `report_redaction.py`/`.R` | HTML per model and summary; English-default/Russian-selectable locale catalogs + locale metadata (#50); opt-in shareable-report redaction with manifest metadata (#52) |
 | Verification/CI | `benchmarks/profiles/ci_inferential.yaml`, `bin/check_e2e_fixture.py`, `tests/reference/real_atlant_2026/`, `bin/check_release_readiness.py`, `benchmarks/*_validation*` | offline inferential e2e fixture in pinned lock job (#55); refreshed Atlant baseline + freshness policy (#56); realistic validation artifacts for time-course/power/featureCounts (#58) |
 | Provenance | `run_manifest`, `check_run.py`, `rtrans compare` (`bin/rtrans.py`), `publication` | archives, integrity, comparison and editable publication package |
-| Opt-in | `paired` (design layer + QC/manifests), `survival`, `time_course` | explicit metadata; fixed effects only; records excluded with issues tables |
+| Opt-in | `paired` (design layer + QC/manifests), `survival`, `time_course`, `batch_sensitivity`, `advanced_clustering` | explicit metadata/config; fixed effects only; records excluded with issues tables; advanced clustering reports skipped scopes explicitly and BP support as stability (not p-value) |
 | Benchmarks | `benchmarks.smk`, `summarize_benchmarks.py`, `benchmarks/` | optional targets; requested defaults vs measured baselines |
 
 ## Migration journal summary
@@ -317,6 +324,7 @@ of issues and outcomes:
 | #37 | Annotation release/URL/checksum pins (`rtrans_pin_error` on mismatch), per-collection provenance in `annotation.manifest.json`, checksummed offline bundle CLI/module and drift-policy docs | `docs/annotation_reproducibility.md`, `tests/test_annotation_pins.*`, `tests/test_annotation_bundle.py` |
 | #45 | Opt-in `batch_sensitivity` step: known-batch/surrogate side-by-side sensitivity summaries, confounding diagnostics, explicit guards, counts never modified | `docs/batch_effects.md`, `tests/test_batch_sensitivity.*` |
 | #80 | EdgeR/limma robustness & sensitivity extension: `edger_ql` in `de_uncertainty` (explicit NA CI, dynamic consensus), opt-in edgeR QL LOO/voom sample weights/correlated-block paired sensitivity, opt-in batch `count_model: edgeR_ql` separate outputs | `docs/advanced_steps.md`, `docs/batch_effects.md`, `docs/validation/paired_random_effects_assessment.md`, `tests/test_advanced_steps.*`, `tests/test_batch_sensitivity.*` |
+| #84 | Opt-in `advanced_clustering` step: distance metrics, top-variable gene grid, hclust methods, deterministic mean-silhouette parameter selection, bootstrap branch support BP (stability, not a p-value; deterministic seeds/threads), manual k/gene_count overrides with rationale, optional per-model subsets and MDS views, explicit skipped/warning edge states; base R only (no new dependencies) | `docs/advanced_clustering.md`, `tests/test_advanced_clustering.py`, `tests/test_advanced_clustering.R` |
 | #46 | Opt-in `qc.sex_check` (validated human/mouse markers, explicit not_applicable elsewhere) and `qc.sample_identity` duplicate-expression diagnostics; no sample removal/default change | `docs/qc_sex_swap.md`, `tests/test_qc_sex_swap.R` |
 | #50 | Locale/catalog mechanism (English default, Russian selectable), localized dashboard/overview/gene-lookup/coverage/de_comparison/Quarto/CLI metadata and locale-safe formatting | `docs/localization.md`, `tests/test_i18n.py`, `tests/test_localization.R` |
 | #52 | Opt-in `reporting.redaction` share mode masking sensitive identifiers/phenotype fields in report copies/HTML/embedded data while preserving local raw results; manifest redaction metadata | `docs/report_redaction.md`, `tests/test_report_redaction.*` |
@@ -382,6 +390,7 @@ Rscript tests/test_localization.R
 Rscript tests/test_report_redaction.R
 Rscript tests/test_advanced_steps.R
 Rscript tests/test_batch_sensitivity.R
+Rscript tests/test_advanced_clustering.R
 Rscript tests/test_cross_model.R
 Rscript tests/test_paired_designs.R
 Rscript tests/test_survival.R

@@ -135,7 +135,8 @@ Instead of listing every `steps.*` flag, `config/config.yaml` may select a named
 
 Resolution priority is explicit `steps.*` in the config, then `preset`, then
 historical registry defaults: explicit flags always override the preset, and
-opt-in modules (`wgcna`, `survival`, `time_course`) are never enabled by a
+opt-in modules (`wgcna`, `survival`, `time_course`, `batch_sensitivity`,
+`advanced_clustering`) are never enabled by a
 preset. `preset` may be `minimal`, `core`, `full` or omitted/`null`; configs
 without a preset keep the previous defaults. For such configs the validation
 report (`python bin/check_config.py config/config.yaml --json` or
@@ -440,6 +441,57 @@ with inline SVG trajectories, manifest) live in `results/time_course/`.
 Fixed subject effects do not replace random/mixed models; see
 [methods and limitations](methods_and_limitations.md#time-course-analysis).
 
+### Advanced sample clustering (`advanced_clustering:`)
+
+Opt-in step controlled by `steps.advanced_clustering` (default `false`) and
+an explicit `advanced_clustering:` block (issue #84). It reads the same
+validated raw counts (`log2(CPM+1)`) and sample table read-only; default
+QC/DE inference is unchanged.
+
+```yaml
+steps:
+  advanced_clustering: true
+advanced_clustering:
+  distance_metric: pearson          # pearson | spearman | euclidean | manhattan | canberra | maximum
+  gene_counts: [500, 1000, 2000]    # top-variable genes grid
+  methods: [ward.D2, average, complete]
+  bootstrap_replicates: 100
+  seed: 1
+  threads: 1
+  min_cluster_size: 2
+  k_range: [2, 6]
+  k: null                           # manual override (integer >= 2) or null
+  gene_count: null                  # manual override or null
+  override_reason: null             # rationale recorded with manual overrides
+  min_samples: 4
+  subsets:
+    - name: m1_control
+      model: m1
+      column: Condition
+      values: [control]
+```
+
+Automatic selection evaluates the gene-count x method x k grid and maximizes
+mean silhouette width with documented deterministic tie-breaks (silhouette
+descending, smaller k, smaller effective gene count, smaller requested gene
+count, configured method order). Manual `k`/`gene_count` overrides restrict
+the grid, are recorded with `override_reason`, and stay explicit even when
+`min_cluster_size` is violated. Bootstrap branch support (BP) is the fraction
+of valid bootstrap dendrograms (genes resampled with replacement) containing
+the original clade: it measures **cluster stability, not a p-value**.
+Replicate `b` uses `set.seed(seed + (b - 1))`; results are deterministic across
+reruns and `threads` values. Edge cases (too few samples, zero-variance genes,
+constant/all-identical samples, singular distances, empty subsets) produce
+explicit skipped/warning states in
+`results/advanced_clustering/advanced_clustering_summary.tsv`,
+`advanced_clustering_diagnostics.tsv` and
+`advanced_clustering.manifest.json` instead of fabricated output. Outputs
+include per-scope distance matrices, dendrograms (RDS/Newick/TSV branches),
+bootstrap support, cluster assignments, MDS coordinates/plots, candidate
+tables, methods, standalone HTML and manifest; no new R dependencies are
+required. See [advanced_clustering.md](advanced_clustering.md) and
+[methods and limitations](methods_and_limitations.md#advanced-sample-clustering-advanced_clustering).
+
 ## 5. Running the workflow
 
 ### Targets
@@ -459,7 +511,7 @@ Common targets:
 | `cross_model_all`, `gene_families_all`, `gene_lookup_all`, `dashboard_all`, `overview_all` | study-wide cross-model analysis, external gene-family sources, gene search/card, offline dashboard, unified `results/index.html` overview with findings |
 | `merged_models_all` | opt-in conservative merged-model consensus tables for configured `merged_models:` groups (`results/merged_models/`; see [merged_models.md](merged_models.md)) |
 | `reports_all`, `publication_all`, `run_manifest_all`, `analysis_plan` | Quarto reports, publication package, provenance/archive, analysis plan |
-| `wgcna_all`, `survival_all`, `time_course_all` | optional/opt-in modules when configured |
+| `wgcna_all`, `survival_all`, `time_course_all`, `batch_sensitivity_all`, `advanced_clustering_all` | optional/opt-in modules when configured |
 | `benchmark_summary`, `benchmarks_all` | experimental benchmark aggregation (not part of `all`) |
 
 Typical commands:

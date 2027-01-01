@@ -466,6 +466,10 @@ def main() -> int:
                 bs_html = step_dir / "batch_sensitivity.html"
                 if bs_html.exists():
                     probs = probs + check_html(bs_html)
+            if label == "(advanced_clustering)":
+                ac_html = step_dir / "advanced_clustering.html"
+                if ac_html.exists():
+                    probs = probs + check_html(ac_html)
             total_problems += len(probs)
             rows.append((label, step_dir.name, n_real, n_listed, probs))
         for label, rel in reports:
@@ -633,6 +637,14 @@ def main() -> int:
             n_real, n_listed, probs, _ = check_step_dir(mm_dir, args.allow_empty)
             total_problems += len(probs)
             rows.append(("(merged_models)", "merged_models", n_real, n_listed, probs))
+        ac_dir = res / "advanced_clustering"
+        if ac_dir.exists():
+            n_real, n_listed, probs, _ = check_step_dir(ac_dir, args.allow_empty)
+            ac_html = ac_dir / "advanced_clustering.html"
+            if ac_html.exists():
+                probs = probs + check_html(ac_html)
+            total_problems += len(probs)
+            rows.append(("(advanced_clustering)", "advanced_clustering", n_real, n_listed, probs))
 
     width = max([len("model")] + [len(str(r[0])) for r in rows]) if rows else 10
     print(f"{'model':<{width}}  {'step':<38} {'real':>5} {'manifest':>8}  status")

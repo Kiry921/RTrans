@@ -30,6 +30,7 @@ include: os.path.join(ROOT, "workflow", "rules", "qc.smk")
 include: os.path.join(ROOT, "workflow", "rules", "survival.smk")
 include: os.path.join(ROOT, "workflow", "rules", "time_course.smk")
 include: os.path.join(ROOT, "workflow", "rules", "batch_sensitivity.smk")
+include: os.path.join(ROOT, "workflow", "rules", "advanced_clustering.smk")
 include: os.path.join(ROOT, "workflow", "rules", "cross_model.smk")
 include: os.path.join(ROOT, "workflow", "rules", "merged_models.smk")
 include: os.path.join(ROOT, "workflow", "rules", "gene_families.smk")
@@ -189,6 +190,11 @@ rule time_course_all:
 rule batch_sensitivity_all:
     input:
         batch_sensitivity_targets()
+
+
+rule advanced_clustering_all:
+    input:
+        advanced_clustering_targets()
 
 
 rule cross_model_all:

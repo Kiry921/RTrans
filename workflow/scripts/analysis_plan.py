@@ -27,7 +27,9 @@ Skip reason codes:
   * ``not_applicable_for_organism`` - legacy step for ``legacy: false`` profile;
   * ``disabled_by_config``          - explicit/default step flag is false;
   * ``missing_prerequisite``        - enabled flag requires another step/input;
-  * ``not_configured``              - opt-in step has no `survival:` block;
+  * ``not_configured``              - opt-in step has no explicit config block
+                                      (survival/time_course/batch_sensitivity/
+                                      advanced_clustering);
   * ``not_required``                - resource rule not needed by enabled steps.
 """
 from __future__ import annotations
@@ -872,6 +874,33 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
             )
         skip_reasons["batch_sensitivity"] = _skip(_SKIP_NOT_CONFIGURED, detail)
 
+    # advanced_clustering (opt-in advanced sample clustering with bootstrap
+    # branch support and deterministic automatic parameter selection; #84).
+    # Requires an explicit `advanced_clustering:` configuration block.
+    flag_path, flag_val, flag_src = flags["advanced_clustering"]
+    ac_cfg = cfg.get("advanced_clustering")
+    has_ac_cfg = isinstance(ac_cfg, dict)
+    if flag_src == "config" and not flag_val:
+        enabled["advanced_clustering"] = False
+        skip_reasons["advanced_clustering"] = _skip(
+            _SKIP_DISABLED, f"{flag_path}=false ({flag_src})"
+        )
+    elif has_ac_cfg:
+        enabled["advanced_clustering"] = True
+    else:
+        enabled["advanced_clustering"] = False
+        if flag_src == "config" and flag_val:
+            detail = (
+                "steps.advanced_clustering=true requires an explicit "
+                "`advanced_clustering:` configuration block"
+            )
+        else:
+            detail = (
+                "no `advanced_clustering:` configuration block; advanced sample "
+                "clustering is opt-in and default QC/DE inference is unchanged"
+            )
+        skip_reasons["advanced_clustering"] = _skip(_SKIP_NOT_CONFIGURED, detail)
+
     # run_manifest (versioned run provenance; organism-independent)
     flag_path, flag_val, flag_src = flags["run_manifest"]
     if flag_val:
@@ -1292,6 +1321,28 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         inputs=batch_sensitivity_inputs,
         outputs_results_rel=batch_sensitivity_rels,
         outputs_root=[result_root(r) for r in batch_sensitivity_rels],
+    )
+
+    # advanced_clustering (issue #84: opt-in advanced sample clustering with
+    # bootstrap branch support, deterministic parameter selection, manual
+    # k/gene_count overrides and optional per-model sample subsets).
+    advanced_clustering_rels = [
+        "advanced_clustering/advanced_clustering.manifest.json",
+        "advanced_clustering/advanced_clustering.html",
+        "advanced_clustering/advanced_clustering_summary.tsv",
+        "advanced_clustering/advanced_clustering_methods.tsv",
+        "advanced_clustering/advanced_clustering_diagnostics.tsv",
+    ]
+    advanced_clustering_inputs = [samples_in, "config/config.yaml", *counts_inputs]
+    add_step(
+        "advanced_clustering",
+        kind="analysis",
+        scope="global",
+        applicable=True,
+        depends_on=[],
+        inputs=advanced_clustering_inputs,
+        outputs_results_rel=advanced_clustering_rels,
+        outputs_root=[result_root(r) for r in advanced_clustering_rels],
     )
 
     # modern_de stages (issue #9): independently rerunnable design -> DE ->
@@ -1908,6 +1959,10 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         reports_inputs.append(result_root("time_course/time_course.manifest.json"))
     if enabled.get("batch_sensitivity"):
         reports_inputs.append(result_root("batch_sensitivity/batch_sensitivity.manifest.json"))
+    if enabled.get("advanced_clustering"):
+        reports_inputs.append(
+            result_root("advanced_clustering/advanced_clustering.manifest.json")
+        )
     report_ids = []
     for sid in legacy_step_ids:
         sd = step_defs.get(sid)
@@ -1933,6 +1988,8 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         report_ids.append("time_course")
     if enabled.get("batch_sensitivity"):
         report_ids.append("batch_sensitivity")
+    if enabled.get("advanced_clustering"):
+        report_ids.append("advanced_clustering")
     model_report_rels = [
         f"models/{slug}/report/model_report.html" for slug in slugs
     ]
@@ -2072,7 +2129,8 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         sid for sid in (
             "modern_de", "de_comparison", "gene_families", "gene_lookup",
             "cross_model", "merged_models", "qc", "annotation_coverage", "wgcna",
-            "survival", "time_course", "dashboard",
+            "survival", "time_course", "batch_sensitivity", "advanced_clustering",
+            "dashboard",
         )
         if enabled.get(sid)
     ]
@@ -2096,6 +2154,10 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         ("qc", "qc/qc.manifest.json"),
         ("annotation_coverage", "annotation_coverage/annotation_coverage.manifest.json"),
         ("wgcna", "wgcna/wgcna.manifest.json"),
+        (
+            "advanced_clustering",
+            "advanced_clustering/advanced_clustering.manifest.json",
+        ),
     ):
         if enabled.get(sid):
             overview_inputs.append(result_root(rel))
@@ -2142,8 +2204,8 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
             "pathway_activity_de", "plant_annotation", "regulator_activity",
             "contrast_meta", "robustness", "isoform_dtu",
             "external_validation", "reporting_checklist", "wgcna",
-            "survival", "time_course", "batch_sensitivity", "reports",
-            "dashboard", "overview",
+            "survival", "time_course", "batch_sensitivity",
+            "advanced_clustering", "reports", "dashboard", "overview",
         ]
     )
     run_manifest_deps = [
@@ -2245,6 +2307,7 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
             "survival": copy.deepcopy(cfg.get("survival") or {}),
             "time_course": copy.deepcopy(cfg.get("time_course") or {}),
             "batch_sensitivity": copy.deepcopy(cfg.get("batch_sensitivity") or {}),
+            "advanced_clustering": copy.deepcopy(cfg.get("advanced_clustering") or {}),
         },
         "expected_outputs": {
             "model_manifests": model_manifests,

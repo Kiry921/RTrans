@@ -178,6 +178,7 @@ TOP_LEVEL_FLAG_SPECS = (
     StepFlagSpec("survival", "survival", False, "optin"),
     StepFlagSpec("time_course", "time_course", False, "optin"),
     StepFlagSpec("batch_sensitivity", "batch_sensitivity", False, "optin"),
+    StepFlagSpec("advanced_clustering", "advanced_clustering", False, "optin"),
     StepFlagSpec("run_manifest", "run_manifest", True, "global"),
     StepFlagSpec("publication", "publication", True, "global"),
 )
@@ -269,8 +270,8 @@ PRESET_SPECS = (
         "full",
         "All non-opt-in steps: core plus de_excel, cross_model, gene_families, "
         "gene_lookup, dashboard, overview, publication and every legacy "
-        "enrichment/expression-profile flag. Opt-in wgcna/survival/time_course "
-        "steps are never enabled by a preset.",
+        "enrichment/expression-profile flag. Opt-in wgcna/survival/time_course/"
+        "batch_sensitivity/advanced_clustering steps are never enabled by a preset.",
         _validate_preset_steps("full", _FULL_PRESET_STEPS),
     ),
 )
@@ -421,6 +422,11 @@ TOP_MANIFEST_SPECS = (
         "(batch_sensitivity)",
         "batch_sensitivity/batch_sensitivity.manifest.json",
     ),
+    (
+        "advanced_clustering",
+        "(advanced_clustering)",
+        "advanced_clustering/advanced_clustering.manifest.json",
+    ),
     ("cross_model", "(cross_model)", "cross_model/cross_model.manifest.json"),
     ("merged_models", "(merged_models)", "merged_models/merged_models.manifest.json"),
     ("gene_families", "(gene_families)", "gene_families/gene_families.manifest.json"),
@@ -513,6 +519,7 @@ STEP_ORDER = (
         "survival",
         "time_course",
         "batch_sensitivity",
+        "advanced_clustering",
         "reports",
         "dashboard",
         "overview",

@@ -59,6 +59,10 @@ from batch_sensitivity_metadata import (
     resolve_batch_sensitivity_config as _resolve_batch_sensitivity_config,
     validate_batch_sensitivity_rows as _validate_batch_sensitivity_rows,
 )
+from advanced_clustering_metadata import (
+    resolve_advanced_clustering_config as _resolve_advanced_clustering_config,
+    subset_sample_filter as _advanced_clustering_subset_samples,
+)
 from step_registry import (
     PRESET_NAMES,
     config_preset,
@@ -2756,6 +2760,228 @@ def _validate_batch_sensitivity_config(config, root):
     return errors, checks, warnings, summary
 
 
+def _validate_advanced_clustering_config(config, root):
+    """Validate the opt-in `advanced_clustering:` block and steps flag (#84).
+
+    Structural errors (unknown keys, invalid metric/method/k_range/values,
+    malformed subsets, unknown model slugs/sample IDs/columns) are fatal.
+    Data edge cases (too few samples, empty subsets upon resolution) are
+    explicit warnings; the R step records them as skipped/warning states in
+    results/advanced_clustering/ and never fabricates outputs.
+
+    Returns ``(errors, checks, warnings, summary)``.
+    """
+    errors = []
+    checks = []
+    warnings = []
+    summary = None
+    steps = config.get("steps")
+    step_flag_val = None
+    if isinstance(steps, dict) and "advanced_clustering" in steps:
+        step_flag_val = steps.get("advanced_clustering")
+        if not isinstance(step_flag_val, bool):
+            errors.append("`steps.advanced_clustering` must be a boolean")
+    ac = config.get("advanced_clustering")
+    if ac is None:
+        if isinstance(step_flag_val, bool) and step_flag_val:
+            errors.append(
+                "`steps.advanced_clustering` is true but no `advanced_clustering:` "
+                "configuration block is defined; advanced clustering is opt-in and "
+                "requires an explicit configuration block"
+            )
+        checks.append({
+            "name": "advanced_clustering_config",
+            "status": "failed" if errors else "passed",
+            "detail": (
+                "not configured (advanced clustering is opt-in; default QC/DE "
+                "inference is unchanged)"
+            ),
+        })
+        return errors, checks, warnings, summary
+    if not isinstance(ac, dict):
+        errors.append("`advanced_clustering` must be a mapping")
+        checks.append({
+            "name": "advanced_clustering_config",
+            "status": "failed",
+            "detail": "advanced_clustering is not a mapping",
+        })
+        return errors, checks, warnings, summary
+
+    before = len(errors)
+    resolved, struct_errors = _resolve_advanced_clustering_config(ac)
+    errors.extend(struct_errors)
+    summary = {
+        "not_configured": False,
+        "distance_metric": resolved.get("distance_metric"),
+        "gene_counts": list(resolved.get("gene_counts") or []),
+        "methods": list(resolved.get("methods") or []),
+        "bootstrap_replicates": resolved.get("bootstrap_replicates"),
+        "seed": resolved.get("seed"),
+        "threads": resolved.get("threads"),
+        "min_cluster_size": resolved.get("min_cluster_size"),
+        "k_range": list(resolved.get("k_range") or []),
+        "k": resolved.get("k"),
+        "gene_count": resolved.get("gene_count"),
+        "override_reason": resolved.get("override_reason"),
+        "min_samples": resolved.get("min_samples"),
+        "subsets": [],
+        "n_subsets": len(resolved.get("subsets") or []),
+        "n_empty_subsets": 0,
+    }
+
+    samples_cfg = config.get("samples")
+    header = None
+    rows = []
+    if isinstance(samples_cfg, str) and samples_cfg.strip():
+        samples_path = _resolve(root, samples_cfg)
+        if samples_path.exists():
+            try:
+                header, rows = parse_samples_tsv(samples_path)
+            except Exception as exc:
+                errors.append(
+                    f"cannot read advanced_clustering samples file {samples_path}: {exc}"
+                )
+
+    model_slugs = {
+        str(m.get("slug"))
+        for m in (config.get("models") or [])
+        if isinstance(m, dict) and m.get("slug")
+    }
+    subset_errors_before = len(errors)
+    subset_warnings = []
+    if not struct_errors:
+        for idx, sub in enumerate(resolved.get("subsets") or []):
+            name = sub.get("name")
+            model = sub.get("model")
+            if model and model_slugs and model not in model_slugs:
+                errors.append(
+                    f"`advanced_clustering.subsets[{idx}]` (name={name!r}) references "
+                    f"unknown model slug {model!r}; configured slugs: "
+                    f"{sorted(model_slugs)}"
+                )
+            entry = {
+                "name": name,
+                "model": model,
+                "n_samples": None,
+                "status": "not_validated",
+            }
+            if header is not None:
+                ids, issues = _advanced_clustering_subset_samples(header, rows, sub)
+                for issue in issues:
+                    if issue.get("code") == "unknown_samples":
+                        errors.append(
+                            f"`advanced_clustering.subsets[{idx}]` (name={name!r}) "
+                            f"references unknown sample(s): {issue.get('samples')}"
+                        )
+                    elif issue.get("code") == "missing_column":
+                        errors.append(
+                            f"`advanced_clustering.subsets[{idx}]` (name={name!r}) "
+                            f"references column {issue.get('column')!r} not found in "
+                            "the samples table"
+                        )
+                    elif issue.get("code") == "missing_sample_names_column":
+                        errors.append(
+                            "advanced_clustering subsets require a 'Sample names' "
+                            "column in the samples table"
+                        )
+                    elif issue.get("code") == "empty_subset":
+                        subset_warnings.append({
+                            "code": "advanced_clustering_empty_subset",
+                            "component": "advanced_clustering_subsets",
+                            "message": (
+                                f"advanced_clustering subset {name!r} resolves to zero "
+                                "samples; it will be recorded as an explicit skipped "
+                                "state (no fabricated output)"
+                            ),
+                            "subset": name,
+                        })
+                if not ids:
+                    entry["status"] = "skipped_empty"
+                    entry["n_samples"] = 0
+                    summary["n_empty_subsets"] += 1
+                else:
+                    entry["status"] = "ok"
+                    entry["n_samples"] = len(ids)
+            summary["subsets"].append(entry)
+
+        if (
+            resolved.get("k") is not None or resolved.get("gene_count") is not None
+        ) and not resolved.get("override_reason"):
+            subset_warnings.append({
+                "code": "advanced_clustering_override_without_reason",
+                "component": "advanced_clustering_config",
+                "message": (
+                    "manual advanced_clustering override (`k`/`gene_count`) is set "
+                    "without `override_reason`; the override is still recorded but "
+                    "no rationale is available for the manifest"
+                ),
+            })
+        if header is not None:
+            n_samples = 0
+            if "Sample names" in header:
+                s_idx = header.index("Sample names")
+                for row in rows:
+                    val = str(row[s_idx]).strip() if s_idx < len(row) else ""
+                    if val:
+                        n_samples += 1
+            summary["n_global_samples"] = n_samples
+            min_samples = int(resolved.get("min_samples", 4))
+            if n_samples < min_samples:
+                subset_warnings.append({
+                    "code": "advanced_clustering_too_few_samples",
+                    "component": "advanced_clustering_subsets",
+                    "message": (
+                        f"advanced_clustering has {n_samples} sample(s) < "
+                        f"min_samples={min_samples}; the global scope will be recorded "
+                        "as an explicit skipped state (no fabricated output)"
+                    ),
+                    "n_samples": n_samples,
+                    "min_samples": min_samples,
+                })
+        warnings.extend(subset_warnings)
+
+    detail = (
+        "configured: distance_metric={}, gene_counts={!r}, methods={!r}, "
+        "bootstrap_replicates={}, seed={}, threads={}, min_cluster_size={}, "
+        "k_range={!r}, k={}, gene_count={}, min_samples={}, subsets={}"
+    ).format(
+        resolved.get("distance_metric"),
+        list(resolved.get("gene_counts") or []),
+        list(resolved.get("methods") or []),
+        resolved.get("bootstrap_replicates"),
+        resolved.get("seed"),
+        resolved.get("threads"),
+        resolved.get("min_cluster_size"),
+        list(resolved.get("k_range") or []),
+        "manual" if resolved.get("k") is not None else "auto",
+        "manual" if resolved.get("gene_count") is not None else "auto",
+        resolved.get("min_samples"),
+        len(resolved.get("subsets") or []),
+    )
+    checks.append({
+        "name": "advanced_clustering_config",
+        "status": "failed" if len(errors) > before else "passed",
+        "detail": detail,
+    })
+    if header is not None:
+        checks.append({
+            "name": "advanced_clustering_subsets",
+            "status": (
+                "failed" if len(errors) > subset_errors_before
+                else ("warning" if subset_warnings else "passed")
+            ),
+            "detail": (
+                f"subsets={summary.get('n_subsets', 0)}, "
+                f"empty={summary.get('n_empty_subsets', 0)}"
+                + (
+                    f", global_samples={summary.get('n_global_samples')}"
+                    if "n_global_samples" in summary else ""
+                )
+            ),
+        })
+    return errors, checks, warnings, summary
+
+
 def validate_schema(config, root, schema_path=None) -> None:
     schema_path = Path(schema_path) if schema_path else Path(root) / "workflow" / "schemas" / "config.schema.yaml"
     if not schema_path.exists():
@@ -3540,6 +3766,8 @@ def _effective_design(config, predictor_selection):
         design["batch_sensitivity"] = copy.deepcopy(config.get("batch_sensitivity"))
     if config.get("merged_models") is not None:
         design["merged_models"] = copy.deepcopy(config.get("merged_models"))
+    if config.get("advanced_clustering") is not None:
+        design["advanced_clustering"] = copy.deepcopy(config.get("advanced_clustering"))
     if predictor_selection is not None:
         design["predictors"] = {
             "mode": predictor_selection.get("mode"),
@@ -3604,7 +3832,8 @@ def format_validation_report(report, include_checks=True) -> str:
             "paired_config", "survival_config", "survival_metadata",
             "time_course_config", "time_course_metadata",
             "batch_sensitivity_config", "batch_sensitivity_metadata",
-            "merged_models_config", "preset_config",
+            "merged_models_config", "advanced_clustering_config",
+            "advanced_clustering_subsets", "preset_config",
         }
         if checks:
             lines.append("  checks:")
@@ -3881,6 +4110,12 @@ def validate_workflow_config(
     errors.extend(batch_errors)
     checks.extend(batch_checks)
     warnings.extend(batch_warnings)
+    ac_errors, ac_checks, ac_warnings, _ac_summary = (
+        _validate_advanced_clustering_config(config, root)
+    )
+    errors.extend(ac_errors)
+    checks.extend(ac_checks)
+    warnings.extend(ac_warnings)
     resources_cfg = config.get("resources")
     if isinstance(resources_cfg, dict) and "mem_mb" in resources_cfg:
         warnings.append({

@@ -1013,6 +1013,43 @@ def batch_sensitivity_inputs(wildcards=None):
     }
 
 
+def advanced_clustering_config_b64():
+    """Pass the explicit `advanced_clustering:` configuration to the step."""
+    return base64.b64encode(
+        json.dumps(config.get("advanced_clustering", {}) or {}, ensure_ascii=False,
+                   default=str).encode("utf-8")
+    ).decode("ascii")
+
+
+def advanced_clustering_targets():
+    state = plan_step_state("advanced_clustering")
+    if state is not None:
+        if state.get("enabled"):
+            return [norm_smk_path(os.path.join(
+                RESULTS, "advanced_clustering", "advanced_clustering.manifest.json"
+            ))]
+        return []
+    if not step_enabled("advanced_clustering"):
+        return []
+    if not isinstance(config.get("advanced_clustering"), dict):
+        return []
+    return [norm_smk_path(os.path.join(
+        RESULTS, "advanced_clustering", "advanced_clustering.manifest.json"
+    ))]
+
+
+def advanced_clustering_inputs(wildcards=None):
+    return {
+        "config": norm_smk_path(os.path.join(ROOT, "config", "config.yaml")),
+        "samples": norm_smk_path(os.path.join(ROOT, config["samples"])),
+        "scripts": norm_smk_paths(script_list(
+            "step_advanced_clustering.R", "advanced_clustering.R",
+            "advanced_clustering_metadata.py", "common.R", "count_io.R",
+            "report_redaction.R",
+        )),
+    }
+
+
 def report_targets():
     state = plan_step_state("reports")
     if state is None or not state.get("enabled"):
@@ -1118,6 +1155,7 @@ def pipeline_output_targets():
         + survival_targets()
         + time_course_targets()
         + batch_sensitivity_targets()
+        + advanced_clustering_targets()
         + report_targets()
         + publication_targets()
         + dashboard_targets()

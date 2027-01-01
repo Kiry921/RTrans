@@ -1324,6 +1324,14 @@ class OverviewBuilder:
                     "kind": "report",
                 },
                 {
+                    "id": "advanced_clustering",
+                    "label": f"{_R('seg.s616')}",
+                    "description": f"{_R('seg.s617')}",
+                    "path": "advanced_clustering/advanced_clustering.html",
+                    "step": "advanced_clustering",
+                    "kind": "report",
+                },
+                {
                     "id": "publication_methods",
                     "label": f"{_R('seg.s506')}",
                     "description": f"{_R('seg.s507')}",

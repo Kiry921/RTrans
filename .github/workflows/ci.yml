@@ -223,6 +223,8 @@ jobs:
         run: Rscript tests/test_time_course.R
       - name: R batch-effect sensitivity tests
         run: Rscript tests/test_batch_sensitivity.R
+      - name: R advanced clustering tests
+        run: Rscript tests/test_advanced_clustering.R
       - name: R advanced step status/exploratory tests
         run: Rscript tests/test_advanced_steps.R
 

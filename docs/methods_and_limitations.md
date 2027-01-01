@@ -565,6 +565,75 @@ model outputs or the default DAG.
   and declared tables; legacy manifests without contrast/effect metadata are
   refused as unverified directions. See [merged_models.md](merged_models.md).
 
+## Advanced sample clustering (advanced_clustering)
+
+**Status:** opt-in (issue #84). Without an `advanced_clustering:` block the
+plan reports `not_configured`; `steps.advanced_clustering: false` reports
+`disabled_by_config`; `steps.advanced_clustering: true` without the block is a
+validation error. Default `qc` and DE inference are unchanged and counts,
+expression and the sample table are read-only.
+
+- **Inputs and gene selection:** validated raw counts (`count_io.R`) converted
+  to `log2(CPM+1)`; verified raw counts are identical-by-construction across
+  steps and never modified. Genes are ranked by sample variance (descending,
+  `gene_id` tie-break) per analyzed scope; zero-variance and non-finite
+  variance genes are excluded explicitly (`zero_variance_genes_excluded`);
+  requested gene counts above available variable genes are capped explicitly
+  (`gene_count_capped`).
+- **Distances and clustering:** `pearson` (`1 - Pearson correlation`,
+  default), `spearman` (`1 - Spearman correlation`), `euclidean`, `manhattan`,
+  `canberra`, `maximum`; hierarchical clustering via `stats::hclust` methods
+  (`ward.D2`, `ward.D`, `single`, `complete`, `average`, `mcquitty`, `median`,
+  `centroid`). Zero-variance sample profiles make correlation distance
+  undefined and are reported explicitly (`constant_sample_profile`).
+- **Automatic parameter selection:** candidates over `gene_counts` x
+  `methods` x `k_range` (or manual `k`/`gene_count`) are scored by mean
+  silhouette width on the same distance matrix. Deterministic tie-breaks:
+  higher mean silhouette (rounded to 12 decimals), smaller `k`, smaller
+  effective gene count, smaller requested gene count, earlier configured
+  method. `min_cluster_size` filters automatic candidates; if none satisfies
+  it, the fallback to the best silhouette candidate is explicit
+  (`selection_fallback` + `min_cluster_size_relaxed` warning). Manual
+  overrides are recorded with `selection_mode`, `manual_k`,
+  `manual_gene_count`, `override_reason` (validation warning if rationale is
+  omitted) and kept even when `min_cluster_size` is violated (explicit
+  warning).
+- **Bootstrap branch support (BP):** genes are resampled with replacement
+  (`bootstrap_replicates`); each replicate recomputes the selected distance
+  and clustering and clade presence is counted. `support_bp` is the fraction
+  of **valid** bootstrap dendrograms containing the exact clade; invalid
+  replicates are excluded from the denominator and counted explicitly (`NA`
+  support if zero valid). **BP measures cluster/branch stability under gene
+  resampling, not a p-value or statistical significance**; no AU/multiscale
+  p-values are computed and no hypothesis test is performed.
+- **Determinism:** replicate `b` uses `set.seed(seed + (b - 1))` and results
+  are aggregated in replicate index order; `threads > 1` uses
+  `parallel::mclapply` on Unix, serial fallback is recorded, and outputs are
+  identical across fixed-seed reruns and thread counts.
+- **Subsets and MDS:** optional explicit sample subsets (sample IDs or
+  column+values filter, optional configured model slug) are analyzed beside
+  the global scope; classical 2D MDS (`stats::cmdscale`) coordinates and a
+  base-R PNG plot are produced per analyzed scope. Degenerate/failed MDS and
+  plot-device failures are explicit warnings without fabricated coordinates or
+  images.
+- **Explicit edge-state policy:** too few samples, zero-variance genes,
+  constant/all-identical samples, singular/non-finite distances, empty
+  subsets, invalid manual `k` and no valid automatic candidates yield
+  explicit `skipped` rows in the summary/diagnostics/manifest with no
+  fabricated dendrogram/cluster/MDS output.
+- **Dependencies and cost:** base R (`stats`, `grDevices`, `parallel`) plus
+  existing IO packages; `pvclust`/`dendextend`/`ggplot2` are not required or
+  used and their availability/version is recorded explicitly (no silent
+  fallback). Cost is `O(Σ gene_counts x n_methods x n_k x n_samples^2)` for
+  selection plus `O(bootstrap_replicates x gene_count x n_samples^2)` per
+  scope; see [advanced_clustering.md](advanced_clustering.md).
+- **Limitations:** exploratory only; results depend on chosen metric, gene
+  selection and clustering method; silhouette favours compact separated
+  clusters and is not a significance test; bootstrap over genes is not a
+  resampling of biological replicates; subsets inherit the same limitations
+  and small subsets may legitimately be skipped; clustering does not alter or
+  validate DE results.
+
 ## WGCNA
 
 **Status:** implemented (enabled by `steps.wgcna: true` and `wgcna_groups`).

@@ -342,7 +342,7 @@ class PresetPlanTests(unittest.TestCase):
             self.assertTrue(full["steps"][sid]["flag_value"], sid)
             self.assertEqual(full["steps"][sid]["flag_source"], "preset", sid)
         # Opt-in steps are never enabled by a preset alone.
-        for sid in ("wgcna", "survival", "time_course"):
+        for sid in ("wgcna", "survival", "time_course", "advanced_clustering"):
             self.assertFalse(full["steps"][sid]["enabled"], sid)
         mp_full = full["expected_outputs"]["model_manifests"]["m1"]
         self.assertIn("de_excel", mp_full)
