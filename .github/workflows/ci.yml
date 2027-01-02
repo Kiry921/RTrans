@@ -78,6 +78,7 @@ jobs:
           tests/test_static_analysis.py
           bin/rtrans.py
           tests/test_cache_parity.py
+          tests/test_rtrans_excel_import.py
           workflow/scripts/compare_runs_lib/__init__.py
           workflow/scripts/compare_runs_lib/cli.py
           workflow/scripts/compare_runs_lib/constants.py
@@ -119,6 +120,7 @@ jobs:
           workflow/scripts/rtrans_cli/cache.py
           workflow/scripts/rtrans_cli/common.py
           workflow/scripts/rtrans_cli/dispatch.py
+          workflow/scripts/rtrans_cli/excel_project.py
           workflow/scripts/rtrans_cli/init.py
           workflow/scripts/rtrans_cli/doctor.py
           workflow/scripts/rtrans_cli/plan.py

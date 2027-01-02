@@ -36,7 +36,8 @@ module paths stay importable and executable as compatibility shims.
 | Package / module | Responsibility | Former monolith |
 | --- | --- | --- |
 | `workflow/scripts/rtrans_cli/common.py` | shared CLI constants, config YAML merge, error/JSON helpers | `bin/rtrans.py` |
-| `workflow/scripts/rtrans_cli/init.py` | `rtrans init` minimal project scaffolding with shared validation (issue #94) | `bin/rtrans.py` |
+| `workflow/scripts/rtrans_cli/init.py` | `rtrans init` minimal project scaffolding with shared validation (issue #94) and Excel template/import CLI wiring (issue #95) | `bin/rtrans.py` |
+| `workflow/scripts/rtrans_cli/excel_project.py` | optional Excel project template and importer with cell-level diagnostics (issue #95; lazy optional `openpyxl`, canonical YAML/TSV source of truth) | new module |
 | `workflow/scripts/rtrans_cli/validate.py` | `rtrans validate` wrapper | `bin/rtrans.py` |
 | `workflow/scripts/rtrans_cli/doctor.py` | read-only `rtrans doctor` preflight (#96) | `bin/rtrans.py` |
 | `workflow/scripts/rtrans_cli/plan.py` | `rtrans plan` wrapper | `bin/rtrans.py` |
@@ -152,13 +153,17 @@ module-local helpers for now.
 
 - **Mypy allow-list (`pyproject.toml`):** adds
   `workflow/scripts/rtrans_core/cache_adapter.py`, `bin/rtrans.py`, the
-  `workflow/scripts/rtrans_cli/` package, the new `*_lib` packages and the
-  updated shims `compare_runs.py`, `publication.py`, `de_excel.py`,
-  `power_analysis.py`. `python -m mypy` passes for the complete allow-list.
+  `workflow/scripts/rtrans_cli/` package (including
+  `excel_project.py` for the optional Excel front-end, issue #95), the new
+  `*_lib` packages and the updated shims `compare_runs.py`, `publication.py`,
+  `de_excel.py`, `power_analysis.py`. `python -m mypy` passes for the complete
+  allow-list.
 - **Ruff format guard (`.github/workflows/ci.yml` and
-  `tests/test_static_analysis.py`):** includes the new packages, shims,
-  `bin/rtrans.py` and `tests/test_cache_parity.py`. `ruff check .` remains
-  repo-wide; large legacy modules not decomposed remain advisory for format.
+  `tests/test_static_analysis.py`):** includes the new packages (including
+  `workflow/scripts/rtrans_cli/excel_project.py` and
+  `tests/test_rtrans_excel_import.py`), shims, `bin/rtrans.py` and
+  `tests/test_cache_parity.py`. `ruff check .` remains repo-wide; large legacy
+  modules not decomposed remain advisory for format.
 - **Coverage ratchet (`.github/workflows/ci.yml`):** `coverage report
   --include=...` now covers `rtrans_core/*.py`, `rtrans_cli/*.py`,
   `compare_runs_lib/*.py`, `publication_lib/*.py`, `de_excel_lib/*.py`,
@@ -173,6 +178,8 @@ module-local helpers for now.
 ```bash
 python -m unittest discover -s tests -p "test_cache_parity.py" -v
 python -m unittest discover -s tests -p "test_rtrans_cli.py" -v
+python -m unittest discover -s tests -p "test_rtrans_init.py" -v
+python -m unittest discover -s tests -p "test_rtrans_excel_import.py" -v
 python -m unittest discover -s tests -p "test_cache_admin.py" -v
 python -m unittest discover -s tests -p "test_static_analysis.py" -v
 python -m mypy

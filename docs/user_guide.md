@@ -95,11 +95,45 @@ Existing non-empty files are never overwritten without `--force` or an
 interactive confirmation; existing directories with unrelated files are
 handled without touching those files. Invalid organism profiles, bad
 counts/sample paths, mismatched sample names/counts columns and conflicting
-flags fail with actionable errors and exit code 1. `--from-excel` is reserved
-for issue #95 and currently reports an explicit not-implemented error.
-Placeholder counts are explicitly synthetic (not biological data) and must be
+flags fail with actionable errors and exit code 1. Optional Excel template and
+import (issue #95) are described below. Placeholder counts are explicitly
+synthetic (not biological data) and must be
 replaced before a real run. Everyday use goes through `rtrans`; Snakemake is
 only needed for advanced/custom target selection or overrides.
+
+### Optional Excel template and importer (issue #95)
+
+Excel is recommended for manual entry when convenient, but it is only an
+optional front-end: canonical `config.yaml` and `samples.tsv` remain the
+reproducible source of truth for `rtrans validate`/`plan`/`run`, CI and
+provenance. After import, edits to the workbook require re-import; Excel is
+never a mandatory runtime input.
+
+```bash
+rtrans init --excel-template my_template.xlsx      # write a fresh template
+rtrans init my_study --from-excel my_template.xlsx --json
+rtrans validate my_study/config.yaml
+```
+
+The committed template `examples/templates/rtrans_project_template.xlsx`
+contains `Experiment` (organism/species/results_dir/counts dir/table/suffix,
+default formula/contrast, options, optional paired design rows), `Samples`
+(sample columns/groups), `Models` (name, slug, formula, coefficient, contrast,
+reference_levels, paired, correlation, safe model_overrides), optional
+`Options` (allowed labels per Samples column) and a `README` instructions sheet.
+It includes dropdown/data validation and stable headers; no macros, external
+links or network access are used. The importer compiles the workbook into the
+same canonical files and runs the shared validator/planner. Blocking problems
+are reported at cell/row/column granularity (for example
+`Samples!C14: missing sample name`) with exit code 1; `--json` emits structured
+`diagnostics`. Merged cells, missing/duplicate/blank headers, missing sheets,
+duplicate sample IDs or model names/slugs, unknown predictors/groups/columns,
+empty required cells, invalid contrast/formula/boolean/options, formulas without
+cached values and macros are rejected; external links are ignored with a
+warning. Existing non-empty project files still require `--force` to overwrite.
+`openpyxl` is an optional dependency imported lazily only for
+`--excel-template`/`--from-excel`; install it separately when using Excel, and
+note that non-Excel commands keep working without it.
 
 Regenerate `config/` from an Excel parameter workbook:
 

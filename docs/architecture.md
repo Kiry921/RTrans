@@ -3612,8 +3612,9 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   без TTY. Непустые существующие файлы не перезаписываются без `--force` или
   явного подтверждения; существующие каталоги с посторонними файлами
   поддерживаются. Неверный organism, плохие пути counts/samples,
-  несовпадение образцов и counts-файлов/колонок, конфликтующие флаги и
-  `--from-excel` (reserved #95) дают код `1` и понятную ошибку.
+  несовпадение образцов и counts-файлов/колонок, конфликтующие флаги дают
+  код `1` и понятную ошибку. `--from-excel` и `--excel-template` реализованы
+  в §53 (issue #95).
 - **Валидация.** Сгенерированный конфиг проверяется общим
   `config_validation.validate_workflow_config` и
   `analysis_plan.build_analysis_plan` (не второй схемой); при ошибке
@@ -3632,3 +3633,55 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
 - **Ошибки и подсказки.** Ошибки отсутствующих/неизвестных ключей дополняются описанием минимального контракта, списком обязательных/необязательных секций и ссылкой на пример; `rtrans validate --json`/`check_config.py --json` возвращают машиночитаемый отчёт с `minimal_contract`, сохраняя прежние exit code и текст; validation report успешного запуска также содержит `minimal_contract`.
 - **Безопасные дефолты.** Opt-in шаги выключены по умолчанию с явными кодами (`disabled_by_config`/`not_configured`/`missing_prerequisite`). Без `parameters_file` legacy Excel-шаги (`prepare`, `de`, legacy enrichment/profiles/summaries) пропускаются с явным кодом `missing_legacy_parameters`; `modern_de_design`/`modern_de` не зависят от `prepare` и считают CPM из raw counts (`analysis_plan.py`, inputs/dependencies). Legacy/full конфигурации с `parameters_file` работают как раньше; reference snapshot плана репозитория не изменился.
 - **Пример и тесты.** Добавлен минимальный пример `examples/minimal_project/` (`config.yaml`, `samples.tsv`, `counts.tsv`, `README.md`) с синтетическими данными; он проходит `rtrans validate` и `rtrans plan --stdout` офлайн без Excel/optional-блоков и проверяется в `bin/check_static.py`. `tests/test_minimal_contract.py` покрывает схему/контракт, отсутствующие и неизвестные ключи (включая `--json`), табличную/каталоговую формы counts, детерминизм плана примера, отсутствие скрытых legacy-требований, выключенные opt-in шаги и совместимость full/legacy. Обновлены `README.md`, `docs/user_guide.md`, `docs/ru/user_guide.md`, `docs/methods_and_limitations.md`, `docs/configuration_reference.md`.
+
+  counts/samples ошибки, интерактив через piped stdin/инъекцию, JSON).
+
+## 54. Issue #95: необязательный Excel-шаблон и импорт с диагностикой по ячейкам
+
+- **Контракт.** Excel — только необязательный front-end для ручного ввода;
+  канонические `config.yaml` + `samples.tsv` остаются воспроизводимым
+  источником истины, а validate/plan/run книгу не читают. После импорта
+  правки книги требуют повторного импорта.
+- **Шаблон.** Команда `rtrans init --excel-template <path>` (без
+  `PROJECT_DIR`, `--force` для перезаписи) и закоммиченный
+  `examples/templates/rtrans_project_template.xlsx` создают чистую
+  современную книгу (не legacy 14-листовой workbook): листы `Experiment`
+  (organism/species/results_dir/counts_dir/counts_table/counts_suffix/
+  formula/contrast/options, опциональные paired-поля), `Samples` (колонки,
+  обязательна `Sample names`), `Models` (name, slug, formula, coefficient,
+  contrast, reference_levels, paired, correlation, безопасные
+  `model_overrides`), опциональный `Options` (допустимые метки для колонок
+  Samples) и лист инструкций `README`. Стабильные заголовки, выпадающие
+  списки/data validation (`openpyxl.DataValidation`), без макросов, внешних
+  ссылок, формул и сетевых требований.
+- **Импорт.** `rtrans init <dir> --from-excel <file>` реализован в
+  `workflow/scripts/rtrans_cli/excel_project.py` и `init.py`: отображает
+  листы в канонические `config.yaml`, `samples.tsv`, models/
+  `model_overrides`/`paired`/`correlation` и заглушки/ссылки counts, затем
+  использует общий `config_validation.validate_workflow_config` и
+  `analysis_plan.build_analysis_plan` (без второй схемы). `--from-excel`
+  несовместим с проектными флагами и `--interactive`; `--force` сохраняет
+  защиту перезаписи; `--json` возвращает структурированные `diagnostics`.
+- **Диагностика.** Ошибки имеют адрес ячейки/строки/колонки, например
+  `Samples!C14: missing sample name`: отклоняются merged cells,
+  отсутствующие/дублирующиеся/пустые заголовки и листы, отсутствующие
+  колонки, неизвестные поля/колонки/предикторы/группы, дубли sample ID и
+  имён/slug моделей, пустые обязательные ячейки, некорректные contrast/
+  formula/boolean/options/correlation/model_overrides, формулы без
+  кэшированного значения (openpyxl `data_only`: значение `None` — явная
+  ошибка), макросы (.xlsm/VBA). Внешние ссылки не вычисляются и не
+  загружаются (предупреждение, без сети).
+- **Необязательная зависимость.** `openpyxl` импортируется лениво только в
+  `--excel-template`/`--from-excel`; при отсутствии даётся явная ошибка без
+  автоустановки/сети, а обычный `rtrans init` и остальные команды работают
+  без `openpyxl`.
+- **Документация и тесты.** `README.md`, `docs/user_guide.md`,
+  `docs/ru/user_guide.md`, `docs/cli.md`, этот документ,
+  `docs/developer_architecture.md`, `docs/architecture_refactor.md`;
+  `tests/test_rtrans_excel_import.py` (структура шаблона/data validation,
+  self-import, validate/plan/mock dry-run, множественные модели/paired/
+  options/overrides/correlation, missing/duplicate sheets/headers/columns,
+  duplicate sample/model IDs, unknown predictor/column, empty cells, merged
+  cells, формула без cached value, bad organism/contrast/formula/boolean/
+  options, overwrite/`--force`, JSON diagnostics, макросы/внешние ссылки,
+  mocked отсутствие `openpyxl`).

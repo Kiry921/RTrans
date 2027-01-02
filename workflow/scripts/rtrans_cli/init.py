@@ -590,14 +590,19 @@ def _readme_text(
     samples: dict[str, Any],
     samples_path: Path,
     counts: dict[str, Any],
-    model: dict[str, Any],
+    models: list[dict[str, Any]],
     organism: str,
     next_commands: list[str],
+    source_excel: Path | None = None,
 ) -> str:
     samples_line = (
         f"- `samples.tsv` - generated sample template ({samples['description']})."
         if samples.get("template")
-        else f"- samples table: `{_posix_path(samples_path)}` (referenced, not copied)."
+        else (
+            "- `samples.tsv` - imported samples table generated from the workbook."
+            if samples.get("source") == "excel"
+            else f"- samples table: `{_posix_path(samples_path)}` (referenced, not copied)."
+        )
     )
     if counts.get("placeholder"):
         counts_line = (
@@ -612,31 +617,49 @@ def _readme_text(
             f"- counts directory: `{_posix_path(counts['dir'])}` "
             f"(suffix `{counts['suffix']}`, referenced, not copied)."
         )
-    contrast_line = ""
-    if model.get("contrast"):
-        c = model["contrast"]
-        contrast_line = (
-            f"\nModel effect: `{model['name']}` tests `{c['numerator']}` vs "
-            f"`{c['denominator']}` for factor `{c['factor']}` "
-            f"(`formula: {model['formula']}`).\n"
-        )
-    elif model.get("coefficient"):
-        contrast_line = (
-            f"\nModel effect: `{model['name']}` tests coefficient "
-            f"`{model['coefficient']}` (`formula: {model['formula']}`).\n"
+    model_lines: list[str] = []
+    for model in models:
+        if model.get("contrast"):
+            c = model["contrast"]
+            model_lines.append(
+                f"Model effect: `{model['name']}` tests `{c['numerator']}` vs "
+                f"`{c['denominator']}` for factor `{c['factor']}` "
+                f"(`formula: {model.get('formula', '')}`)."
+            )
+        elif model.get("coefficient"):
+            model_lines.append(
+                f"Model effect: `{model['name']}` tests coefficient "
+                f"`{model['coefficient']}` (`formula: {model.get('formula', '')}`)."
+            )
+        else:
+            model_lines.append(
+                f"Model effect: `{model['name']}` (`formula: {model.get('formula', '')}`)."
+            )
+    contrast_line = "\n" + "\n".join(model_lines) + "\n" if model_lines else ""
+    model_names = ", ".join(f"`{m['name']}` (`{m['slug']}`)" for m in models)
+    source_note = ""
+    if source_excel is not None:
+        source_note = (
+            "\n## Source workbook\n\n"
+            f"This project was imported from the optional Excel workbook\n"
+            f"`{_posix_path(Path(source_excel))}`. Excel is an optional front-end;\n"
+            "the canonical files `config.yaml` and `samples.tsv` are the source of\n"
+            "truth for runs and CI. After later edits to the workbook, re-import it\n"
+            "with `rtrans init <project-dir> --from-excel <workbook.xlsx> --force`.\n"
         )
     commands_block = "\n".join(next_commands)
     return (
         f"# RTrans project: {project_dir.name}\n\n"
         "This minimal project was created by `rtrans init` for organism profile "
-        f"`{organism}` and model `{model['name']}` (`{model['slug']}`).\n"
+        f"`{organism}` and model(s) {model_names}.\n"
         f"{contrast_line}\n"
         "## Files\n\n"
         f"- `config.yaml` - minimal configuration with `preset: minimal` and explicit\n"
         f"  `steps` flags enabling only `modern_de` (all optional/legacy steps are off).\n"
         f"{samples_line}\n"
         f"{counts_line}\n"
-        "- `README.md` - this file.\n\n"
+        "- `README.md` - this file.\n"
+        f"{source_note}\n"
         "Placeholder counts are synthetic placeholders, not biological data. Replace\n"
         "them (or update `counts:`/`samples:` in `config.yaml`) before a real run.\n\n"
         "## Next commands\n\n"
@@ -690,15 +713,71 @@ def _can_prompt(args, stdin: TextIO | None) -> bool:
         return False
 
 
+def _flag_conflicts(args, ignored: tuple[str, ...] = ()) -> list[str]:
+    candidates = (
+        "organism",
+        "species",
+        "counts_dir",
+        "counts_table",
+        "counts_suffix",
+        "samples",
+        "sample_template",
+        "model_name",
+        "model_slug",
+        "formula",
+        "coefficient",
+        "contrast",
+        "contrast_factor",
+        "contrast_numerator",
+        "contrast_denominator",
+    )
+    conflicts = []
+    for name in candidates:
+        if name in ignored:
+            continue
+        value = getattr(args, name, None)
+        if value is not None and value != "" and value is not False:
+            conflicts.append("--" + name.replace("_", "-"))
+    return conflicts
+
+
 def _validate_args(args) -> None:
-    if args.from_excel:
-        raise InitError(
-            "--from-excel is reserved for issue #95 and is not implemented yet; "
-            "run `python bin/rtrans-params-to-yaml.py <workbook.xlsx> --out-dir config` "
-            "or initialize without --from-excel."
-        )
     if (args.non_interactive or args.yes) and args.interactive:
         raise InitError("--interactive cannot be combined with --non-interactive/--yes")
+    if args.excel_template and args.from_excel:
+        raise InitError("--excel-template and --from-excel cannot be combined")
+    if args.excel_template:
+        if args.project_dir:
+            raise InitError(
+                "--excel-template writes a template workbook and does not create a project; "
+                "omit PROJECT_DIR (use `rtrans init <project-dir> --from-excel <file>` to import)"
+            )
+        if args.interactive:
+            raise InitError("--interactive cannot be combined with --excel-template")
+        conflicts = _flag_conflicts(args)
+        if conflicts:
+            raise InitError(
+                "--excel-template cannot be combined with project options: " + ", ".join(conflicts)
+            )
+        return
+    if not args.project_dir:
+        raise InitError(
+            "missing PROJECT_DIR (required for project creation; use `rtrans init "
+            "--excel-template <path>` to only write a template workbook)"
+        )
+    if args.from_excel:
+        if args.interactive:
+            raise InitError(
+                "--interactive cannot be combined with --from-excel; the workbook is the "
+                "authoritative input, rerun with --force to overwrite existing project files"
+            )
+        conflicts = _flag_conflicts(args)
+        if conflicts:
+            raise InitError(
+                "--from-excel imports the workbook as the source of truth; do not combine "
+                "with project flags: " + ", ".join(conflicts) + ". Edit the workbook instead."
+            )
+        return
     if args.samples and args.sample_template:
         raise InitError(
             "specify either --samples (existing TSV) or --sample-template (generate "
@@ -974,7 +1053,7 @@ def _build_project(args, gathered: dict[str, Any], project_dir: Path) -> dict[st
         samples=samples,
         samples_path=sample_path,
         counts=counts,
-        model=model,
+        models=[model],
         organism=organism_key,
         next_commands=next_commands,
     )
@@ -987,6 +1066,7 @@ def _build_project(args, gathered: dict[str, Any], project_dir: Path) -> dict[st
         "samples_path": sample_path,
         "counts": counts,
         "model": model,
+        "models": [model],
         "organism": organism_key,
         "species": species,
         "planned": planned,
@@ -1111,14 +1191,28 @@ def _emit_error(
     as_json: bool,
     stdout: TextIO | None = None,
     stderr: TextIO | None = None,
+    diagnostics: list[dict[str, Any]] | None = None,
 ) -> int:
     out = stdout if stdout is not None else sys.stdout
     err = stderr if stderr is not None else sys.stderr
     if as_json:
-        payload = {"ok": False, "command": "init", "error": str(message)}
+        payload: dict[str, Any] = {"ok": False, "command": "init", "error": str(message)}
+        if diagnostics is not None:
+            payload["diagnostics"] = diagnostics
         print(json.dumps(payload, ensure_ascii=False, indent=2, default=str), file=out)
     else:
-        err.write(f"rtrans init: error: {message}\n")
+        if diagnostics:
+            for diag in diagnostics:
+                if diag.get("severity") == "warning":
+                    err.write(f"rtrans init: warning: {diag.get('message')}\n")
+            errors = [d for d in diagnostics if d.get("severity") == "error"]
+            if errors:
+                for diag in errors:
+                    err.write(f"rtrans init: error: {diag.get('message')}\n")
+            else:
+                err.write(f"rtrans init: error: {message}\n")
+        else:
+            err.write(f"rtrans init: error: {message}\n")
     return EXIT_ERROR
 
 
@@ -1131,7 +1225,11 @@ def _build_parser() -> _ArgumentParser:
             "Interactive mode prompts for organism, counts path/format, samples\n"
             "source/template and comparison/contrast when stdin is a TTY (or with\n"
             "--interactive); --non-interactive/--yes use flags and deterministic\n"
-            "defaults for scripts and tests."
+            "defaults for scripts and tests. Optional Excel front-end (issue #95):\n"
+            "`--excel-template <path>` writes a clean modern template workbook and\n"
+            "`--from-excel <workbook.xlsx>` imports it into canonical config.yaml/\n"
+            "samples.tsv with cell-level diagnostics (requires optional openpyxl;\n"
+            "Excel is never required for validate/plan/run or non-Excel init)."
         ),
         epilog=(
             "Examples:\n"
@@ -1143,8 +1241,18 @@ def _build_parser() -> _ArgumentParser:
             '      --formula "~ Genotype" --contrast Genotype:mutant:wild_type\n'
             "  rtrans init my_study --non-interactive --sample-template paired\n"
             "  rtrans init my_study --force                  # overwrite existing files\n"
+            "  rtrans init --excel-template template.xlsx    # write optional Excel template\n"
+            "  rtrans init my_study --from-excel template.xlsx --json\n"
             "  printf 'mouse\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n' | \\\n"
             "      python bin/rtrans.py init my_study --interactive\n\n"
+            "Excel is an optional front-end only: generated config.yaml/samples.tsv are\n"
+            "the canonical reproducible source of truth, and later workbook edits\n"
+            "require re-import with --from-excel (use --force to overwrite). Blocking\n"
+            "workbook errors are reported at cell/row/column granularity (for example\n"
+            "Samples!C14: missing sample name) with exit code 1 and --json structured\n"
+            "diagnostics. Merged cells, duplicate/missing sheets or headers, formula\n"
+            "cells without cached values, macros and invalid values are rejected or\n"
+            "warned explicitly; no macros/external links/network access are used.\n"
             "Existing non-empty files are never overwritten without --force or an\n"
             "interactive confirmation. Generated paths in config.yaml are absolute\n"
             "so validate/plan/run work from the RTrans checkout and any directory.\n"
@@ -1156,7 +1264,12 @@ def _build_parser() -> _ArgumentParser:
     ap.add_argument(
         "project_dir",
         metavar="PROJECT_DIR",
-        help="Directory to create/populate with the minimal RTrans project",
+        nargs="?",
+        default=None,
+        help=(
+            "Directory to create/populate with the minimal RTrans project "
+            "(omit only with --excel-template)"
+        ),
     )
     ap.add_argument(
         "--organism",
@@ -1251,10 +1364,23 @@ def _build_parser() -> _ArgumentParser:
         help="Contrast denominator level",
     )
     ap.add_argument(
+        "--excel-template",
+        default=None,
+        metavar="XLSX",
+        help=(
+            "Write the optional clean modern Excel project template workbook to XLSX "
+            "and exit (omit PROJECT_DIR; requires optional openpyxl; use --force to overwrite)"
+        ),
+    )
+    ap.add_argument(
         "--from-excel",
         default=None,
         metavar="XLSX",
-        help="Reserved for issue #95 (Excel workbook initialization); not implemented yet",
+        help=(
+            "Import an Excel project workbook (sheets Experiment/Samples/Models and "
+            "optional Options) into canonical config.yaml/samples.tsv; requires optional "
+            "openpyxl; cell-level errors use --json diagnostics"
+        ),
     )
     ap.add_argument(
         "--force",
@@ -1291,13 +1417,16 @@ def _json_payload(
     overwritten: list[Path],
     *,
     interactive: bool = False,
+    mode: str | None = None,
 ) -> dict[str, Any]:
     counts = result["counts"]
-    return {
+    models = result.get("models") or [result["model"]]
+    payload: dict[str, Any] = {
         "ok": True,
         "command": "init",
-        "mode": "interactive" if interactive else "non-interactive",
+        "mode": mode or ("interactive" if interactive else "non-interactive"),
         "interactive": bool(interactive),
+        "source": result.get("source", "flags"),
         "project_dir": _posix_path(result["project_dir"]),
         "config": _posix_path(result["config_path"]),
         "samples": _posix_path(result["samples_path"]),
@@ -1311,11 +1440,16 @@ def _json_payload(
         "organism": result["organism"],
         "species": result["species"],
         "model": copy.deepcopy(result["model"]),
+        "models": copy.deepcopy(models),
         "files_created": [_posix_path(p) for p in created],
         "files_overwritten": [_posix_path(p) for p in overwritten],
         "warnings": result.get("warnings", []),
+        "diagnostics": copy.deepcopy(result.get("diagnostics", [])),
         "next_commands": list(result["next_commands"]),
     }
+    if result.get("excel_path") is not None:
+        payload["excel"] = _posix_path(result["excel_path"])
+    return payload
 
 
 def _print_human(
@@ -1338,17 +1472,32 @@ def _print_human(
             stdout.write(f"    - {_posix_path(path)}\n")
     if not created and not overwritten:
         stdout.write("  no files written\n")
-    stdout.write(
-        f"  organism: {result['organism']} (species={result['species']}); "
-        f"model: {result['model']['name']} [{result['model']['slug']}]\n"
-    )
-    if interactive:
+    models = result.get("models") or [result["model"]]
+    if len(models) == 1:
+        stdout.write(
+            f"  organism: {result['organism']} (species={result['species']}); "
+            f"model: {models[0]['name']} [{models[0]['slug']}]\n"
+        )
+    else:
+        listed = ", ".join(f"{m['name']} [{m['slug']}]" for m in models)
+        stdout.write(
+            f"  organism: {result['organism']} (species={result['species']}); "
+            f"models ({len(models)}): {listed}\n"
+        )
+    if result.get("source") == "excel":
+        stdout.write(f"  mode: from-excel ({_posix_path(result['excel_path'])})\n")
+    elif interactive:
         stdout.write("  mode: interactive\n")
     else:
         stdout.write("  mode: non-interactive\n")
     if result.get("placeholder"):
         stdout.write(
             "  note: counts/ contains synthetic placeholder files; replace them before a real run\n"
+        )
+    if result.get("source") == "excel":
+        stdout.write(
+            "  note: Excel is an optional front-end; config.yaml/samples.tsv are canonical and "
+            "workbook edits require re-import\n"
         )
     stdout.write(
         "Next commands (run from the RTrans checkout root; use `python bin/rtrans.py` "
@@ -1360,6 +1509,113 @@ def _print_human(
         "Snakemake is only needed for advanced/custom target selection; everyday use "
         "is through `rtrans`.\n"
     )
+
+
+def _run_excel_template_mode(
+    args,
+    *,
+    out: TextIO,
+    err: TextIO,
+    as_json: bool,
+) -> int:
+    from . import excel_project
+
+    out_path = _abs_path(args.excel_template)
+    if out_path.exists() and out_path.is_dir():
+        raise InitError(f"template path is a directory: {out_path}")
+    existed = out_path.exists()
+    if existed and out_path.stat().st_size > 0 and not args.force:
+        raise InitError(
+            f"refusing to overwrite existing non-empty template {out_path}; "
+            "rerun with --force to overwrite it"
+        )
+    try:
+        info = excel_project.write_project_template(out_path, force=bool(args.force))
+    except excel_project.ExcelDependencyError as exc:
+        raise InitError(str(exc)) from exc
+    created = [] if existed else [out_path]
+    overwritten = [out_path] if existed else []
+    next_commands = [f"rtrans init <project-dir> --from-excel {_shell_arg(_posix_path(out_path))}"]
+    if as_json:
+        payload = {
+            "ok": True,
+            "command": "init",
+            "mode": "excel-template",
+            "excel_template": _posix_path(out_path),
+            "sheets": list(info.get("sheets", [])),
+            "data_validations": list(info.get("data_validations", [])),
+            "files_created": [_posix_path(p) for p in created],
+            "files_overwritten": [_posix_path(p) for p in overwritten],
+            "warnings": [],
+            "diagnostics": [],
+            "next_commands": next_commands,
+        }
+        print(json.dumps(payload, ensure_ascii=False, indent=2, default=str), file=out)
+    else:
+        out.write(f"Wrote Excel project template to {_posix_path(out_path)}\n")
+        out.write(f"  sheets: {', '.join(info.get('sheets', []))}\n")
+        out.write("  optional dependency: openpyxl (used only for template/import commands)\n")
+        out.write("Next command:\n")
+        for command in next_commands:
+            out.write(f"  {command}\n")
+    return EXIT_OK
+
+
+def _run_from_excel_mode(
+    args,
+    project_dir: Path,
+    *,
+    out: TextIO,
+    err: TextIO,
+    as_json: bool,
+) -> int:
+    from . import excel_project
+
+    workbook_path = _abs_path(args.from_excel)
+    result = excel_project.build_excel_project(workbook_path, project_dir, _REPO_ROOT)
+    diagnostics = list(result.get("diagnostics", []))
+    errors = [diag for diag in diagnostics if diag.get("severity") == "error"]
+    if not result.get("ok") or errors:
+        message = errors[0]["message"] if errors else "Excel import failed"
+        return _emit_error(
+            message,
+            as_json=as_json,
+            stdout=out,
+            stderr=err,
+            diagnostics=diagnostics,
+        )
+    result["project_dir"] = project_dir
+    planned = result["planned"]
+    conflicts = _preflight_targets(project_dir, planned)
+    _confirm_overwrite(
+        conflicts,
+        force=bool(args.force),
+        can_prompt=False,
+        prompter=None,
+    )
+    created, overwritten, backups = _write_planned(planned)
+    try:
+        _validate_generated(result["config"])
+    except InitError:
+        _restore_backups(backups)
+        raise
+    backups.clear()
+    warnings = result.get("warnings", [])
+    if as_json:
+        print(
+            json.dumps(
+                _json_payload(result, created, overwritten, interactive=False, mode="from-excel"),
+                ensure_ascii=False,
+                indent=2,
+                default=str,
+            ),
+            file=out,
+        )
+    else:
+        for message in warnings:
+            err.write(f"rtrans init: warning: {message}\n")
+        _print_human(result, created, overwritten, stdout=out, interactive=False)
+    return EXIT_OK
 
 
 def _run_init(
@@ -1377,7 +1633,11 @@ def _run_init(
     as_json = bool(args.json)
     try:
         _validate_args(args)
+        if args.excel_template:
+            return _run_excel_template_mode(args, out=out, err=err, as_json=as_json)
         project_dir = _abs_path(args.project_dir)
+        if args.from_excel:
+            return _run_from_excel_mode(args, project_dir, out=out, err=err, as_json=as_json)
         interactive = _can_prompt(args, stdin)
         prompt_stream = err if as_json else out
         prompter = _Prompter(input_fn, prompt_stream) if interactive else None

@@ -80,6 +80,7 @@ class StaticToolingPolicyTests(unittest.TestCase):
         self.assertIn("workflow/scripts/rtrans_core/cache_adapter.py", mypy_files)
         self.assertIn("bin/rtrans.py", mypy_files)
         self.assertIn("workflow/scripts/rtrans_cli/cache.py", mypy_files)
+        self.assertIn("workflow/scripts/rtrans_cli/excel_project.py", mypy_files)
         self.assertIn("workflow/scripts/compare_runs.py", mypy_files)
         self.assertIn("workflow/scripts/publication_lib/facts.py", mypy_files)
         self.assertIn("workflow/scripts/de_excel_lib/workbook.py", mypy_files)
@@ -161,6 +162,7 @@ class StaticToolingPolicyTests(unittest.TestCase):
             "tests/test_static_analysis.py",
             "bin/rtrans.py",
             "tests/test_cache_parity.py",
+            "tests/test_rtrans_excel_import.py",
             "workflow/scripts/compare_runs_lib/__init__.py",
             "workflow/scripts/compare_runs_lib/cli.py",
             "workflow/scripts/compare_runs_lib/constants.py",
@@ -202,6 +204,7 @@ class StaticToolingPolicyTests(unittest.TestCase):
             "workflow/scripts/rtrans_cli/cache.py",
             "workflow/scripts/rtrans_cli/common.py",
             "workflow/scripts/rtrans_cli/dispatch.py",
+            "workflow/scripts/rtrans_cli/excel_project.py",
             "workflow/scripts/rtrans_cli/init.py",
             "workflow/scripts/rtrans_cli/doctor.py",
             "workflow/scripts/rtrans_cli/plan.py",

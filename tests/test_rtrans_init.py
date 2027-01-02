@@ -690,7 +690,7 @@ class RtransInitOverwriteAndErrorTests(unittest.TestCase):
                     ["--contrast-factor", "Condition"],
                     "must all be provided together",
                 ),
-                (["--from-excel", str(tmp / "params.xlsx")], "issue #95"),
+                (["--from-excel", str(tmp / "params.xlsx")], "Excel workbook not found"),
                 (["--non-interactive", "--interactive"], "cannot be combined"),
             ):
                 with self.subTest(args=args):

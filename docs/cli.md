@@ -349,6 +349,10 @@ rtrans init my_study --non-interactive --organism arabidopsis \
 # шаблон парного дизайна и/или перезапись существующих файлов
 rtrans init my_study --non-interactive --sample-template paired --force
 rtrans init my_study --non-interactive --json
+
+# необязательный Excel-шаблон и импорт (issue #95; нужен openpyxl)
+rtrans init --excel-template template.xlsx
+rtrans init my_study --from-excel template.xlsx --json
 ```
 
 - Организм: `--organism PROFILE`/`--species SPECIES` (по умолчанию `human`);
@@ -372,10 +376,51 @@ rtrans init my_study --non-interactive --json
 - Защита перезаписи: существующие непустые файлы не перезаписываются без
   `--force` или явного интерактивного подтверждения (`y`); существующий
   каталог с посторонними файлами обрабатывается нормально (посторонние файлы
-  не трогаются). `--from-excel` зарезервирован под issue #95 и пока возвращает
-  явную ошибку.
+  не трогаются). При импорте `--from-excel` подтверждение не запрашивается:
+  для перезаписи существующего проекта нужен `--force`.
+- Необязательный Excel-шаблон (issue #95): `rtrans init --excel-template XLSX`
+  (без `PROJECT_DIR`) пишет чистый современный шаблон в
+  `examples/templates/rtrans_project_template.xlsx`-совместимом формате:
+  листы `Experiment`, `Samples`, `Models`, опциональный `Options` и лист
+  инструкций `README`; стабильные заголовки, выпадающие списки/data validation
+  (`openpyxl.DataValidation`), без макросов/внешних ссылок/сетевых требований.
+  Существующий непустой файл защищён; `--force` перезаписывает; `--json`
+  печатает машинный отчёт.
+- Импорт Excel: `rtrans init PROJECT_DIR --from-excel XLSX` компилирует лист
+  `Experiment` (organism/species/results_dir/counts_dir/counts_table/
+  counts_suffix/формула и contrast по умолчанию/options, опциональные
+  paired-поля), `Samples` (колонки/группы, обязательна `Sample names`),
+  `Models` (name, slug, formula, coefficient, contrast, reference_levels,
+  paired, correlation, безопасные `model_overrides`) и опциональный `Options`
+  (допустимые метки для колонок Samples) в канонические `config.yaml`,
+  `samples.tsv`, заглушки/ссылки counts и `README.md`; затем выполняются общий
+  `config_validation.validate_workflow_config` и
+  `analysis_plan.build_analysis_plan` (второй схемы нет). Excel — только
+  необязательный front-end: канонические YAML/TSV остаются источником истины,
+  после правок книги нужен повторный импорт, а validate/plan/run книгу не
+  читают. `--from-excel` нельзя комбинировать с флагами проекта
+  (`--organism`, `--counts-*`, `--samples`, `--model-*`, `--formula`,
+  `--contrast` и т.п.) или `--interactive`: источник истины — книга.
+- Диагностика импорта имеет точность ячейки/строки/колонки, например
+  `Samples!C14: missing sample name`; при ошибках код возврата `1`, а `--json`
+  возвращает `diagnostics` (severity/code/sheet/cell/message). Блокирующие
+  ошибки: отсутствующие/дублирующиеся листы, merged cells, пустые/дублирующиеся
+  заголовки, отсутствующие обязательные колонки, неизвестные поля/колонки/
+  предикторы/группы, дубли sample ID и имён/slug моделей, пустые обязательные
+  ячейки, некорректные contrast/formula/boolean/options/correlation/
+  model_overrides, формулы без кэшированного значения (openpyxl data_only не
+  вычисляет формулы; нужно сохранить книгу в Excel/LibreOffice или заменить
+  формулу значением), макросы (.xlsm/VBA). Внешние ссылки не вычисляются и не
+  загружаются (предупреждение, без сети). Шаблон не содержит макросов/внешних
+  ссылок/формул.
+- Необязательная зависимость: `openpyxl` импортируется лениво только для
+  `--excel-template`/`--from-excel` (в CI/dev он уже используется de_excel);
+  при отсутствии `openpyxl` эти команды дают явную ошибку с инструкцией
+  установить зависимость вручную, без автоустановки/сети. Обычный `rtrans init`
+  без Excel и остальные команды от `openpyxl` не зависят.
 - Коды возврата: `0` успех, `1` ошибка валидации/путей/конфликта/CLI.
-  Подробности — в `rtrans init --help` и `tests/test_rtrans_init.py`.
+  Подробности — в `rtrans init --help`, `tests/test_rtrans_init.py` и
+  `tests/test_rtrans_excel_import.py`.
 
 ## Тесты
 

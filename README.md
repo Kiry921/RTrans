@@ -173,6 +173,33 @@ RTrans checkout root (or use `python bin/rtrans.py`); Snakemake is only needed
 for advanced/custom target selection or direct overrides. See
 [docs/cli.md](docs/cli.md) and the [user guide](docs/user_guide.md).
 
+### Optional Excel project template and importer (issue #95)
+
+Excel is an optional front-end for manual entry when convenient; the canonical
+`config.yaml` + `samples.tsv` remain the reproducible source of truth and are
+the only files used by `validate`/`plan`/`run`. After import, edits to the
+workbook require re-import (the workbook is never a runtime input):
+
+```bash
+rtrans init --excel-template my_template.xlsx
+rtrans init my_study --from-excel my_template.xlsx --json
+```
+
+A clean modern template workbook is committed at
+`examples/templates/rtrans_project_template.xlsx` with sheets `Experiment`,
+`Samples`, `Models`, optional `Options` and a `README` instructions sheet,
+dropdown/data validation and stable headers. The importer maps those sheets to
+canonical `config.yaml`/`samples.tsv` through the shared validator/planner and
+reports blocking problems at cell granularity (for example
+`Samples!C14: missing sample name`); `--json` returns structured diagnostics.
+Merged cells, missing/duplicate sheets or headers, unknown predictors/columns,
+duplicate sample/model identifiers, empty required cells, invalid
+contrast/formula/boolean/options, formulas without cached values and macros are
+rejected (external links are ignored with a warning); no network access is
+used. `openpyxl` is optional and imported lazily only by
+`--excel-template`/`--from-excel`; default non-Excel commands do not require
+it. Install it separately to use the Excel front-end.
+
 ### Bundled example and advanced/custom Snakemake use
 
 ```bash
