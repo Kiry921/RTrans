@@ -56,6 +56,51 @@ repository ships an example already converted from
 tables (`config/samples.tsv`, `config/params.tsv`, `config/annotations.tsv`,
 `config/analyses_groups.tsv`).
 
+### Quick start with `rtrans init` (issue #94)
+
+For a new minimal project, scaffold the layout instead of assembling files by
+hand:
+
+```bash
+rtrans init my_study                         # interactive prompts on a TTY
+rtrans init my_study --non-interactive       # deterministic flags/defaults
+rtrans validate my_study/config.yaml
+rtrans plan --config my_study/config.yaml
+rtrans run --dry-run --cores 1 --configfile my_study/config.yaml
+rtrans run --cores 4 --configfile my_study/config.yaml
+```
+
+`rtrans init <project-dir>` writes `config.yaml`, `samples.tsv`, placeholder
+`counts/` files (or references existing inputs), and a short `README.md` with
+the printed next commands. The generated config is minimal and human-readable:
+it selects the organism profile, one model with an explicit
+`formula`/`contrast` (or `coefficient`), `preset: minimal`, and explicit
+`steps.*` flags enabling only `modern_de`; optional/legacy config blocks are
+not emitted. The project is validated through the shared validator
+(`config_validation.validate_workflow_config` / `analysis_plan.py`), not a
+separate schema.
+
+Interactive mode asks for organism, counts path/format, samples source or
+template (`two_group` default, `paired`), and comparison/contrast prompts; use
+`--non-interactive`/`--yes` for scripts and tests. Non-interactive flags
+include `--organism`/`--species`, `--counts-dir`/`--counts-table` (and
+`--counts-suffix`), `--samples`/`--sample-template`/`--template`,
+`--model-name`/`--model-slug`, `--formula`, `--coefficient`, and
+`--contrast FACTOR:NUMERATOR:DENOMINATOR` (or the
+`--contrast-factor`/`--contrast-numerator`/`--contrast-denominator` flags).
+Paths in the generated `config.yaml` are absolute so validate/plan/run work
+from the RTrans checkout and from any working directory; run the printed
+commands from the RTrans checkout root (or use `python bin/rtrans.py`).
+Existing non-empty files are never overwritten without `--force` or an
+interactive confirmation; existing directories with unrelated files are
+handled without touching those files. Invalid organism profiles, bad
+counts/sample paths, mismatched sample names/counts columns and conflicting
+flags fail with actionable errors and exit code 1. `--from-excel` is reserved
+for issue #95 and currently reports an explicit not-implemented error.
+Placeholder counts are explicitly synthetic (not biological data) and must be
+replaced before a real run. Everyday use goes through `rtrans`; Snakemake is
+only needed for advanced/custom target selection or overrides.
+
 Regenerate `config/` from an Excel parameter workbook:
 
 ```bash
@@ -215,6 +260,7 @@ wrapper, `python bin/rtrans.py <command>` (POSIX launcher: `bin/rtrans
 quick-start commands above working unchanged.
 
 ```bash
+python bin/rtrans.py init my_study --non-interactive
 python bin/rtrans.py validate config/config.yaml
 python bin/rtrans.py plan --config config/config.yaml --summary
 python bin/rtrans.py plan --config config/config.yaml --stdout
@@ -225,8 +271,8 @@ python bin/rtrans.py cache list --json
 python bin/rtrans.py compare RUN_A RUN_B --out-dir compare_out
 ```
 
-Commands are `validate`, `plan`, `run`, `status`, `report`, `cache` and
-`compare`; `--json` prints one JSON document, exit codes are `0` success, `1`
+Commands are `init`, `validate`, `plan`, `run`, `status`, `report`, `cache`
+and `compare`; `--json` prints one JSON document, exit codes are `0` success, `1`
 validation/check failure, `2` incompatible runs in `compare` and `127` missing
 Snakemake. Full options and JSON contracts are documented in
 [CLI reference](cli.md); cache lifecycle `list`/`info`/`prune` remains in

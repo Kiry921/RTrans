@@ -277,13 +277,58 @@ rtrans compare --results-a results_a --results-b results_b run_a run_b --json
 
 ### `init`
 
-Подкоманда `init` намеренно не добавлена: готовых шаблонов конфигурации
-достаточно в `examples/` (Excel-книга `examples/RTrans.parameters.xlsx`,
-конвертер `bin/rtrans-params-to-yaml.py`, metadata-шаблоны
-`examples/metadata/{paired,time_course_irregular,survival_right_censored}/`,
-issue #43). Копируйте нужный каталог вручную (или через свой скрипт) и
-проверяйте `rtrans validate <config.yaml>`; это исключает риск случайной
-перезаписи существующего конфига.
+Issue #94: `rtrans init <project-dir>` создаёт минимальный понятный проект
+(`config.yaml`, `samples.tsv`, `counts/` с заглушками или ссылкой на ваши
+данные, короткий `README.md`) и печатает созданные файлы и точные следующие
+команды (`rtrans validate`, `rtrans plan`, `rtrans run --dry-run`, `rtrans run`).
+Сгенерированный `config.yaml` проверяется общим валидатором
+(`config_validation.validate_workflow_config`) и `analysis_plan.py`, без
+отдельной схемы. В `config.yaml` выставляются `preset: minimal` и явные
+`steps.*` (включён только `modern_de`), поэтому опциональные/legacy-шаги
+выключены и не подмешиваются из базового `config/config.yaml` при запуске
+через `--configfile`.
+
+```bash
+# интерактивно (на TTY спрашивает organism, counts path/format,
+# samples source/template, model name/formula/contrast)
+rtrans init my_study
+
+# неинтерактивно для скриптов/тестов (флаги и детерминированные умолчания)
+rtrans init my_study --non-interactive --organism arabidopsis \
+  --counts-dir data/counts --samples data/samples.tsv \
+  --model-name Genotype --model-slug genotype \
+  --formula "~ Genotype" --contrast Genotype:mutant:wild_type
+
+# шаблон парного дизайна и/или перезапись существующих файлов
+rtrans init my_study --non-interactive --sample-template paired --force
+rtrans init my_study --non-interactive --json
+```
+
+- Организм: `--organism PROFILE`/`--species SPECIES` (по умолчанию `human`);
+  неизвестный профиль/вид — ошибка со списком известных профилей.
+- Counts: `--counts-dir DIR` (посуффиксные `<sample><suffix>` файлы,
+  `--counts-suffix`, по умолчанию `.txt`) или `--counts-table FILE` (TSV
+  `gene_id` + колонки образцов). Без них создаются явно помеченные
+  синтетические заглушки в `counts/` (не биологические данные).
+- Samples: `--samples FILE` (существующая таблица с колонкой `Sample names`,
+  файл не копируется) или `--sample-template`/`--template NAME`
+  (`two_group` по умолчанию, `paired` добавляет `paired:` и `paired: true`).
+  Несовпадение имён образцов и counts-файлов/колонок — ошибка.
+- Модель: `--model-name`, `--model-slug`, `--formula`, `--coefficient` или
+  `--contrast FACTOR:NUMERATOR:DENOMINATOR` (также
+  `--contrast-factor`/`--contrast-numerator`/`--contrast-denominator`);
+  `--coefficient` и `--contrast` вместе запрещены.
+- Интерактивность: при TTY без `--non-interactive`/`--yes` задаются вопросы;
+  `--non-interactive`/`--yes` отключают вопросы, `--interactive` форсирует
+  вопросы даже без TTY (удобно тестировать через piped stdin);
+  `--json` печатает один JSON-документ в stdout, а вопросы/ошибки — в stderr.
+- Защита перезаписи: существующие непустые файлы не перезаписываются без
+  `--force` или явного интерактивного подтверждения (`y`); существующий
+  каталог с посторонними файлами обрабатывается нормально (посторонние файлы
+  не трогаются). `--from-excel` зарезервирован под issue #95 и пока возвращает
+  явную ошибку.
+- Коды возврата: `0` успех, `1` ошибка валидации/путей/конфликта/CLI.
+  Подробности — в `rtrans init --help` и `tests/test_rtrans_init.py`.
 
 ## Тесты
 
@@ -301,3 +346,7 @@ summary|json|yaml`: minimal/default/opt-in/disabled конфигурации, я
 reasons, `model_overrides`/input mode/`large_dataset`, детерминизм и
 read-only поведение (файл плана не меняется), `--out`, `--help` и ошибки
 формата/конфликтов, неизменность JSON-контракта.
+
+`tests/test_rtrans_init.py` покрывает генерацию `rtrans init` (validate/plan/
+mock dry-run, шаблоны, overwrite/--force, ошибки организма/путей/counts/
+samples, интерактивные ответы через `--interactive`/инъекцию потоков и JSON).

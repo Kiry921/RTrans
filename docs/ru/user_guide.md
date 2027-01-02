@@ -113,6 +113,51 @@ reports`).
 
 ## Конфигурация
 
+### Быстрый старт с `rtrans init` (issue #94)
+
+Для нового минимального проекта можно создать каркас одной командой:
+
+```bash
+rtrans init my_study                         # интерактивные вопросы на TTY
+rtrans init my_study --non-interactive       # детерминированные флаги/умолчания
+rtrans validate my_study/config.yaml
+rtrans plan --config my_study/config.yaml
+rtrans run --dry-run --cores 1 --configfile my_study/config.yaml
+rtrans run --cores 4 --configfile my_study/config.yaml
+```
+
+`rtrans init <project-dir>` создаёт `config.yaml`, `samples.tsv`, заглушки
+counts в `counts/` (или ссылки на существующие входы `--counts-dir`/
+`--counts-table` и `--samples`) и короткий `README.md` с точными следующими
+командами. Сгенерированный `config.yaml` минимален и читаем: профиль
+организма, одна модель с явными `formula`/`contrast` (или `coefficient`),
+`preset: minimal` и явные флаги `steps.*` (включён только `modern_de`);
+опциональные/legacy-блоки не добавляются. Проверка идёт через общий валидатор
+(`config_validation.validate_workflow_config` / `analysis_plan.py`), без
+отдельной схемы.
+
+Интерактивный режим спрашивает organism, counts path/format, источник/шаблон
+samples (`two_group` по умолчанию, `paired`), а также comparison/contrast;
+для скриптов и тестов используйте `--non-interactive`/`--yes`. Флаги:
+`--organism`/`--species`, `--counts-dir`/`--counts-table` (и
+`--counts-suffix`), `--samples`/`--sample-template`/`--template`,
+`--model-name`/`--model-slug`, `--formula`, `--coefficient`,
+`--contrast FACTOR:NUMERATOR:DENOMINATOR` (или
+`--contrast-factor`/`--contrast-numerator`/`--contrast-denominator`). Пути в
+сгенерированном `config.yaml` абсолютные, поэтому validate/plan/run работают
+из каталога RTrans и из любого рабочего каталога; печатаемые команды
+запускайте из корня RTrans (или используйте `python bin/rtrans.py`).
+Существующие непустые файлы не перезаписываются без `--force` или явного
+интерактивного подтверждения (`y`); существующий каталог с посторонними
+файлами обрабатывается аккуратно, посторонние файлы не трогаются. Неверный
+organism, плохие пути counts/samples, несовпадение имён образцов и
+counts-колонок/файлов и конфликтующие флаги дают понятную ошибку и код `1`.
+`--from-excel` зарезервирован под issue #95 и пока явно сообщает, что не
+реализован. Заглушки counts — синтетические (не биологические данные), их
+нужно заменить перед реальным запуском. Повседневные команды — через
+`rtrans`; Snakemake нужен только для advanced/custom выбора целей или
+переопределений. Подробности — в `rtrans init --help` и [cli.md](../cli.md).
+
 `config/config.yaml` — единственная точка управления DAG:
 
 - `species` — организм (`human`/`hsa`, `mouse`/`mmu`, `arabidopsis`/`ath`,
@@ -271,10 +316,11 @@ profiles). Приоритет: явный `steps.*` > `preset` > историч�
 в [configuration_reference.md](../configuration_reference.md).
 
 Единая обёртка `python bin/rtrans.py <command>` (или `bin/rtrans <command>`)
-поддерживает `validate`, `plan`, `run`, `status`, `report`, `cache`,
+поддерживает `init`, `validate`, `plan`, `run`, `status`, `report`, `cache`,
 `compare`:
 
 ```bash
+python bin/rtrans.py init my_study --non-interactive
 python bin/rtrans.py validate config/config.yaml
 python bin/rtrans.py plan --config config/config.yaml --summary
 python bin/rtrans.py plan --config config/config.yaml --stdout

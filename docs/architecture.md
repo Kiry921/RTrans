@@ -3588,3 +3588,40 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   `docs/user_guide.md`, `docs/ru/user_guide.md`,
   `docs/developer_architecture.md`; `plan_summary.py` добавлен в mypy и
   ruff-format allowlist/CI.
+
+## 52. Issue #94: `rtrans init` — минимальный каркас проекта
+
+- **CLI.** `workflow/scripts/rtrans_cli/init.py` (`cmd_init`) подключён в
+  `workflow/scripts/rtrans_cli/dispatch.py`, `bin/rtrans.py` и
+  `python bin/rtrans.py --help`/`--version`. `rtrans init <project-dir>`
+  создаёт `config.yaml`, `samples.tsv`, `counts/` (заглушки или ссылки на
+  `--counts-dir`/`--counts-table`) и короткий `README.md`, печатает
+  созданные файлы и следующие команды (`rtrans validate`, `rtrans plan`,
+  `rtrans run --dry-run`, `rtrans run`); `--json` даёт машинный отчёт.
+- **Конфигурация.** Минимальный `config.yaml`: `species`/`organism`,
+  абсолютные пути (`results_dir`, `samples`, `counts`), одна модель с
+  явными `formula`/`contrast` или `coefficient`, `preset: minimal` и явные
+  `steps.*` (включён только `modern_de`; опциональные/legacy-шаги и блоки не
+  добавляются). Явные флаги шагов также нейтрализуют флаги базового
+  `config/config.yaml` при использовании сгенерированного файла как
+  `--configfile` для `rtrans run`.
+- **Интерактивность и защита.** Вопросы organism, counts path/format, samples
+  source/template (`two_group`/`paired`) и comparison/contrast при TTY или
+  `--interactive`; `--non-interactive`/`--yes` — детерминированные
+  флаги/умолчания; `input_fn`/потоки инъектируются в `_run_init` для тестов
+  без TTY. Непустые существующие файлы не перезаписываются без `--force` или
+  явного подтверждения; существующие каталоги с посторонними файлами
+  поддерживаются. Неверный organism, плохие пути counts/samples,
+  несовпадение образцов и counts-файлов/колонок, конфликтующие флаги и
+  `--from-excel` (reserved #95) дают код `1` и понятную ошибку.
+- **Валидация.** Сгенерированный конфиг проверяется общим
+  `config_validation.validate_workflow_config` и
+  `analysis_plan.build_analysis_plan` (не второй схемой); при ошибке
+  записанные файлы откатываются.
+- **Документация и тесты.** `README.md`, `docs/user_guide.md`,
+  `docs/ru/user_guide.md`, `docs/cli.md`, этот документ,
+  `docs/developer_architecture.md`, `docs/architecture_refactor.md`;
+  `tests/test_rtrans_init.py` (генерация/детерминизм, validate/plan/mock
+  dry-run, paired, overwrite/`--force`/существующий каталог, organism/пути/
+  counts/samples ошибки, интерактив через piped stdin/инъекцию, JSON,
+  `--from-excel`).

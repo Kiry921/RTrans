@@ -142,6 +142,38 @@ and [docs/feasibility/multi_omics.md](docs/feasibility/multi_omics.md).
 
 ## Quick start
 
+### Create a minimal project with `rtrans init`
+
+After setting up the environment (step 1 below), the quickest way to start a
+new analysis is the scaffolding command (issue #94):
+
+```bash
+rtrans init my_study                         # interactive prompts on a TTY
+rtrans init my_study --non-interactive       # flags/defaults for scripts/tests
+rtrans validate my_study/config.yaml
+rtrans plan --config my_study/config.yaml
+rtrans run --dry-run --cores 1 --configfile my_study/config.yaml
+rtrans run --cores 4 --configfile my_study/config.yaml
+```
+
+`rtrans init <project-dir>` creates a minimal `config.yaml` (organism, one
+model, `preset: minimal` with only `modern_de` enabled), `samples.tsv`,
+placeholder `counts/` or references to your own `--counts-dir`/`--counts-table`
+and `--samples`, plus a short `README.md` with the exact next commands. It
+validates the generated project through the same configuration validator and
+prints created files and commands. Interactive mode asks for organism, counts
+path/format, samples source/template and comparison/contrast; use
+`--non-interactive`/`--yes` with flags (`--organism`, `--counts-dir`,
+`--counts-table`, `--samples`, `--sample-template`, `--model-name`,
+`--formula`, `--contrast`, `--coefficient`, `--force`) for deterministic
+non-interactive generation. Existing non-empty files are never overwritten
+without `--force` or an interactive confirmation. Run the commands from the
+RTrans checkout root (or use `python bin/rtrans.py`); Snakemake is only needed
+for advanced/custom target selection or direct overrides. See
+[docs/cli.md](docs/cli.md) and the [user guide](docs/user_guide.md).
+
+### Bundled example and advanced/custom Snakemake use
+
 ```bash
 git clone https://github.com/Kiry921/RTrans.git
 cd RTrans
@@ -238,7 +270,7 @@ reports list default-enabled additions for migration review. See
 
 The same validation, planning, run-comparison, status/report checks and cache
 inspection are available through `python bin/rtrans.py <command>` (on POSIX:
-`bin/rtrans <command>`): `validate`, `plan`, `run`, `status`, `report`,
+`bin/rtrans <command>`): `init`, `validate`, `plan`, `run`, `status`, `report`,
 `cache`, `compare`. Wrappers invoke the existing scripts/Snakemake rather than
 duplicating logic and support `--json`, config/profile overrides and safe
 Snakemake pass-through; exit codes are 0 success, 1 validation/check failure,
@@ -254,6 +286,7 @@ pruning (`list`/`info`/`prune`) is provided by
 `python bin/rtrans-cache.py` (see [docs/cache_management.md](docs/cache_management.md)).
 
 ```bash
+python bin/rtrans.py init my_study --non-interactive
 python bin/rtrans.py validate config/config.yaml
 python bin/rtrans.py plan --config config/config.yaml --summary
 python bin/rtrans.py plan --config config/config.yaml --stdout

@@ -36,6 +36,7 @@ module paths stay importable and executable as compatibility shims.
 | Package / module | Responsibility | Former monolith |
 | --- | --- | --- |
 | `workflow/scripts/rtrans_cli/common.py` | shared CLI constants, config YAML merge, error/JSON helpers | `bin/rtrans.py` |
+| `workflow/scripts/rtrans_cli/init.py` | `rtrans init` minimal project scaffolding with shared validation (issue #94) | `bin/rtrans.py` |
 | `workflow/scripts/rtrans_cli/validate.py` | `rtrans validate` wrapper | `bin/rtrans.py` |
 | `workflow/scripts/rtrans_cli/plan.py` | `rtrans plan` wrapper | `bin/rtrans.py` |
 | `workflow/scripts/rtrans_cli/run.py` | safe Snakemake argument pass-through | `bin/rtrans.py` |

@@ -4,6 +4,7 @@
 Unified CLI for RTrans workflows.  Every subcommand is a thin wrapper around
 the existing scripts so direct script/Snakefile usage stays unchanged:
 
+    rtrans init      -> workflow/scripts/rtrans_cli/init.py (issue #94)
     rtrans validate  -> bin/check_config.py
     rtrans plan      -> workflow/scripts/analysis_plan.py
     rtrans run       -> snakemake (safe argument pass-through)
@@ -86,6 +87,7 @@ from rtrans_cli.common import (  # noqa: E402,F401
     _yaml_module,
 )
 from rtrans_cli.dispatch import _COMMANDS, _top_parser, main  # noqa: E402,F401
+from rtrans_cli.init import cmd_init  # noqa: E402,F401
 from rtrans_cli.plan import _default_plan_path, cmd_plan  # noqa: E402,F401
 from rtrans_cli.report import (  # noqa: E402,F401
     _report_results_command,

@@ -9,6 +9,7 @@ from compare_runs import compare_command_main
 
 from .cache import cmd_cache
 from .common import CLI_VERSION, EXIT_ERROR, EXIT_OK, _ArgumentParser
+from .init import cmd_init
 from .plan import cmd_plan
 from .report import cmd_report
 from .run import cmd_run
@@ -22,6 +23,8 @@ def _top_parser() -> _ArgumentParser:
         description=(
             "RTrans command line utilities.\n\n"
             "Commands:\n"
+            "  init        Create a minimal RTrans project (config.yaml, samples.tsv, "
+            "counts/, README.md) with shared validation.\n"
             "  validate    Validate config.yaml (schema/models/samples/consistency) "
             "[bin/check_config.py].\n"
             "  plan        Build/write analysis_plan.json "
@@ -47,6 +50,7 @@ def _top_parser() -> _ArgumentParser:
 
 
 _COMMANDS = {
+    "init": cmd_init,
     "validate": cmd_validate,
     "plan": cmd_plan,
     "run": cmd_run,
