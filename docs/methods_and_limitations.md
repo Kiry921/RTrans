@@ -49,6 +49,30 @@ Across the workflow, missing or failed values are never silently replaced:
   substitute for access control and does not re-render raster plots (see
   [report_redaction.md](report_redaction.md)).
 
+## Minimal input contract and safe defaults (issue #93)
+
+**Status:** implemented.
+
+The canonical minimal project requires only `species` (+ optional `organism`
+profile), `results_dir`, `samples`, `counts` (either directory `counts.dir` +
+`counts.suffix` or a single matrix `counts.table`) and `models` (non-empty list
+with `name`/`slug`, explicit `formula`/`coefficient`/`contrast` where needed).
+All other sections are optional with safe defaults: legacy `parameters_file`,
+annotation pins, `annotations`/`analyses_groups`/`wgcna_groups`,
+enrichment/gene-set settings, reports and all opt-in blocks. Opt-in steps stay
+disabled with explicit skip reason codes unless configured. Without
+`parameters_file`, legacy Excel-based steps (`prepare`, `de`, legacy
+enrichment/profiles/summaries) are skipped with the explicit
+`missing_legacy_parameters` code; `modern_de` computes CPMs from raw counts
+instead of silently requiring the legacy workbook. Missing-field and
+unknown-key validation errors list the required contract and optional sections,
+and `--json` reports include a machine-readable `minimal_contract` block. The
+committed example `examples/minimal_project/` validates and plans offline
+without downloads or optional blocks; existing full/legacy configurations with
+`parameters_file` and explicit step flags remain valid. See
+[user_guide.md](user_guide.md) and
+[configuration_reference.md](configuration_reference.md).
+
 ## Per-model configuration overrides (issue #92)
 
 **Status:** implemented.
@@ -87,7 +111,9 @@ organism).
 - **Inputs and expression scale:** raw counts are validated by `count_io.R`
   (gene × sample per-sample files or `counts.table`, optional merged samples
   with `merge_samples_separator`). For legacy organisms `modern_de` can read
-  `CPMs.tsv`/`Startup.Data.rds`; for non-legacy organisms CPM is computed from
+  `CPMs.tsv`/`Startup.Data.rds` when the legacy prepare step is enabled and
+  `parameters_file` is configured; otherwise (and always for non-legacy
+  organisms) CPM is computed from
   validated raw counts with `edgeR::filterByExpr` filtering and written to
   `cpm_matrix.tsv`. Counts/CPM alignment is checked explicitly; genes present
   only in one source are logged or cause an error as specified.

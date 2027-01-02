@@ -1,5 +1,15 @@
 $schema: "https://json-schema.org/draft/2020-12/schema"
 title: RTrans Snakemake configuration
+description: >-
+  Minimal required input contract (issue #93): `species`, `results_dir`,
+  `samples`, `counts` (directory `counts.dir` + `counts.suffix`, or a single
+  `counts.table` matrix) and `models` (non-empty list with `name`/`slug` and
+  optional explicit `formula`/`coefficient`/`contrast`). All other top-level
+  sections are optional with safe defaults: `parameters_file` (legacy Excel),
+  annotation pins, `annotations`/`analyses_groups`/`wgcna_groups`,
+  enrichment/gene-set settings, reports and every opt-in block. See
+  docs/configuration_reference.md, docs/user_guide.md and the committed minimal
+  example project examples/minimal_project/.
 type: object
 required: [species, results_dir, samples, counts, models]
 additionalProperties: false
@@ -106,7 +116,10 @@ properties:
   species:
     type: string
     minLength: 1
-    description: Organism name or KEGG code (human/hsa, mouse/mmu, fly/dme, ...)
+    description: >-
+      Required minimal-contract key: organism name or KEGG code (human/hsa,
+      mouse/mmu, fly/dme, ...). Used to resolve the organism profile unless an
+      explicit `organism` profile/alias overrides it.
   organism:
     description: >-
       Organism profile key/alias from workflow/organisms.yaml (human, mouse,
@@ -411,6 +424,9 @@ properties:
     type: string
     minLength: 1
     default: results
+    description: >-
+      Required minimal-contract key: output directory for results, manifests
+      and analysis_plan.json (relative to the project root or absolute).
   log_dir:
     type: string
     minLength: 1
@@ -419,7 +435,7 @@ properties:
     type: [string, "null"]
     enum: [minimal, core, full, null]
     description: >-
-      Named step preset expanded from workflow/scripts/step_registry.py
+      Optional named step preset expanded from workflow/scripts/step_registry.py
       (issue #48): "minimal" (legacy prepare/de when applicable + modern_de),
       "core" (minimal + legacy heatmaps/indetails/kegg_viz/summaries +
       de_comparison/enrichplot_viz/qc/annotation_coverage/reports/run_manifest)
@@ -431,19 +447,31 @@ properties:
       null to keep historical registry defaults (a migration report then lists
       implicitly default-enabled steps).
   parameters_file:
-    type: string
+    type: [string, "null"]
     minLength: 1
-    description: Legacy Excel parameter workbook used by Prepare()
+    description: >-
+      Optional legacy Excel parameter workbook used by legacy Prepare(). It is
+      NOT part of the minimal contract: omit or set null for a manual/modern
+      project. When it is absent, legacy Excel-based steps (prepare/de/
+      enrichment/profiles/summaries) are skipped in the analysis plan with the
+      explicit reason code `missing_legacy_parameters`; modern_de computes CPMs
+      directly from raw counts and does not require this workbook.
   samples:
     type: string
     minLength: 1
-    description: Sample setup table (TSV)
+    description: >-
+      Required minimal-contract key: sample metadata TSV whose first column is
+      `Sample names`, with predictors referenced by models and their
+      formula/contrast definitions.
   annotations:
     type: [string, "null"]
+    description: Optional gene annotation TSV (legacy/compatibility input).
   wgcna_groups:
     type: [string, "null"]
+    description: Optional WGCNA group table; only needed when WGCNA is enabled.
   analyses_groups:
     type: [string, "null"]
+    description: Optional analysis-group table used by legacy summaries.
   excel_reports:
     type: boolean
     default: true
@@ -625,12 +653,40 @@ properties:
           is implemented; random/correlated blocking effects are unsupported.
   counts:
     type: object
-    required: [dir, suffix]
+    description: >-
+      Required minimal-contract key: raw counts input declared either as a
+      directory of per-sample count files (`counts.dir` + `counts.suffix`) or
+      as a single count matrix table (`counts.table`). The two forms are
+      alternatives; when `table` is a non-empty path it takes precedence and
+      `dir`/`suffix` are optional.
+    anyOf:
+      - required: [table]
+        properties:
+          table: {type: string, minLength: 1}
+      - required: [dir, suffix]
     additionalProperties: false
     properties:
-      dir: {type: string, minLength: 1}
-      suffix: {type: string, minLength: 1}
-      table: {type: [string, "null"]}
+      dir:
+        type: string
+        minLength: 1
+        default: counts_data
+        description: >-
+          Directory of per-sample raw count files (required with `suffix` when
+          `table` is not set; defaults to `counts_data` when `table` is used
+          and `dir` is omitted).
+      suffix:
+        type: string
+        minLength: 1
+        default: .txt
+        description: >-
+          File suffix of per-sample raw count files (required with `dir` when
+          `table` is not set; defaults to `.txt` when `table` is used and
+          `suffix` is omitted).
+      table:
+        type: [string, "null"]
+        description: >-
+          Optional single raw count matrix TSV/CSV (first column gene_id, then
+          sample columns matching `samples`). Alternative to `dir` + `suffix`.
       fractional_policy:
         type: string
         enum: [reject, round]
@@ -678,6 +734,11 @@ properties:
   models:
     type: array
     minItems: 1
+    description: >-
+      Required minimal-contract key: non-empty list of model/contrast
+      definitions. Each item requires `name` and `slug`; explicit `formula`,
+      `coefficient`, `contrast` and `reference_levels` are supported and
+      recommended for non-trivial designs.
     items:
       type: object
       required: [name, slug]
@@ -834,9 +895,11 @@ properties:
     type: object
     additionalProperties: false
     description: >-
-      Explicit per-step flags. Authoritative over `preset` and registry
-      defaults; unspecified flags follow the selected `preset` (if any) or the
-      canonical historical defaults from workflow/scripts/step_registry.py.
+      Optional explicit per-step flags (not part of the minimal contract).
+      Authoritative over `preset` and registry defaults; unspecified flags
+      follow the selected `preset` (if any) or the canonical historical
+      defaults from workflow/scripts/step_registry.py. Opt-in steps default to
+      disabled (`disabled_by_config`/`not_configured` skip reasons).
     properties:
       prepare: {type: boolean}
       de: {type: boolean}
@@ -3430,8 +3493,9 @@ properties:
     type: object
     additionalProperties: true
     description: >-
-      Hashes written by bin/rtrans-params-to-yaml.py to detect drift between
-      the Excel workbook, YAML configuration and generated TSV files.  With
+      Optional hashes written by bin/rtrans-params-to-yaml.py to detect drift
+      between the Excel workbook, YAML configuration and generated TSV files;
+      manual minimal configs do not need a `consistency` block.  With
       merged --configfile overrides, resource-only overrides keep enforcing
       these hashes while replacement experiment overrides only use a
       consistency block defined by the override itself (otherwise checks are

@@ -55,6 +55,8 @@ workflow/scripts/analysis_plan.py unified organism-aware plan (analysis_plan.jso
 workflow/scripts/gene_families.py external gene-family providers + cache/normalized tables (#60)
 workflow/scripts/overview.py, overview_template.html unified results/index.html overview + findings (#61)
 workflow/scripts/config_validation.py strict config + metadata validation
+workflow/scripts/minimal_contract.py canonical minimal required keys, optional
+                                  sections and validation error hints (#93)
 workflow/schemas/config.schema.yaml JSON Schema for config.yaml
 workflow/organisms.yaml           organism profiles, annotation sources + validated QC markers
 workflow/envs/                    production pinned yaml+explicit lock; CI envs
@@ -82,6 +84,20 @@ docs/                             user/configuration/methods/developer docs, val
   `bin/check_results.py --config`, report parameters and `run_manifest` all use
   the plan. Opt-in steps without config are `not_configured`; legacy-inapplicable
   steps are `not_applicable_for_organism`.
+- **Minimal input contract and safe defaults (issue #93).**
+  `workflow/scripts/minimal_contract.py` is the source of truth for the
+  required keys (`species`, `results_dir`, `samples`, `counts` as either
+  `counts.dir`+`counts.suffix` or `counts.table`, `models` with `name`/`slug`
+  and optional explicit `formula`/`coefficient`/`contrast`) and the optional
+  top-level sections. JSON-schema and validation failures for missing/unknown
+  keys include the contract hint, and `rtrans validate --json` reports carry a
+  `minimal_contract` block. Opt-in steps stay disabled; legacy Excel steps are
+  skipped with `missing_legacy_parameters` when optional `parameters_file` is
+  absent, and `modern_de` computes CPMs from raw counts without a `prepare`
+  dependency in that case. The committed fixture `examples/minimal_project/`
+  validates and plans offline; `tests/test_minimal_contract.py` covers the
+  contract and `bin/check_static.py` validates its config against the schema.
+  Existing full/legacy configs with `parameters_file` remain unchanged.
 - **Per-model overrides (`model_overrides`, issue #92).**
   `workflow/scripts/model_overrides.py` owns the versioned whitelist, strict
   validation and deterministic resolution of `model_overrides[<slug>]`
@@ -406,6 +422,7 @@ of issues and outcomes:
 | #85 | Opt-in multiple named custom GO/gene-set profiles + cross-model enrichment summary TSVs/workbook; deterministic p-value weighted sorted/clustered profiles, explicit empty/unmatched/descriptive/direction-conflict statuses and collection/source/ID-mapping provenance | `docs/enrichment_summary.md`, `tests/test_enrichment_summary.py`, `tests/test_enrichment_summary.R` |
 | #89 | Opt-in standalone peak-level DE mode (`peaks_de:` config + `steps.peaks_de`, default disabled): peak abundance table/ID/coordinate parsing and GTF mapping (promoter/gene-body/strand rules, chromosome normalization/mismatch reporting, nested/antisense/overlap/multi-mapping/unmapped reporting), peak-level DE via R/Bioconductor (limma-voom, edgeR QL, optional DESeq2 on integer counts) or explicit local two-group Welch engine, deterministic multiple-peaks-per-gene aggregation (`most_significant`, `max_abs_logfc`, `average_logfc`) with up/down summaries, `by_peaks`/`by_genes` enrichment input tables with count/direction consistency, isolated `results/peaks_de/` manifests/hashes and plan/overview/run_manifest/check_results integration | `docs/peaks_de.md`, `workflow/scripts/peaks_de.py`, `workflow/scripts/step_peaks_de_de.R`, `workflow/rules/peaks_de.smk`, `tests/test_peaks_de.py`, `tests/test_peaks_de.R` |
 | #97 | `rtrans plan --summary` (and `--format summary|json|yaml`): deterministic read-only human-readable pre-run review rendered from the resolved analysis plan (organism/profile, input mode, inputs/dataset metrics, models/contrasts, modern_de features/gene sets, large-dataset policy, model_overrides provenance/warnings, full step table with skip codes/details, expected reports/workbooks/index/manifests, suggested verify/dry-run/run commands); default JSON plan contract unchanged; read-only unless `--out` is explicit | `docs/cli.md`, `docs/user_guide.md`, `docs/ru/user_guide.md`, `workflow/scripts/rtrans_cli/plan_summary.py`, `tests/test_plan_summary.py` |
+| #93 | Minimal input contract (`species`, `results_dir`, `samples`, `counts` directory/table, `models`), explicit optional sections, actionable missing/unknown-key schema hints + `minimal_contract` JSON block, safe defaults (legacy Excel skipped with `missing_legacy_parameters` without `parameters_file`), committed `examples/minimal_project/` fixture, README/EN/RU/configuration-reference/methods/architecture docs, `tests/test_minimal_contract.py` | `workflow/scripts/minimal_contract.py`, `workflow/schemas/config.schema.yaml`, `examples/minimal_project/README.md` |
 | #90 | Opt-in `large_dataset:` reporting policy: deterministic `auto/always/never` activation from measured samples/genes/input bytes, fixed policy table, seeded CPM/sample display downsampling, bounded de_excel/dashboard/overview/profile artifacts, explicit manifest/run_manifest/overview/Excel records with seed/original/shown/omitted/reason, unchanged canonical DE/enrichment/statistical tables, check_results manifest validation | `docs/large_dataset.md`, `workflow/scripts/large_dataset.py`, `tests/test_large_dataset.py` |
 | #94 | `rtrans init <project-dir>` minimal project scaffolding: `config.yaml` (organism/model/modern_de-only `preset: minimal` + explicit step flags), `samples.tsv` templates, placeholder or referenced counts, short `README.md`, interactive/non-interactive modes, overwrite protection/`--force`, shared validator/plan validation, `--json`, `--from-excel` reserved for #95 | `workflow/scripts/rtrans_cli/init.py`, `docs/cli.md`, `tests/test_rtrans_init.py` |
 

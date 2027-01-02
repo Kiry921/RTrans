@@ -30,6 +30,9 @@ Skip reason codes:
   * ``not_configured``              - opt-in step has no explicit config block
                                       (survival/time_course/batch_sensitivity/
                                       advanced_clustering);
+  * ``missing_legacy_parameters``   - legacy Excel-based step skipped because
+                                      optional `parameters_file` is not set
+                                      (minimal modern-only contract, issue #93);
   * ``not_required``                - resource rule not needed by enabled steps.
 """
 from __future__ import annotations
@@ -105,6 +108,7 @@ _SKIP_ANNOTATION_UNAVAILABLE = "annotation_unavailable_in_mirna_mode"
 _SKIP_DISABLED = "disabled_by_config"
 _SKIP_PREREQ = "missing_prerequisite"
 _SKIP_NOT_CONFIGURED = "not_configured"
+_SKIP_MISSING_LEGACY_PARAMETERS = "missing_legacy_parameters"
 _SKIP_NOT_REQUIRED = "not_required"
 _MIRNA_SKIPPED_MODERN_FEATURES = MIRNA_SKIPPED_MODERN_FEATURES
 _MIRNA_SKIPPED_ADVANCED_STEPS = MIRNA_SKIPPED_ADVANCED_STEP_IDS
@@ -555,6 +559,10 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         and annotation_cfg.get("status") != "invalid"
     ) or bool(profile.get("annotation_tsv"))
     legacy_applicable = legacy_profile and not mirna_mode
+    legacy_parameters_configured = (
+        isinstance(cfg.get("parameters_file"), str)
+        and bool(str(cfg.get("parameters_file")).strip())
+    )
     profile_key = profile.get("profile_key")
     profile_label = profile_key or profile.get("code") or "?"
     models = resolve_models(cfg)
@@ -610,6 +618,16 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
             skip_reasons[sid] = _skip(
                 _SKIP_DISABLED, f"{flag_path}=false ({flag_src})"
             )
+        elif not legacy_parameters_configured:
+            enabled[sid] = False
+            detail = (
+                "legacy Excel-based step is skipped because optional "
+                "`parameters_file` is not configured; modern_de computes CPMs "
+                "from raw counts and does not require the legacy workbook"
+            )
+            if flag_src == "config" and flag_val:
+                detail += f"; explicit {flag_path}=true is ignored"
+            skip_reasons[sid] = _skip(_SKIP_MISSING_LEGACY_PARAMETERS, detail)
         else:
             enabled[sid] = True
 
@@ -1209,7 +1227,10 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
             or enabled["gene_panels"]
             or enabled.get("plant_annotation")
             or enabled.get("regulator_activity")
-            or (enabled["wgcna"] and not legacy_applicable)
+            or (
+                enabled["wgcna"]
+                and not (legacy_applicable and enabled.get("prepare"))
+            )
         )
     enabled["annotation_resources"] = annotation_needed
     if not annotation_needed:
@@ -1749,7 +1770,8 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
     design_inputs = [samples_in, *counts_inputs]
     if enabled.get("annotation_resources") and annotation_manifest_in:
         design_inputs.append(annotation_manifest_in)
-    if legacy_applicable:
+    legacy_prepare_enabled = bool(legacy_applicable and enabled.get("prepare"))
+    if legacy_prepare_enabled:
         design_inputs += [
             result_root("Startup.Data.rds"),
             result_root("CPMs.tsv"),
@@ -1761,7 +1783,7 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
     design_deps = []
     if enabled.get("annotation_resources"):
         design_deps.append("annotation_resources")
-    if legacy_applicable:
+    if legacy_prepare_enabled:
         design_deps.append("prepare")
     rels, outs = _stage_rels("design")
     add_step(
@@ -1847,7 +1869,7 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
     modern_inputs = [samples_in, *counts_inputs]
     if enabled.get("annotation_resources") and annotation_manifest_in:
         modern_inputs.append(annotation_manifest_in)
-    if legacy_applicable:
+    if legacy_prepare_enabled:
         modern_inputs += [
             result_root("Startup.Data.rds"),
             result_root("CPMs.tsv"),
@@ -1912,7 +1934,7 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
         de_excel_inputs.append(
             result_root(f"models/{slug}/modern/modern_de.manifest.json")
         )
-    if legacy_applicable:
+    if legacy_prepare_enabled:
         de_excel_inputs += [
             result_root("CPMs.tsv"),
             result_root("prepare.manifest.json"),
@@ -2411,7 +2433,7 @@ def build_analysis_plan(cfg, root=None, profile=None, allow_unresolved_organism=
 
     # wgcna
     wgcna_inputs = [wgcna_groups_in]
-    if legacy_applicable:
+    if legacy_prepare_enabled:
         wgcna_inputs += [
             result_root("CPMs.tsv"),
             result_root("Startup.Data.rds"),

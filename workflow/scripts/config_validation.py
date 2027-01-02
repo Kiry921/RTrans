@@ -90,8 +90,14 @@ from input_mode import (
     input_mode_metadata as _input_mode_metadata,
     resolve_input_mode as _resolve_input_mode,
 )
+from minimal_contract import (
+    MINIMAL_REQUIRED_KEYS,
+    minimal_contract_dict,
+    minimal_contract_hint,
+    schema_contract_hint,
+)
 
-REQUIRED_TOP_LEVEL = ["species", "results_dir", "samples", "counts", "models"]
+REQUIRED_TOP_LEVEL = list(MINIMAL_REQUIRED_KEYS)
 
 # Keys that define the experiment identity / inputs / model design.  Changing
 # any of these via a merged override means the base converter hashes no longer
@@ -244,10 +250,25 @@ def _fallback_schema_check(config, schema):
                 if allowed and key not in allowed:
                     errors.append(f"models[{i}]: unknown key {key!r}")
     if isinstance(config.get("counts"), dict):
+        counts_cfg = config["counts"]
+        table_val = counts_cfg.get("table")
+        if table_val is not None and not isinstance(table_val, str):
+            errors.append("counts.table: must be a string or null")
+        has_table = isinstance(table_val, str) and bool(table_val.strip())
         for key in ("dir", "suffix"):
-            if not isinstance(config["counts"].get(key), str):
+            val = counts_cfg.get(key)
+            if val is not None and not isinstance(val, str):
                 errors.append(f"counts.{key}: must be a string")
-        fp = config["counts"].get("fractional_policy")
+        if not has_table:
+            if not isinstance(counts_cfg.get("dir"), str) or not counts_cfg.get("dir", "").strip():
+                errors.append(
+                    "counts.dir: must be a non-empty string (or configure counts.table)"
+                )
+            if not isinstance(counts_cfg.get("suffix"), str) or not counts_cfg.get("suffix", "").strip():
+                errors.append(
+                    "counts.suffix: must be a non-empty string (or configure counts.table)"
+                )
+        fp = counts_cfg.get("fractional_policy")
         if fp is not None and fp not in ("reject", "round"):
             errors.append("counts.fractional_policy: must be 'reject' or 'round'")
         cache_mode = config["counts"].get("cache")
@@ -3536,19 +3557,40 @@ def validate_schema(config, root, schema_path=None) -> None:
     if not schema_path.exists():
         raise ValueError(f"Configuration schema not found: {schema_path}")
     schema = yaml.safe_load(schema_path.read_text(encoding="utf-8")) or {}
+    props = schema.get("properties") if isinstance(schema, dict) else {}
+    props = props if isinstance(props, dict) else {}
+    required = schema.get("required") if isinstance(schema, dict) else []
+    required = [str(k) for k in required] if isinstance(required, list) else []
+    config_dict = config if isinstance(config, dict) else {}
+    missing_required = [k for k in required if k not in config_dict]
+    unknown_top = [str(k) for k in config_dict if k not in props]
+
+    def _failure_message(error_lines):
+        msg = "Configuration schema validation failed:\n  - " + "\n  - ".join(error_lines)
+        error_text = "\n".join(error_lines)
+        lower_text = error_text.lower()
+        if (
+            missing_required
+            or unknown_top
+            or "counts" in error_text
+            or "models" in error_text
+            or "additional properties" in lower_text
+            or "required" in lower_text
+        ):
+            msg += "\n" + schema_contract_hint(config, schema)
+        return msg
+
     try:
         import jsonschema
     except ImportError:
         errors = _fallback_schema_check(config, schema)
         if errors:
-            raise ValueError("Configuration schema validation failed:\n  - " + "\n  - ".join(errors))
+            raise ValueError(_failure_message(errors))
         return
     validator = jsonschema.Draft202012Validator(schema)
     errors = sorted(validator.iter_errors(config), key=lambda e: list(e.absolute_path))
     if errors:
-        raise ValueError(
-            "Configuration schema validation failed:\n  - " + _format_jsonschema_errors(errors)
-        )
+        raise ValueError(_failure_message([_format_jsonschema_errors(errors)]))
 
 
 def _model_predictors(model):
@@ -4396,6 +4438,14 @@ def format_validation_report(report, include_checks=True) -> str:
                 im.get("mode"), im.get("source"), det.get("reason")
             )
         )
+    contract = report.get("minimal_contract") or {}
+    if contract.get("required_keys"):
+        lines.append(
+            "  minimal contract: "
+            + ", ".join(contract.get("required_keys") or [])
+            + " (all other sections optional with safe defaults; "
+            "example: examples/minimal_project/config.yaml)"
+        )
     design = report.get("effective_design", {}) or {}
     lines.append(
         "  effective design: species={!r}, organism={!r}, samples={!r}, counts={}, "
@@ -4507,7 +4557,38 @@ def validate_workflow_config(
         raise ValueError(
             "Configuration validation failed:\n  - " + "\n  - ".join(mo_errors)
         )
-    validate_schema(config, root, schema_path=schema_path)
+    try:
+        validate_schema(config, root, schema_path=schema_path)
+    except ValueError as exc:
+        report = {
+            "config_files": [],
+            "override": {
+                "mode": "single_config",
+                "base_configfile": None,
+                "override_files": [],
+                "experiment_override_files": [],
+                "overrides": [],
+                "changed_experiment_keys": [],
+                "consistency_source": None,
+            },
+            "minimal_contract": minimal_contract_dict(),
+            "checks": [
+                {
+                    "name": "schema",
+                    "status": "failed",
+                    "detail": "configuration schema validation failed",
+                }
+            ],
+            "warnings": [],
+            "waivers": [],
+            "valid": False,
+            "errors": [str(exc)],
+        }
+        try:
+            exc.report = report
+        except Exception:
+            pass
+        raise
     checks = [{"name": "schema", "status": "passed"}]
     errors = []
     warnings = []
@@ -4523,20 +4604,32 @@ def validate_workflow_config(
         "detail": f"mode={ctx.get('mode')}",
     })
 
-    for key in REQUIRED_TOP_LEVEL:
-        if key not in config:
-            errors.append(f"missing required configuration key: {key!r}")
+    missing_required = [key for key in REQUIRED_TOP_LEVEL if key not in config]
+    for key in missing_required:
+        errors.append(f"missing required configuration key: {key!r}")
+    if missing_required:
+        errors.append(minimal_contract_hint(missing=missing_required, include_example=False))
     if not isinstance(config.get("species"), str) or not str(config.get("species", "")).strip():
         errors.append("`species` must be a non-empty string")
     if not isinstance(config.get("results_dir"), str) or not str(config.get("results_dir", "")).strip():
         errors.append("`results_dir` must be a non-empty string")
     counts = config.get("counts")
     if not isinstance(counts, dict):
-        errors.append("`counts` must be a mapping with dir/suffix")
+        errors.append(
+            "`counts` must be a mapping with either `table` (single count matrix) "
+            "or `dir` + `suffix` (per-sample count directory)"
+        )
     else:
-        for k in ("dir", "suffix"):
-            if not isinstance(counts.get(k), str) or not counts.get(k):
-                errors.append(f"`counts.{k}` must be a non-empty string")
+        table = counts.get("table")
+        table_is_path = isinstance(table, str) and bool(table.strip())
+        if table is not None and not isinstance(table, str):
+            errors.append("`counts.table` must be a string or null")
+        if not table_is_path:
+            for k in ("dir", "suffix"):
+                if not isinstance(counts.get(k), str) or not counts.get(k):
+                    errors.append(
+                        f"`counts.{k}` must be a non-empty string when `counts.table` is not set"
+                    )
         fp = counts.get("fractional_policy")
         if fp is not None and fp not in ("reject", "round"):
             errors.append(
@@ -4903,6 +4996,7 @@ def validate_workflow_config(
             "changed_experiment_keys": ctx.get("changed_experiment_keys", []),
             "consistency_source": ctx.get("consistency_source"),
         },
+        "minimal_contract": minimal_contract_dict(),
         "effective_design": _effective_design(config, selection),
         "input_mode": input_mode_summary,
         "predictor_selection": selection,

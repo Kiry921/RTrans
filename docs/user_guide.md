@@ -135,6 +135,55 @@ YAML, with instructions to re-run the converter. Model design fields
 (`formula`, `coefficient`, `contrast`, `reference_levels`) may be edited in YAML
 without breaking the model-list signature.
 
+### Minimal project contract (issue #93)
+
+A canonical minimal RTrans project needs only five top-level keys:
+
+- `species` — organism name/KEGG code (e.g. `human`, `hsa`, `mouse`); optional
+  `organism` profile/alias resolves from it or overrides it;
+- `results_dir` — output directory for results and `analysis_plan.json`;
+- `samples` — sample metadata TSV with a first `Sample names` column;
+- `counts` — either a directory (`counts.dir` + `counts.suffix`) **or** a single
+  count matrix (`counts.table`, first column `gene_id`); the two forms are
+  alternatives;
+- `models` — non-empty list; each item requires `name` and `slug` and may
+  declare explicit `formula`, `coefficient`, `contrast` and
+  `reference_levels` (recommended for non-trivial designs).
+
+Every other section is optional with safe defaults: `parameters_file` (legacy
+Excel parameter workbook), annotation pins (`organism.pins`,
+`annotation_tsv_sha256`), `annotations`, `analyses_groups`, `wgcna_groups`,
+enrichment/gene-set settings (`modern_de`, `wikipathways`,
+`enrichment_summary`, `gene_families`, `gene_panels`, ...), reports
+(`reports`, `reporting`, `dashboard`, `overview`, `publication`, `de_excel`,
+`run_manifest`), `steps`/`preset` and all opt-in blocks (`wgcna`, `survival`,
+`time_course`, `batch_sensitivity`, `advanced_clustering`,
+`unwanted_variation`, `bias_diagnostics`, `merged_models`, `peaks_de`,
+`paired`, `model_overrides`, ...). Opt-in steps remain disabled with explicit
+skip-reason codes unless configured. When `parameters_file` is omitted, legacy
+Excel-based steps (`prepare`, `de`, legacy enrichment/profiles/summaries) are
+skipped with the explicit `missing_legacy_parameters` code rather than
+silently requiring the workbook; `modern_de` computes CPMs from raw counts.
+
+The committed synthetic example
+[examples/minimal_project/config.yaml](../examples/minimal_project/config.yaml)
+has no Excel workbook, no optional step blocks and needs no network access:
+
+```bash
+python bin/rtrans.py validate examples/minimal_project/config.yaml
+python bin/rtrans.py validate examples/minimal_project/config.yaml --json
+python bin/rtrans.py plan --config examples/minimal_project/config.yaml --stdout
+```
+
+Missing-field and unknown-key schema/validation errors list the minimal
+required keys and optional sections directly; `--json` reports include a
+machine-readable `minimal_contract` block. To start your own project copy the
+example files, replace the synthetic data and adjust paths relative to the
+project root (see
+[examples/minimal_project/README.md](../examples/minimal_project/README.md)).
+Full keys and defaults are in the
+[configuration reference](configuration_reference.md).
+
 ### Overrides with `--configfile`
 
 Snakemake recursively merges `--configfile` overrides with the base
@@ -209,9 +258,10 @@ keys, conflict warnings and hash semantics.
 Instead of listing every `steps.*` flag, `config/config.yaml` may select a named
 `preset` (issue #48, expanded from `workflow/scripts/step_registry.py`):
 
-- `minimal` — core analysis only: legacy `prepare`/`de` where applicable to the
-  organism plus `modern_de` and its stages; reporting, QC, exports and
-  provenance are off.
+- `minimal` — core analysis only: `modern_de` and its stages (plus legacy
+  `prepare`/`de` where applicable and when optional `parameters_file` is
+  configured; without it those legacy steps are skipped with
+  `missing_legacy_parameters`); reporting, QC, exports and provenance are off.
 - `core` — `minimal` plus legacy heatmaps/inDetails/KEGG visualization and
   summaries, `de_comparison`, `enrichplot_viz`, `qc`, `annotation_coverage`,
   `reports` and `run_manifest`.
@@ -245,7 +295,9 @@ versions, expected outputs and skip reasons. The canonical runtime file is
 converter also writes an informational snapshot `<out-dir>/analysis_plan.json`
 next to `config.yaml` (not tracked in VCS, issue #38). Skip reason codes are
 `not_applicable_for_organism`, `disabled_by_config`, `missing_prerequisite`,
-`not_configured` (opt-in steps without their config block) and `not_required`.
+`not_configured` (opt-in steps without their config block),
+`missing_legacy_parameters` (legacy Excel steps without optional
+`parameters_file`) and `not_required`.
 The plan is used by Snakemake targets, `bin/check_results.py --config`,
 Quarto report parameters and `workflow/scripts/run_manifest.py`. For pre-run
 review use `rtrans plan --summary` (read-only Markdown view of the same plan;
@@ -325,7 +377,8 @@ exact flag/source.
   literal column names referenced by model formulas/design fields.
 - `counts.dir` + `counts.suffix` declare per-sample count files, or
   `counts.table` declares a single TSV (`gene_id` first column, then sample
-  columns).
+  columns). The two forms are alternatives in the minimal contract (a
+  non-empty `counts.table` makes `dir`/`suffix` optional).
 - Strict validation rejects NA/NaN/Inf/negative/non-numeric counts, duplicate
   or empty `gene_id`, mismatched gene sets across per-sample files, and
   duplicate sample columns. NA values are never replaced by zero.

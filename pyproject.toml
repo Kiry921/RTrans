@@ -51,6 +51,7 @@ files = [
   "workflow/scripts/env_lock.py",
   "workflow/scripts/gene_families.py",
   "workflow/scripts/large_dataset.py",
+  "workflow/scripts/minimal_contract.py",
   "workflow/scripts/overview.py",
   "workflow/scripts/power_analysis.py",
   "workflow/scripts/power_analysis_lib/__init__.py",

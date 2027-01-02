@@ -49,6 +49,7 @@ pipeline (kept in `legacy/` as a reference implementation).
 | [docs/architecture.md](docs/architecture.md) | developers (RU) | detailed Russian migration journal, audits and implementation evidence |
 | [docs/feasibility/README.md](docs/feasibility/README.md) | reviewers | feasibility-only scoping notes for alternative splicing (#25) and multi-omics (#26) |
 | [examples/metadata/README.md](examples/metadata/README.md) | users | synthetic metadata templates and onboarding checks for opt-in designs |
+| [examples/minimal_project/README.md](examples/minimal_project/README.md) | users | committed minimal project fixture: required input contract, synthetic counts/samples/model, validation and plan commands (#93) |
 
 The detailed Russian migration journal is [docs/architecture.md](docs/architecture.md);
 its English architectural summary is [docs/developer_architecture.md](docs/developer_architecture.md).
@@ -227,6 +228,46 @@ in `workflow/organisms.yaml`, `custom_gene_sets`/`id_mappings`, and the
 descriptions are in the generated
 [configuration reference](docs/configuration_reference.md).
 
+## Minimal input contract (issue #93)
+
+A new project needs only:
+
+- `species` — organism name/KEGG code (optional `organism` profile resolves
+  from it);
+- `results_dir` — output directory;
+- `samples` — TSV with a `Sample names` column;
+- `counts` — directory (`counts.dir` + `counts.suffix`) **or** one matrix
+  table (`counts.table`);
+- `models` — non-empty list of `{name, slug}` entries, with optional explicit
+  `formula`, `coefficient`, `contrast` and `reference_levels`.
+
+Everything else is optional with safe defaults: `parameters_file` (legacy
+Excel workbook), annotation pins, `annotations`/`analyses_groups`/`wgcna_groups`,
+enrichment/gene-set settings, reports, `steps`/`preset` and every opt-in block
+(`wgcna`, `survival`, `time_course`, `batch_sensitivity`, `advanced_clustering`,
+`unwanted_variation`, `bias_diagnostics`, `merged_models`, `peaks_de`,
+`paired`, `model_overrides`, ...). Opt-in steps stay disabled with explicit
+skip reasons, and without `parameters_file` legacy Excel-based steps are
+skipped with `missing_legacy_parameters` instead of silently requiring the
+workbook (the modern stack computes CPMs from raw counts).
+
+The committed offline example `examples/minimal_project/config.yaml` contains
+minimal config + synthetic samples/counts/model (no Excel, no optional step
+blocks, no network):
+
+```bash
+python bin/rtrans.py validate examples/minimal_project/config.yaml
+python bin/rtrans.py plan --config examples/minimal_project/config.yaml --stdout
+```
+
+Missing-field and unknown-key schema errors list the required contract and
+optional sections directly, and `--json` emits a machine-readable report with
+the `minimal_contract` block. See
+[docs/user_guide.md](docs/user_guide.md),
+[docs/ru/user_guide.md](docs/ru/user_guide.md),
+[docs/configuration_reference.md](docs/configuration_reference.md) and
+[examples/minimal_project/README.md](examples/minimal_project/README.md).
+
 ## Input and design essentials
 
 - `config/config.yaml` is the single control point for the DAG; it is validated
@@ -244,6 +285,8 @@ descriptions are in the generated
 - When `counts.table` or merged sample names are used, `merge_samples_separator`
   controls splitting; a direct sample file always takes precedence over merged
   parts.
+- `parameters_file` is optional legacy Excel input for the legacy `prepare`/`de`
+  steps only; manual/minimal configs do not need it.
 - Opt-in designs require explicit metadata: see `paired:` (fixed subject
   effects), `survival:` (time, unit, event/censor codes), `time_course:`
   (time column/unit), `advanced_clustering:` (distance metric, gene-count grid,

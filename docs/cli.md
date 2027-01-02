@@ -64,12 +64,18 @@ rtrans validate config/config.yaml
 rtrans validate --config config/config.yaml --json
 rtrans validate config/config.yaml --configfile override.yaml
 rtrans validate examples/metadata/paired/config.yaml --organism human --json
+rtrans validate examples/minimal_project/config.yaml --json
 ```
 
 Опции: `[CONFIG]`, `--config FILE`, `--configfile FILE ...`,
 `--organism PROFILE`, `--json` (пробрасывается в `check_config.py --json`,
 stdout — полный validation report). Код возврата `check_config.py`
-сохраняется.
+сохраняется. Validation report (`--json` и текстовый вывод) включает блок
+`minimal_contract` (обязательные ключи и необязательные секции, issue #93);
+ошибки отсутствующих/неизвестных ключей схемы также печатаются в JSON
+(`valid: false`, `error`, `minimal_contract`) и перечисляют минимальный
+контракт. Пример минимального проекта:
+[examples/minimal_project/config.yaml](../examples/minimal_project/config.yaml).
 
 ### `plan`
 

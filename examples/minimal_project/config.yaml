@@ -1,0 +1,44 @@
+# Minimal valid RTrans project (issue #93).
+#
+# Required minimal contract keys:
+#   species, results_dir, samples, counts, models
+# Everything else is optional with safe defaults:
+#   parameters_file (legacy Excel workbook), annotation pins, annotations,
+#   analyses_groups, wgcna_groups, enrichment/gene-set settings, reports and
+#   all opt-in blocks.
+#
+# All sample IDs, gene IDs and counts are synthetic placeholders ("SYN-"/"SYN_")
+# and must be replaced with real data; they are not biological measurements.
+#
+# Paths in this committed example are relative to the repository root so the
+# commands in README.md work from the repository checkout:
+#   python bin/rtrans.py validate examples/minimal_project/config.yaml
+#   python bin/rtrans.py plan --config examples/minimal_project/config.yaml --stdout
+species: human
+results_dir: results/minimal_project
+samples: examples/minimal_project/samples.tsv
+
+# Counts may be declared as a directory (`dir` + `suffix`) or as a single matrix
+# table (`table`). This example uses the single-table form; directory form:
+# counts:
+#   dir: examples/minimal_project/counts
+#   suffix: .tsv
+counts:
+  table: examples/minimal_project/counts.tsv
+
+# Each model requires name + slug. Explicit formula/contrast/reference_levels
+# are optional but recommended for non-trivial designs.
+models:
+  - name: Condition
+    slug: condition
+    formula: "~ Condition"
+    contrast:
+      factor: Condition
+      numerator: treatment
+      denominator: control
+    reference_levels:
+      Condition: control
+
+# Optional convenience: disable non-core/report/opt-in steps. Omit to keep the
+# historical defaults. Opt-in steps are never enabled unless configured.
+preset: minimal

@@ -9,6 +9,8 @@ python bin/gen_config_reference.py
 python bin/gen_config_reference.py --check
 ```
 
+**Schema contract:** Minimal required input contract (issue #93): `species`, `results_dir`, `samples`, `counts` (directory `counts.dir` + `counts.suffix`, or a single `counts.table` matrix) and `models` (non-empty list with `name`/`slug` and optional explicit `formula`/`coefficient`/`contrast`). All other top-level sections are optional with safe defaults: `parameters_file` (legacy Excel), annotation pins, `annotations`/`analyses_groups`/`wgcna_groups`, enrichment/gene-set settings, reports and every opt-in block. See docs/configuration_reference.md, docs/user_guide.md and the committed minimal example project examples/minimal_project/.
+
 ## Top-level keys
 
 | Key | Required | Type | Default |
@@ -22,7 +24,7 @@ python bin/gen_config_reference.py --check
 | `results_dir` | yes | `string` | `"results"` |
 | `log_dir` | no | `string` | `"logs"` |
 | `preset` | no | `string` \| `null` |  |
-| `parameters_file` | no | `string` |  |
+| `parameters_file` | no | `string` \| `null` |  |
 | `samples` | yes | `string` |  |
 | `annotations` | no | `string` \| `null` |  |
 | `wgcna_groups` | no | `string` \| `null` |  |
@@ -85,7 +87,7 @@ Root schema constraints:
 - **Required:** yes
 - **Type:** `string`
 - **Constraints:** minLength: `1`
-- **Description:** Organism name or KEGG code (human/hsa, mouse/mmu, fly/dme, ...)
+- **Description:** Required minimal-contract key: organism name or KEGG code (human/hsa, mouse/mmu, fly/dme, ...). Used to resolve the organism profile unless an explicit `organism` profile/alias overrides it.
 
 ### `organism`
 
@@ -405,6 +407,7 @@ Root schema constraints:
 - **Type:** `string`
 - **Default:** `"results"`
 - **Constraints:** minLength: `1`
+- **Description:** Required minimal-contract key: output directory for results, manifests and analysis_plan.json (relative to the project root or absolute).
 
 ### `log_dir`
 
@@ -418,36 +421,39 @@ Root schema constraints:
 - **Required:** no
 - **Type:** `string` | `null`
 - **Constraints:** enum: `"minimal"`, `"core"`, `"full"`, `null`
-- **Description:** Named step preset expanded from workflow/scripts/step_registry.py (issue #48): "minimal" (legacy prepare/de when applicable + modern_de), "core" (minimal + legacy heatmaps/indetails/kegg_viz/summaries + de_comparison/enrichplot_viz/qc/annotation_coverage/reports/run_manifest) or "full" (all non-opt-in steps, including de_excel/cross_model/ gene_lookup/dashboard/publication and all legacy enrichment/expression- profile flags). Explicit steps.* flags always override the preset; opt-in wgcna/survival/time_course/batch_sensitivity/advanced_clustering steps are never enabled by a preset. Omit or null to keep historical registry defaults (a migration report then lists implicitly default-enabled steps).
+- **Description:** Optional named step preset expanded from workflow/scripts/step_registry.py (issue #48): "minimal" (legacy prepare/de when applicable + modern_de), "core" (minimal + legacy heatmaps/indetails/kegg_viz/summaries + de_comparison/enrichplot_viz/qc/annotation_coverage/reports/run_manifest) or "full" (all non-opt-in steps, including de_excel/cross_model/ gene_lookup/dashboard/publication and all legacy enrichment/expression- profile flags). Explicit steps.* flags always override the preset; opt-in wgcna/survival/time_course/batch_sensitivity/advanced_clustering steps are never enabled by a preset. Omit or null to keep historical registry defaults (a migration report then lists implicitly default-enabled steps).
 
 ### `parameters_file`
 
 - **Required:** no
-- **Type:** `string`
+- **Type:** `string` | `null`
 - **Constraints:** minLength: `1`
-- **Description:** Legacy Excel parameter workbook used by Prepare()
+- **Description:** Optional legacy Excel parameter workbook used by legacy Prepare(). It is NOT part of the minimal contract: omit or set null for a manual/modern project. When it is absent, legacy Excel-based steps (prepare/de/ enrichment/profiles/summaries) are skipped in the analysis plan with the explicit reason code `missing_legacy_parameters`; modern_de computes CPMs directly from raw counts and does not require this workbook.
 
 ### `samples`
 
 - **Required:** yes
 - **Type:** `string`
 - **Constraints:** minLength: `1`
-- **Description:** Sample setup table (TSV)
+- **Description:** Required minimal-contract key: sample metadata TSV whose first column is `Sample names`, with predictors referenced by models and their formula/contrast definitions.
 
 ### `annotations`
 
 - **Required:** no
 - **Type:** `string` | `null`
+- **Description:** Optional gene annotation TSV (legacy/compatibility input).
 
 ### `wgcna_groups`
 
 - **Required:** no
 - **Type:** `string` | `null`
+- **Description:** Optional WGCNA group table; only needed when WGCNA is enabled.
 
 ### `analyses_groups`
 
 - **Required:** no
 - **Type:** `string` | `null`
+- **Description:** Optional analysis-group table used by legacy summaries.
 
 ### `excel_reports`
 
@@ -645,28 +651,30 @@ Root schema constraints:
 
 - **Required:** yes
 - **Type:** `object`
-- **Constraints:** additionalProperties: not allowed; required: `"dir"`, `"suffix"`
+- **Constraints:** additionalProperties: not allowed
+- **Description:** Required minimal-contract key: raw counts input declared either as a directory of per-sample count files (`counts.dir` + `counts.suffix`) or as a single count matrix table (`counts.table`). The two forms are alternatives; when `table` is a non-empty path it takes precedence and `dir`/`suffix` are optional.
 
 #### `counts.dir`
 
-- **Required:** yes
 - **Type:** `string`
+- **Default:** `"counts_data"`
 - **Constraints:** minLength: `1`
+- **Description:** Directory of per-sample raw count files (required with `suffix` when `table` is not set; defaults to `counts_data` when `table` is used and `dir` is omitted).
 
 #### `counts.suffix`
 
-- **Required:** yes
 - **Type:** `string`
+- **Default:** `".txt"`
 - **Constraints:** minLength: `1`
+- **Description:** File suffix of per-sample raw count files (required with `dir` when `table` is not set; defaults to `.txt` when `table` is used and `suffix` is omitted).
 
 #### `counts.table`
 
-- **Required:** no
 - **Type:** `string` | `null`
+- **Description:** Optional single raw count matrix TSV/CSV (first column gene_id, then sample columns matching `samples`). Alternative to `dir` + `suffix`.
 
 #### `counts.fractional_policy`
 
-- **Required:** no
 - **Type:** `string`
 - **Default:** `"reject"`
 - **Constraints:** enum: `"reject"`, `"round"`
@@ -674,7 +682,6 @@ Root schema constraints:
 
 #### `counts.cache`
 
-- **Required:** no
 - **Type:** `string`
 - **Default:** `"auto"`
 - **Constraints:** enum: `"auto"`, `"on"`, `"off"`
@@ -682,7 +689,6 @@ Root schema constraints:
 
 #### `counts.cache_auto_max_bytes`
 
-- **Required:** no
 - **Type:** `integer`
 - **Default:** `1048576`
 - **Constraints:** minimum: `0`
@@ -693,6 +699,7 @@ Root schema constraints:
 - **Required:** yes
 - **Type:** `array`
 - **Constraints:** minItems: `1`
+- **Description:** Required minimal-contract key: non-empty list of model/contrast definitions. Each item requires `name` and `slug`; explicit `formula`, `coefficient`, `contrast` and `reference_levels` are supported and recommended for non-trivial designs.
 - **Array items:** `object`
 
 #### `models[].name`
@@ -863,7 +870,7 @@ Root schema constraints:
 - **Required:** no
 - **Type:** `object`
 - **Constraints:** additionalProperties: not allowed
-- **Description:** Explicit per-step flags. Authoritative over `preset` and registry defaults; unspecified flags follow the selected `preset` (if any) or the canonical historical defaults from workflow/scripts/step_registry.py.
+- **Description:** Optional explicit per-step flags (not part of the minimal contract). Authoritative over `preset` and registry defaults; unspecified flags follow the selected `preset` (if any) or the canonical historical defaults from workflow/scripts/step_registry.py. Opt-in steps default to disabled (`disabled_by_config`/`not_configured` skip reasons).
 
 #### `steps.prepare`
 
@@ -3888,7 +3895,7 @@ Root schema constraints:
 - **Required:** no
 - **Type:** `object`
 - **Constraints:** additionalProperties: allowed
-- **Description:** Hashes written by bin/rtrans-params-to-yaml.py to detect drift between the Excel workbook, YAML configuration and generated TSV files. With merged --configfile overrides, resource-only overrides keep enforcing these hashes while replacement experiment overrides only use a consistency block defined by the override itself (otherwise checks are explicitly waived in the validation report). `model_selection` records `_vs_` auto-selection (selected/excluded predictors); `waived: true` with `reason` explicitly documents a manual waiver.
+- **Description:** Optional hashes written by bin/rtrans-params-to-yaml.py to detect drift between the Excel workbook, YAML configuration and generated TSV files; manual minimal configs do not need a `consistency` block. With merged --configfile overrides, resource-only overrides keep enforcing these hashes while replacement experiment overrides only use a consistency block defined by the override itself (otherwise checks are explicitly waived in the validation report). `model_selection` records `_vs_` auto-selection (selected/excluded predictors); `waived: true` with `reason` explicitly documents a manual waiver.
 
 #### `consistency.converter`
 

@@ -227,6 +227,9 @@ def render_markdown(schema: dict[str, Any]) -> str:
         "python bin/gen_config_reference.py --check\n"
         "```"
     )
+    description = schema.get("description")
+    if description:
+        renderer.paragraph(f"**Schema contract:** {_normalize_text(description)}")
 
     props = schema.get("properties")
     if not isinstance(props, dict):

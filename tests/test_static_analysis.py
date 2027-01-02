@@ -132,6 +132,7 @@ class StaticToolingPolicyTests(unittest.TestCase):
             self.skipTest("ruff is not installed in this environment")
         guarded = [
             "workflow/scripts/env_lock.py",
+            "workflow/scripts/minimal_contract.py",
             "workflow/scripts/step_registry.py",
             "workflow/scripts/rtrans_core/cache.py",
             "workflow/scripts/rtrans_core/__init__.py",

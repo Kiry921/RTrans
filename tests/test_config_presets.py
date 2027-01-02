@@ -32,10 +32,13 @@ ANALYSIS_PLAN_SCRIPT = ROOT / "workflow" / "scripts" / "analysis_plan.py"
 
 
 def base_cfg(organism="human", species="human", **extra):
+    # Legacy-organism plans historically include prepare/de; provide the
+    # optional legacy parameters_file so those defaults stay enabled.
     cfg = {
         "species": species,
         "organism": organism,
         "results_dir": "results",
+        "parameters_file": "examples/RTrans.parameters.xlsx",
         "models": [{"name": "M1", "slug": "m1"}],
     }
     cfg.update(extra)

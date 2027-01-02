@@ -25,6 +25,7 @@ def base_cfg(**extra):
         "species": "human",
         "organism": "human",
         "results_dir": "results",
+        "parameters_file": "examples/RTrans.parameters.xlsx",
         "models": [{"name": "M1", "slug": "m1"}],
     }
     cfg.update(extra)

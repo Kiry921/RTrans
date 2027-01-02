@@ -294,15 +294,61 @@ counts-колонок/файлов и конфликтующие флаги да
   таблице образцов (общий кэш counts или `counts.cache: "off"`, см. issue #10;
   с современным кэшем аннотаций); правило `wgcna_all`
   включено в `all` при `steps.wgcna: true` и заданном `wgcna_groups`;
-- `parameters_file` — Excel-книга исходного формата: на время гибридной
-  миграции `Prepare()` читает из неё расширенные и кастомные листы;
+- `parameters_file` — необязательная Excel-книга исходного формата (legacy):
+  на время гибридной миграции `Prepare()` читает из неё расширенные и
+  кастомные листы; для минимального контракта не требуется;
 - `resources` — потоки/память по умолчанию.
+
+### Минимальный контракт проекта (issue #93)
+
+Канонический минимальный проект требует только пять ключей верхнего уровня:
+
+- `species` — организм (`human`/`hsa`, `mouse`/`mmu`, ...); необязательный
+  `organism` (профиль/алиас) разрешается из него или переопределяет его;
+- `results_dir` — каталог результатов и `analysis_plan.json`;
+- `samples` — таблица образцов TSV с первым столбцом `Sample names`;
+- `counts` — каталог (`counts.dir` + `counts.suffix`) **или** одна матрица
+  (`counts.table`, первый столбец `gene_id`); это альтернативные формы;
+- `models` — непустой список; у элемента обязательны `name` и `slug`, можно
+  явно задать `formula`, `coefficient`, `contrast` и `reference_levels`.
+
+Все остальные секции необязательны и имеют безопасные значения по умолчанию:
+`parameters_file` (legacy Excel), пины аннотаций (`organism.pins`,
+`annotation_tsv_sha256`), `annotations`, `analyses_groups`, `wgcna_groups`,
+настройки обогащения/генных наборов (`modern_de`, `wikipathways`,
+`enrichment_summary`, `gene_families`, `gene_panels`, ...), отчёты (`reports`,
+`reporting`, `dashboard`, `overview`, `publication`, `de_excel`,
+`run_manifest`), `steps`/`preset` и все opt-in блоки (`wgcna`, `survival`,
+`time_course`, `batch_sensitivity`, `advanced_clustering`,
+`unwanted_variation`, `bias_diagnostics`, `merged_models`, `peaks_de`,
+`paired`, `model_overrides`, ...). Opt-in шаги остаются выключенными с явными
+кодами причин пропуска. Без `parameters_file` legacy Excel-шаги (`prepare`,
+`de`, legacy enrichment/profiles/summaries) пропускаются с явным кодом
+`missing_legacy_parameters`, а `modern_de` считает CPM из raw counts и не
+требует книгу Excel.
+
+В репозитории есть самостоятельный синтетический пример
+[examples/minimal_project/config.yaml](../../examples/minimal_project/config.yaml)
+без Excel-книги, opt-in блоков и сетевых загрузок:
+
+```bash
+python bin/rtrans.py validate examples/minimal_project/config.yaml
+python bin/rtrans.py validate examples/minimal_project/config.yaml --json
+python bin/rtrans.py plan --config examples/minimal_project/config.yaml --stdout
+```
+
+Ошибки отсутствующих/неизвестных ключей схемы и валидации перечисляют
+минимальный контракт и необязательные секции; `--json` содержит
+машиночитаемый блок `minimal_contract`. Для своего проекта скопируйте пример,
+замените синтетические данные и поправьте пути относительно корня проекта
+(см. [examples/minimal_project/README.md](../../examples/minimal_project/README.md)).
 
 ### Пресеты конфигурации (`preset: minimal|core|full`) и единый CLI
 
 Вместо перечисления всех флагов `steps.*` в `config/config.yaml` можно задать
 `preset: minimal`, `preset: core` или `preset: full` (issue #48): `minimal` —
-базовый анализ (`modern_de` и применимые legacy `prepare`/`de`), `core` —
+базовый анализ (`modern_de`; применимые legacy `prepare`/`de` только при
+заданном `parameters_file`, иначе пропуск с `missing_legacy_parameters`), `core` —
 `minimal` + legacy heatmaps/inDetails/kegg_viz/summaries, `de_comparison`,
 `enrichplot_viz`, `qc`, `annotation_coverage`, `reports`, `run_manifest`,
 `full` — все не-opt-in шаги (включая `de_excel`, `cross_model`,
@@ -444,8 +490,9 @@ Markdown-обзор того же плана; см. раздел CLI выше и
   входы legacy-организмов — `CPMs.tsv`/`Startup.Data.rds`, остальных —
   аннотация + raw counts по `samples`;
 - коды причин пропуска: `not_applicable_for_organism`, `disabled_by_config`,
-  `missing_prerequisite`, `not_required` (ресурсные правила, не нужные
-  включённым шагам).
+  `missing_prerequisite`, `not_configured` (opt-in без своего блока),
+  `missing_legacy_parameters` (legacy Excel-шаг без `parameters_file`),
+  `not_required` (ресурсные правила, не нужные включённым шагам).
 
 Пересоздать `config/` из другой книги параметров:
 

@@ -95,6 +95,7 @@ def check_static() -> dict:
 
     config_paths = [ROOT / "config" / "config.yaml"]
     config_paths.extend(sorted(ROOT.glob("examples/metadata/*/config.yaml")))
+    config_paths.extend(sorted(ROOT.glob("examples/*/config.yaml")))
     for config_path in config_paths:
         rel = config_path.relative_to(ROOT).as_posix()
         if rel not in parsed:
