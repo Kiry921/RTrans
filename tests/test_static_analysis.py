@@ -202,6 +202,7 @@ class StaticToolingPolicyTests(unittest.TestCase):
             "workflow/scripts/rtrans_cli/common.py",
             "workflow/scripts/rtrans_cli/dispatch.py",
             "workflow/scripts/rtrans_cli/plan.py",
+            "workflow/scripts/rtrans_cli/plan_summary.py",
             "workflow/scripts/rtrans_cli/report.py",
             "workflow/scripts/rtrans_cli/run.py",
             "workflow/scripts/rtrans_cli/status.py",

@@ -30,7 +30,8 @@ workflow/scripts/                 step CLIs, R helpers, Python modules, rtrans_c
 workflow/scripts/rtrans_core/     reusable Python core: hashing/IO/paths/tables/
                                   metadata/numbers/text/time/lock_parse/env_lock/cache
                                   + cache_adapter (shared cache CLI view) + annotation_bundle (#30/#37/#57)
-workflow/scripts/rtrans_cli/      decomposed rtrans CLI commands (validate/plan/run/status/report/cache) (#57)
+workflow/scripts/rtrans_cli/      decomposed rtrans CLI commands (validate/plan/run/status/report/cache) (#57);
+                                  plan_summary.py renders read-only pre-run Markdown (#97)
 workflow/scripts/*_lib/           decomposed library packages for compare_runs/publication/
                                   de_excel/power_analysis with compatibility shims (#57)
 workflow/scripts/step_registry.py single source of truth for steps, flags, defaults,
@@ -339,6 +340,7 @@ developers:
 | Layer | Components | Notes |
 | --- | --- | --- |
 | Configuration | `bin/rtrans-params-to-yaml.py`, `workflow/scripts/analysis_plan.py`, `config_validation.py`, `workflow/schemas/config.schema.yaml`, `workflow/organisms.yaml` | Excel→YAML converter; consistency hashes; plan; strict schema |
+| Plan review (#97) | `workflow/scripts/rtrans_cli/plan.py`, `workflow/scripts/rtrans_cli/plan_summary.py`, `analysis_plan.py` | `rtrans plan --summary` / `--format summary|json|yaml`: deterministic read-only Markdown/YAML views over the resolved analysis plan (organism, models, inputs, step table with skip codes/details, DE features/gene sets, large-dataset/model-override warnings, expected outputs, next commands); default JSON contract unchanged; no plan file written unless `--out` is explicit |
 | Annotation | `annotation_resources` rules/scripts, `workflow/scripts/annotation_coverage.R`, custom sets/ID mappings, gene-to-GO adapter (`go_annotation`/`GO.custom`, #83), `bin/rtrans-annotation-bundle.py` | cache under `resources/annotation_cache/<code>/`; explicit release/URL/checksum pins + per-collection provenance; checksummed offline bundle export/import (#37) |
 | Legacy steps | `prepare`, `de`, `enrichment`, `heatmaps`, `indetails`, `kegg_viz`, `profile`, `summaries` | only legacy organisms; scratch under hidden `results/.legacy/`, canonical links/copies |
 | Modern DE | `modern_de_design` → `modern_de_de` → `modern_de_genesets`/`modern_de_plots` → `modern_de`; monolithic `step_modern_de.R` kept compatible | DESeq2+apeglm/MLE, limma-voom/trend, edgeR QL F-test (`edger_ql`, #73), fgsea/GSVA/ssGSEA, plots; opt-in correlation-aware `camera`/`fry`/`roast` and ORA-like `kegga`/`goana` (#77, one shared TMM DGEList, separate tables/settings, explicit size/applicability/singular-design skips); per-stage manifests/state; transactional staging commits (#63); MSigDB species resolver/cache keys (#65) |
@@ -355,7 +357,7 @@ developers:
 ## Migration journal summary
 
 The full chronological record with evidence, measurements and server logs is in
-[docs/architecture.md](architecture.md) (Russian; sections 1–47). A concise map
+[docs/architecture.md](architecture.md) (Russian; sections 1–51). A concise map
 of issues and outcomes:
 
 | Issue | Outcome | Details in journal |
@@ -403,6 +405,7 @@ of issues and outcomes:
 | #83 | George-compatible gene-to-GO annotation/term-description adapter (`format: go_annotation` / `GO.custom`) normalized to cached TERM2GENE/TERM2NAME with source hashes, row-level parser counts and declared inputs | `docs/annotation_reproducibility.md`, `tests/test_go_custom.py`, `tests/test_go_custom.R` |
 | #85 | Opt-in multiple named custom GO/gene-set profiles + cross-model enrichment summary TSVs/workbook; deterministic p-value weighted sorted/clustered profiles, explicit empty/unmatched/descriptive/direction-conflict statuses and collection/source/ID-mapping provenance | `docs/enrichment_summary.md`, `tests/test_enrichment_summary.py`, `tests/test_enrichment_summary.R` |
 | #89 | Opt-in standalone peak-level DE mode (`peaks_de:` config + `steps.peaks_de`, default disabled): peak abundance table/ID/coordinate parsing and GTF mapping (promoter/gene-body/strand rules, chromosome normalization/mismatch reporting, nested/antisense/overlap/multi-mapping/unmapped reporting), peak-level DE via R/Bioconductor (limma-voom, edgeR QL, optional DESeq2 on integer counts) or explicit local two-group Welch engine, deterministic multiple-peaks-per-gene aggregation (`most_significant`, `max_abs_logfc`, `average_logfc`) with up/down summaries, `by_peaks`/`by_genes` enrichment input tables with count/direction consistency, isolated `results/peaks_de/` manifests/hashes and plan/overview/run_manifest/check_results integration | `docs/peaks_de.md`, `workflow/scripts/peaks_de.py`, `workflow/scripts/step_peaks_de_de.R`, `workflow/rules/peaks_de.smk`, `tests/test_peaks_de.py`, `tests/test_peaks_de.R` |
+| #97 | `rtrans plan --summary` (and `--format summary|json|yaml`): deterministic read-only human-readable pre-run review rendered from the resolved analysis plan (organism/profile, input mode, inputs/dataset metrics, models/contrasts, modern_de features/gene sets, large-dataset policy, model_overrides provenance/warnings, full step table with skip codes/details, expected reports/workbooks/index/manifests, suggested verify/dry-run/run commands); default JSON plan contract unchanged; read-only unless `--out` is explicit | `docs/cli.md`, `docs/user_guide.md`, `docs/ru/user_guide.md`, `workflow/scripts/rtrans_cli/plan_summary.py`, `tests/test_plan_summary.py` |
 | #90 | Opt-in `large_dataset:` reporting policy: deterministic `auto/always/never` activation from measured samples/genes/input bytes, fixed policy table, seeded CPM/sample display downsampling, bounded de_excel/dashboard/overview/profile artifacts, explicit manifest/run_manifest/overview/Excel records with seed/original/shown/omitted/reason, unchanged canonical DE/enrichment/statistical tables, check_results manifest validation | `docs/large_dataset.md`, `workflow/scripts/large_dataset.py`, `tests/test_large_dataset.py` |
 
 Where a journal entry is not present in `docs/architecture.md`, the issue

@@ -202,7 +202,9 @@ next to `config.yaml` (not tracked in VCS, issue #38). Skip reason codes are
 `not_applicable_for_organism`, `disabled_by_config`, `missing_prerequisite`,
 `not_configured` (opt-in steps without their config block) and `not_required`.
 The plan is used by Snakemake targets, `bin/check_results.py --config`,
-Quarto report parameters and `workflow/scripts/run_manifest.py`.
+Quarto report parameters and `workflow/scripts/run_manifest.py`. For pre-run
+review use `rtrans plan --summary` (read-only Markdown view of the same plan;
+see the CLI section below and [CLI reference](cli.md)).
 
 ### Unified `rtrans` CLI
 
@@ -214,6 +216,7 @@ quick-start commands above working unchanged.
 
 ```bash
 python bin/rtrans.py validate config/config.yaml
+python bin/rtrans.py plan --config config/config.yaml --summary
 python bin/rtrans.py plan --config config/config.yaml --stdout
 python bin/rtrans.py run --dry-run --cores 1
 python bin/rtrans.py status --results results --json
@@ -228,6 +231,44 @@ validation/check failure, `2` incompatible runs in `compare` and `127` missing
 Snakemake. Full options and JSON contracts are documented in
 [CLI reference](cli.md); cache lifecycle `list`/`info`/`prune` remains in
 `python bin/rtrans-cache.py` (see [cache management](cache_management.md)).
+
+#### Human-readable pre-run summary (`rtrans plan --summary`, issue #97)
+
+`python bin/rtrans.py plan --config config/config.yaml --summary` (alias
+`--format summary`) renders a deterministic, read-only Markdown overview of the
+same resolved analysis plan for terminal review or pasting into an issue/run
+log. It is a pure view over the `analysis_plan.py` output — no planning logic is
+duplicated and no plan/results file is written unless `--out PATH` is given
+explicitly (`--summary --out review.md` saves the exact stdout text). `--format
+json` keeps the default full `analysis_plan.json` contract (file + stdout),
+`--format yaml` prints/saves the plan as YAML without writing the default JSON
+file; `--stdout`/`--out`/`--json` semantics remain unchanged for JSON.
+
+The summary includes: resolved organism/profile and input mode (including
+detected feature classes/annotation status), input paths and counts config,
+dataset/sample counts, models with name/formula/coefficient/contrast/reference
+levels/correlation, active `modern_de` features/methods and gene sets, the
+large-dataset policy state/triggered thresholds/caps, `model_overrides`
+provenance/effective changes/warnings, a full step table (`enabled`,
+`disabled`, `opt-in (not configured)`) with flag source and explicit reason
+code/details (skipped steps are never omitted), warnings (profile, migration,
+input mode, large dataset, overrides), expected reports/HTML entry points,
+workbooks, top-level/model manifests, resources and run manifest, and suggested
+next commands.
+
+Recommended pre-run checklist:
+
+```bash
+python bin/rtrans.py validate config/config.yaml
+python bin/rtrans.py plan --config config/config.yaml --summary
+python bin/rtrans.py run --dry-run --cores 1 --config config/config.yaml
+python bin/rtrans.py run --cores N --config config/config.yaml
+```
+
+Review the summary and dry-run DAG before launching production runs; for
+opt-in steps without a config block the summary shows `not_configured` with the
+required config keys, and disabled steps show `disabled_by_config` with the
+exact flag/source.
 
 ## 3. Inputs and metadata
 

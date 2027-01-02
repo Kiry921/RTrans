@@ -3549,3 +3549,42 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   доступен). Ограничения: описательные профили, ORA зависит от DE-списка/
   universe/аннотации, иерархия GO не распространяется, FDR не пулится между
   моделями/наборами; кастомные аннотации остаются experimental.
+
+## 51. P2 issue #97: читаемая сводка плана (`rtrans plan --summary`)
+
+- **Контракт CLI.** `rtrans plan --summary` (и `--format summary|json|yaml`)
+  добавлен в `workflow/scripts/rtrans_cli/plan.py`; рендер вынесен в
+  `workflow/scripts/rtrans_cli/plan_summary.py`. Это pure read-only view над
+  готовым `analysis_plan.json` из `workflow/scripts/analysis_plan.py` — логика
+  планирования не дублируется, `build_analysis_plan`/план используются как
+  есть. `--summary` сам по себе не пишет `analysis_plan.json`/другие файлы;
+  `--summary --out PATH` сохраняет тот же текст (как и `--format yaml --out`).
+  Прежний контракт JSON (`--json`, `--stdout`, `--out`, путь по умолчанию)
+  не изменён; `--format json` эквивалентен поведению по умолчанию; `--format
+  yaml` печатает/сохраняет YAML без записи JSON-файла. Недопустимый формат —
+  ошибка CLI (код `1`); `--json` несовместим с summary/yaml.
+- **Содержимое сводки.** Детерминированный Markdown (без времени/случайных
+  путей, кроме переданных пользователем аргументов в подсказках команд):
+  организм/профиль и `profile_source`, `input_mode` (mode/source, feature-
+  классы, статус аннотации), входные пути и counts-настройки, метрики датасета
+  (число образцов/генов/файлов/байт из плана), модели (name/formula/
+  coefficient/contrast/reference_levels/paired/correlation), активные
+  `modern_de` features/методы и gene sets, политика `large_dataset`
+  (configured/mode/active/reason_code/reason/пороги/триггеры/caps),
+  `model_overrides` (changed_keys с effective-значениями, override/provenance
+  sha256, предупреждения), предупреждения (профиль, migration, input mode,
+  large dataset, overrides), полная таблица шагов со статусами `enabled`/
+  `disabled`/`opt-in (not configured)`, флагом/источником и явными кодами/
+  деталями причин пропуска (пропущенные шаги не опускаются), ожидаемые
+  отчёты/HTML-точки входа/книги Excel/top-level и модельные манифесты/
+  ресурсы/run manifest, а также рекомендуемые команды (`rtrans validate`,
+  `rtrans run --dry-run`, `rtrans run`, полный JSON-план).
+- **Тесты/документация.** `tests/test_plan_summary.py` (minimal/default/opt-in
+  конфигурации с блоками peaks/UVF/clustering/survival/time_course/batch/
+  merged, отключённые шаги, `model_overrides`/input mode/`large_dataset`,
+  детерминизм и repeatability, read-only/no plan file changes, `--out`,
+  `--format summary|json|yaml`, `--help`, ошибки формата/конфликтов,
+  неизменность JSON-контракта); обновлены `README.md`, `docs/cli.md`,
+  `docs/user_guide.md`, `docs/ru/user_guide.md`,
+  `docs/developer_architecture.md`; `plan_summary.py` добавлен в mypy и
+  ruff-format allowlist/CI.

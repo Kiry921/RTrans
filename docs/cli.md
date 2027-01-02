@@ -78,13 +78,16 @@ organism-aware `analysis_plan.json`.
 
 ```bash
 rtrans plan --config config/config.yaml
+rtrans plan --config config/config.yaml --summary
+rtrans plan --config config/config.yaml --summary --out review.md
+rtrans plan --config config/config.yaml --format yaml --out plan.yaml
 rtrans plan --root . --config config/config.yaml --out /tmp/plan.json
 rtrans plan --config config/config.yaml --json --out /tmp/plan.json
 rtrans plan --config config/config.yaml --stdout
 rtrans plan --config config/config.yaml --organism arabidopsis --stdout
 ```
 
-- по умолчанию пишется `<root>/<results_dir>/analysis_plan.json` (как у
+- по умолчанию (JSON) пишется `<root>/<results_dir>/analysis_plan.json` (как у
   `analysis_plan.py --root ... --config ...`);
 - `--out PATH` — явный путь; `--out -` или `--stdout` — вывести JSON плана в
   stdout без записи файла;
@@ -94,7 +97,38 @@ rtrans plan --config config/config.yaml --organism arabidopsis --stdout
 - `--root DIR` — корень проекта для профилей/относительного `results_dir`
   (по умолчанию корень репозитория);
 - для вычисления пути по умолчанию при `--json` учитываются `--configfile` и
-  `--organism`.
+  `--organism`;
+- `--summary` (issue #97) — детерминированный человекочитаемый Markdown-обзор
+  разрешённого плана (`analysis_plan.py`) для проверки перед запуском или
+  вставки в issue/лог. Pure read-only view: логика планирования не
+  дублируется, `analysis_plan.json`/другие файлы **не** пишутся, если явно не
+  задан `--out PATH` (тогда туда сохраняется тот же текст, что выводится в
+  stdout). Содержит: организм/профиль и источник, input mode (mode/source,
+  feature-классы, статус аннотации), входные пути и counts-настройки, число
+  образцов/генов, модели (name/formula/coefficient/contrast/reference levels/
+  paired/correlation), активные `modern_de` features/методы и gene sets,
+  состояние `large_dataset` (режим/порог/триггеры/caps), `model_overrides`
+  (changed keys/effective values/sha256/warnings), полную таблицу шагов
+  (`enabled`, `disabled`, `opt-in (not configured)`) с флагом/источником и
+  явными кодами/деталями причин пропуска, предупреждения, ожидаемые отчёты/
+  HTML-точки входа/книги/манифесты/ресурсы/run manifest и рекомендуемые
+  следующие команды. `--summary` работает и для minimal/default/opt-in/
+  отключённых конфигураций; пропущенные шаги не опускаются;
+- `--format summary|json|yaml` — выбор формата: `summary` эквивалентен
+  `--summary`, `json` — прежний контракт полного JSON-плана (по умолчанию),
+  `yaml` — план в YAML (read-only: stdout, либо файл при `--out PATH`, без
+  записи JSON-файла по умолчанию). Недопустимый формат — ошибка CLI (код `1`);
+  `--summary`/`--format summary|yaml` нельзя комбинировать с `--json`
+  (ошибка), `--stdout` и `--out FILE` по-прежнему взаимоисключающие.
+
+Рекомендуемая последовательность перед запуском:
+
+```bash
+rtrans validate --config config/config.yaml
+rtrans plan --config config/config.yaml --summary
+rtrans run --dry-run --cores 1 --config config/config.yaml
+rtrans run --cores N --config config/config.yaml
+```
 
 ### `run`
 
@@ -262,3 +296,8 @@ issue #43). Копируйте нужный каталог вручную (ил�
 counts+кэш+run/active, повреждённые файлы), `report`
 (results/run/all/JSON/skip/configfile override), `cache`
 (list/info/checksum/read-only/ошибки), обратную совместимость `compare`.
+`tests/test_plan_summary.py` покрывает `plan --summary`/`--format
+summary|json|yaml`: minimal/default/opt-in/disabled конфигурации, явные skip
+reasons, `model_overrides`/input mode/`large_dataset`, детерминизм и
+read-only поведение (файл плана не меняется), `--out`, `--help` и ошибки
+формата/конфликтов, неизменность JSON-контракта.

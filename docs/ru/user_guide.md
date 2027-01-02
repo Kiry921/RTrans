@@ -276,6 +276,7 @@ profiles). Приоритет: явный `steps.*` > `preset` > историч�
 
 ```bash
 python bin/rtrans.py validate config/config.yaml
+python bin/rtrans.py plan --config config/config.yaml --summary
 python bin/rtrans.py plan --config config/config.yaml --stdout
 python bin/rtrans.py status --results results --json
 python bin/rtrans.py report all --results results --config config/config.yaml
@@ -285,6 +286,45 @@ python bin/rtrans.py compare RUN_A RUN_B --out-dir compare_out
 Подробности опций и JSON-контрактов — в [cli.md](../cli.md); прежние прямые
 команды (`bin/check_config.py`, `snakemake`, `bin/check_results.py` и т. д.)
 остаются рабочими.
+
+#### Читаемая сводка плана перед запуском (`rtrans plan --summary`, issue #97)
+
+`python bin/rtrans.py plan --config config/config.yaml --summary` (синоним
+`--format summary`) выводит детерминированный read-only Markdown-обзор того же
+разрешённого плана анализа для проверки в терминале или вставки в issue/лог
+запуска. Это чистое представление результата `analysis_plan.py` — логика
+планирования не дублируется; файл `analysis_plan.json` и другие файлы не
+пишутся, если явно не задан `--out PATH` (`--summary --out review.md`
+сохраняет ровно тот же текст, что выводится в stdout). `--format json`
+сохраняет прежний контракт полного JSON-плана (файл + stdout), `--format yaml`
+печатает/сохраняет план в YAML без записи JSON-файла по умолчанию; семантика
+`--stdout`/`--out`/`--json` для JSON не меняется.
+
+Сводка включает: разрешённый организм/профиль и input mode (классы
+feature ID, статус аннотации), пути входов и настройки counts, число образцов
+и генов, модели (имя/формула/коэффициент/контраст/reference levels/корреляция),
+активные `modern_de` features/методы и gene sets, состояние политики
+`large_dataset` (пороги/срабатывания/ограничения), provenance/изменения/
+предупреждения `model_overrides`, полную таблицу шагов (`enabled`,
+`disabled`, `opt-in (not configured)`) с источником флага и явными кодами/
+деталями причин пропуска (пропущенные шаги не скрываются), предупреждения
+(профиль, migration, input mode, large dataset, overrides), ожидаемые отчёты/
+HTML-точки входа, книги Excel, top-level/модельные манифесты, ресурсы и
+run manifest, а также рекомендуемые следующие команды.
+
+Рекомендуемая последовательность перед запуском:
+
+```bash
+python bin/rtrans.py validate config/config.yaml
+python bin/rtrans.py plan --config config/config.yaml --summary
+python bin/rtrans.py run --dry-run --cores 1 --config config/config.yaml
+python bin/rtrans.py run --cores N --config config/config.yaml
+```
+
+Проверьте сводку и dry-run DAG перед производственным запуском; для opt-in
+шагов без конфигурационного блока сводка показывает `not_configured` с
+требуемыми ключами, а отключённые шаги — `disabled_by_config` с точным
+флагом/источником.
 
 ### Единый organism-aware план анализа (`analysis_plan.json`)
 
@@ -339,6 +379,9 @@ python bin/rtrans.py compare RUN_A RUN_B --out-dir compare_out
 `results_dir`), `resources` (`organism_profiles`, `annotation` с версией/
 содержимым `annotation.manifest.json` и ожидаемыми источниками профиля,
 `wikipathways` с метаданными GMT, `consistency` из конфигурации).
+
+Для проверки перед запуском используйте `rtrans plan --summary` (read-only
+Markdown-обзор того же плана; см. раздел CLI выше и [cli.md](../cli.md)).
 
 Правила разрешения шагов:
 

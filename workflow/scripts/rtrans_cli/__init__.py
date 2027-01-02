@@ -11,6 +11,7 @@ __all__ = [
     "common",
     "dispatch",
     "plan",
+    "plan_summary",
     "report",
     "run",
     "status",

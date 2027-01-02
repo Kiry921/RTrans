@@ -242,13 +242,20 @@ inspection are available through `python bin/rtrans.py <command>` (on POSIX:
 `cache`, `compare`. Wrappers invoke the existing scripts/Snakemake rather than
 duplicating logic and support `--json`, config/profile overrides and safe
 Snakemake pass-through; exit codes are 0 success, 1 validation/check failure,
-2 incompatible runs in `compare`, 127 missing Snakemake. See
+2 incompatible runs in `compare`, 127 missing Snakemake. `rtrans plan --summary`
+prints a deterministic read-only pre-run review of the resolved plan (organism,
+models, inputs, step table with skip reasons, DE features/gene sets, large
+dataset/model-override warnings, expected outputs and next commands) without
+writing the plan file; `--format summary|json|yaml` selects the output format
+(default JSON contract unchanged). Recommended pre-run sequence: `rtrans plan
+--summary`, `rtrans run --dry-run --cores 1`, then `rtrans run --cores N`. See
 [docs/cli.md](docs/cli.md) for commands and JSON contracts; cache lifecycle
 pruning (`list`/`info`/`prune`) is provided by
 `python bin/rtrans-cache.py` (see [docs/cache_management.md](docs/cache_management.md)).
 
 ```bash
 python bin/rtrans.py validate config/config.yaml
+python bin/rtrans.py plan --config config/config.yaml --summary
 python bin/rtrans.py plan --config config/config.yaml --stdout
 python bin/rtrans.py run --dry-run --cores 1
 python bin/rtrans.py status --results results --json
