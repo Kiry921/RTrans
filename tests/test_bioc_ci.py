@@ -89,6 +89,33 @@ class BiocCiWiringTests(unittest.TestCase):
         r_test = (ROOT / "tests" / "test_modern_de.R").read_text(encoding="utf-8")
         self.assertIn("step_modern_de.R", r_test)
 
+    def test_all_r_test_scripts_are_wired_into_ci(self):
+        ci = yaml.safe_load(
+            (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        )
+        all_runs = "\n".join(
+            str(step.get("run", ""))
+            for job in ci["jobs"].values()
+            for step in job.get("steps", [])
+        )
+        r_tests = sorted(p.name for p in (ROOT / "tests").glob("test_*.R"))
+        self.assertTrue(r_tests)
+        for name in r_tests:
+            self.assertIn(f"tests/{name}", all_runs, name)
+
+        r_tests_runs = "\n".join(
+            str(step.get("run", "")) for step in ci["jobs"]["r-tests"]["steps"]
+        )
+        self.assertIn("Rscript tests/test_modern_de_correlation.R", r_tests_runs)
+
+        bioc_runs = "\n".join(
+            str(step.get("run", ""))
+            for step in ci["jobs"]["bioc-integration"]["steps"]
+        )
+        # r-tests intentionally has no Bioconductor packages; the successful
+        # limma/edgeR/DESeq2 peaks_de branch must run in the Bioc job.
+        self.assertIn("Rscript tests/test_peaks_de.R", bioc_runs)
+
     def test_pinned_bioc_environment_file(self):
         env_path = ROOT / "workflow" / "envs" / "rtrans-bioc-ci.yaml"
         env = yaml.safe_load(env_path.read_text(encoding="utf-8"))

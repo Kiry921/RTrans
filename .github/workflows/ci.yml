@@ -190,6 +190,8 @@ jobs:
         run: Rscript tests/test_mirna_mode.R
       - name: R modern_de stage tests
         run: Rscript tests/test_modern_de_stages.R
+      - name: R correlation main-test mode tests
+        run: Rscript tests/test_modern_de_correlation.R
       - name: R correlation-aware gene-set tests
         run: Rscript tests/test_correlation_genesets.R
       - name: R paired/repeated-measures design tests
@@ -273,6 +275,9 @@ jobs:
       - name: R correlation-aware Bioconductor gene-set tests
         shell: bash -el {0}
         run: Rscript tests/test_correlation_genesets_bioc.R
+      - name: R peaks_de Bioconductor engine tests
+        shell: bash -el {0}
+        run: Rscript tests/test_peaks_de.R
       - name: Bioconductor integration and numerical regression tests
         shell: bash -el {0}
         run: |

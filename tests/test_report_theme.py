@@ -75,6 +75,11 @@ class ReportThemeTests(unittest.TestCase):
             self.assertTrue(en["messages"][key].strip(), key)
             self.assertTrue(ru["messages"][key].strip(), key)
             self.assertIsNone(CYR.search(en["messages"][key]), key)
+            # Guard against ASCII '?' corruption of punctuation and translations.
+            self.assertNotIn("?", en["messages"][key], key)
+            self.assertNotIn("?", ru["messages"][key], key)
+            if key != "report.theme.slug":
+                self.assertIsNotNone(CYR.search(ru["messages"][key]), key)
         versions = i18n.validate_catalogs()
         self.assertEqual(versions["en"], versions["ru"])
 
