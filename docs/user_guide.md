@@ -56,18 +56,18 @@ repository ships an example already converted from
 tables (`config/samples.tsv`, `config/params.tsv`, `config/annotations.tsv`,
 `config/analyses_groups.tsv`).
 
-### Quick start with `rtrans init` (issue #94)
+### Golden path with `rtrans` commands (`init` -> `validate` -> `doctor` -> `plan --summary` -> `run`)
 
-For a new minimal project, scaffold the layout instead of assembling files by
-hand:
+For a new minimal project, scaffold the layout and use the `rtrans` commands as
+the primary path (issues #94/#96/#97/#98):
 
 ```bash
-rtrans init my_study                         # interactive prompts on a TTY
-rtrans init my_study --non-interactive       # deterministic flags/defaults
+rtrans init my_study --non-interactive       # interactive prompts on a TTY without this flag
 rtrans validate my_study/config.yaml
-rtrans plan --config my_study/config.yaml
-rtrans run --dry-run --cores 1 --configfile my_study/config.yaml
-rtrans run --cores 4 --configfile my_study/config.yaml
+rtrans doctor my_study/config.yaml
+rtrans plan --config my_study/config.yaml --summary
+rtrans run --dry-run --project my_study --cores 1   # DAG validation only; no jobs
+rtrans run --project my_study --cores 4             # default target `all`
 ```
 
 `rtrans init <project-dir>` writes `config.yaml`, `samples.tsv`, placeholder
@@ -89,8 +89,8 @@ include `--organism`/`--species`, `--counts-dir`/`--counts-table` (and
 `--contrast FACTOR:NUMERATOR:DENOMINATOR` (or the
 `--contrast-factor`/`--contrast-numerator`/`--contrast-denominator` flags).
 Paths in the generated `config.yaml` are absolute so validate/plan/run work
-from the RTrans checkout and from any working directory; run the printed
-commands from the RTrans checkout root (or use `python bin/rtrans.py`).
+from the RTrans checkout and from any working directory; run the commands from
+the RTrans checkout root (or use `python bin/rtrans.py`).
 Existing non-empty files are never overwritten without `--force` or an
 interactive confirmation; existing directories with unrelated files are
 handled without touching those files. Invalid organism profiles, bad
@@ -100,6 +100,22 @@ import (issue #95) are described below. Placeholder counts are explicitly
 synthetic (not biological data) and must be
 replaced before a real run. Everyday use goes through `rtrans`; Snakemake is
 only needed for advanced/custom target selection or overrides.
+
+`rtrans run` is the primary user-facing run entrypoint (issue #98). Without an
+explicit target it runs the safe default `all`; `--project DIR` accepts an
+`rtrans init` project (`DIR/config.yaml`) or an RTrans project copy
+(`DIR/config/config.yaml`), equivalent to passing that config via
+`--configfile`. Before execution it prints a concise resolved context
+(organism/profile, input mode, models/steps summary, warnings, selected
+target, cores and output locations); `--dry-run`/`-n` validates the DAG only
+and clearly states that no jobs were executed. It never prompts interactively
+(CI-safe; `--yes`/`--no-confirm` are accepted for scripts), and on failure it
+points to logs/manifests and suggests `rtrans status`/`rtrans report`.
+`--cores`, `--configfile`, `--profile`, `--organism`, raw Snakemake options
+(`--snakemake-arg TOKEN` or after `--`) and explicit targets remain supported
+for advanced/custom use; see `rtrans run --help` and [CLI reference](cli.md).
+Snakemake is only the underlying engine for advanced/custom targets or direct
+overrides.
 
 ### Optional Excel template and importer (issue #95)
 
@@ -345,10 +361,16 @@ wrapper, `python bin/rtrans.py <command>` (POSIX launcher: `bin/rtrans
 <command>`). It delegates to the existing scripts/Snakemake and keeps the
 quick-start commands above working unchanged.
 
-Recommended preflight sequence: `validate -> doctor -> plan -> run --dry-run`.
+Recommended golden path: `init -> validate -> doctor -> plan --summary ->
+run --dry-run -> run`.
 
 ```bash
 python bin/rtrans.py init my_study --non-interactive
+python bin/rtrans.py validate my_study/config.yaml
+python bin/rtrans.py doctor my_study/config.yaml --json
+python bin/rtrans.py plan --config my_study/config.yaml --summary
+python bin/rtrans.py run --dry-run --project my_study --cores 1
+python bin/rtrans.py run --project my_study --cores 4
 python bin/rtrans.py validate config/config.yaml
 python bin/rtrans.py plan --config config/config.yaml --summary
 python bin/rtrans.py doctor --config config/config.yaml --json
@@ -363,7 +385,13 @@ python bin/rtrans.py compare RUN_A RUN_B --out-dir compare_out
 Commands are `init`, `validate`, `doctor`, `plan`, `run`, `status`, `report`,
 `cache` and `compare`; `--json` prints one JSON document, exit codes are `0`
 success, `1` validation/check failure, `2` incompatible runs in `compare` and
-`127` missing Snakemake. `validate` diagnostics include file/location, offending
+`127` missing Snakemake. `rtrans run` is the primary run entrypoint: default
+target `all`, `--project DIR` for initialized/project configs, pre-run resolved
+context (organism/input mode/steps/target/cores/outputs/warnings), dry-run DAG
+validation only, non-interactive by default (`--yes`/`--no-confirm` accepted),
+and failure hints to logs/manifests plus `rtrans status`/`rtrans report`; raw
+Snakemake args and explicit targets remain available for advanced use.
+`validate` diagnostics include file/location, offending
 value, expected type/allowed values and a concrete hint; `doctor` is a
 read-only preflight with blocking errors vs warnings (`--strict` makes warnings
 fail) and never downloads, mutates files or launches Snakemake. Full options
@@ -398,11 +426,17 @@ next commands.
 Recommended pre-run checklist:
 
 ```bash
-python bin/rtrans.py validate config/config.yaml
-python bin/rtrans.py plan --config config/config.yaml --summary
-python bin/rtrans.py run --dry-run --cores 1 --config config/config.yaml
-python bin/rtrans.py run --cores N --config config/config.yaml
+python bin/rtrans.py init my_study --non-interactive
+python bin/rtrans.py validate my_study/config.yaml
+python bin/rtrans.py doctor my_study/config.yaml
+python bin/rtrans.py plan --config my_study/config.yaml --summary
+python bin/rtrans.py run --dry-run --project my_study --cores 1
+python bin/rtrans.py run --project my_study --cores N
 ```
+
+For a project checked out as `config/config.yaml`, use `--config
+config/config.yaml` instead of `--project my_study` / `--config
+my_study/config.yaml`.
 
 Review the summary and dry-run DAG before launching production runs; for
 opt-in steps without a config block the summary shows `not_configured` with the
@@ -874,7 +908,28 @@ Common targets:
 | `wgcna_all`, `survival_all`, `time_course_all`, `batch_sensitivity_all`, `advanced_clustering_all`, `bias_diagnostics_all` | optional/opt-in modules when configured |
 | `benchmark_summary`, `benchmarks_all` | experimental benchmark aggregation (not part of `all`) |
 
-Typical commands:
+Primary commands go through `rtrans run` (issue #98):
+
+```bash
+rtrans run --dry-run --cores 1                 # DAG validation only; no jobs
+rtrans run --cores 8                           # default target `all`
+rtrans run --project my_study --dry-run --cores 1
+rtrans run --project my_study --cores 4
+rtrans run --cores 4 modern_de_all             # explicit target (advanced/custom)
+```
+
+`rtrans run` prints the resolved context before launching (organism/profile,
+input mode, models/steps summary, warnings, selected target, cores and output
+locations), never prompts interactively (`--yes`/`--no-confirm` accepted for
+scripts), forwards `--cores`, `--configfile`, `--profile`, `--organism` and raw
+Snakemake options (`--snakemake-arg TOKEN` or after `--`), preserves Snakemake
+exit codes, and on failure points to logs/manifests and suggests `rtrans
+status`/`rtrans report`. `--project DIR` resolves `DIR/config.yaml` (rtrans
+init layout) or `DIR/config/config.yaml` (project copy). See `rtrans run --help`
+and the [CLI reference](cli.md).
+
+Snakemake remains the underlying engine for advanced/custom use; the same
+targets can be invoked directly when needed:
 
 ```bash
 snakemake -n --cores 1                         # dry-run DAG
@@ -1138,16 +1193,24 @@ Key steps at a glance:
 ## 7. Validation and troubleshooting
 
 Always validate configuration, results and provenance. Recommended preflight
-sequence before a long run: `validate -> doctor -> plan -> run --dry-run`.
+sequence before a long run: `init -> validate -> doctor -> plan --summary ->
+run --dry-run -> run`.
 
 ```bash
-# 1-2. Actionable config validation + read-only environment/input doctor
+# 1-4. Actionable config validation + read-only environment/input doctor
 python bin/rtrans.py validate config/config.yaml --json
 python bin/rtrans.py doctor --config config/config.yaml --json
 python bin/rtrans.py doctor --config config/config.yaml --strict  # warnings fail
-# 3-4. Plan and DAG preview
+python bin/rtrans.py plan --config config/config.yaml --summary
 python bin/rtrans.py plan --config config/config.yaml --stdout
 python bin/rtrans.py run --dry-run --cores 1
+
+# Or for an initialized project directory:
+python bin/rtrans.py validate my_study/config.yaml
+python bin/rtrans.py doctor my_study/config.yaml
+python bin/rtrans.py plan --config my_study/config.yaml --summary
+python bin/rtrans.py run --dry-run --project my_study --cores 1
+python bin/rtrans.py run --project my_study --cores 4
 
 python bin/check_results.py --results results --config config/config.yaml
 python bin/check_run.py --results results
@@ -1165,7 +1228,10 @@ report has stable fields `ok`, `command`, `strict`, `read_only`, `checks`
 (with `category`/`status`/`detail`/`hint`), `errors`, `warnings`,
 `error_count`/`warning_count` and `summary`; blocking errors return exit code
 `1`, warnings-only returns `0` (or `1` with `--strict`). Doctor never
-downloads, modifies project files or launches Snakemake.
+downloads, modifies project files or launches Snakemake. When `rtrans run`
+fails it preserves the Snakemake exit code, points to the step logs,
+`.snakemake/log`, `analysis_plan.json` and `run_manifest.json`, and suggests
+`rtrans status --results <dir>` / `rtrans report all --results <dir>`.
 
 For a single run archive and optional RO-Crate 1.1 export:
 

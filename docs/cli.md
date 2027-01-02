@@ -1,14 +1,16 @@
 # Единый CLI RTrans (`bin/rtrans.py` / `bin/rtrans`)
 
 Issue #51: единая точка входа для валидации конфигурации, предполётной
-проверки (`doctor`, issue #96), планирования, запуска Snakemake, сводки
+проверки (`doctor`, issue #96), планирования, запуска workflow, сводки
 статуса, проверки результатов, просмотра кэша counts и сравнения запусков.
-Рекомендуемая последовательность до длинного запуска:
-`validate -> doctor -> plan -> run --dry-run`. Каждая подкоманда — обёртка над
-существующими скриптами; прямые вызовы `bin/check_config.py`,
-`bin/check_results.py`, `bin/check_run.py`, `bin/rtrans-params-to-yaml.py`,
+Issue #98 делает `rtrans run` основным пользовательским entrypoint:
+рекомендуемый golden path — `init -> validate -> doctor -> plan --summary ->
+run --dry-run -> run`. Каждая подкоманда — обёртка над существующими
+скриптами; прямые вызовы `bin/check_config.py`, `bin/check_results.py`,
+`bin/check_run.py`, `bin/rtrans-params-to-yaml.py`,
 `workflow/scripts/analysis_plan.py`, `workflow/scripts/compare_runs.py` и
-Snakefile сохраняются без изменений контрактов.
+Snakefile сохраняются без изменений контрактов. Snakemake остаётся базовым
+движком и advanced/custom интерфейсом для отдельных целей/сырых опций.
 
 ## Запуск
 
@@ -179,11 +181,15 @@ rtrans run --cores N --config config/config.yaml
 
 ### `run`
 
-Запуск Snakemake с безопасной передачей аргументов: команда собирается
-списком и запускается без `shell=True` (пробелы/спецсимволы в путях не
-интерпретируются оболочкой). Известные опции обёртки транслируются явно:
+Основной пользовательский entrypoint запуска workflow (issue #98). Запуск
+идёт через Snakemake с безопасной передачей аргументов: команда собирается
+списком и запускается без `shell=True` (пробелы/спецсимволы в путях и
+аргументах не интерпретируются оболочкой). Известные опции обёртки
+транслируются явно:
 
 ```bash
+rtrans run --project my_study --dry-run --cores 1
+rtrans run --project my_study --cores 4
 rtrans run --dry-run --cores 1
 rtrans run --cores 4 --configfile override.yaml all
 rtrans run --cores 4 --profile my_snakemake_profile all
@@ -192,24 +198,47 @@ rtrans run --snakemake-arg=--keep-going --cores 2 modern_de_all
 rtrans run -n --cores 1 -- --keep-going --rerun-incomplete
 ```
 
-- позиционные `TARGET` — цели/правила Snakemake (например `all`,
-  `modern_de_all`);
+- без явной цели используется безопасная цель по умолчанию `all`
+  (`rtrans run --project my_study --cores 4`); позиционные `TARGET`
+  (например `modern_de_all`, файлы результатов) остаются явными
+  advanced/custom целями Snakemake;
+- `--project DIR` — проект `rtrans init` (`DIR/config.yaml`) или копия
+  проекта RTrans (`DIR/config/config.yaml`); найденный конфиг передаётся
+  первым `--configfile` поверх базового `config/config.yaml` (как и
+  `--config FILE`), относительные пути разрешаются от каталога вызова;
+  `--project` и `--config` взаимоисключающие;
+- перед запуском печатается краткий resolved-контекст: проект/конфиги,
+  организм/профиль, input mode, модели, число enabled/disabled/opt-in шагов,
+  предупреждения (profile/input mode/large_dataset/model_overrides),
+  выбранная цель, cores/profile, dry-run и каталоги результатов/логов/плана/
+  run manifest; значения строятся из `build_analysis_plan` (та же логика
+  планирования, без дублирования);
+- `--dry-run`/`-n` передаёт Snakemake `--dry-run` (проверка DAG) и явно
+  сообщает в контексте, что задания не запускаются;
 - `--cores N`, `--dry-run`/`-n`, `--profile PROFILE`, `--configfile FILE`
-  (повторяемый) передаются Snakemake как есть (в указанном порядке
-  configfile → profile → cores → dry-run);
+  (повторяемый) передаются Snakemake в порядке configfile → organism →
+  profile → cores → dry-run; `--profile` с путём (содержит разделитель)
+  проверяется на существующий каталог, простое имя профиля передаётся
+  Snakemake как есть;
 - `--config FILE` трактуется как дополнительный `--configfile FILE`
   (Snakefile всегда стартует с `config/config.yaml`, а `--configfile`
-  накладывается поверх);
-- `--organism PROFILE` добавляется последним временным `--configfile`;
+  накладывается поверх); отсутствующий `--config`/`--configfile`/`--project`
+  — понятная ошибка `1` до запуска;
+- `--organism PROFILE` проверяется по `workflow/organisms.yaml` (неизвестный
+  профиль — ошибка со списком известных) и добавляется последним временным
+  `--configfile`, удаляемым после завершения запуска;
 - `--snakemake-arg ARG` передаёт один сырой токен (повторяйте для нескольких
   токенов; значение может начинаться с `-`, в т.ч. форма
   `--snakemake-arg=--flag`); произвольные аргументы после `--` передаются
   дословно в конец командной строки;
+- интерактивных подтверждений нет (CI-safe); `--yes`/`-y` и `--no-confirm`
+  принимаются для явности в скриптах;
 - `--snakemake-executable PATH` или переменная окружения `RTRANS_SNAKEMAKE`
   задают исполняемый файл; по умолчанию ищется `snakemake` в `PATH`; если не
-  найден — понятная ошибка и код `127`;
-- код возврата Snakemake пробрасывается как есть; отсутствующий
-  `--config`/`--configfile` — ошибка `1` до запуска.
+  найден — понятная ошибка и код `127`; код возврата Snakemake пробрасывается
+  как есть; при ненулевом коде в stderr печатаются путь к логам шагов,
+  `.snakemake/log`, `analysis_plan.json`/`run_manifest.json` и подсказки
+  `rtrans status --results <dir>` / `rtrans report all --results <dir>`.
 
 ### `status`
 
@@ -438,6 +467,14 @@ summary|json|yaml`: minimal/default/opt-in/disabled конфигурации, я
 reasons, `model_overrides`/input mode/`large_dataset`, детерминизм и
 read-only поведение (файл плана не меняется), `--out`, `--help` и ошибки
 формата/конфликтов, неизменность JSON-контракта.
+
+`tests/test_rtrans_run_cli.py` покрывает issue #98: цель по умолчанию `all`,
+порядок argv (configfile → organism → profile → cores → dry-run → raw args →
+target → passthrough), явные цели, `--project` для `config.yaml` и
+`config/config.yaml`, resolved-контекст и dry-run сообщение, ошибки
+config/project/configfile/profile/organism, коды возврата Snakemake и 127,
+подсказки по логам/манифестам и `rtrans status`/`rtrans report` при ошибке,
+`--yes`/`--no-confirm`/`--help`, отсутствие shell-инъекций.
 
 `tests/test_rtrans_init.py` покрывает генерацию `rtrans init` (validate/plan/
 mock dry-run, шаблоны, overwrite/--force, ошибки организма/путей/counts/

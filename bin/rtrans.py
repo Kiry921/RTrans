@@ -8,13 +8,15 @@ the existing scripts so direct script/Snakefile usage stays unchanged:
     rtrans validate  -> bin/check_config.py
     rtrans doctor    -> read-only environment/input preflight (issue #96)
     rtrans plan      -> workflow/scripts/analysis_plan.py
-    rtrans run       -> snakemake (safe argument pass-through)
+    rtrans run       -> primary run entrypoint; snakemake with safe list-based
+                        pass-through, default target `all`, --project DIR (issue #98)
     rtrans status    -> read-only results/plan/counts/run summary
     rtrans report    -> bin/check_results.py / bin/check_run.py
     rtrans cache     -> counts cache inspection (list/info, prune)
     rtrans compare   -> workflow/scripts/compare_runs.py (issue #20)
 
 Recommended preflight sequence: validate -> doctor -> plan -> run --dry-run.
+Golden path: init -> validate -> doctor -> plan --summary -> run --dry-run -> run.
 
 Global conventions:
   * exit code 0 on success;

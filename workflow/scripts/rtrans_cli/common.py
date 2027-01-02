@@ -31,7 +31,7 @@ RUN_INDEX_FILENAME = "index.json"
 ACTIVE_RUN_FILENAME = "active_run.json"
 
 CLI_VERSION = (
-    "rtrans CLI (issue #51; issues #94-#97; commands: init, validate, doctor, plan, run, "
+    "rtrans CLI (issue #51; issues #94-#98; commands: init, validate, doctor, plan, run, "
     "status, report, cache, compare)"
 )
 

@@ -143,19 +143,22 @@ and [docs/feasibility/multi_omics.md](docs/feasibility/multi_omics.md).
 
 ## Quick start
 
-### Create a minimal project with `rtrans init`
+### Golden path: `rtrans` commands (`init` -> `validate` -> `doctor` -> `plan --summary` -> `run`)
 
-After setting up the environment (step 1 below), the quickest way to start a
-new analysis is the scaffolding command (issue #94):
+After setting up the environment (pinned recipe in the next subsection), the
+primary user path uses only `rtrans` commands (issues #94/#96/#97/#98):
 
 ```bash
-rtrans init my_study                         # interactive prompts on a TTY
-rtrans init my_study --non-interactive       # flags/defaults for scripts/tests
+rtrans init my_study --non-interactive               # or interactive on a TTY
 rtrans validate my_study/config.yaml
-rtrans plan --config my_study/config.yaml
-rtrans run --dry-run --cores 1 --configfile my_study/config.yaml
-rtrans run --cores 4 --configfile my_study/config.yaml
+rtrans doctor my_study/config.yaml
+rtrans plan --config my_study/config.yaml --summary
+rtrans run --dry-run --project my_study --cores 1    # DAG validation only; no jobs
+rtrans run --project my_study --cores 4              # default target `all`
 ```
+
+Replace `rtrans` with `python bin/rtrans.py` when `bin/` is not on `PATH`
+and run the commands from the RTrans checkout root.
 
 `rtrans init <project-dir>` creates a minimal `config.yaml` (organism, one
 model, `preset: minimal` with only `modern_de` enabled), `samples.tsv`,
@@ -168,10 +171,25 @@ path/format, samples source/template and comparison/contrast; use
 `--counts-table`, `--samples`, `--sample-template`, `--model-name`,
 `--formula`, `--contrast`, `--coefficient`, `--force`) for deterministic
 non-interactive generation. Existing non-empty files are never overwritten
-without `--force` or an interactive confirmation. Run the commands from the
-RTrans checkout root (or use `python bin/rtrans.py`); Snakemake is only needed
-for advanced/custom target selection or direct overrides. See
-[docs/cli.md](docs/cli.md) and the [user guide](docs/user_guide.md).
+without `--force` or an interactive confirmation.
+
+`rtrans doctor` is a read-only preflight (environment/packages, counts/sample
+alignment, predictors, annotation/opt-in inputs, writable results) and
+`rtrans plan --summary` prints a deterministic read-only review of the
+resolved plan. `rtrans run` is the primary run entrypoint (issue #98): without
+an explicit target it runs the safe default `all`; `--project DIR` accepts an
+`rtrans init` project (`DIR/config.yaml`) or an RTrans project copy
+(`DIR/config/config.yaml`), equivalent to passing that config with
+`--configfile`. Before execution it prints a concise resolved context
+(organism/profile, input mode, model/step summary, warnings, selected target,
+cores and output locations); `--dry-run`/`-n` validates the DAG without
+executing jobs. It never prompts interactively (CI-safe; `--yes`/
+`--no-confirm` are accepted for scripts) and on failure points to
+logs/manifests and suggests `rtrans status`/`rtrans report`. `--cores`,
+`--configfile`, `--profile`, `--organism`, raw Snakemake options
+(`--snakemake-arg TOKEN` or arguments after `--`) and explicit targets remain
+supported; see `rtrans run --help` and [docs/cli.md](docs/cli.md).
+Snakemake is only the underlying engine for advanced/custom use.
 
 ### Optional Excel project template and importer (issue #95)
 
@@ -200,7 +218,7 @@ used. `openpyxl` is optional and imported lazily only by
 `--excel-template`/`--from-excel`; default non-Excel commands do not require
 it. Install it separately to use the Excel front-end.
 
-### Bundled example and advanced/custom Snakemake use
+### Bundled example (full config) and advanced/custom Snakemake use
 
 ```bash
 git clone https://github.com/Kiry921/RTrans.git
@@ -216,9 +234,25 @@ export PATH="$HOME/envs/rtrans/bin:$PATH"
 # 2. Configuration: the example is already converted in config/config.yaml;
 #    regenerate from the Excel parameter workbook if needed
 python bin/rtrans-params-to-yaml.py examples/RTrans.parameters.xlsx --out-dir config
-python bin/check_config.py config/config.yaml
+python bin/rtrans.py validate config/config.yaml
+python bin/rtrans.py doctor --config config/config.yaml
+python bin/rtrans.py plan --config config/config.yaml --summary
 
-# 3. Validate the DAG, then run targets
+# 3. Preview and run the full example through the primary rtrans entrypoint
+python bin/rtrans.py run --dry-run --cores 1
+python bin/rtrans.py run --cores 8
+
+# 4. Open results/index.html and validate results/provenance
+python bin/rtrans.py report all --results results --config config/config.yaml
+```
+
+Snakemake remains the underlying workflow engine and the advanced/custom
+interface for individual targets or raw options (see
+[docs/cli.md](docs/cli.md), `rtrans run --help` and the
+[user guide](docs/user_guide.md)). The same individual targets can still be
+run directly with Snakemake when needed:
+
+```bash
 snakemake -n --cores 1
 snakemake annotations_all --cores 1
 snakemake modern_de_all --cores 4
@@ -232,10 +266,6 @@ snakemake advanced_all --cores 4      # only for explicitly enabled advanced ste
 snakemake merged_models_all --cores 1 # opt-in merged_models config groups (#82)
 snakemake peaks_de_all --cores 1     # opt-in peaks_de config block (#89)
 snakemake all --cores 8
-
-# 4. Open results/index.html and validate results/provenance
-python bin/check_results.py --results results --config config/config.yaml
-python bin/check_run.py --results results
 ```
 
 The unified offline entry point is `results/index.html`: it summarises the
@@ -354,15 +384,25 @@ plan (organism, models, inputs, step table with skip reasons, DE
 features/gene sets, large dataset/model-override warnings, expected outputs
 and next commands) without writing the plan file; `--format
 summary|json|yaml` selects the output format (default JSON contract
-unchanged). Recommended preflight sequence: `rtrans validate`, `rtrans
-doctor`, `rtrans plan --summary`, `rtrans run --dry-run --cores 1`, then
-`rtrans run --cores N`. See
+unchanged). Recommended golden path: `rtrans init` -> `rtrans validate` ->
+`rtrans doctor` -> `rtrans plan --summary` -> `rtrans run --dry-run` ->
+`rtrans run`. `rtrans run` is the primary entrypoint: default target `all`,
+`--project DIR` for initialized/project configs, pre-run resolved context
+(organism/input mode/steps/target/cores/outputs/warnings), dry-run DAG
+validation only, failure hints to logs/manifests plus `rtrans status`/
+`rtrans report`, and safe list-based Snakemake pass-through for advanced use;
+see `rtrans run --help`. See
 [docs/cli.md](docs/cli.md) for commands and JSON contracts; cache lifecycle
 pruning (`list`/`info`/`prune`) is provided by
 `python bin/rtrans-cache.py` (see [docs/cache_management.md](docs/cache_management.md)).
 
 ```bash
 python bin/rtrans.py init my_study --non-interactive
+python bin/rtrans.py validate my_study/config.yaml
+python bin/rtrans.py doctor my_study/config.yaml --json
+python bin/rtrans.py plan --config my_study/config.yaml --summary
+python bin/rtrans.py run --dry-run --project my_study --cores 1
+python bin/rtrans.py run --project my_study --cores 4
 python bin/rtrans.py validate config/config.yaml
 python bin/rtrans.py plan --config config/config.yaml --summary
 python bin/rtrans.py doctor --config config/config.yaml --json

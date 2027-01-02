@@ -30,8 +30,10 @@ workflow/scripts/                 step CLIs, R helpers, Python modules, rtrans_c
 workflow/scripts/rtrans_core/     reusable Python core: hashing/IO/paths/tables/
                                   metadata/numbers/text/time/lock_parse/env_lock/cache
                                   + cache_adapter (shared cache CLI view) + annotation_bundle (#30/#37/#57)
-workflow/scripts/rtrans_cli/      decomposed rtrans CLI commands (init/validate/doctor/plan/run/status/report/cache) (#57/#94/#96);
-                                  plan_summary.py renders read-only pre-run Markdown (#97)
+workflow/scripts/rtrans_cli/      decomposed rtrans CLI commands (init/validate/doctor/plan/run/status/report/cache) (#57/#94/#96/#98);
+                                  plan_summary.py renders read-only pre-run Markdown (#97);
+                                  run.py is the primary run entrypoint (default target
+                                  all, --project DIR, resolved context, failure hints)
 workflow/scripts/*_lib/           decomposed library packages for compare_runs/publication/
                                   de_excel/power_analysis with compatibility shims (#57)
 workflow/scripts/step_registry.py single source of truth for steps, flags, defaults,
@@ -78,6 +80,19 @@ docs/                             user/configuration/methods/developer docs, val
   checks (unique slugs, predictors present, formulas/contrasts/reference
   levels, consistency hashes, `--configfile` override classification, explicit
   organism profile resolution without silent fallback).
+- **Primary run entrypoint (issue #98).** `rtrans run` (`workflow/scripts/rtrans_cli/run.py`)
+  is the user-facing workflow launcher: default target `all` when no explicit
+  target is passed, `--project DIR` resolving `DIR/config.yaml` or
+  `DIR/config/config.yaml` as the first `--configfile` override, pre-run
+  resolved context rendered from `build_analysis_plan`/`plan_summary` helpers
+  (organism/profile, input mode, models/steps, warnings, selected target,
+  cores, output locations), `--dry-run`/`-n` DAG validation only, no
+  interactive prompts (`--yes`/`--no-confirm` accepted), list-based non-shell
+  Snakemake argument construction, preserved Snakemake exit codes (127 when
+  executable is missing), and failure hints to logs/manifests plus
+  `rtrans status`/`rtrans report`. Explicit targets and raw Snakemake args
+  remain supported for advanced/custom use; Snakemake stays the underlying
+  engine.
 - **Analysis plan.** `workflow/scripts/analysis_plan.py` resolves organism,
   models, enabled/applicable steps, dependencies, inputs, resource versions and
   expected outputs (`results/analysis_plan.json`). Rules, targets,
@@ -357,6 +372,7 @@ developers:
 | --- | --- | --- |
 | Configuration | `bin/rtrans-params-to-yaml.py`, `workflow/scripts/analysis_plan.py`, `config_validation.py`, `workflow/schemas/config.schema.yaml`, `workflow/organisms.yaml`, `workflow/scripts/rtrans_cli/excel_project.py` | legacy Excel→YAML converter; optional modern Excel project template/importer with cell-level diagnostics (issue #95; canonical YAML/TSV source of truth, lazy optional `openpyxl`); consistency hashes; plan; strict schema |
 | Plan review (#97) | `workflow/scripts/rtrans_cli/plan.py`, `workflow/scripts/rtrans_cli/plan_summary.py`, `analysis_plan.py` | `rtrans plan --summary` / `--format summary|json|yaml`: deterministic read-only Markdown/YAML views over the resolved analysis plan (organism, models, inputs, step table with skip codes/details, DE features/gene sets, large-dataset/model-override warnings, expected outputs, next commands); default JSON contract unchanged; no plan file written unless `--out` is explicit |
+| Run entrypoint (#98) | `workflow/scripts/rtrans_cli/run.py` | primary `rtrans run`: default `all` target, `--project DIR` for init/project configs, pre-run resolved context from the analysis plan, `--dry-run`/`-n` DAG-only, non-interactive (`--yes`/`--no-confirm` accepted), safe list-based Snakemake pass-through with explicit/raw targets, preserved exit codes, failure log/manifest hints + `rtrans status`/`rtrans report` suggestions |
 | Annotation | `annotation_resources` rules/scripts, `workflow/scripts/annotation_coverage.R`, custom sets/ID mappings, gene-to-GO adapter (`go_annotation`/`GO.custom`, #83), `bin/rtrans-annotation-bundle.py` | cache under `resources/annotation_cache/<code>/`; explicit release/URL/checksum pins + per-collection provenance; checksummed offline bundle export/import (#37) |
 | Legacy steps | `prepare`, `de`, `enrichment`, `heatmaps`, `indetails`, `kegg_viz`, `profile`, `summaries` | only legacy organisms; scratch under hidden `results/.legacy/`, canonical links/copies |
 | Modern DE | `modern_de_design` → `modern_de_de` → `modern_de_genesets`/`modern_de_plots` → `modern_de`; monolithic `step_modern_de.R` kept compatible | DESeq2+apeglm/MLE, limma-voom/trend, edgeR QL F-test (`edger_ql`, #73), fgsea/GSVA/ssGSEA, plots; opt-in correlation-aware `camera`/`fry`/`roast` and ORA-like `kegga`/`goana` (#77, one shared TMM DGEList, separate tables/settings, explicit size/applicability/singular-design skips); per-stage manifests/state; transactional staging commits (#63); MSigDB species resolver/cache keys (#65) |
@@ -373,7 +389,7 @@ developers:
 ## Migration journal summary
 
 The full chronological record with evidence, measurements and server logs is in
-[docs/architecture.md](architecture.md) (Russian; sections 1–51). A concise map
+[docs/architecture.md](architecture.md) (Russian; sections 1–54). A concise map
 of issues and outcomes:
 
 | Issue | Outcome | Details in journal |
@@ -427,6 +443,7 @@ of issues and outcomes:
 | #90 | Opt-in `large_dataset:` reporting policy: deterministic `auto/always/never` activation from measured samples/genes/input bytes, fixed policy table, seeded CPM/sample display downsampling, bounded de_excel/dashboard/overview/profile artifacts, explicit manifest/run_manifest/overview/Excel records with seed/original/shown/omitted/reason, unchanged canonical DE/enrichment/statistical tables, check_results manifest validation | `docs/large_dataset.md`, `workflow/scripts/large_dataset.py`, `tests/test_large_dataset.py` |
 | #94 | `rtrans init <project-dir>` minimal project scaffolding: `config.yaml` (organism/model/modern_de-only `preset: minimal` + explicit step flags), `samples.tsv` templates, placeholder or referenced counts, short `README.md`, interactive/non-interactive modes, overwrite protection/`--force`, shared validator/plan validation, `--json` | `workflow/scripts/rtrans_cli/init.py`, `docs/cli.md`, `tests/test_rtrans_init.py` |
 | #95 | Optional modern Excel project template/importer: clean `Experiment`/`Samples`/`Models`/optional `Options`/`README` workbook with stable headers + openpyxl DataValidation (committed `examples/templates/rtrans_project_template.xlsx` and `rtrans init --excel-template`), `rtrans init <dir> --from-excel <xlsx>` compiling to canonical `config.yaml`/`samples.tsv` through shared validator/planner, cell-level blocking diagnostics + JSON `diagnostics` (merged cells, missing/duplicate sheets/headers/columns, duplicate sample/model IDs, unknown predictors/columns, empty required cells, invalid contrast/formula/boolean/options, formulas without cached values, macros rejected; external links ignored with warning), lazy optional `openpyxl` (no network/auto-install; non-Excel commands unaffected), canonical YAML/TSV source of truth with re-import policy | `workflow/scripts/rtrans_cli/excel_project.py`, `workflow/scripts/rtrans_cli/init.py`, `examples/templates/rtrans_project_template.xlsx`, `docs/cli.md`, `tests/test_rtrans_excel_import.py` |
+| #98 | `rtrans run` as primary user-facing entrypoint: default target `all`, `--project DIR` (init `config.yaml` or project `config/config.yaml`), pre-run resolved context (organism/profile, input mode, models/steps, warnings, target, cores, output locations), dry-run DAG validation only, non-interactive by default (`--yes`/`--no-confirm` accepted), failure log/manifest hints + `rtrans status`/`rtrans report` suggestions, safe list-based pass-through with explicit/raw targets preserved, exit code pass-through/127, golden path in README/EN/RU guides | `workflow/scripts/rtrans_cli/run.py`, `tests/test_rtrans_run_cli.py`, `docs/cli.md`, `README.md`, `docs/user_guide.md`, `docs/ru/user_guide.md` |
 
 Where a journal entry is not present in `docs/architecture.md`, the issue
 implementation and tests in the repository are authoritative; the journal is

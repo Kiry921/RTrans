@@ -41,7 +41,7 @@ module paths stay importable and executable as compatibility shims.
 | `workflow/scripts/rtrans_cli/validate.py` | `rtrans validate` wrapper | `bin/rtrans.py` |
 | `workflow/scripts/rtrans_cli/doctor.py` | read-only `rtrans doctor` preflight (#96) | `bin/rtrans.py` |
 | `workflow/scripts/rtrans_cli/plan.py` | `rtrans plan` wrapper | `bin/rtrans.py` |
-| `workflow/scripts/rtrans_cli/run.py` | safe Snakemake argument pass-through | `bin/rtrans.py` |
+| `workflow/scripts/rtrans_cli/run.py` | primary `rtrans run` entrypoint (#98): default `all` target, `--project DIR`, resolved context, safe Snakemake list-based pass-through and failure hints | `bin/rtrans.py` |
 | `workflow/scripts/rtrans_cli/cache.py` | `rtrans cache list/info/prune` via cache adapter | `bin/rtrans.py` |
 | `workflow/scripts/rtrans_cli/status.py` | read-only results/plan/counts/run summary | `bin/rtrans.py` |
 | `workflow/scripts/rtrans_cli/report.py` | `check_results`/`check_run` report wrapper | `bin/rtrans.py` |

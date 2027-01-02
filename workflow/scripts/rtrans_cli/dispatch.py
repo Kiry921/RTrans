@@ -23,12 +23,11 @@ def _top_parser() -> _ArgumentParser:
         prog="rtrans",
         description=(
             "RTrans command line utilities.\n\n"
-            "Recommended preflight sequence: validate -> doctor -> plan -> run --dry-run.\n\n"
+            "Recommended preflight sequence: validate -> doctor -> plan -> run --dry-run.\n"
+            "Golden path: init -> validate -> doctor -> plan --summary -> run --dry-run -> run.\n\n"
             "Commands:\n"
             "  init        Create a minimal RTrans project (config.yaml, samples.tsv, "
             "counts/, README.md) with shared validation.\n"
-            "  validate    Validate config.yaml (schema/models/samples/consistency) "
-            "[bin/check_config.py].\n"
             "  validate    Validate config.yaml (schema/models/samples/counts/consistency) "
             "with actionable location/value/hint errors [bin/check_config.py].\n"
             "  doctor      Read-only preflight: environment (Python/R/Snakemake/packages), "
@@ -36,8 +35,9 @@ def _top_parser() -> _ArgumentParser:
             "  plan        Build/write analysis_plan.json "
             "[workflow/scripts/analysis_plan.py]; --summary for a read-only "
             "human-readable pre-run review.\n"
-            "  run         Run Snakemake with safe pass-through options "
-            "(--cores/--dry-run/--configfile/--profile/-- ...).\n"
+            "  run         Primary run entrypoint: default target 'all', --project DIR, "
+            "resolved context preview, dry-run DAG validation, safe Snakemake pass-through "
+            "(--cores/--dry-run/--configfile/--profile/--snakemake-arg/-- ...).\n"
             "  status      Read-only summary: analysis_plan.json, counts/cache, "
             "run_manifest.json, active/archived runs.\n"
             "  report      Verify results/run integrity "
@@ -47,7 +47,8 @@ def _top_parser() -> _ArgumentParser:
             "  compare     Compare two runs and explain changes in results (issue #20).\n\n"
             "Run 'rtrans COMMAND --help' for command options.\n"
             "Direct scripts (bin/check_config.py, bin/check_results.py, bin/check_run.py, "
-            "workflow/scripts/analysis_plan.py, snakemake) remain unchanged and usable."
+            "workflow/scripts/analysis_plan.py, snakemake) remain unchanged and usable "
+            "for advanced/custom use."
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )

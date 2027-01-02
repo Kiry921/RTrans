@@ -3685,3 +3685,48 @@ reactome, dgn, ncg, do, hallmark), `ora_summary.tsv`, `plots/<db>_dotplot`,
   cells, формула без cached value, bad organism/contrast/formula/boolean/
   options, overwrite/`--force`, JSON diagnostics, макросы/внешние ссылки,
   mocked отсутствие `openpyxl`).
+
+## 55. P2 issue #98: `rtrans run` как основной entrypoint и скрытие Snakemake-целей
+
+- **CLI.** `workflow/scripts/rtrans_cli/run.py` (`cmd_run`) делает `rtrans run`
+  основным пользовательским entrypoint: без явной цели используется
+  безопасная цель по умолчанию `all`; явные позиционные `TARGET` и сырые
+  аргументы/цели Snakemake сохранены для advanced/custom использования.
+  Добавлен `--project DIR`, который принимает проект `rtrans init`
+  (`DIR/config.yaml`) или копию проекта RTrans (`DIR/config/config.yaml`) и
+  передаёт найденный конфиг первым `--configfile` поверх базового
+  `config/config.yaml` (взаимоисключающе с `--config`). Относительные пути
+  конфигов/профиля разрешаются от каталога вызова и передаются абсолютными,
+  Snakemake запускается из корня RTrans (команда собирается списком, без
+  `shell=True`); сохранены `--cores`, `--configfile`, `--profile`,
+  `--organism`, `--snakemake-arg`, аргументы после `--` и порядок
+  configfile -> organism -> profile -> cores -> dry-run -> raw args ->
+  target -> passthrough.
+- **Контекст и dry-run.** Перед запуском печатается краткий resolved-контекст
+  из `analysis_plan.build_analysis_plan`/`plan_summary` (организм/профиль,
+  input mode, модели, число enabled/disabled/opt-in шагов, предупреждения
+  profile/input_mode/large_dataset/model_overrides, выбранная цель, cores,
+  Snakemake profile и каталоги результатов/логов/плана/run manifest);
+  `--dry-run`/`-n` передаёт Snakemake `--dry-run` и явно сообщает, что задания
+  не запускались. Планирование не дублируется.
+- **Ошибки и коды возврата.** Отсутствующие `--project`/`--config`/
+  `--configfile`, path-like `--profile`, неизвестный `--organism` и ошибки
+  разрешения плана дают код `1` и понятную ошибку до запуска. Интерактивных
+  подтверждений нет (CI-safe; `--yes`/`-y`/`--no-confirm` принимаются для
+  скриптов). Код возврата Snakemake пробрасывается как есть; отсутствующий
+  executable — код `127`. При ненулевом коде печатаются пути логов шагов,
+  `.snakemake/log`, `analysis_plan.json`/`run_manifest.json` и подсказки
+  `rtrans status --results <dir>` / `rtrans report all --results <dir>`.
+- **Документация и тесты.** `README.md`, `docs/user_guide.md`,
+  `docs/ru/user_guide.md` переписаны на golden path `rtrans init -> validate
+  -> doctor -> plan --summary -> run --dry-run -> run` со ссылками на
+  advanced/custom Snakemake-цели (`docs/cli.md` и тематические руководства);
+  обновлены `docs/cli.md`, `docs/developer_architecture.md`,
+  `docs/architecture_refactor.md`, `bin/rtrans.py`, `dispatch.py`,
+  `common.py` (`--version`). `tests/test_rtrans_run_cli.py` покрывает цель по
+  умолчанию `all`, порядок argv и passthrough, `--project` (оба layout),
+  контекст/dry-run, ошибки config/project/configfile/profile/organism, коды
+  возврата/127, подсказки логов/манифестов и `rtrans status`/`report`,
+  `--yes`/`--no-confirm`/`--help`, отсутствие shell-инъекций; существующие
+  `tests/test_rtrans_cli.py`, `test_rtrans_init.py`, `test_doctor.py`,
+  `test_plan_summary.py` остаются зелёными.

@@ -66,11 +66,27 @@ bash bin/postinstall-quarto-fix.sh /local/klimovKA/envs/rtrans
 # 2. Конфигурация из Excel-книги параметров (пример уже сконвертирован в config/)
 python bin/rtrans-params-to-yaml.py examples/RTrans.parameters.xlsx --out-dir config
 
-# 3. Проверка DAG
+# 3. Golden path через rtrans: validate -> doctor -> plan --summary -> run --dry-run -> run
 export PATH=/local/klimovKA/envs/rtrans/bin:$PATH
-snakemake -n --cores 1
+python bin/rtrans.py validate config/config.yaml
+python bin/rtrans.py doctor --config config/config.yaml
+python bin/rtrans.py plan --config config/config.yaml --summary
+python bin/rtrans.py run --dry-run --cores 1
+python bin/rtrans.py run --cores 8
 
-# 4. Шаги по отдельности
+# 4. Проверка результатов и provenance
+python bin/rtrans.py report all --results results --config config/config.yaml
+python bin/rtrans.py report run --results results
+python bin/check_run.py --results results --export-rocrate ro-crate   # optional RO-Crate 1.1 export
+```
+
+Повседневный путь — команды `rtrans` (см. также [cli.md](../cli.md) и
+раздел «Конфигурация» ниже). Snakemake остаётся базовым движком и
+используется напрямую только для advanced/custom целей или отдельных
+опций; эквивалентные прямые цели по-прежнему доступны:
+
+```bash
+snakemake -n --cores 1                      # проверка DAG
 snakemake annotations_all --cores 1         # скачать/обновить кэш аннотаций и TERM2GENE-наборов для организма
 snakemake prepare --cores 1                 # legacy Prepare(): Startup.Data.rds, CPMs.tsv (только legacy-организмы)
 snakemake qc_all --cores 1                  # QC и диагностика дизайна: results/qc/*.tsv, qc_report.html, qc.manifest.json
@@ -90,14 +106,6 @@ snakemake gene_families_all --cores 1       # внешние источники 
 snakemake gene_lookup_all --cores 1         # offline-поиск/карточка гена по всем моделям: results/gene_lookup/
 snakemake overview_all --cores 1            # единый offline-отчёт results/index.html + находки/семейства
 snakemake all --cores 8                     # всё, что включено в config.yaml
-
-# Проверка конфигурации и результатов (схема, согласованность Excel/YAML/TSV,
-# полный список ожидаемых манифестов/отчётов, размеры файлов, отсутствие stale-файлов)
-python bin/check_config.py config/config.yaml
-python bin/check_results.py --results results --config config/config.yaml
-python bin/check_run.py --results results          # integrity: missing / same-size modified artifacts (SHA-256)
-python bin/check_run.py --results results --list-runs
-python bin/check_run.py --results results --export-rocrate ro-crate   # optional RO-Crate 1.1 export
 ```
 
 Для не-модельных организмов (растения, грибы, дрожжи) legacy-шаги (`prepare`,
@@ -113,17 +121,18 @@ reports`).
 
 ## Конфигурация
 
-### Быстрый старт с `rtrans init` (issue #94)
+### Golden path с `rtrans`: `init` -> `validate` -> `doctor` -> `plan --summary` -> `run --dry-run` -> `run`
 
-Для нового минимального проекта можно создать каркас одной командой:
+Для нового минимального проекта каркас и основной путь выполняются командами
+`rtrans` (issues #94/#96/#97/#98):
 
 ```bash
-rtrans init my_study                         # интерактивные вопросы на TTY
-rtrans init my_study --non-interactive       # детерминированные флаги/умолчания
+rtrans init my_study --non-interactive       # без флага — интерактивные вопросы на TTY
 rtrans validate my_study/config.yaml
-rtrans plan --config my_study/config.yaml
-rtrans run --dry-run --cores 1 --configfile my_study/config.yaml
-rtrans run --cores 4 --configfile my_study/config.yaml
+rtrans doctor my_study/config.yaml
+rtrans plan --config my_study/config.yaml --summary
+rtrans run --dry-run --project my_study --cores 1   # проверка DAG, задания не запускаются
+rtrans run --project my_study --cores 4             # цель по умолчанию `all`
 ```
 
 `rtrans init <project-dir>` создаёт `config.yaml`, `samples.tsv`, заглушки
@@ -157,6 +166,21 @@ counts — синтетические (не биологические данн�
 нужно заменить перед реальным запуском. Повседневные команды — через
 `rtrans`; Snakemake нужен только для advanced/custom выбора целей или
 переопределений. Подробности — в `rtrans init --help` и [cli.md](../cli.md).
+
+`rtrans run` — основной пользовательский entrypoint (issue #98): без явной
+цели запускает безопасную цель по умолчанию `all`; `--project DIR` принимает
+проект `rtrans init` (`DIR/config.yaml`) или копию проекта RTrans
+(`DIR/config/config.yaml`) и эквивалентен передаче конфига через
+`--configfile`. Перед запуском печатается краткий resolved-контекст (организм/
+профиль, input mode, модели/шаги, предупреждения, выбранная цель, cores и
+каталоги результатов/логов), `--dry-run`/`-n` проверяет только DAG и явно
+сообщает, что задания не запускались. Интерактивных подтверждений нет
+(CI-safe; `--yes`/`--no-confirm` принимаются для скриптов); при ошибке
+указываются логи/манифесты и предлагаются `rtrans status`/`rtrans report`.
+`--cores`, `--configfile`, `--profile`, `--organism`, сырые опции Snakemake
+(`--snakemake-arg TOKEN` или после `--`) и явные цели сохранены для
+advanced/custom использования; см. `rtrans run --help` и [cli.md](../cli.md).
+Snakemake — только базовый движок для advanced/custom целей и переопределений.
 
 ### Необязательный Excel-шаблон и импорт (issue #95)
 
@@ -399,8 +423,8 @@ profiles). Приоритет: явный `steps.*` > `preset` > историч�
 `python bin/rtrans-params-to-yaml.py --preset <name>`. Полный список ключей —
 в [configuration_reference.md](../configuration_reference.md).
 
-Рекомендуемая последовательность предполётной проверки:
-`validate -> doctor -> plan -> run --dry-run`.
+Рекомендуемый golden path:
+`init -> validate -> doctor -> plan --summary -> run --dry-run -> run`.
 
 Единая обёртка `python bin/rtrans.py <command>` (или `bin/rtrans <command>`)
 поддерживает `init`, `validate`, `doctor`, `plan`, `run`, `status`, `report`, `cache`,
@@ -408,10 +432,16 @@ profiles). Приоритет: явный `steps.*` > `preset` > историч�
 
 ```bash
 python bin/rtrans.py init my_study --non-interactive
+python bin/rtrans.py validate my_study/config.yaml
+python bin/rtrans.py doctor my_study/config.yaml --json
+python bin/rtrans.py plan --config my_study/config.yaml --summary
+python bin/rtrans.py run --dry-run --project my_study --cores 1
+python bin/rtrans.py run --project my_study --cores 4
 python bin/rtrans.py validate config/config.yaml
 python bin/rtrans.py plan --config config/config.yaml --summary
 python bin/rtrans.py doctor --config config/config.yaml --json
 python bin/rtrans.py plan --config config/config.yaml --stdout
+python bin/rtrans.py run --dry-run --cores 1
 python bin/rtrans.py status --results results --json
 python bin/rtrans.py report all --results results --config config/config.yaml
 python bin/rtrans.py compare RUN_A RUN_B --out-dir compare_out
@@ -430,9 +460,18 @@ python bin/rtrans.py compare RUN_A RUN_B --out-dir compare_out
 `strict`, `read_only`, `checks` (`category`/`status`/`detail`/`hint`),
 `errors`, `warnings`, `error_count`/`warning_count`, `summary`.
 
-Подробности опций и JSON-контрактов — в [cli.md](../cli.md); прежние прямые
-команды (`bin/check_config.py`, `snakemake`, `bin/check_results.py` и т. д.)
-остаются рабочими.
+`rtrans run` — основной пользовательский entrypoint (issue #98): цель по
+умолчанию `all`, `--project DIR` для проекта `rtrans init` или копии проекта
+RTrans, вывод resolved-контекста перед запуском (организм/профиль, input mode,
+модели/шаги, предупреждения, цель, cores, каталоги результатов/логов),
+`--dry-run`/`-n` только проверяет DAG (задания не запускаются), интерактивных
+подтверждений нет (`--yes`/`--no-confirm` для скриптов), при ошибке
+указываются логи/манифесты и предлагаются `rtrans status`/`rtrans report`;
+сырые опции Snakemake и явные цели сохранены для advanced/custom
+использования. Подробности опций и JSON-контрактов — в [cli.md](../cli.md);
+прежние прямые команды (`bin/check_config.py`, `snakemake`,
+`bin/check_results.py` и т. д.) остаются рабочими (Snakemake — базовый движок
+для advanced/custom целей).
 
 #### Читаемая сводка плана перед запуском (`rtrans plan --summary`, issue #97)
 
@@ -462,11 +501,16 @@ run manifest, а также рекомендуемые следующие ком
 Рекомендуемая последовательность перед запуском:
 
 ```bash
-python bin/rtrans.py validate config/config.yaml
-python bin/rtrans.py plan --config config/config.yaml --summary
-python bin/rtrans.py run --dry-run --cores 1 --config config/config.yaml
-python bin/rtrans.py run --cores N --config config/config.yaml
+python bin/rtrans.py init my_study --non-interactive
+python bin/rtrans.py validate my_study/config.yaml
+python bin/rtrans.py doctor my_study/config.yaml
+python bin/rtrans.py plan --config my_study/config.yaml --summary
+python bin/rtrans.py run --dry-run --project my_study --cores 1
+python bin/rtrans.py run --project my_study --cores N
 ```
+
+Для проекта с `config/config.yaml` используйте `--project .` (или
+`--config config/config.yaml`).
 
 Проверьте сводку и dry-run DAG перед производственным запуском; для opt-in
 шагов без конфигурационного блока сводка показывает `not_configured` с
@@ -2914,13 +2958,13 @@ survival:
 
 ### Общая проверка до вычислений
 
-Рекомендуемая последовательность: `validate -> doctor -> plan -> run --dry-run`.
-Используйте `bin/check_config.py`/`rtrans validate` (те же валидаторы
-метаданных, что и Snakefile; сообщения содержат расположение, значение,
-ожидание и подсказку), затем read-only `rtrans doctor` (окружение, counts/
-выравнивание образцов, предикторы, файлы аннотаций/opt-in, записываемость
-`results_dir`; ошибки — код `1`, только предупреждения — `0` или `1` при
-`--strict`), затем plan и dry-run DAG:
+Рекомендуемая последовательность: `init -> validate -> doctor -> plan --summary
+-> run --dry-run -> run`. Используйте `bin/check_config.py`/`rtrans validate`
+(те же валидаторы метаданных, что и Snakefile; сообщения содержат
+расположение, значение, ожидание и подсказку), затем read-only `rtrans doctor`
+(окружение, counts/выравнивание образцов, предикторы, файлы аннотаций/opt-in,
+записываемость `results_dir`; ошибки — код `1`, только предупреждения — `0`
+или `1` при `--strict`), затем plan и dry-run DAG:
 
 ```bash
 # 1. Проверить шаблон или его копию со своими данными
@@ -2935,14 +2979,17 @@ python bin/check_config.py my_study/config.yaml --json
 python bin/rtrans.py doctor --config my_study/config.yaml --json
 python bin/rtrans.py doctor --config my_study/config.yaml --strict
 
-# 4. Только после успешной проверки — план и dry-run DAG
+# 4. Только после успешной проверки — план, dry-run DAG и запуск
+python bin/rtrans.py plan --config my_study/config.yaml --summary
 python bin/rtrans.py plan --config my_study/config.yaml --stdout
-python bin/rtrans.py run --dry-run --cores 1
+python bin/rtrans.py run --dry-run --project my_study --cores 1
+python bin/rtrans.py run --project my_study --cores 4
 ```
 
 Для своего исследования скопируйте каталог шаблона, замените `samples.tsv`,
 `counts.tsv`, пути и модели в `config.yaml` и запустите
-`python bin/check_config.py <ваш-config.yaml>` до `snakemake -n`/расчёта.
+`python bin/check_config.py <ваш-config.yaml>` до
+`rtrans run --dry-run`/расчёта.
 Ошибки (отсутствующая колонка, неизвестный/пересекающийся код, пустой subject
 ID, несовместимая единица, отсутствующая reference-группа, `steps.<module>:
 true` без блока модуля) блокируют запуск; предупреждения о проблемных записях
