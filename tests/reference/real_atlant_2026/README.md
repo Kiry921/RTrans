@@ -73,16 +73,17 @@ keep the raw-data note. Structural checks live in
 `tests/test_real_reference_run.py`.
 
 The current baseline was refreshed on the integrated workflow code
-(`e165a78`, 2027-01-01; analytical run started at `f5f4d84`, resumed after a
+(`8e26000`, 2027-01-02; analytical run started at `f5f4d84`, resumed after a
 `run_manifest` warning-detail fix, a formatting-only `overview.py` follow-up
-(50s) and the report-theme commit that reran `report_params`/13 model reports/
-`summary_report`/`publication`/`run_manifest` (17/17 steps in 37s); 145/145
-steps total, initial clean run 14m15s plus 34/34 remaining steps in 2m32s on
-`eimb2-internal`; R 4.5.3, Python 3.12.16, 588 lockfile packages /
-edgeR 4.10.7 / limma 3.68.5, lockfile SHA-256 `2bf147ac...`). Previous
-server outputs were archived as `results_issue81_archive/` and
-`logs_issue81_archive/` (earlier archives remain as
-`results_issue79_archive/`, `logs_issue79_archive/`,
+(50s), the report-theme commit `e165a78` (17 reporting/publication steps in
+37s) and the report-theme localization/CI fix `8e26000` (locale catalogs are
+runtime report inputs, so the 17 reporting/publication steps were explicitly
+forced in 40s; no analytical changes); 145/145 steps total, initial clean run
+14m15s plus 34/34 remaining steps in 2m32s on `eimb2-internal`; R 4.5.3,
+Python 3.12.16, 588 lockfile packages / edgeR 4.10.7 / limma 3.68.5, lockfile
+SHA-256 `2bf147ac...`). Previous server outputs were archived as
+`results_issue81_archive/` and `logs_issue81_archive/` (earlier archives
+remain as `results_issue79_archive/`, `logs_issue79_archive/`,
 `results_issue42_archive/` and `logs_issue42_archive/`). The detailed
 comparison with the previous baseline (dataset/design/DE counts unchanged;
 new opt-in steps reported `not_configured`; run-manifest warnings 535 vs

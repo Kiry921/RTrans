@@ -630,7 +630,7 @@
     },
     {
       "path": "publication/publication.manifest.json",
-      "sha256": "a6ff59481b72a162a7355b374b1bc5666715f55918604dab1f1cc0e894421981",
+      "sha256": "80955b4d46c686abbcab9841c363309b1b93ebcb50688e0b442633cbd073cfc3",
       "size": 23315
     },
     {
@@ -645,13 +645,13 @@
     },
     {
       "path": "run_manifest.json",
-      "sha256": "6f6daab232d634224062889508366b0074cc818511c836b1373b02791f11339f",
-      "size": 1153736
+      "sha256": "08113419ecc0e215ed88d9781bfdb6432243e47cf67b40ee36184a1b0dcbc2ff",
+      "size": 1153739
     },
     {
       "path": "runs/index.json",
-      "sha256": "b9c9a88891a40c7177d1a16df962026684dd766b9a69f7b98380a2584c40d096",
-      "size": 2901
+      "sha256": "9a71eecf24ba0ec1d837ac91eb697c5aca2e8d100f3d72a7d13fc858852bd2d9",
+      "size": 3866
     }
   ],
   "models": [
@@ -2872,17 +2872,17 @@
     }
   ],
   "provenance": {
-    "code_commit": "e165a78a0b873c88fa054be43bb724ee599a1616",
+    "code_commit": "8e26000dce6322efd48df7101291eb3b9967541d",
     "config_path": "tests/reference/real_atlant_2026/config.yaml",
     "config_sha256": "158bfe4c1694e727a8a9c3ed243df9254b7cc833cedca80f7b13c7b10e507220",
-    "generated_at_utc": "2027-01-01T19:21:46Z",
+    "generated_at_utc": "2027-01-02T10:24:27Z",
     "server_project_dir": "/local/klimovKA/rtrans_trials/atlant_clean_2026_ref_issue42",
     "workflow_runner": "Snakemake all --cores 16 in clean pinned environment"
   },
   "run_manifest": {
     "analysis_plan_sha256": "8c5c2cf6b657a3c6f4b3cbd1824568cb64681b106f579b25130cf13ff7d141fc",
     "artifact_count": 1375,
-    "experiment_fingerprint": "c44c41294de3bc439fb32f0625cd17824de950ed3dcd19d03551c226649fc80d",
+    "experiment_fingerprint": "59ac8ab5fb145e1c4d8411ddba1d2a411613ba48d64a32ca41fc4af26cb1f279",
     "fallback_count": 1,
     "resolved_config_sha256": "1287e64e5e26ad17ece6c223b7d9019e8f7f5dd1205dbbf5c4b10b38db15a374",
     "status": "completed",

@@ -9,8 +9,8 @@ server results.
 
 | Field | Previous baseline | Refreshed baseline |
 | --- | --- | --- |
-| Code commit | `b10ec211119d` (analytical run at `5073be5`, formatting/CI follow-up restored consistent lockfile ordering) | `e165a78a0b87` (analytical run started at `f5f4d84`, resumed after the `run_manifest` input-mode warning-details fix, formatting-only `overview.py` follow-up and the report-theme commit rerunning 17 reporting/publication steps; no analytical changes) |
-| Generated (UTC) | `2026-12-31T13:25:51Z` | `2027-01-01T19:21:46Z` |
+| Code commit | `b10ec211119d` (analytical run at `5073be5`, formatting/CI follow-up restored consistent lockfile ordering) | `8e26000dce63` (analytical run started at `f5f4d84`, resumed after the `run_manifest` input-mode warning-details fix, formatting-only `overview.py` follow-up, report-theme commit `e165a78` and report-theme localization/CI fix `8e26000` that forced a 17-step reporting/publication rerun; no analytical changes) |
+| Generated (UTC) | `2026-12-31T13:25:51Z` | `2027-01-02T10:24:27Z` |
 | Config SHA-256 | `158bfe4c...` | unchanged (`tests/reference/real_atlant_2026/config.yaml`) |
 | Lockfile | `workflow/envs/rtrans.lock.linux-64.txt`, 588 packages, SHA-256 `2bf147ac...` | unchanged (588 packages, SHA-256 `2bf147ac...`; edgeR 4.10.7 / limma 3.68.5) |
 | Server project | `/local/klimovKA/rtrans_trials/atlant_clean_2026_ref_issue42` | same path; previous outputs archived as `results_issue81_archive/` and `logs_issue81_archive/` (earlier `*_issue79_archive/`, `*_issue42_archive/` retained) |
@@ -42,7 +42,14 @@ locale-aware CSS/JS and navigation metadata to the two Quarto report templates
 and `reports.smk`; Snakemake reran `report_params`, the 13 model reports,
 `summary_report`, `publication`, `run_manifest` and `all` (17/17 steps in 37s;
 no analytical changes) and the baseline was regenerated once more. Commit
-`e165a78` is recorded as `provenance.code_commit`.
+`8e26000` fixed corrupted Russian report-theme translations/English punctuation
+and wired the missing correlation/peaks_de R tests into CI; because locale JSON
+catalogs are runtime report inputs but were not declared Snakemake inputs,
+`snakemake all` reported nothing to do, so the reporting rules
+(`report`, `summary_report`, `run_manifest`) were explicitly forced to refresh
+the rendered reports and `run_manifest` code hash (17/17 steps in 40s; no
+analytical changes) and the baseline was regenerated with commit `8e26000` as
+`provenance.code_commit`.
 
 ## Comparison with the previous baseline
 
@@ -94,7 +101,7 @@ results below):
   expected because new optional-step/input-mode/large-dataset provenance is part
   of the plan/manifest.
 - **Checks:** `check_config` rc 0, `check_results` ok/rc 0, `check_run` ok/rc 0;
-  baseline freshness check is `fresh` for commit `e165a78`.
+  baseline freshness check is `fresh` for commit `8e26000`.
 - **Known limitations unchanged:** survival and time-course remain opt-in/not
   run (the reference sample sheet has no explicit event/censoring/numeric time
   columns); paired primary models remain fixed-subject effects (the
