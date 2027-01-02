@@ -317,9 +317,10 @@ class RtransCliHelpTests(unittest.TestCase):
     def test_top_level_help_version_and_unknown_command(self):
         help_proc = _run_cli(["--help"])
         self.assertEqual(help_proc.returncode, 0, help_proc.stderr)
-        for command in ("validate", "plan", "run", "status", "report", "cache", "compare"):
+        for command in ("validate", "doctor", "plan", "run", "status", "report", "cache", "compare"):
             self.assertIn(command, help_proc.stdout)
         self.assertIn("Direct scripts", help_proc.stdout)
+        self.assertIn("validate -> doctor -> plan -> run --dry-run", help_proc.stdout)
 
         no_args = _run_cli([])
         self.assertEqual(no_args.returncode, 1)
@@ -338,6 +339,7 @@ class RtransCliHelpTests(unittest.TestCase):
     def test_subcommand_help_and_launcher(self):
         expected_fragments = {
             "validate": "--configfile",
+            "doctor": "--strict",
             "plan": "--stdout",
             "run": "--snakemake-arg",
             "status": "--results",

@@ -361,19 +361,36 @@ profiles). Приоритет: явный `steps.*` > `preset` > историч�
 `python bin/rtrans-params-to-yaml.py --preset <name>`. Полный список ключей —
 в [configuration_reference.md](../configuration_reference.md).
 
+Рекомендуемая последовательность предполётной проверки:
+`validate -> doctor -> plan -> run --dry-run`.
+
 Единая обёртка `python bin/rtrans.py <command>` (или `bin/rtrans <command>`)
-поддерживает `init`, `validate`, `plan`, `run`, `status`, `report`, `cache`,
+поддерживает `init`, `validate`, `doctor`, `plan`, `run`, `status`, `report`, `cache`,
 `compare`:
 
 ```bash
 python bin/rtrans.py init my_study --non-interactive
 python bin/rtrans.py validate config/config.yaml
 python bin/rtrans.py plan --config config/config.yaml --summary
+python bin/rtrans.py doctor --config config/config.yaml --json
 python bin/rtrans.py plan --config config/config.yaml --stdout
 python bin/rtrans.py status --results results --json
 python bin/rtrans.py report all --results results --config config/config.yaml
 python bin/rtrans.py compare RUN_A RUN_B --out-dir compare_out
 ```
+
+Диагностика `validate` содержит файл/расположение (строка/колонка/ячейка, где
+применимо), проблемное значение, ожидаемый тип/допустимые значения и конкретную
+подсказку; JSON-режим (`--json`) остаётся машиночитаемым и стабильным.
+`doctor` — read-only preflight: окружение (Python/R/Snakemake и обязательные
+пакеты), counts и выравнивание колонок образцов, samples/метаданные, предикторы
+моделей (отсутствующие/константные/NA), дубликаты ID, файлы аннотаций и
+настроенных opt-in входов, записываемость каталога результатов. Он различает
+блокирующие ошибки и предупреждения: ошибки дают код возврата `1`, только
+предупреждения — `0` (или `1` при `--strict`), и никогда не скачивает данные,
+не изменяет файлы и не запускает Snakemake. JSON содержит `ok`, `command`,
+`strict`, `read_only`, `checks` (`category`/`status`/`detail`/`hint`),
+`errors`, `warnings`, `error_count`/`warning_count`, `summary`.
 
 Подробности опций и JSON-контрактов — в [cli.md](../cli.md); прежние прямые
 команды (`bin/check_config.py`, `snakemake`, `bin/check_results.py` и т. д.)
@@ -2859,9 +2876,13 @@ survival:
 
 ### Общая проверка до вычислений
 
-Используйте существующий `bin/check_config.py`; он запускает те же валидаторы
-метаданных, что и Snakefile, и печатает resolved-колонки/коды, ошибки и
-предупреждения (exit code 1 при любой ошибке):
+Рекомендуемая последовательность: `validate -> doctor -> plan -> run --dry-run`.
+Используйте `bin/check_config.py`/`rtrans validate` (те же валидаторы
+метаданных, что и Snakefile; сообщения содержат расположение, значение,
+ожидание и подсказку), затем read-only `rtrans doctor` (окружение, counts/
+выравнивание образцов, предикторы, файлы аннотаций/opt-in, записываемость
+`results_dir`; ошибки — код `1`, только предупреждения — `0` или `1` при
+`--strict`), затем plan и dry-run DAG:
 
 ```bash
 # 1. Проверить шаблон или его копию со своими данными
@@ -2872,8 +2893,13 @@ python bin/check_config.py examples/metadata/survival_right_censored/config.yaml
 # 2. Полный отчёт в JSON (checks + warnings, включая исключаемые записи)
 python bin/check_config.py my_study/config.yaml --json
 
-# 3. Только после успешной проверки — dry-run DAG (шаблон как override)
-python -m snakemake -n --configfile examples/metadata/paired/config.yaml --cores 1
+# 3. Read-only preflight окружения/входов (не скачивает и не меняет файлы)
+python bin/rtrans.py doctor --config my_study/config.yaml --json
+python bin/rtrans.py doctor --config my_study/config.yaml --strict
+
+# 4. Только после успешной проверки — план и dry-run DAG
+python bin/rtrans.py plan --config my_study/config.yaml --stdout
+python bin/rtrans.py run --dry-run --cores 1
 ```
 
 Для своего исследования скопируйте каталог шаблона, замените `samples.tsv`,

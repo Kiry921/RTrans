@@ -31,7 +31,8 @@ RUN_INDEX_FILENAME = "index.json"
 ACTIVE_RUN_FILENAME = "active_run.json"
 
 CLI_VERSION = (
-    "rtrans CLI (issue #51; commands: init, validate, plan, run, status, report, cache, compare)"
+    "rtrans CLI (issue #51; issues #94-#97; commands: init, validate, doctor, plan, run, "
+    "status, report, cache, compare)"
 )
 
 _COMMON_CONFIG_HELP = (
@@ -74,7 +75,16 @@ def _load_yaml_mapping(path) -> dict:
     try:
         data = yaml.safe_load(p.read_text(encoding="utf-8"))
     except Exception as exc:
-        raise ValueError(f"cannot read YAML {p}: {exc}") from exc
+        try:
+            from config_validation import yaml_error_details
+
+            if isinstance(exc, yaml.YAMLError):
+                raise ValueError(yaml_error_details(p, exc)["message"]) from exc
+        except ImportError:
+            pass
+        raise ValueError(
+            f"cannot read YAML {p}: {exc} [file={p}]; hint: check YAML syntax/indentation"
+        ) from exc
     if data is None:
         return {}
     if not isinstance(data, dict):

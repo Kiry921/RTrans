@@ -30,7 +30,7 @@ workflow/scripts/                 step CLIs, R helpers, Python modules, rtrans_c
 workflow/scripts/rtrans_core/     reusable Python core: hashing/IO/paths/tables/
                                   metadata/numbers/text/time/lock_parse/env_lock/cache
                                   + cache_adapter (shared cache CLI view) + annotation_bundle (#30/#37/#57)
-workflow/scripts/rtrans_cli/      decomposed rtrans CLI commands (init/validate/plan/run/status/report/cache) (#57/#94);
+workflow/scripts/rtrans_cli/      decomposed rtrans CLI commands (init/validate/doctor/plan/run/status/report/cache) (#57/#94/#96);
                                   plan_summary.py renders read-only pre-run Markdown (#97)
 workflow/scripts/*_lib/           decomposed library packages for compare_runs/publication/
                                   de_excel/power_analysis with compatibility shims (#57)
@@ -411,6 +411,7 @@ of issues and outcomes:
 | #55 | Offline deterministic `ci_inferential` e2e fixture through real Snakemake rules (DESeq2/apeglm, limma-voom/trend, fgsea/GSVA, plots, reports) in pinned lockfile CI | `docs/validation/inferential_e2e_fixture.md`, `tests/test_inferential_e2e.py` |
 | #56 | Refreshed real-data Atlant baseline, refresh/comparison helper and pre-release freshness policy/check | `tests/reference/real_atlant_2026/README.md`, `bin/check_release_readiness.py` |
 | #57 | Shared `rtrans_core.cache` adapter for `bin/rtrans.py cache`, decomposition into `rtrans_cli/` + `*_lib/` packages with shims, expanded mypy/coverage/format ratchets | `docs/architecture_refactor.md`, `tests/test_cache_parity.py` |
+| #96 | Actionable validation diagnostics (file/location, row/column/cell, offending value, expected/allowed values, hint; stable JSON `errors`/`diagnostics`) plus read-only `rtrans doctor` preflight (environment/packages, counts/sample alignment, predictors, duplicate IDs, annotation/opt-in inputs, writable results; `--json`/`--strict`; never downloads/mutates/launches Snakemake); recommended sequence `validate -> doctor -> plan -> run --dry-run` | `workflow/scripts/rtrans_cli/doctor.py`, `tests/test_doctor.py`, `docs/cli.md` |
 | #58 | Realistic/offline validation artifacts for time-course vs limma-trend, power vs independent references, and featureCounts adapter edge cases (experimental/pending review) | `docs/power_validation.md`, `docs/featurecounts_validation.md`, `docs/validation/` |
 | #59 | Adaptive `counts.cache: auto` policy (below `counts.cache_auto_max_bytes` direct validated read with `bypassed`/`auto_policy`), benchmarks and migration guidance preserving explicit `on`/`off`/locks/integrity | `docs/cache_management.md`, `benchmarks/baselines/counts_cache_auto_policy.yaml` |
 | #73 | First-class opt-in `modern_de` feature `edger_ql`: edgeR quasi-likelihood GLM F-test (`de_edger_ql.tsv`, TMM + `estimateDisp(robust=TRUE)` + `glmQLFit(robust=TRUE, legacy=FALSE)` + `glmQLFTest` + BH `topTags`), harmonized contract columns, manifests/stage state provenance, volcano/MA plots, Bioc fixture + ci_inferential coverage | `docs/methods_and_limitations.md`, `workflow/scripts/modern_de_de_impl.R`, `tests/test_bioc_integration.R`, `bin/check_e2e_fixture.py` |

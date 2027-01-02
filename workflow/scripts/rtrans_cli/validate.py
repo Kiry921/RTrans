@@ -21,8 +21,10 @@ def cmd_validate(argv) -> int:
     ap = _ArgumentParser(
         prog="rtrans validate",
         description=(
-            "Validate a RTrans config.yaml (schema, models/samples, Excel/YAML/TSV "
-            "consistency) by wrapping bin/check_config.py."
+            "Validate a RTrans config.yaml (schema, models/samples/counts alignment, "
+            "Excel/YAML/TSV consistency) by wrapping bin/check_config.py. Errors "
+            "include file/location, offending value, expected value and a concrete "
+            "hint. Recommended preflight sequence: validate -> doctor -> plan -> run --dry-run."
         ),
     )
     ap.add_argument(
@@ -44,9 +46,15 @@ def cmd_validate(argv) -> int:
     )
     ap.add_argument("--organism", default=None, metavar="PROFILE", help=_COMMON_ORGANISM_HELP)
     ap.add_argument(
+        "--root",
+        default=None,
+        metavar="DIR",
+        help="Project root for relative paths (default: inferred from config path)",
+    )
+    ap.add_argument(
         "--json",
         action="store_true",
-        help="Forward to check_config.py --json (JSON validation report)",
+        help="Forward to check_config.py --json (single JSON validation report)",
     )
     args = ap.parse_args(argv)
     if args.config and args.config_opt:
@@ -62,6 +70,8 @@ def cmd_validate(argv) -> int:
             cmd = [sys.executable, str(CHECK_CONFIG)]
             if config:
                 cmd.append(str(config))
+            if args.root:
+                cmd.extend(["--root", str(args.root)])
             for path in overrides:
                 cmd.extend(["--configfile", path])
             if args.json:

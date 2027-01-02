@@ -10,6 +10,7 @@ from compare_runs import compare_command_main
 from .cache import cmd_cache
 from .common import CLI_VERSION, EXIT_ERROR, EXIT_OK, _ArgumentParser
 from .init import cmd_init
+from .doctor import cmd_doctor
 from .plan import cmd_plan
 from .report import cmd_report
 from .run import cmd_run
@@ -22,11 +23,16 @@ def _top_parser() -> _ArgumentParser:
         prog="rtrans",
         description=(
             "RTrans command line utilities.\n\n"
+            "Recommended preflight sequence: validate -> doctor -> plan -> run --dry-run.\n\n"
             "Commands:\n"
             "  init        Create a minimal RTrans project (config.yaml, samples.tsv, "
             "counts/, README.md) with shared validation.\n"
             "  validate    Validate config.yaml (schema/models/samples/consistency) "
             "[bin/check_config.py].\n"
+            "  validate    Validate config.yaml (schema/models/samples/counts/consistency) "
+            "with actionable location/value/hint errors [bin/check_config.py].\n"
+            "  doctor      Read-only preflight: environment (Python/R/Snakemake/packages), "
+            "counts/sample alignment, predictors, annotation/opt-in files, writable results.\n"
             "  plan        Build/write analysis_plan.json "
             "[workflow/scripts/analysis_plan.py]; --summary for a read-only "
             "human-readable pre-run review.\n"
@@ -52,6 +58,7 @@ def _top_parser() -> _ArgumentParser:
 _COMMANDS = {
     "init": cmd_init,
     "validate": cmd_validate,
+    "doctor": cmd_doctor,
     "plan": cmd_plan,
     "run": cmd_run,
     "status": cmd_status,

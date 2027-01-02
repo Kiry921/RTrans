@@ -100,6 +100,10 @@ def make_project(tmp: Path):
         ["Sample names", "Trait"],
         [["s1", 0], ["s2", 1], ["s3", 0], ["s4", 1]],
     )
+    counts_dir = root / "counts_data"
+    counts_dir.mkdir(parents=True)
+    for sample in ("s1", "s2", "s3", "s4"):
+        (counts_dir / f"{sample}.txt").write_text("g1\t1\ng2\t2\n", encoding="utf-8")
     res = root / "results"
     res.mkdir()
     return root, res

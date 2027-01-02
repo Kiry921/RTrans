@@ -9,7 +9,7 @@ from pathlib import Path
 
 import yaml
 
-from helpers import ROOT, load_repo_plan_fixture, make_workbook
+from helpers import ROOT, counts_table_for_samples, load_repo_plan_fixture, make_workbook
 
 sys.path.insert(0, str(ROOT / "workflow" / "scripts"))
 from analysis_plan import build_analysis_plan  # noqa: E402
@@ -259,7 +259,11 @@ class DeExcelConfigTests(unittest.TestCase):
             self.assertEqual(cfg["de_excel"]["lfc_threshold"], 1.0)
             self.assertIn("max_genes", cfg["de_excel"])
             self.assertIn("max_models", cfg["de_excel"])
-            validate_workflow_config(cfg, ROOT)
+            cfg_val = copy.deepcopy(cfg)
+            table = counts_table_for_samples(out / "samples.tsv")
+            if table is not None:
+                cfg_val["counts"]["table"] = str(table).replace("\\", "/")
+            validate_workflow_config(cfg_val, ROOT)
             plan = json.loads((out / "analysis_plan.json").read_text(encoding="utf-8"))
             self.assertTrue(plan["steps"]["de_excel"]["enabled"])
             self.assertIn("de_excel", plan["expected_outputs"]["model_manifests"]["condition"])

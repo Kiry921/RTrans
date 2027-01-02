@@ -97,6 +97,213 @@ from minimal_contract import (
     schema_contract_hint,
 )
 
+_UNSET = object()
+
+
+class ValidationDiagnostic(str):
+    """Validation error string carrying structured location/value/hint metadata.
+
+    Behaves exactly like the historical plain-string errors (substring checks,
+    ``"\\n".join(errors)`` and ``str(exc)`` keep working) while providing a
+    stable machine-readable representation for ``--json`` reports.
+    """
+
+    def __new__(
+        cls,
+        message,
+        *,
+        code=None,
+        file=None,
+        line=None,
+        column=None,
+        sheet=None,
+        row=None,
+        cell=None,
+        value=_UNSET,
+        expected=None,
+        hint=None,
+        location=None,
+    ):
+        obj = super().__new__(cls, message)
+        obj.code = code
+        obj.file = file
+        obj.line = line
+        obj.column = column
+        obj.sheet = sheet
+        obj.row = row
+        obj.cell = cell
+        obj.value_set = value is not _UNSET
+        obj.value = None if value is _UNSET else value
+        obj.expected = expected
+        obj.hint = hint
+        obj.location = location
+        return obj
+
+    def to_dict(self):
+        payload = {"code": self.code or "validation_error", "message": str(self)}
+        for key in ("file", "line", "column", "sheet", "row", "cell", "expected", "hint"):
+            value = getattr(self, key)
+            if value is not None:
+                payload[key] = value
+        if self.value_set:
+            payload["value"] = self.value
+        if getattr(self, "location", None):
+            payload["location"] = self.location
+        else:
+            loc_parts = []
+            if self.file:
+                loc_parts.append(f"file={self.file}")
+            if self.sheet:
+                loc_parts.append(f"sheet={self.sheet}")
+            if self.row is not None:
+                loc_parts.append(f"row={self.row}")
+            if self.column:
+                loc_parts.append(f"column={self.column}")
+            if self.cell:
+                loc_parts.append(f"cell={self.cell}")
+            if self.line is not None:
+                loc_parts.append(f"line={self.line}")
+            if self.line is not None and self.column:
+                loc_parts.append(f"position={self.line}:{self.column}")
+            if loc_parts:
+                payload["location"] = "; ".join(loc_parts)
+        return payload
+
+
+def _format_diagnostic_message(
+    message,
+    *,
+    file=None,
+    line=None,
+    column=None,
+    sheet=None,
+    row=None,
+    cell=None,
+    value=_UNSET,
+    expected=None,
+    hint=None,
+) -> str:
+    text = str(message)
+    loc_parts = []
+    if file:
+        loc_parts.append(f"file={file}")
+    if sheet:
+        loc_parts.append(f"sheet={sheet!r}")
+    if row is not None:
+        loc_parts.append(f"row={row}")
+    if column is not None:
+        loc_parts.append(f"column={column!r}")
+    if cell:
+        loc_parts.append(f"cell={cell}")
+    if line is not None:
+        loc_parts.append(f"line={line}")
+    if cell is None and line is not None and column is not None:
+        loc_parts.append(f"position={line}:{column}")
+    if loc_parts:
+        text += f" [{'; '.join(loc_parts)}]"
+    if value is not _UNSET:
+        text += f" (got {value!r})"
+    if expected:
+        text += f"; expected {expected}"
+    if hint:
+        text += f"; hint: {hint}"
+    return text
+
+
+def _diag(
+    code,
+    message,
+    *,
+    file=None,
+    line=None,
+    column=None,
+    sheet=None,
+    row=None,
+    cell=None,
+    value=_UNSET,
+    expected=None,
+    hint=None,
+) -> ValidationDiagnostic:
+    formatted = _format_diagnostic_message(
+        message,
+        file=file,
+        line=line,
+        column=column,
+        sheet=sheet,
+        row=row,
+        cell=cell,
+        value=value,
+        expected=expected,
+        hint=hint,
+    )
+    return ValidationDiagnostic(
+        formatted,
+        code=code,
+        file=file,
+        line=line,
+        column=column,
+        sheet=sheet,
+        row=row,
+        cell=cell,
+        value=value,
+        expected=expected,
+        hint=hint,
+    )
+
+
+def yaml_error_details(path, exc) -> dict:
+    """Actionable YAML parse error details (file/line/column/offending line/hint)."""
+    path_s = str(path)
+    mark = getattr(exc, "problem_mark", None)
+    problem = getattr(exc, "problem", None)
+    if not problem:
+        problem = str(exc).splitlines()[0] if str(exc) else "YAML parse error"
+    line = int(mark.line) + 1 if mark is not None else None
+    column = int(mark.column) + 1 if mark is not None else None
+    offending_line = None
+    if line is not None:
+        try:
+            lines = Path(path).read_text(encoding="utf-8").splitlines()
+            if 1 <= line <= len(lines):
+                offending_line = lines[line - 1].strip()
+        except Exception:
+            offending_line = None
+    loc = f"file={path_s}"
+    if line is not None:
+        loc += f"; line={line}"
+    if column is not None:
+        loc += f"; column={column}"
+    message = f"invalid YAML in {path_s}: {problem} [{loc}]"
+    if offending_line:
+        message += f" (offending line: {offending_line!r})"
+    hint = (
+        "fix YAML syntax/indentation/quoting near "
+        + (f"line {line}" if line is not None else "the reported position")
+        + " (use spaces, quote values containing ':' or starting with special characters)"
+    )
+    message += (
+        "; expected a valid YAML mapping; hint: " + hint
+    )
+    details = {
+        "code": "invalid_yaml",
+        "message": message,
+        "file": path_s,
+        "expected": "valid YAML mapping (indentation with spaces, quoted special scalars)",
+        "hint": hint,
+    }
+    if line is not None:
+        details["line"] = line
+    if column is not None:
+        details["column"] = column
+    if offending_line:
+        details["offending_line"] = offending_line
+    return details
+
+
+def format_yaml_error(path, exc) -> str:
+    return yaml_error_details(path, exc)["message"]
+
+
 REQUIRED_TOP_LEVEL = list(MINIMAL_REQUIRED_KEYS)
 
 # Keys that define the experiment identity / inputs / model design.  Changing
@@ -203,11 +410,84 @@ def _load_configfile_dict(path: Path):
     return data
 
 
+def _jsonschema_error_expected(err):
+    """Return (expected, hint) for one jsonschema validation error."""
+    loc = ".".join(str(x) for x in err.absolute_path) or "<root>"
+    validator = getattr(err, "validator", None)
+    value = getattr(err, "validator_value", None)
+    if validator == "enum":
+        allowed = list(value) if isinstance(value, (list, tuple, set)) else value
+        expected = f"one of {allowed!r}"
+        hint = f"set `{loc}` to one of: {', '.join(repr(x) for x in allowed)}"
+    elif validator == "type":
+        expected = f"type {value!r}"
+        if isinstance(value, list):
+            expected = "type " + " or ".join(str(x) for x in value)
+        hint = f"change `{loc}` to {value!r} (check quoting/types in config.yaml)"
+    elif validator == "required":
+        expected = "required key present"
+        hint = f"add the missing required key to `{loc}` (or regenerate config.yaml)"
+    elif validator == "additionalProperties":
+        expected = "only documented keys from workflow/schemas/config.schema.yaml"
+        hint = (
+            f"remove the unknown key from `{loc}` or check the spelling; see "
+            "docs/configuration_reference.md"
+        )
+    elif validator in ("minimum", "exclusiveMinimum"):
+        expected = f"value {validator} {value!r}"
+        hint = f"increase `{loc}` to satisfy {validator} {value!r}"
+    elif validator in ("maximum", "exclusiveMaximum"):
+        expected = f"value {validator} {value!r}"
+        hint = f"decrease `{loc}` to satisfy {validator} {value!r}"
+    elif validator == "pattern":
+        expected = f"string matching pattern {value!r}"
+        hint = f"change `{loc}` to match the pattern {value!r}"
+    elif validator == "minLength":
+        expected = f"string with at least {value} character(s)"
+        hint = f"provide a non-empty string for `{loc}`"
+    elif validator == "minItems":
+        expected = f"list with at least {value} item(s)"
+        hint = f"add item(s) to `{loc}`"
+    elif validator in ("oneOf", "anyOf"):
+        expected = "value matching one of the allowed schema shapes"
+        hint = (
+            f"fix `{loc}` to match one documented shape; see "
+            "docs/configuration_reference.md"
+        )
+    else:
+        expected = f"valid value for `{loc}`"
+        hint = "see docs/configuration_reference.md for allowed values"
+    return expected, hint
+
+
+def _jsonschema_error_to_diagnostic(err) -> ValidationDiagnostic:
+    loc = ".".join(str(x) for x in err.absolute_path) or "<root>"
+    expected, hint = _jsonschema_error_expected(err)
+    validator = getattr(err, "validator", None)
+    instance = getattr(err, "instance", _UNSET)
+    value = _UNSET
+    if validator not in ("required", "additionalProperties") and instance is not _UNSET:
+        if not isinstance(instance, (dict, list)) or validator in ("enum", "type"):
+            value = instance
+    message = f"{loc}: {err.message}"
+    formatted = _format_diagnostic_message(
+        message,
+        value=value,
+        expected=expected,
+        hint=hint,
+    )
+    return ValidationDiagnostic(
+        formatted,
+        code=f"schema_{validator or 'error'}",
+        value=value,
+        expected=expected,
+        hint=hint,
+        location=loc,
+    )
+
+
 def _format_jsonschema_errors(errors) -> str:
-    msgs = []
-    for err in errors[:15]:
-        loc = ".".join(str(x) for x in err.absolute_path) or "<root>"
-        msgs.append(f"{loc}: {err.message}")
+    msgs = [str(_jsonschema_error_to_diagnostic(err)) for err in errors[:15]]
     if len(errors) > 15:
         msgs.append(f"... and {len(errors) - 15} more error(s)")
     return "\n  - ".join(msgs)
@@ -3585,12 +3865,27 @@ def validate_schema(config, root, schema_path=None) -> None:
     except ImportError:
         errors = _fallback_schema_check(config, schema)
         if errors:
-            raise ValueError(_failure_message(errors))
+            exc = ValueError(_failure_message(errors))
+            exc.diagnostics = [
+                {
+                    "code": "schema_error",
+                    "message": str(item),
+                    "hint": "fix the reported configuration value (see docs/configuration_reference.md)",
+                }
+                for item in errors
+            ]
+            raise exc
         return
     validator = jsonschema.Draft202012Validator(schema)
     errors = sorted(validator.iter_errors(config), key=lambda e: list(e.absolute_path))
     if errors:
-        raise ValueError(_failure_message([_format_jsonschema_errors(errors)]))
+        diagnostics = [_jsonschema_error_to_diagnostic(err) for err in errors]
+        lines = [str(d) for d in diagnostics[:15]]
+        if len(errors) > 15:
+            lines.append(f"... and {len(errors) - 15} more error(s)")
+        exc = ValueError(_failure_message(lines))
+        exc.diagnostics = [d.to_dict() for d in diagnostics]
+        raise exc
 
 
 def _model_predictors(model):
@@ -3708,18 +4003,63 @@ def _validate_models_and_samples(config, root) -> list:
         slug = str(m.get("slug", "")).strip()
         where = f"models[{i}] ({slug or name or '?'})"
         if not name:
-            errors.append(f"{where}: `name` must be non-empty")
+            errors.append(
+                _diag(
+                    "model_name_missing",
+                    f"{where}: `name` must be non-empty",
+                    column=f"models[{i}].name",
+                    value=m.get("name"),
+                    expected="non-empty string (used as the model/predictor name)",
+                    hint="set models[].name to the predictor column name or an explicit model label",
+                )
+            )
         if not slug:
-            errors.append(f"{where}: `slug` must be non-empty")
+            errors.append(
+                _diag(
+                    "model_slug_missing",
+                    f"{where}: `slug` must be non-empty",
+                    column=f"models[{i}].slug",
+                    value=m.get("slug"),
+                    expected="non-empty lowercase identifier matching ^[a-z0-9_]+$",
+                    hint="set models[].slug (e.g. 'condition_treatment_vs_control')",
+                )
+            )
         elif not slug_re.match(slug):
-            errors.append(f"{where}: slug {slug!r} must match ^[a-z0-9_]+$")
+            errors.append(
+                _diag(
+                    "model_slug_invalid",
+                    f"{where}: slug {slug!r} must match ^[a-z0-9_]+$",
+                    column=f"models[{i}].slug",
+                    value=slug,
+                    expected="lowercase letters, digits and underscores (^[a-z0-9_]+$)",
+                    hint="rename the slug using only a-z, 0-9 and '_' characters",
+                )
+            )
         if slug:
             if slug in seen_slugs:
-                errors.append(f"{where}: duplicate slug {slug!r} (also models[{seen_slugs[slug]}])")
+                errors.append(
+                    _diag(
+                        "duplicate_model_slug",
+                        f"{where}: duplicate slug {slug!r} (also models[{seen_slugs[slug]}])",
+                        column=f"models[{i}].slug",
+                        value=slug,
+                        expected="unique model slug across all models",
+                        hint=f"rename models[{i}].slug so it differs from models[{seen_slugs[slug]}].slug",
+                    )
+                )
             seen_slugs[slug] = i
         if name:
             if name in seen_names:
-                errors.append(f"{where}: duplicate model name {name!r} (also models[{seen_names[name]}])")
+                errors.append(
+                    _diag(
+                        "duplicate_model_name",
+                        f"{where}: duplicate model name {name!r} (also models[{seen_names[name]}])",
+                        column=f"models[{i}].name",
+                        value=name,
+                        expected="unique model name across all models",
+                        hint=f"rename models[{i}].name so it differs from models[{seen_names[name]}].name",
+                    )
+                )
             seen_names[name] = i
         formula = m.get("formula")
         coefficient = m.get("coefficient")
@@ -3787,28 +4127,82 @@ def _validate_models_and_samples(config, root) -> list:
 
     samples_cfg = config.get("samples")
     if not samples_cfg:
-        errors.append("`samples` must be set")
+        errors.append(
+            _diag(
+                "samples_missing",
+                "`samples` must be set",
+                column="samples",
+                value=samples_cfg,
+                expected="path to a TSV sample table with a 'Sample names' column",
+                hint="set `samples: config/samples.tsv` (or your sample table path) in config.yaml",
+            )
+        )
     else:
         samples_path = _resolve(root, samples_cfg)
         if not samples_path.exists():
-            errors.append(f"samples file not found: {samples_path}")
+            errors.append(
+                _diag(
+                    "samples_not_found",
+                    f"samples file not found: {samples_path}",
+                    file=str(samples_path),
+                    value=samples_cfg,
+                    expected="existing TSV file with a 'Sample names' header column",
+                    hint=(
+                        "fix `samples:` in config.yaml or generate the file with "
+                        "bin/rtrans-params-to-yaml.py / point to an existing path"
+                    ),
+                )
+            )
         else:
             try:
                 with open(samples_path, "r", encoding="utf-8-sig", newline="") as fh:
                     reader = csv.reader(fh, delimiter="\t")
                     rows = list(reader)
             except Exception as exc:
-                errors.append(f"cannot read samples file {samples_path}: {exc}")
+                errors.append(
+                    _diag(
+                        "samples_unreadable",
+                        f"cannot read samples file {samples_path}: {exc}",
+                        file=str(samples_path),
+                        row=1,
+                        expected="readable UTF-8 tab-separated table with a 'Sample names' column",
+                        hint="check file permissions/encoding and that the path is a TSV table",
+                    )
+                )
                 rows = []
             if not rows:
-                errors.append(f"samples file is empty: {samples_path}")
+                errors.append(
+                    _diag(
+                        "samples_empty",
+                        f"samples file is empty: {samples_path}",
+                        file=str(samples_path),
+                        row=1,
+                        expected="header row containing 'Sample names' plus at least one sample row",
+                        hint="add the sample table header/rows or regenerate samples.tsv from the workbook",
+                    )
+                )
             else:
                 header = [h.strip() for h in rows[0]]
                 if "Sample names" not in header:
-                    errors.append(f"samples file has no 'Sample names' column: {samples_path}")
+                    errors.append(
+                        _diag(
+                            "samples_missing_sample_names_column",
+                            f"samples file has no 'Sample names' column: {samples_path}",
+                            file=str(samples_path),
+                            row=1,
+                            column="Sample names",
+                            value=header,
+                            expected="a column literally named 'Sample names' (first column recommended)",
+                            hint=(
+                                "rename the sample ID column to 'Sample names' or regenerate "
+                                "samples.tsv with bin/rtrans-params-to-yaml.py"
+                            ),
+                        )
+                    )
                 else:
                     si = header.index("Sample names")
                     names = []
+                    rows_by_name = {}
                     for ri, row in enumerate(rows[1:], start=2):
                         if si >= len(row):
                             continue
@@ -3816,9 +4210,28 @@ def _validate_models_and_samples(config, root) -> list:
                         if not val:
                             continue
                         names.append(val)
+                        rows_by_name.setdefault(val, []).append(ri)
                     dup = sorted({n for n in names if names.count(n) > 1})
                     if dup:
-                        errors.append(f"samples file contains duplicate sample names: {dup[:5]}")
+                        dup_rows = sorted(
+                            ri for n in dup[:10] for ri in rows_by_name.get(n, [])
+                        )
+                        errors.append(
+                            _diag(
+                                "duplicate_sample_names",
+                                f"samples file contains duplicate sample names: {dup[:5]} "
+                                f"(rows {dup_rows[:10]})",
+                                file=str(samples_path),
+                                row=dup_rows[0] if dup_rows else None,
+                                column="Sample names",
+                                value=dup[:5],
+                                expected="unique non-empty sample IDs in the 'Sample names' column",
+                                hint=(
+                                    "remove/rename duplicate sample rows in the samples table "
+                                    "so each sample ID appears once"
+                                ),
+                            )
+                        )
                     # Paired design metadata: subject column must exist with
                     # explicit non-missing subject IDs; condition column (when
                     # configured) must exist.
@@ -3827,13 +4240,25 @@ def _validate_models_and_samples(config, root) -> list:
                         if sc:
                             if sc not in header:
                                 errors.append(
-                                    f"paired.subject_column {sc!r} not found in samples table: "
-                                    f"{samples_path}"
+                                    _diag(
+                                        "paired_subject_column_missing",
+                                        f"paired.subject_column {sc!r} not found in samples table: "
+                                        f"{samples_path}",
+                                        file=str(samples_path),
+                                        row=1,
+                                        column=sc,
+                                        value=sc,
+                                        expected=f"column present in samples header {header}",
+                                        hint=(
+                                            "add the subject ID column to samples.tsv or fix "
+                                            "`paired.subject_column` in config.yaml"
+                                        ),
+                                    )
                                 )
                             else:
                                 sc_idx = header.index(sc)
                                 missing_subjects = []
-                                for row in rows[1:]:
+                                for ri, row in enumerate(rows[1:], start=2):
                                     if si >= len(row):
                                         continue
                                     sample_val = row[si].strip()
@@ -3841,19 +4266,47 @@ def _validate_models_and_samples(config, root) -> list:
                                         continue
                                     subj_val = row[sc_idx].strip() if sc_idx < len(row) else ""
                                     if upper_missing(subj_val):
-                                        missing_subjects.append(sample_val)
+                                        missing_subjects.append((sample_val, ri))
                                 if missing_subjects:
                                     errors.append(
-                                        f"paired.subject_column {sc!r} has missing/invalid subject "
-                                        f"ID(s) for sample(s): {missing_subjects[:10]}"
+                                        _diag(
+                                            "paired_subject_ids_missing",
+                                            f"paired.subject_column {sc!r} has missing/invalid "
+                                            f"subject ID(s) for sample(s): "
+                                            f"{[s for s, _ in missing_subjects[:10]]}",
+                                            file=str(samples_path),
+                                            row=missing_subjects[0][1],
+                                            column=sc,
+                                            value=[s for s, _ in missing_subjects[:10]],
+                                            expected=(
+                                                "non-empty, non-NA subject IDs for every sample row "
+                                                f"in column {sc!r}"
+                                            ),
+                                            hint=(
+                                                "fill the subject column for every sample or remove "
+                                                "`paired:` if this is not a paired design"
+                                            ),
+                                        )
                                     )
                         cc = paired_cfg.get("condition_column")
                         if isinstance(cc, str) and cc.strip():
                             cc = cc.strip()
                             if cc not in header:
                                 errors.append(
-                                    f"paired.condition_column {cc!r} not found in samples table: "
-                                    f"{samples_path}"
+                                    _diag(
+                                        "paired_condition_column_missing",
+                                        f"paired.condition_column {cc!r} not found in samples table: "
+                                        f"{samples_path}",
+                                        file=str(samples_path),
+                                        row=1,
+                                        column=cc,
+                                        value=cc,
+                                        expected=f"column present in samples header {header}",
+                                        hint=(
+                                            "add the condition column to samples.tsv or fix "
+                                            "`paired.condition_column` in config.yaml"
+                                        ),
+                                    )
                                 )
                     # Check statically known predictors against sample columns.
                     for m in models:
@@ -3867,9 +4320,26 @@ def _validate_models_and_samples(config, root) -> list:
                             continue
                         missing = [p for p in preds if p not in header]
                         if missing:
+                            model_ref = m.get("slug") or m.get("name")
                             errors.append(
-                                f"model {m.get('slug') or m.get('name')!r}: predictor column(s) "
-                                f"not found in samples table: {missing}"
+                                _diag(
+                                    "predictor_column_missing",
+                                    f"model {model_ref!r}: predictor column(s) "
+                                    f"not found in samples table: {missing}",
+                                    file=str(samples_path),
+                                    row=1,
+                                    column=missing[0],
+                                    value=missing,
+                                    expected=(
+                                        "every model predictor present as a samples TSV header "
+                                        f"column; available columns: {header}"
+                                    ),
+                                    hint=(
+                                        f"add column(s) {missing} to {samples_path.name} or fix "
+                                        f"the model name/formula for {model_ref!r}; note exact "
+                                        "case/spacing must match the TSV header"
+                                    ),
+                                )
                             )
     return errors
 
@@ -3910,6 +4380,322 @@ def _expected_consistency_check_names(config) -> list:
     return names
 
 
+def _sample_ids_for_counts_alignment(config, root):
+    """Read unique non-empty sample IDs from the samples TSV when available."""
+    samples_cfg = config.get("samples")
+    if not isinstance(samples_cfg, str) or not samples_cfg.strip():
+        return None, None
+    samples_path = _resolve(root, samples_cfg)
+    if not samples_path.is_file():
+        return None, samples_path
+    try:
+        with open(samples_path, "r", encoding="utf-8-sig", newline="") as fh:
+            rows = list(csv.reader(fh, delimiter="\t"))
+    except Exception:
+        return None, samples_path
+    if not rows:
+        return None, samples_path
+    header = [h.strip() for h in rows[0]]
+    if "Sample names" not in header:
+        return None, samples_path
+    idx = header.index("Sample names")
+    names = []
+    seen = set()
+    for row in rows[1:]:
+        if idx >= len(row):
+            continue
+        val = row[idx].strip()
+        if val and val not in seen:
+            seen.add(val)
+            names.append(val)
+    return names, samples_path
+
+
+def _merge_separator_for_validation(config):
+    if "merge_samples_separator" not in config:
+        return ","
+    val = config.get("merge_samples_separator")
+    if val is None:
+        return ""
+    if isinstance(val, str):
+        return val
+    return None
+
+
+def _validate_counts_inputs(config, root):
+    """Validate counts inputs and sample-column/file alignment before the DAG.
+
+    Returns (errors, checks).  Mirrors the runtime count_io.R contract without
+    reading full matrices (existence, table header/sample columns, per-sample
+    files including merged-sample parts).  Missing or mismatched inputs are
+    explicit blocking errors with the offending path/value and a concrete hint.
+    """
+    errors = []
+    checks = []
+    counts = config.get("counts")
+    if not isinstance(counts, dict):
+        checks.append({
+            "name": "input.counts",
+            "status": "failed",
+            "detail": "counts is not a mapping",
+        })
+        return errors, checks
+
+    table = counts.get("table")
+    suffix = counts.get("suffix")
+    sample_names, samples_path = _sample_ids_for_counts_alignment(config, root)
+
+    if table not in (None, ""):
+        if not isinstance(table, str) or not table.strip():
+            checks.append({
+                "name": "input.counts",
+                "status": "failed",
+                "detail": "counts.table must be a non-empty path string or null",
+            })
+            return errors, checks
+        table_path = _resolve(root, table)
+        if not table_path.exists() or not table_path.is_file():
+            errors.append(
+                _diag(
+                    "counts_table_not_found",
+                    f"counts.table file not found: {table_path}",
+                    file=str(table_path),
+                    value=table,
+                    expected=(
+                        "existing TSV counts matrix (first column gene_id, then one "
+                        "column per sample)"
+                    ),
+                    hint=(
+                        f"fix `counts.table` in config.yaml or create {table_path}; "
+                        "alternatively set counts.table: null and use counts.dir/counts.suffix"
+                    ),
+                )
+            )
+            checks.append({
+                "name": "input.counts",
+                "status": "failed",
+                "detail": f"counts.table not found: {table_path}",
+            })
+            return errors, checks
+        try:
+            with open(table_path, "r", encoding="utf-8-sig", newline="") as fh:
+                reader = csv.reader(fh, delimiter="\t")
+                header = next(reader, [])
+        except Exception as exc:
+            errors.append(
+                _diag(
+                    "counts_table_unreadable",
+                    f"cannot read counts.table {table_path}: {exc}",
+                    file=str(table_path),
+                    row=1,
+                    expected="readable TSV counts matrix with header row",
+                    hint="check file permissions/encoding and that counts.table is a TSV matrix",
+                )
+            )
+            checks.append({
+                "name": "input.counts",
+                "status": "failed",
+                "detail": f"cannot read counts.table: {table_path}",
+            })
+            return errors, checks
+        header = [h.strip() for h in header]
+        if len(header) < 2:
+            errors.append(
+                _diag(
+                    "counts_table_columns",
+                    "Counts table must contain a gene_id column and sample columns: "
+                    f"{table_path}",
+                    file=str(table_path),
+                    row=1,
+                    value=header,
+                    expected="header with gene_id column plus one column per sample",
+                    hint=(
+                        "add sample columns to counts.table (tab-separated header: "
+                        "gene_id<TAB>sample1<TAB>sample2...)"
+                    ),
+                )
+            )
+            checks.append({
+                "name": "input.counts",
+                "status": "failed",
+                "detail": f"counts.table has fewer than 2 columns: {table_path}",
+            })
+            return errors, checks
+        sample_cols = header[1:]
+        dup_cols = sorted({c for c in sample_cols if sample_cols.count(c) > 1 and c})
+        if dup_cols:
+            errors.append(
+                _diag(
+                    "counts_table_duplicate_sample_columns",
+                    f"duplicate sample column(s) in counts table {table_path}: {dup_cols}",
+                    file=str(table_path),
+                    row=1,
+                    column=dup_cols[0],
+                    value=dup_cols,
+                    expected="each sample column present once in the counts table header",
+                    hint="remove/rename duplicate sample columns so each sample ID is unique",
+                )
+            )
+        if sample_names is not None:
+            missing = [s for s in sample_names if s not in sample_cols]
+            if missing:
+                errors.append(
+                    _diag(
+                        "counts_sample_mismatch",
+                        "counts sample mismatch: sample(s) "
+                        f"{missing[:10]} from {samples_path} not found in counts table "
+                        f"columns {sample_cols}",
+                        file=str(table_path),
+                        row=1,
+                        column=missing[0],
+                        value=missing[:10],
+                        expected=(
+                            "counts table sample columns matching the 'Sample names' column in "
+                            f"{samples_path}: {sample_names[:10]}"
+                        ),
+                        hint=(
+                            "align samples.tsv 'Sample names' with the counts table header "
+                            "columns or regenerate both with bin/rtrans-import-counts.py"
+                        ),
+                    )
+                )
+        checks.append({
+            "name": "input.counts",
+            "status": "failed" if len(errors) else "passed",
+            "detail": (
+                f"table={table_path}; samples={len(sample_cols)}; "
+                f"aligned={'yes' if not errors else 'no'}"
+            ),
+        })
+        return errors, checks
+
+    dir_value = counts.get("dir")
+    if not isinstance(dir_value, str) or not dir_value.strip():
+        checks.append({
+            "name": "input.counts",
+            "status": "failed",
+            "detail": "counts.dir must be a non-empty path string",
+        })
+        return errors, checks
+    cdir = _resolve(root, dir_value)
+    if not cdir.exists() or not cdir.is_dir():
+        errors.append(
+            _diag(
+                "counts_dir_not_found",
+                f"counts directory not found: {cdir}",
+                file=str(cdir),
+                value=dir_value,
+                expected=(
+                    "existing directory containing per-sample count files "
+                    f"'<sample>{suffix}'"
+                ),
+                hint=(
+                    f"create {cdir} and add count files, or fix `counts.dir` in config.yaml; "
+                    "if counts are in a single matrix set `counts.table: <file>`"
+                ),
+            )
+        )
+        checks.append({
+            "name": "input.counts",
+            "status": "failed",
+            "detail": f"counts directory not found: {cdir}",
+        })
+        return errors, checks
+    sfx = suffix if isinstance(suffix, str) and suffix else ".txt"
+    sep = _merge_separator_for_validation(config)
+    missing_samples = []
+    missing_details = []
+    if sample_names is not None:
+        for sample in sample_names:
+            direct = cdir / f"{sample}{sfx}"
+            if direct.is_file():
+                continue
+            if sep and sep in sample:
+                parts = [p.strip() for p in sample.split(sep)]
+                if not parts or any(not p for p in parts):
+                    errors.append(
+                        _diag(
+                            "counts_merged_sample_invalid",
+                            f"sample {sample!r} contains an empty component after splitting "
+                            f"by merge_samples_separator {sep!r}",
+                            file=str(samples_path) if samples_path else None,
+                            value=sample,
+                            expected="non-empty component names when split by merge_samples_separator",
+                            hint=(
+                                "fix the composite sample name in samples.tsv or change/disable "
+                                "`merge_samples_separator` in config.yaml"
+                            ),
+                        )
+                    )
+                    continue
+                if len(set(parts)) != len(parts):
+                    errors.append(
+                        _diag(
+                            "counts_merged_sample_duplicate_parts",
+                            f"sample {sample!r} repeats component(s) after splitting by "
+                            f"merge_samples_separator {sep!r}: {parts}",
+                            file=str(samples_path) if samples_path else None,
+                            value=sample,
+                            expected="distinct component names in a merged sample",
+                            hint="fix the composite sample name or provide a direct count file",
+                        )
+                    )
+                    continue
+                part_files = [cdir / f"{p}{sfx}" for p in parts]
+                missing_parts = [p for p in part_files if not p.is_file()]
+                if missing_parts:
+                    missing_samples.append(sample)
+                    missing_details.append((sample, missing_parts, direct))
+                continue
+            missing_samples.append(sample)
+            missing_details.append((sample, [direct], direct))
+        if missing_details:
+            first_files = missing_details[0][1]
+            detail = "; ".join(
+                f"{sample}: " + ", ".join(str(p) for p in files)
+                for sample, files, _ in missing_details[:10]
+            )
+            errors.append(
+                _diag(
+                    "counts_file_not_found",
+                    "counts sample mismatch: counts file not found for sample(s): "
+                    f"{missing_samples[:10]} [{detail}]",
+                    file=str(first_files[0]),
+                    value=missing_samples[:10],
+                    expected=(
+                        f"per-sample count file '<sample>{sfx}' in {cdir} "
+                        f"(or all parts when merge_samples_separator {sep!r} is used)"
+                    ),
+                    hint=(
+                        "create/rename the missing counts file(s) or fix sample IDs, "
+                        "counts.dir, counts.suffix or merge_samples_separator in config.yaml"
+                    ),
+                )
+            )
+    else:
+        matches = sorted(p.name for p in cdir.glob(f"*{sfx}") if p.is_file())
+        if not matches:
+            errors.append(
+                _diag(
+                    "counts_files_missing",
+                    f"no counts files found in {cdir} matching '*{sfx}'",
+                    file=str(cdir),
+                    value=sfx,
+                    expected=f"per-sample count files ending with {sfx!r}",
+                    hint="add count files to counts.dir or fix counts.suffix in config.yaml",
+                )
+            )
+    checks.append({
+        "name": "input.counts",
+        "status": "failed" if errors else "passed",
+        "detail": (
+            f"dir={cdir}; suffix={sfx}; samples={len(sample_names or [])}; "
+            f"missing_files={len(missing_samples)}"
+        ),
+    })
+    return errors, checks
+
+
 def _validate_referenced_inputs(config, root, check_parameters_file=True):
     """Direct validation of effective input tables/workbooks.
 
@@ -3934,22 +4720,62 @@ def _validate_referenced_inputs(config, root, check_parameters_file=True):
             continue
         p = _resolve(root, cfg_path)
         if not p.exists():
-            errors.append(f"`{key}` file not found: {p}")
+            errors.append(
+                _diag(
+                    f"{key}_not_found",
+                    f"`{key}` file not found: {p}",
+                    file=str(p),
+                    value=cfg_path,
+                    expected="existing non-empty TSV file",
+                    hint=(
+                        f"fix `{key}:` in config.yaml, generate it from the workbook, or set "
+                        f"`{key}: null` if this table is not used"
+                    ),
+                )
+            )
             checks.append({"name": f"input.{key}", "status": "failed", "detail": f"not found: {p}"})
             continue
         if not p.is_file():
-            errors.append(f"`{key}` path is not a file: {p}")
+            errors.append(
+                _diag(
+                    f"{key}_not_file",
+                    f"`{key}` path is not a file: {p}",
+                    file=str(p),
+                    value=cfg_path,
+                    expected="path to a TSV file (not a directory)",
+                    hint=f"point `{key}:` to a file path in config.yaml",
+                )
+            )
             checks.append({"name": f"input.{key}", "status": "failed", "detail": f"not a file: {p}"})
             continue
         try:
             with open(p, "r", encoding="utf-8-sig", newline="") as fh:
                 first_line = fh.readline().strip()
         except Exception as exc:
-            errors.append(f"cannot read `{key}` file {p}: {exc}")
+            errors.append(
+                _diag(
+                    f"{key}_unreadable",
+                    f"cannot read `{key}` file {p}: {exc}",
+                    file=str(p),
+                    value=cfg_path,
+                    expected="readable UTF-8 TSV file",
+                    hint="check file permissions/encoding and that the path is a TSV file",
+                )
+            )
             checks.append({"name": f"input.{key}", "status": "failed", "detail": str(exc)})
             continue
         if not first_line:
-            errors.append(f"`{key}` file is empty: {p}")
+            errors.append(
+                _diag(
+                    f"{key}_empty",
+                    f"`{key}` file is empty: {p}",
+                    file=str(p),
+                    row=1,
+                    value=cfg_path,
+                    expected="TSV header row followed by data rows",
+                    hint=f"populate `{key}` table or remove `{key}:` from config.yaml",
+                )
+            )
             checks.append({"name": f"input.{key}", "status": "failed", "detail": f"empty: {p}"})
         else:
             checks.append({"name": f"input.{key}", "status": "passed", "detail": str(cfg_path)})
@@ -3959,14 +4785,39 @@ def _validate_referenced_inputs(config, root, check_parameters_file=True):
         p = _resolve(root, params_file)
         if not p.exists():
             if check_parameters_file:
-                errors.append(f"`parameters_file` workbook not found: {p}")
+                errors.append(
+                    _diag(
+                        "parameters_file_not_found",
+                        f"`parameters_file` workbook not found: {p}",
+                        file=str(p),
+                        value=params_file,
+                        expected="existing Excel parameters workbook (.xlsx)",
+                        hint=(
+                            "fix `parameters_file:` in config.yaml or remove the key if the "
+                            "configuration is maintained manually"
+                        ),
+                    )
+                )
             checks.append({"name": "input.parameters_file", "status": "failed", "detail": f"not found: {p}"})
         elif not p.is_file():
             if check_parameters_file:
-                errors.append(f"`parameters_file` path is not a file: {p}")
+                errors.append(
+                    _diag(
+                        "parameters_file_not_file",
+                        f"`parameters_file` path is not a file: {p}",
+                        file=str(p),
+                        value=params_file,
+                        expected="path to an .xlsx workbook file",
+                        hint="fix `parameters_file:` in config.yaml",
+                    )
+                )
             checks.append({"name": "input.parameters_file", "status": "failed", "detail": f"not a file: {p}"})
         else:
             checks.append({"name": "input.parameters_file", "status": "passed", "detail": str(params_file)})
+
+    counts_errors, counts_checks = _validate_counts_inputs(config, root)
+    errors.extend(counts_errors)
+    checks.extend(counts_checks)
     return errors, checks
 
 
@@ -4554,12 +5405,32 @@ def validate_workflow_config(
     # constraints for direct validate_schema() callers such as check_static).
     mo_errors, mo_warnings, mo_detail = _validate_model_overrides_config(config)
     if mo_errors:
-        raise ValueError(
-            "Configuration validation failed:\n  - " + "\n  - ".join(mo_errors)
-        )
+        msg = "Configuration validation failed:\n  - " + "\n  - ".join(mo_errors)
+        exc = ValueError(msg)
+        exc.report = {
+            "config_files": [],
+            "override": {"mode": "unknown"},
+            "minimal_contract": minimal_contract_dict(),
+            "valid": False,
+            "ok": False,
+            "checks": [{"name": "model_overrides_config", "status": "failed"}],
+            "warnings": [],
+            "waivers": [],
+            "errors": [str(err) for err in mo_errors],
+            "diagnostics": [
+                {"code": "model_overrides_error", "message": str(err)} for err in mo_errors
+            ],
+            "error_count": len(mo_errors),
+            "warning_count": 0,
+        }
+        raise exc
     try:
         validate_schema(config, root, schema_path=schema_path)
     except ValueError as exc:
+        diags = list(getattr(exc, "diagnostics", []) or [])
+        msg = str(exc)
+        if not diags:
+            diags = [{"code": "schema_error", "message": msg}]
         report = {
             "config_files": [],
             "override": {
@@ -4572,6 +5443,8 @@ def validate_workflow_config(
                 "consistency_source": None,
             },
             "minimal_contract": minimal_contract_dict(),
+            "valid": False,
+            "ok": False,
             "checks": [
                 {
                     "name": "schema",
@@ -4581,13 +5454,20 @@ def validate_workflow_config(
             ],
             "warnings": [],
             "waivers": [],
-            "valid": False,
-            "errors": [str(exc)],
+            "errors": [msg],
+            "diagnostics": diags,
+            "error_count": 1,
+            "warning_count": 0,
         }
         try:
             exc.report = report
         except Exception:
             pass
+        if not getattr(exc, "diagnostics", None):
+            try:
+                exc.diagnostics = diags
+            except Exception:
+                pass
         raise
     checks = [{"name": "schema", "status": "passed"}]
     errors = []
@@ -4606,39 +5486,104 @@ def validate_workflow_config(
 
     missing_required = [key for key in REQUIRED_TOP_LEVEL if key not in config]
     for key in missing_required:
-        errors.append(f"missing required configuration key: {key!r}")
+        errors.append(
+            _diag(
+                "missing_required_key",
+                f"missing required configuration key: {key!r}",
+                column=key,
+                expected="required top-level key in config.yaml",
+                hint=f"add `{key}:` to config.yaml (see docs/configuration_reference.md)",
+            )
+        )
     if missing_required:
         errors.append(minimal_contract_hint(missing=missing_required, include_example=False))
     if not isinstance(config.get("species"), str) or not str(config.get("species", "")).strip():
-        errors.append("`species` must be a non-empty string")
+        errors.append(
+            _diag(
+                "invalid_species",
+                "`species` must be a non-empty string",
+                column="species",
+                value=config.get("species"),
+                expected="non-empty string (e.g. human, mouse, arabidopsis)",
+                hint="set `species:` in config.yaml to an organism name or KEGG code",
+            )
+        )
     if not isinstance(config.get("results_dir"), str) or not str(config.get("results_dir", "")).strip():
-        errors.append("`results_dir` must be a non-empty string")
+        errors.append(
+            _diag(
+                "invalid_results_dir",
+                "`results_dir` must be a non-empty string",
+                column="results_dir",
+                value=config.get("results_dir"),
+                expected="non-empty relative or absolute directory path",
+                hint="set `results_dir: results` (or another output directory) in config.yaml",
+            )
+        )
     counts = config.get("counts")
     if not isinstance(counts, dict):
         errors.append(
-            "`counts` must be a mapping with either `table` (single count matrix) "
-            "or `dir` + `suffix` (per-sample count directory)"
+            _diag(
+                "invalid_counts",
+                "`counts` must be a mapping with either `table` (single count matrix) "
+                "or `dir` + `suffix` (per-sample count directory)",
+                column="counts",
+                value=counts,
+                expected="mapping with at least counts.dir and counts.suffix (or counts.table)",
+                hint="add a `counts:` block to config.yaml; see docs/configuration_reference.md",
+            )
         )
     else:
         table = counts.get("table")
         table_is_path = isinstance(table, str) and bool(table.strip())
         if table is not None and not isinstance(table, str):
-            errors.append("`counts.table` must be a string or null")
+            errors.append(
+                _diag(
+                    "invalid_counts_table",
+                    "`counts.table` must be a string or null",
+                    column="counts.table",
+                    value=table,
+                    expected="non-empty file path string or null",
+                    hint="set `counts.table:` to a count matrix path or null to use counts.dir + counts.suffix",
+                )
+            )
         if not table_is_path:
             for k in ("dir", "suffix"):
                 if not isinstance(counts.get(k), str) or not counts.get(k):
                     errors.append(
-                        f"`counts.{k}` must be a non-empty string when `counts.table` is not set"
+                        _diag(
+                            f"invalid_counts_{k}",
+                            f"`counts.{k}` must be a non-empty string when `counts.table` is not set",
+                            column=f"counts.{k}",
+                            value=counts.get(k),
+                            expected="non-empty string" + (
+                                " directory path" if k == "dir" else " file suffix (e.g. .txt)"
+                            ),
+                            hint=f"set `counts.{k}:` in config.yaml",
+                        )
                     )
         fp = counts.get("fractional_policy")
         if fp is not None and fp not in ("reject", "round"):
             errors.append(
-                f"`counts.fractional_policy` must be 'reject' (default) or 'round', got {fp!r}"
+                _diag(
+                    "unsupported_fractional_policy",
+                    f"`counts.fractional_policy` must be 'reject' (default) or 'round', got {fp!r}",
+                    column="counts.fractional_policy",
+                    value=fp,
+                    expected="one of: 'reject', 'round'",
+                    hint="set `counts.fractional_policy: reject` (default) or `round` explicitly",
+                )
             )
         cache_mode = counts.get("cache")
         if cache_mode is not None and cache_mode not in ("auto", "on", "off"):
             errors.append(
-                f"`counts.cache` must be 'auto' (default), 'on' or 'off', got {cache_mode!r}"
+                _diag(
+                    "unsupported_counts_cache",
+                    f"`counts.cache` must be 'auto' (default), 'on' or 'off', got {cache_mode!r}",
+                    column="counts.cache",
+                    value=cache_mode,
+                    expected="one of: 'auto', 'on', 'off' (quote on/off in YAML)",
+                    hint="set `counts.cache` to 'auto', 'on' (quoted) or 'off' (quoted)",
+                )
             )
         cache_threshold = counts.get("cache_auto_max_bytes")
         if cache_threshold is not None and (
@@ -4647,12 +5592,28 @@ def validate_workflow_config(
             or cache_threshold < 0
         ):
             errors.append(
-                "`counts.cache_auto_max_bytes` must be a non-negative integer, "
-                f"got {cache_threshold!r}"
+                _diag(
+                    "invalid_cache_auto_max_bytes",
+                    "`counts.cache_auto_max_bytes` must be a non-negative integer, "
+                    f"got {cache_threshold!r}",
+                    column="counts.cache_auto_max_bytes",
+                    value=cache_threshold,
+                    expected="integer >= 0 (bytes; 0 disables auto bypass)",
+                    hint="set `counts.cache_auto_max_bytes` to a non-negative integer (e.g. 1048576)",
+                )
             )
     sep = config.get("merge_samples_separator", ",")
     if sep is not None and not isinstance(sep, str):
-        errors.append("`merge_samples_separator` must be a string or null")
+        errors.append(
+            _diag(
+                "invalid_merge_samples_separator",
+                "`merge_samples_separator` must be a string or null",
+                column="merge_samples_separator",
+                value=sep,
+                expected="string separator (default ',') or null/'' to disable splitting",
+                hint="quote the separator in YAML, or set `merge_samples_separator: null`",
+            )
+        )
     paired_before = len(errors)
     errors.extend(_validate_paired_config(config))
     paired_cfg = config.get("paired")
@@ -4985,6 +5946,11 @@ def validate_workflow_config(
     errors.extend(selection_errors)
     checks.extend(selection_checks)
 
+    diagnostics = [
+        err.to_dict() if isinstance(err, ValidationDiagnostic)
+        else {"code": "validation_error", "message": str(err)}
+        for err in errors
+    ]
     report = {
         "config_files": ctx.get("config_files", []),
         "override": {
@@ -5005,10 +5971,16 @@ def validate_workflow_config(
         "checks": checks,
         "warnings": warnings,
         "waivers": waivers,
+        "errors": [str(err) for err in errors],
+        "diagnostics": diagnostics,
+        "error_count": len(errors),
+        "warning_count": len(warnings),
         "valid": not errors,
+        "ok": not errors,
     }
     if errors:
-        exc = ValueError("Configuration validation failed:\n  - " + "\n  - ".join(errors))
+        exc = ValueError("Configuration validation failed:\n  - " + "\n  - ".join(str(e) for e in errors))
         exc.report = report
+        exc.diagnostics = diagnostics
         raise exc
     return report

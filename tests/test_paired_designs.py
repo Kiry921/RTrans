@@ -17,7 +17,7 @@ from pathlib import Path
 
 import yaml
 
-from helpers import ROOT, make_workbook
+from helpers import ROOT, counts_table_for_samples, make_workbook
 
 sys.path.insert(0, str(ROOT / "workflow" / "scripts"))
 from analysis_plan import (  # noqa: E402
@@ -79,12 +79,18 @@ def make_project(tmp: Path, samples_text=None, cfg=None):
     (tmp / "workflow" / "schemas").mkdir(parents=True, exist_ok=True)
     shutil.copy(SCHEMA, tmp / "workflow" / "schemas" / "config.schema.yaml")
     shutil.copy(ORGANISMS, tmp / "workflow" / "organisms.yaml")
-    (tmp / "samples.tsv").write_text(
+    samples_path = tmp / "samples.tsv"
+    samples_path.write_text(
         paired_samples_text() if samples_text is None else samples_text,
         encoding="utf-8",
         newline="\n",
     )
-    return copy.deepcopy(base_paired_config() if cfg is None else cfg)
+    full = copy.deepcopy(base_paired_config() if cfg is None else cfg)
+    if isinstance(full.get("counts"), dict) and not full["counts"].get("table"):
+        table = counts_table_for_samples(samples_path)
+        if table is not None:
+            full["counts"]["table"] = str(table).replace("\\", "/")
+    return full
 
 
 class PairedConfigValidationTests(unittest.TestCase):
@@ -134,11 +140,15 @@ class PairedConfigValidationTests(unittest.TestCase):
             (tmp / "workflow" / "schemas").mkdir(parents=True, exist_ok=True)
             shutil.copy(SCHEMA, tmp / "workflow" / "schemas" / "config.schema.yaml")
             shutil.copy(ORGANISMS, tmp / "workflow" / "organisms.yaml")
-            (tmp / "samples.tsv").write_text(
+            samples_path = tmp / "samples.tsv"
+            samples_path.write_text(
                 "Sample names\tCondition\nS1\tcontrol\nS2\ttreatment\n",
                 encoding="utf-8", newline="\n",
             )
             full = copy.deepcopy(cfg)
+            table = counts_table_for_samples(samples_path)
+            if table is not None:
+                full["counts"]["table"] = str(table).replace("\\", "/")
             # No subject column needed when paired is not configured.
             validate_workflow_config(full, tmp)
 
@@ -375,7 +385,11 @@ class PairedConverterTests(unittest.TestCase):
                 },
             )
             self.assertTrue(cfg["models"][0]["paired"])
-            validate_workflow_config(cfg, ROOT)
+            cfg_for_validation = copy.deepcopy(cfg)
+            table = counts_table_for_samples(out / "samples.tsv")
+            if table is not None:
+                cfg_for_validation["counts"]["table"] = str(table).replace("\\", "/")
+            validate_workflow_config(cfg_for_validation, ROOT)
 
     def test_converter_paired_errors(self):
         with tempfile.TemporaryDirectory() as td:

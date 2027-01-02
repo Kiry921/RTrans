@@ -14,7 +14,7 @@ from pathlib import Path
 
 import yaml
 
-from helpers import ROOT, load_repo_plan_fixture, make_workbook
+from helpers import ROOT, counts_table_for_samples, load_repo_plan_fixture, make_workbook
 
 sys.path.insert(0, str(ROOT / "workflow" / "scripts"))
 from analysis_plan import (  # noqa: E402
@@ -483,7 +483,11 @@ class DashboardPlanAndWiringTests(unittest.TestCase):
             self.assertTrue(conv["steps"]["dashboard"])
             self.assertEqual(conv["dashboard"]["padj_threshold"], 0.05)
             self.assertEqual(conv["dashboard"]["max_table_rows"], 3000)
-            validate_workflow_config(conv, ROOT)
+            conv_val = copy.deepcopy(conv)
+            table = counts_table_for_samples(out / "samples.tsv")
+            if table is not None:
+                conv_val["counts"]["table"] = str(table).replace("\\", "/")
+            validate_workflow_config(conv_val, ROOT)
 
     def test_check_results_dashboard_config_scan_stale_and_missing(self):
         with tempfile.TemporaryDirectory() as td:

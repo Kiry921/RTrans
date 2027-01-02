@@ -9,7 +9,7 @@ from pathlib import Path
 
 import yaml
 
-from helpers import ROOT, make_workbook
+from helpers import ROOT, counts_table_for_samples, make_workbook
 
 sys.path.insert(0, str(ROOT / "workflow" / "scripts"))
 import step_registry  # noqa: E402
@@ -873,7 +873,11 @@ class PresetConverterTests(unittest.TestCase):
                     self.assertEqual(cfg["preset"], preset)
                     self.assertEqual(cfg["steps"], {})
                     validate_schema(cfg, ROOT)
-                    report = validate_workflow_config(cfg, ROOT)
+                    cfg_val = copy.deepcopy(cfg)
+                    table = counts_table_for_samples(out / "samples.tsv")
+                    if table is not None:
+                        cfg_val["counts"]["table"] = str(table).replace("\\", "/")
+                    report = validate_workflow_config(cfg_val, ROOT)
                     self.assertEqual(report["preset"], preset)
                     self.assertFalse(report["migration"]["migration_needed"])
                     plan = json.loads((out / "analysis_plan.json").read_text(encoding="utf-8"))
@@ -936,7 +940,11 @@ class PresetConverterTests(unittest.TestCase):
                 cfg["steps"],
                 {"de": True, "heatmaps": False, "enrichment": {"go_classic": False}},
             )
-            validate_workflow_config(cfg, ROOT)
+            cfg_val = copy.deepcopy(cfg)
+            table = counts_table_for_samples(out / "samples.tsv")
+            if table is not None:
+                cfg_val["counts"]["table"] = str(table).replace("\\", "/")
+            validate_workflow_config(cfg_val, ROOT)
             plan = json.loads((out / "analysis_plan.json").read_text(encoding="utf-8"))
             validate_analysis_plan(plan)
             self.assertEqual(plan["steps"]["de"]["flag_source"], "config")

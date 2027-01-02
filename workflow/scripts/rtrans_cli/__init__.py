@@ -10,6 +10,7 @@ __all__ = [
     "cache",
     "common",
     "dispatch",
+    "doctor",
     "init",
     "plan",
     "plan_summary",

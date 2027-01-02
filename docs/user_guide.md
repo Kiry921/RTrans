@@ -311,10 +311,13 @@ wrapper, `python bin/rtrans.py <command>` (POSIX launcher: `bin/rtrans
 <command>`). It delegates to the existing scripts/Snakemake and keeps the
 quick-start commands above working unchanged.
 
+Recommended preflight sequence: `validate -> doctor -> plan -> run --dry-run`.
+
 ```bash
 python bin/rtrans.py init my_study --non-interactive
 python bin/rtrans.py validate config/config.yaml
 python bin/rtrans.py plan --config config/config.yaml --summary
+python bin/rtrans.py doctor --config config/config.yaml --json
 python bin/rtrans.py plan --config config/config.yaml --stdout
 python bin/rtrans.py run --dry-run --cores 1
 python bin/rtrans.py status --results results --json
@@ -323,12 +326,16 @@ python bin/rtrans.py cache list --json
 python bin/rtrans.py compare RUN_A RUN_B --out-dir compare_out
 ```
 
-Commands are `init`, `validate`, `plan`, `run`, `status`, `report`, `cache`
-and `compare`; `--json` prints one JSON document, exit codes are `0` success, `1`
-validation/check failure, `2` incompatible runs in `compare` and `127` missing
-Snakemake. Full options and JSON contracts are documented in
-[CLI reference](cli.md); cache lifecycle `list`/`info`/`prune` remains in
-`python bin/rtrans-cache.py` (see [cache management](cache_management.md)).
+Commands are `init`, `validate`, `doctor`, `plan`, `run`, `status`, `report`,
+`cache` and `compare`; `--json` prints one JSON document, exit codes are `0`
+success, `1` validation/check failure, `2` incompatible runs in `compare` and
+`127` missing Snakemake. `validate` diagnostics include file/location, offending
+value, expected type/allowed values and a concrete hint; `doctor` is a
+read-only preflight with blocking errors vs warnings (`--strict` makes warnings
+fail) and never downloads, mutates files or launches Snakemake. Full options
+and JSON contracts are documented in [CLI reference](cli.md); cache lifecycle
+`list`/`info`/`prune` remains in `python bin/rtrans-cache.py` (see [cache
+management](cache_management.md)).
 
 #### Human-readable pre-run summary (`rtrans plan --summary`, issue #97)
 
@@ -1096,15 +1103,35 @@ Key steps at a glance:
 
 ## 7. Validation and troubleshooting
 
-Always validate configuration, results and provenance:
+Always validate configuration, results and provenance. Recommended preflight
+sequence before a long run: `validate -> doctor -> plan -> run --dry-run`.
 
 ```bash
-python bin/check_config.py config/config.yaml
+# 1-2. Actionable config validation + read-only environment/input doctor
+python bin/rtrans.py validate config/config.yaml --json
+python bin/rtrans.py doctor --config config/config.yaml --json
+python bin/rtrans.py doctor --config config/config.yaml --strict  # warnings fail
+# 3-4. Plan and DAG preview
+python bin/rtrans.py plan --config config/config.yaml --stdout
+python bin/rtrans.py run --dry-run --cores 1
+
 python bin/check_results.py --results results --config config/config.yaml
 python bin/check_run.py --results results
 python bin/check_run.py --results results --list-runs
 python bin/check_run.py --results results --check-extras --json
 ```
+
+Validation errors report the file/table location (row/column/cell where
+applicable), offending value, expected type/allowed values and a suggested
+fix. `rtrans doctor` checks environment (Python/R/Snakemake executables and
+required packages), counts inputs and sample-column alignment, samples/metadata
+files, model predictor columns (missing/constant/NA predictors), duplicate IDs,
+annotation/opt-in input files and results-directory writability. Its `--json`
+report has stable fields `ok`, `command`, `strict`, `read_only`, `checks`
+(with `category`/`status`/`detail`/`hint`), `errors`, `warnings`,
+`error_count`/`warning_count` and `summary`; blocking errors return exit code
+`1`, warnings-only returns `0` (or `1` with `--strict`). Doctor never
+downloads, modifies project files or launches Snakemake.
 
 For a single run archive and optional RO-Crate 1.1 export:
 

@@ -1,10 +1,12 @@
 # Единый CLI RTrans (`bin/rtrans.py` / `bin/rtrans`)
 
-Issue #51: единая точка входа для валидации конфигурации, планирования,
-запуска Snakemake, сводки статуса, проверки результатов, просмотра кэша
-counts и сравнения запусков. Каждая подкоманда — обёртка над существующими
-скриптами; прямые вызовы `bin/check_config.py`, `bin/check_results.py`,
-`bin/check_run.py`, `bin/rtrans-params-to-yaml.py`,
+Issue #51: единая точка входа для валидации конфигурации, предполётной
+проверки (`doctor`, issue #96), планирования, запуска Snakemake, сводки
+статуса, проверки результатов, просмотра кэша counts и сравнения запусков.
+Рекомендуемая последовательность до длинного запуска:
+`validate -> doctor -> plan -> run --dry-run`. Каждая подкоманда — обёртка над
+существующими скриптами; прямые вызовы `bin/check_config.py`,
+`bin/check_results.py`, `bin/check_run.py`, `bin/rtrans-params-to-yaml.py`,
 `workflow/scripts/analysis_plan.py`, `workflow/scripts/compare_runs.py` и
 Snakefile сохраняются без изменений контрактов.
 
@@ -34,8 +36,8 @@ python bin/rtrans validate config/config.yaml   # bin/rtrans — тоже Python
 
 ### Переопределения конфигурации и профиля
 
-Для подкоманд, работающих с конфигурацией (`validate`, `plan`, `status`,
-`report`; для `run` — см. ниже):
+Для подкоманд, работающих с конфигурацией (`validate`, `doctor`, `plan`,
+`status`, `report`; для `run` — см. ниже):
 
 - `--config FILE` — базовый `config.yaml` (для `validate` также принимается
   позиционный `CONFIG`; для `plan` по умолчанию `<root>/config/config.yaml`);
@@ -68,14 +70,53 @@ rtrans validate examples/minimal_project/config.yaml --json
 ```
 
 Опции: `[CONFIG]`, `--config FILE`, `--configfile FILE ...`,
-`--organism PROFILE`, `--json` (пробрасывается в `check_config.py --json`,
-stdout — полный validation report). Код возврата `check_config.py`
-сохраняется. Validation report (`--json` и текстовый вывод) включает блок
+`--organism PROFILE`, `--root DIR` (корень проекта; по умолчанию выводится
+из пути конфига), `--json` (пробрасывается в `check_config.py --json`,
+stdout — один JSON validation report с `valid`/`ok`/`errors`/`diagnostics`).
+Код возврата `check_config.py` сохраняется. Ошибки содержат файл/лист,
+строку/колонку/ячейку (где применимо), проблемное значение, ожидаемый
+тип/допустимые значения и конкретную подсказку (`hint`); невалидный YAML
+сообщает `line`/`column` и фрагмент строки. Validation report (`--json` и текстовый вывод) включает блок
 `minimal_contract` (обязательные ключи и необязательные секции, issue #93);
 ошибки отсутствующих/неизвестных ключей схемы также печатаются в JSON
 (`valid: false`, `error`, `minimal_contract`) и перечисляют минимальный
 контракт. Пример минимального проекта:
 [examples/minimal_project/config.yaml](../examples/minimal_project/config.yaml).
+
+
+### `doctor`
+
+Read-only предполётная проверка (issue #96), ничего не скачивает, не изменяет
+файлы и не запускает Snakemake:
+
+```bash
+rtrans doctor --config config/config.yaml --json
+rtrans doctor config/config.yaml --strict
+rtrans doctor --config config/config.yaml --configfile override.yaml --organism human
+```
+
+Опции: `[CONFIG]`, `--config FILE`, `--configfile FILE ...` (повторяемый),
+`--organism PROFILE`, `--root DIR`, `--strict` (предупреждения становятся
+ошибкой, код `1` при warnings-only), `--json`. Проверки разделены на
+`environment` и project/input: Python/R/Snakemake в PATH и обязательные пакеты
+(Python и R-пакеты через read-only `Rscript -e`), валидность
+конфига/схемы/семантики, counts-входы и выравнивание колонок/файлов образцов,
+samples/метаданные, предикторы моделей (отсутствующие/константные/NA),
+дубликаты sample/model ID, файлы аннотаций и настроенных opt-in входов,
+записываемость `results_dir` (отсутствующий каталог с записываемым родителем —
+warning). Коды возврата: `0` — здоровый проект или только предупреждения (без
+`--strict`), `1` — блокирующие ошибки (или предупреждения при `--strict`).
+
+JSON (один документ в stdout): `ok`, `command` (`"doctor"`), `strict`,
+`read_only` (`true`), `root`, `config`, `config_source`, `config_files`,
+`overrides` (`configfiles`, `organism`), `environment`, `checks`
+(`name`, `category`, `status`: `passed|warning|failed|skipped`, `detail`,
+опционально `hint`/`file`/`value`/`expected`), `errors`, `warnings`,
+`diagnostics`, `error_count`, `warning_count`, `strict_failed`, `summary`
+(`passed`/`warning`/`failed`/`skipped`/`errors`/`warnings`/`checks`).
+Человекочитаемый вывод группирует `Environment:` и `Project / inputs:` и
+печатает рекомендуемую последовательность
+`validate -> doctor -> plan -> run --dry-run`.
 
 ### `plan`
 
@@ -356,3 +397,10 @@ read-only поведение (файл плана не меняется), `--out
 `tests/test_rtrans_init.py` покрывает генерацию `rtrans init` (validate/plan/
 mock dry-run, шаблоны, overwrite/--force, ошибки организма/путей/counts/
 samples, интерактивные ответы через `--interactive`/инъекцию потоков и JSON).
+
+`tests/test_doctor.py` покрывает `rtrans doctor` на временных фикстурах
+(healthy/blocking/warnings-only/`--strict`, отсутствующие executables/packages
+через PATH/mock, JSON-контракт, `--configfile`/`--organism`, `--help`,
+read-only снимки файлов) и действенность диагностики `validate`/конвертера
+(missing counts dir/file, sample mismatch, missing predictor, duplicate sample,
+invalid YAML/imported cell, unsupported value).

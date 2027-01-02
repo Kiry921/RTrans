@@ -1,3 +1,4 @@
+import copy
 import subprocess
 import sys
 import tempfile
@@ -6,7 +7,7 @@ from pathlib import Path
 
 import yaml
 
-from helpers import ROOT, make_workbook
+from helpers import ROOT, counts_table_for_samples, make_workbook
 
 sys.path.insert(0, str(ROOT / "workflow" / "scripts"))
 from config_validation import validate_workflow_config  # noqa: E402
@@ -47,12 +48,19 @@ class ConverterTests(unittest.TestCase):
     def test_vs_filter_and_custom_organism(self):
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)
+            counts_dir = tmp / "counts"
+            counts_dir.mkdir()
+            for sample in ("s1", "s2", "s3", "s4"):
+                (counts_dir / f"{sample}.counts").write_text(
+                    "g1\t1\ng2\t2\n", encoding="utf-8"
+                )
             xlsx = make_workbook(
                 tmp / "params.xlsx",
                 ["Sample names", "Atl_vs_Lev_control__root", "Условие", "STAR_mapped_pct"],
                 [["s1", 0, "control", 91.2], ["s2", 1, "drought", 90.5],
                  ["s3", 0, "control", 92.0], ["s4", 1, "drought", 89.8]],
-                basic_pairs=[("Species", "other"), ("counts dir", "counts"),
+                basic_pairs=[("Species", "other"),
+                             ("counts dir", str(counts_dir).replace("\\", "/")),
                              ("counts suffix", ".counts"), ("results dir", "results")],
                 organism_rows=[
                     ["profile", "custom"],
@@ -120,7 +128,11 @@ class ConverterTests(unittest.TestCase):
             self.assertEqual(model["coefficient"], "Conditiontreatment")
             self.assertEqual(model["reference_levels"], {"Condition": "control", "Age": "young"})
             self.assertNotIn("contrast", model)
-            validate_workflow_config(cfg, ROOT)
+            cfg_val = copy.deepcopy(cfg)
+            table = counts_table_for_samples(out / "samples.tsv")
+            if table is not None:
+                cfg_val["counts"]["table"] = str(table).replace("\\", "/")
+            validate_workflow_config(cfg_val, ROOT)
 
             # inline contrast mapping + YAML reference levels mapping
             xlsx2 = make_workbook(
@@ -143,7 +155,11 @@ class ConverterTests(unittest.TestCase):
                 {"factor": "Condition", "numerator": "treatment", "denominator": "control"},
             )
             self.assertEqual(cfg2["models"][0]["reference_levels"], {"Condition": "control"})
-            validate_workflow_config(cfg2, ROOT)
+            cfg2_val = copy.deepcopy(cfg2)
+            table2 = counts_table_for_samples(out2 / "samples.tsv")
+            if table2 is not None:
+                cfg2_val["counts"]["table"] = str(table2).replace("\\", "/")
+            validate_workflow_config(cfg2_val, ROOT)
 
     def test_model_design_errors(self):
         with tempfile.TemporaryDirectory() as td:

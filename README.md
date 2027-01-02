@@ -313,17 +313,23 @@ reports list default-enabled additions for migration review. See
 
 The same validation, planning, run-comparison, status/report checks and cache
 inspection are available through `python bin/rtrans.py <command>` (on POSIX:
-`bin/rtrans <command>`): `init`, `validate`, `plan`, `run`, `status`, `report`,
-`cache`, `compare`. Wrappers invoke the existing scripts/Snakemake rather than
-duplicating logic and support `--json`, config/profile overrides and safe
-Snakemake pass-through; exit codes are 0 success, 1 validation/check failure,
-2 incompatible runs in `compare`, 127 missing Snakemake. `rtrans plan --summary`
-prints a deterministic read-only pre-run review of the resolved plan (organism,
-models, inputs, step table with skip reasons, DE features/gene sets, large
-dataset/model-override warnings, expected outputs and next commands) without
-writing the plan file; `--format summary|json|yaml` selects the output format
-(default JSON contract unchanged). Recommended pre-run sequence: `rtrans plan
---summary`, `rtrans run --dry-run --cores 1`, then `rtrans run --cores N`. See
+`bin/rtrans <command>`): `init`, `validate`, `doctor`, `plan`, `run`, `status`,
+`report`, `cache`, `compare`. Wrappers invoke the existing scripts/Snakemake
+rather than duplicating logic and support `--json`, config/profile overrides
+and safe Snakemake pass-through; exit codes are 0 success, 1 validation/check
+failure, 2 incompatible runs in `compare`, 127 missing Snakemake. `rtrans
+validate` diagnostics include file/location, offending value, expected
+value/type and a concrete hint; `rtrans doctor` is a read-only preflight
+(environment, counts/sample alignment, predictors, annotation/opt-in inputs,
+writable results; `--strict` turns warnings into failure). `rtrans plan
+--summary` prints a deterministic read-only pre-run review of the resolved
+plan (organism, models, inputs, step table with skip reasons, DE
+features/gene sets, large dataset/model-override warnings, expected outputs
+and next commands) without writing the plan file; `--format
+summary|json|yaml` selects the output format (default JSON contract
+unchanged). Recommended preflight sequence: `rtrans validate`, `rtrans
+doctor`, `rtrans plan --summary`, `rtrans run --dry-run --cores 1`, then
+`rtrans run --cores N`. See
 [docs/cli.md](docs/cli.md) for commands and JSON contracts; cache lifecycle
 pruning (`list`/`info`/`prune`) is provided by
 `python bin/rtrans-cache.py` (see [docs/cache_management.md](docs/cache_management.md)).
@@ -332,6 +338,7 @@ pruning (`list`/`info`/`prune`) is provided by
 python bin/rtrans.py init my_study --non-interactive
 python bin/rtrans.py validate config/config.yaml
 python bin/rtrans.py plan --config config/config.yaml --summary
+python bin/rtrans.py doctor --config config/config.yaml --json
 python bin/rtrans.py plan --config config/config.yaml --stdout
 python bin/rtrans.py run --dry-run --cores 1
 python bin/rtrans.py status --results results --json

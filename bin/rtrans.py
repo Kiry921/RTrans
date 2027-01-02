@@ -6,12 +6,15 @@ the existing scripts so direct script/Snakefile usage stays unchanged:
 
     rtrans init      -> workflow/scripts/rtrans_cli/init.py (issue #94)
     rtrans validate  -> bin/check_config.py
+    rtrans doctor    -> read-only environment/input preflight (issue #96)
     rtrans plan      -> workflow/scripts/analysis_plan.py
     rtrans run       -> snakemake (safe argument pass-through)
     rtrans status    -> read-only results/plan/counts/run summary
     rtrans report    -> bin/check_results.py / bin/check_run.py
     rtrans cache     -> counts cache inspection (list/info, prune)
     rtrans compare   -> workflow/scripts/compare_runs.py (issue #20)
+
+Recommended preflight sequence: validate -> doctor -> plan -> run --dry-run.
 
 Global conventions:
   * exit code 0 on success;
@@ -88,6 +91,7 @@ from rtrans_cli.common import (  # noqa: E402,F401
 )
 from rtrans_cli.dispatch import _COMMANDS, _top_parser, main  # noqa: E402,F401
 from rtrans_cli.init import cmd_init  # noqa: E402,F401
+from rtrans_cli.doctor import cmd_doctor, run_doctor  # noqa: E402,F401
 from rtrans_cli.plan import _default_plan_path, cmd_plan  # noqa: E402,F401
 from rtrans_cli.report import (  # noqa: E402,F401
     _report_results_command,

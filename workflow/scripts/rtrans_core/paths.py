@@ -17,6 +17,34 @@ def default_project_root(root=None, anchor=None) -> Path:
     return Path(anchor).resolve().parents[2]
 
 
+def infer_project_root(config_path=None, fallback=None) -> Path:
+    """Infer a project root from a config path (explicit CLI ``--root`` wins).
+
+    A path inside a project copy (``<root>/config/config.yaml`` with
+    ``workflow/organisms.yaml`` or ``workflow/schemas/config.schema.yaml``) maps
+    to that project root.  Config paths in ``examples/`` or the repository root
+    map to the repository root.  ``fallback`` is returned when no project
+    convention applies (e.g. arbitrary override YAML files).
+    """
+    if fallback is None:
+        fallback = Path.cwd()
+    fallback = Path(fallback).resolve()
+    if config_path is None:
+        return fallback
+    cfg_abs = Path(config_path).resolve()
+    for candidate in (cfg_abs.parent, *cfg_abs.parents):
+        if (
+            candidate.resolve() == fallback
+            or (candidate / "workflow" / "organisms.yaml").is_file()
+            or (candidate / "workflow" / "schemas" / "config.schema.yaml").is_file()
+            or (candidate / "config" / "organisms.yaml").is_file()
+        ):
+            return candidate.resolve()
+    if cfg_abs.parent.name == "config":
+        return cfg_abs.parent.parent.resolve()
+    return fallback
+
+
 def display_path(path, root) -> str | None:
     """Display a path relative to root when possible (POSIX slashes)."""
     if path is None:

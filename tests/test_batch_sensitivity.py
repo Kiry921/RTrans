@@ -9,7 +9,7 @@ from pathlib import Path
 
 import yaml
 
-from helpers import ROOT, load_repo_plan_fixture, make_workbook
+from helpers import ROOT, counts_table_for_samples, load_repo_plan_fixture, make_workbook
 
 sys.path.insert(0, str(ROOT / "workflow" / "scripts"))
 from analysis_plan import build_analysis_plan, plan_report_summary  # noqa: E402
@@ -76,12 +76,17 @@ def synthetic_confounded_rows():
 
 
 def minimal_cfg(samples, batch_sensitivity=None, steps=None, models=None, **extra):
+    counts_table = counts_table_for_samples(samples)
     cfg = {
         "species": "human",
         "organism": "human",
         "results_dir": "results",
         "samples": str(samples).replace("\\", "/"),
-        "counts": {"dir": "counts_data", "suffix": ".txt"},
+        "counts": {
+            "dir": "counts_data",
+            "suffix": ".txt",
+            "table": str(counts_table).replace("\\", "/") if counts_table else None,
+        },
         "models": models if models is not None else [{"name": "Condition", "slug": "condition"}],
     }
     if batch_sensitivity is not None:

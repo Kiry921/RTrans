@@ -233,8 +233,22 @@ def has_key(pairs, *names):
     return any(str(name).lower() in lookup for name in names)
 
 
-def parse_scalar_value(value):
-    """Parse a cell value from the optional Organism sheet (YAML-ish scalars)."""
+def _excel_column_letter(index):
+    """Return an Excel column letter for a zero-based index (0 -> A)."""
+    n = int(index) + 1
+    letters = ""
+    while n > 0:
+        n, rem = divmod(n - 1, 26)
+        letters = chr(65 + rem) + letters
+    return letters
+
+
+def parse_scalar_value(value, *, sheet=None, row=None, column=None, cell=None):
+    """Parse a cell value from the optional Organism sheet (YAML-ish scalars).
+
+    Invalid YAML syntax in a cell is an explicit error with sheet/row/column/cell
+    location and a concrete hint instead of a silent fallback to plain text.
+    """
     if value is None:
         return None
     if isinstance(value, (bool, int, float)):
@@ -244,8 +258,22 @@ def parse_scalar_value(value):
         return None
     try:
         return yaml.safe_load(s)
-    except Exception:
-        return s
+    except Exception as exc:
+        loc_parts = []
+        if sheet:
+            loc_parts.append(f"sheet={sheet!r}")
+        if row is not None:
+            loc_parts.append(f"row={row}")
+        if column is not None:
+            loc_parts.append(f"column={column!r}")
+        if cell:
+            loc_parts.append(f"cell={cell}")
+        loc = f" [{'; '.join(loc_parts)}]" if loc_parts else ""
+        raise ValueError(
+            f"invalid YAML/imported cell value{loc}: {value!r} is not valid YAML "
+            f"({exc}); expected a YAML scalar/list/mapping; hint: quote plain text "
+            "or fix brackets/quotes/colons in the workbook cell"
+        ) from exc
 
 
 def nest_dotted_keys(flat):
@@ -284,7 +312,7 @@ DESIGN_HEADER_ALIASES = {
 }
 
 
-def parse_bool_cell(value, label):
+def parse_bool_cell(value, label, *, sheet=None, row=None, column=None, cell=None):
     s = clean_text(value)
     if not s:
         return None
@@ -293,7 +321,22 @@ def parse_bool_cell(value, label):
         return True
     if low in FALSE_VALUES:
         return False
-    raise ValueError(f"{label}: expected boolean true/false (got {value!r})")
+    loc_parts = []
+    if sheet:
+        loc_parts.append(f"sheet={sheet!r}")
+    if row is not None:
+        loc_parts.append(f"row={row}")
+    if column is not None:
+        loc_parts.append(f"column={column!r}")
+    if cell:
+        loc_parts.append(f"cell={cell}")
+    loc = f" [{'; '.join(loc_parts)}]" if loc_parts else ""
+    allowed = sorted(TRUE_VALUES | FALSE_VALUES)
+    raise ValueError(
+        f"{label}{loc}: expected boolean true/false (got {value!r}); "
+        f"expected one of {allowed}; hint: use true/false (or yes/no, 1/0) "
+        "in the workbook cell or leave it blank"
+    )
 
 
 def read_paired_config(basic_pairs, sample_columns):
@@ -444,7 +487,7 @@ def read_model_design_sheet(wb, models, slugs):
     header_map = {}
     header = None
     records = []
-    for raw in rows:
+    for row_number, raw in enumerate(rows, start=1):
         vals = [clean_text(v) for v in raw]
         if not any(vals):
             continue
@@ -456,32 +499,50 @@ def read_model_design_sheet(wb, models, slugs):
                 canon = DESIGN_HEADER_ALIASES.get(_norm_header(h))
                 if canon:
                     if canon in header_map:
-                        raise ValueError(f"Model design: duplicate column for {canon!r}")
+                        raise ValueError(
+                            f"Model design: duplicate column for {canon!r} "
+                            f"[sheet='Model design'; row={row_number}; "
+                            f"column={_excel_column_letter(idx)!r}]; "
+                            "hint: keep a single column for each model design field"
+                        )
                     header_map[canon] = idx
             if "model" not in header_map:
-                raise ValueError("Model design sheet must contain a 'model' (or 'model name') column")
+                raise ValueError(
+                    "Model design sheet must contain a 'model' (or 'model name') column "
+                    f"[sheet='Model design'; row={row_number}]; hint: add a header column "
+                    "'model' naming the configured model"
+                )
             continue
         rec = {canon: (vals[idx] if idx < len(vals) else "") for canon, idx in header_map.items()}
         rec["model"] = clean_text(rec.get("model", ""))
         if rec["model"]:
-            records.append(rec)
+            records.append((rec, row_number))
 
     slug_to_name = {str(s): str(n) for n, s in zip(models, slugs)}
     name_set = {str(n) for n in models}
     out = {}
-    for rec in records:
+    for rec, row_number in records:
         ref = rec["model"]
+        model_col = header_map.get("model", 0)
+        model_cell = f"{_excel_column_letter(model_col)}{row_number}"
         if ref in name_set:
             name = ref
         elif ref in slug_to_name:
             name = slug_to_name[ref]
         else:
             raise ValueError(
-                f"Model design: model {ref!r} is not in the configured model list; "
-                f"known models: {', '.join(str(n) for n in models)}"
+                f"Model design: model {ref!r} is not in the configured model list "
+                f"[sheet='Model design'; row={row_number}; column='model'; "
+                f"cell={model_cell}] (got {ref!r}); expected one of configured models: "
+                f"{', '.join(str(n) for n in models)}; hint: use an exact model name or slug "
+                "from models[].name/models[].slug in config.yaml"
             )
         if name in out:
-            raise ValueError(f"Model design: duplicate rows for model {name!r}")
+            raise ValueError(
+                f"Model design: duplicate rows for model {name!r} "
+                f"[sheet='Model design'; row={row_number}; column='model'; cell={model_cell}]; "
+                "hint: keep one row per model in the Model design sheet"
+            )
         entry = {}
         formula = clean_text(rec.get("formula", ""))
         if formula:
@@ -517,8 +578,18 @@ def read_model_design_sheet(wb, models, slugs):
             entry["reference_levels"] = refs
         paired_text = clean_text(rec.get("paired", ""))
         if paired_text:
+            paired_col = header_map.get("paired")
+            paired_cell = (
+                f"{_excel_column_letter(paired_col)}{row_number}"
+                if paired_col is not None else None
+            )
             entry["paired"] = parse_bool_cell(
-                paired_text, f"Model design ({name}): paired"
+                paired_text,
+                f"Model design ({name}): paired",
+                sheet="Model design",
+                row=row_number,
+                column="paired",
+                cell=paired_cell,
             )
         if entry:
             out[name] = entry
@@ -531,7 +602,7 @@ def read_organism_sheet(wb):
         return {}, {}
     ws = wb["Organism"]
     flat = {}
-    for row in ws.iter_rows(values_only=True):
+    for row_number, row in enumerate(ws.iter_rows(values_only=True), start=1):
         if not row or row[0] is None:
             continue
         key = clean_text(row[0])
@@ -539,7 +610,13 @@ def read_organism_sheet(wb):
             continue
         if key.lower() in ("parameter", "key", "option"):
             continue
-        val = parse_scalar_value(row[1] if len(row) > 1 else None)
+        val = parse_scalar_value(
+            row[1] if len(row) > 1 else None,
+            sheet="Organism",
+            row=row_number,
+            column="B",
+            cell=f"B{row_number}",
+        )
         if val is not None:
             flat[key] = val
     meta_keys = {"profile", "extends"}
@@ -612,7 +689,7 @@ def main():
     try:
         paired_cfg = read_paired_config(basic_pairs, list(samples.columns))
     except ValueError as exc:
-        sys.exit(f"error: {exc}")
+        sys.exit(f"error: {args.xlsx}: {exc}")
 
     annotations = pd.DataFrame()
     if "Heatmaps annotation" in wb.sheetnames:
@@ -637,7 +714,10 @@ def main():
     # --- resolve organism profile (new organisms / custom genomes) -----------
     repo_root = Path(__file__).resolve().parent.parent
     profiles = load_organism_profiles(repo_root)
-    organism_top, organism_overrides = read_organism_sheet(wb)
+    try:
+        organism_top, organism_overrides = read_organism_sheet(wb)
+    except ValueError as exc:
+        sys.exit(f"error: {args.xlsx}: {exc}")
     explicit_profile = args.organism or organism_top.get("profile") or organism_top.get("extends")
     if explicit_profile is not None:
         explicit_profile = str(explicit_profile).strip() or None
@@ -716,7 +796,7 @@ def main():
     try:
         model_design = read_model_design_sheet(wb, models, slugs)
     except ValueError as exc:
-        sys.exit(f"error: {exc}")
+        sys.exit(f"error: {args.xlsx}: {exc}")
 
     # --- step flags (derived from Advanced parameters) ---------------------
     def flag(name, default=True):

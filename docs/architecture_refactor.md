@@ -38,6 +38,7 @@ module paths stay importable and executable as compatibility shims.
 | `workflow/scripts/rtrans_cli/common.py` | shared CLI constants, config YAML merge, error/JSON helpers | `bin/rtrans.py` |
 | `workflow/scripts/rtrans_cli/init.py` | `rtrans init` minimal project scaffolding with shared validation (issue #94) | `bin/rtrans.py` |
 | `workflow/scripts/rtrans_cli/validate.py` | `rtrans validate` wrapper | `bin/rtrans.py` |
+| `workflow/scripts/rtrans_cli/doctor.py` | read-only `rtrans doctor` preflight (#96) | `bin/rtrans.py` |
 | `workflow/scripts/rtrans_cli/plan.py` | `rtrans plan` wrapper | `bin/rtrans.py` |
 | `workflow/scripts/rtrans_cli/run.py` | safe Snakemake argument pass-through | `bin/rtrans.py` |
 | `workflow/scripts/rtrans_cli/cache.py` | `rtrans cache list/info/prune` via cache adapter | `bin/rtrans.py` |
@@ -83,7 +84,7 @@ module paths stay importable and executable as compatibility shims.
 | `workflow/scripts/publication.py` | methods content/writer + re-export shim | 872 |
 | `workflow/scripts/de_excel.py` | executable/re-export shim | 121 |
 | `workflow/scripts/power_analysis.py` | executable/re-export shim | 125 |
-| `workflow/scripts/rtrans_cli/` | modular rtrans CLI | 9 modules |
+| `workflow/scripts/rtrans_cli/` | modular rtrans CLI | 10 modules |
 | `workflow/scripts/compare_runs_lib/` | comparison helpers/render/export/CLI | 9 modules |
 | `workflow/scripts/publication_lib/` | publication helpers/facts/software/tables/CLI | 8 modules |
 | `workflow/scripts/de_excel_lib/` | de_excel config/tables/analysis/workbook/CLI | 8 modules |

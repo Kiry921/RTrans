@@ -25,7 +25,17 @@ from input_mode import (  # noqa: E402
 from report_params import validate_model_params  # noqa: E402
 
 
-def _write_counts(counts_dir: Path, ids, samples=("s1", "s2"), value=10):
+def _write_counts(counts_dir: Path, ids, samples=None, value=10):
+    if samples is None:
+        # Default repository samples table (config/samples.tsv) so shared
+        # counts/sample alignment validation accepts the fixture.
+        samples = []
+        with open(ROOT / "config" / "samples.tsv", "r", encoding="utf-8-sig", newline="") as fh:
+            rows = list(__import__("csv").reader(fh, delimiter="\t"))
+        idx = rows[0].index("Sample names") if rows and "Sample names" in rows[0] else 0
+        for row in rows[1:]:
+            if idx < len(row) and row[idx].strip():
+                samples.append(row[idx].strip())
     counts_dir.mkdir(parents=True, exist_ok=True)
     for s in samples:
         (counts_dir / f"{s}.txt").write_text(
