@@ -63,7 +63,10 @@ class ModernDeStagePlanTests(unittest.TestCase):
             self.assertEqual(plan["steps"][sid]["kind"], "modern", sid)
             self.assertEqual(plan["steps"][sid]["scope"], "per_model", sid)
 
-        self.assertIn("prepare", plan["dependencies"]["modern_de_design"])
+        # Background-free modern DE design does not require legacy prepare
+        # (legacy Excel steps are skipped with missing_legacy_parameters when
+        # parameters_file is absent; issue #93).
+        self.assertNotIn("prepare", plan["dependencies"]["modern_de_design"])
         self.assertIn("annotation_resources", plan["dependencies"]["modern_de_design"])
         self.assertEqual(plan["dependencies"]["modern_de_de"], ["modern_de_design"])
         self.assertIn("modern_de_design", plan["dependencies"]["modern_de_genesets"])

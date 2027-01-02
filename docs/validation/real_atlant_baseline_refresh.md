@@ -1,116 +1,73 @@
-# Real-data Atlant reference baseline refresh (issues #56, #74–#92)
+# Real-data Atlant reference baseline refresh (issues #56, #74–#98)
 
 The Linum usitatissimum cv. Atlant reference recipe in
-`tests/reference/real_atlant_2026/` was rerun on the integrated workflow code
-covering issues #81–#92 and the compact baseline was regenerated from the
-server results.
+`tests/reference/real_atlant_2026/` was rerun from clean archived results on the
+integrated workflow code covering issues #81–#98 and the compact baseline was
+regenerated from the server results.
 
 ## Run provenance
 
 | Field | Previous baseline | Refreshed baseline |
 | --- | --- | --- |
-| Code commit | `b10ec211119d` (analytical run at `5073be5`, formatting/CI follow-up restored consistent lockfile ordering) | `8e26000dce63` (analytical run started at `f5f4d84`, resumed after the `run_manifest` input-mode warning-details fix, formatting-only `overview.py` follow-up, report-theme commit `e165a78` and report-theme localization/CI fix `8e26000` that forced a 17-step reporting/publication rerun; no analytical changes) |
-| Generated (UTC) | `2026-12-31T13:25:51Z` | `2027-01-02T10:24:27Z` |
+| Code commit | `8e26000dce63` (report-theme localization/CI fix after incremental reporting reruns) | `6fb16403eb69` (integrated #81–#98 workflow code; full clean rerun; test-only follow-up for `test_modern_de_stages.py` did not change workflow code) |
+| Generated (UTC) | `2027-01-02T10:24:27Z` | `2027-01-02T15:38:15Z` |
 | Config SHA-256 | `158bfe4c...` | unchanged (`tests/reference/real_atlant_2026/config.yaml`) |
 | Lockfile | `workflow/envs/rtrans.lock.linux-64.txt`, 588 packages, SHA-256 `2bf147ac...` | unchanged (588 packages, SHA-256 `2bf147ac...`; edgeR 4.10.7 / limma 3.68.5) |
-| Server project | `/local/klimovKA/rtrans_trials/atlant_clean_2026_ref_issue42` | same path; previous outputs archived as `results_issue81_archive/` and `logs_issue81_archive/` (earlier `*_issue79_archive/`, `*_issue42_archive/` retained) |
-| Workflow run | `snakemake all --cores 16`, 145/145 steps total (14m19s + 9m56s resume) | `snakemake all --cores 16`, 145/145 steps total (clean 145-step DAG: initial run 14m15s reached the final report/verification jobs and failed only in `run_manifest` on the input-mode warning details; after fixing that warning detail the resume completed the 34 remaining steps in 2m32s), R 4.5.3, Python 3.12.16 |
+| Server project | `/local/klimovKA/rtrans_trials/atlant_clean_2026_ref_issue42` | same path; previous outputs archived as `results_issue93_archive/` and `logs_issue93_archive/` (earlier `*_issue81_archive/`, `*_issue79_archive/`, `*_issue42_archive/` retained) |
+| Workflow run | `snakemake all --cores 16`, 145/145 steps (incremental reporting/publication resume) | `snakemake all --cores 16`, clean `results` archive, 145/145 steps in 14m29s on `eimb2-internal`; R 4.5.3, Python 3.12.16 |
 | Checks | check_config/results/run rc 0 | all rc 0 / ok |
 
 The rerun used the reused server annotation cache (same as the previous
 archive; per-collection provenance/checksums are recorded in
 `annotation.manifest.json`) and the production environment matching the pinned
-lockfile. Raw counts/GTF/annotation tables remain outside git. The annotation
-cache was rebuilt/refreshed by the current `annotation_resources` rule from the
-same declared server sources; no new annotation sources were added.
+lockfile. Raw counts/GTF/annotation tables remain outside git. Earlier archives
+remain as `results_issue81_archive/`/`logs_issue81_archive/`,
+`results_issue79_archive/`/`logs_issue79_archive/`,
+`results_issue42_archive/`/`logs_issue42_archive/`.
 
-The run started from archived clean results. It completed the modern DE,
-comparison, Excel, enrichment, QC, dashboard, overview, publication and all 13
-model reports. The first pass stopped at `run_manifest` because the new
-input-mode warning collector passed a duplicate `source` keyword to
-`_add_warning`; that provenance-only bug was fixed in `e58799a` (also
-corrected the clusterProfiler parity fixture expectation in
-`tests/test_enrichment_summary.R`; no analytical code changed). Snakemake then
-resumed and completed the remaining 34 steps, writing the final `run_manifest`,
-`publication` outputs and `all` target. A subsequent CI-only formatting check
-required `ruff format` on `workflow/scripts/overview.py` (`387e758`); Snakemake
-reran `overview`, `run_manifest`, `publication` and `all` (4/4 steps in 50s;
-formatting only, no output-content change) and the compact baseline was
-regenerated with `tests/reference/refresh_real_atlant_baseline.py
---previous-baseline ...`. Finally, the report-theme commit (`e165a78`) added
-locale-aware CSS/JS and navigation metadata to the two Quarto report templates
-and `reports.smk`; Snakemake reran `report_params`, the 13 model reports,
-`summary_report`, `publication`, `run_manifest` and `all` (17/17 steps in 37s;
-no analytical changes) and the baseline was regenerated once more. Commit
-`8e26000` fixed corrupted Russian report-theme translations/English punctuation
-and wired the missing correlation/peaks_de R tests into CI; because locale JSON
-catalogs are runtime report inputs but were not declared Snakemake inputs,
-`snakemake all` reported nothing to do, so the reporting rules
-(`report`, `summary_report`, `run_manifest`) were explicitly forced to refresh
-the rendered reports and `run_manifest` code hash (17/17 steps in 40s; no
-analytical changes) and the baseline was regenerated with commit `8e26000` as
-`provenance.code_commit`.
+The clean rerun rebuilt all pipeline outputs from counts/annotation inputs under
+the integrated #81–#98 code: new minimal input contract/safe defaults (#93),
+CLI scaffolding/validation/doctor/plan summary/Excel front-end/run entrypoint
+(#94–#98), and the opt-in modules #81–#92 (all left at safe default/off in the
+reference config). The only follow-up after the analytical run was a test
+update (`tests/test_modern_de_stages.py`) for the #93 minimal-input default that
+legacy `prepare` is skipped when `parameters_file` is absent; no workflow files
+changed after commit `6fb1640`.
 
 ## Comparison with the previous baseline
 
 Generated by `tests/reference/refresh_real_atlant_baseline.py
---previous-baseline ...` (full comparison JSON kept on the server run; key
-results below):
+--previous-baseline ...` (full comparison JSON kept on the server run):
 
 - **Dataset/design unchanged:** 184 samples, 13 models, 37,184 QC genes, same
   paired-design metadata and config SHA-256. All 13 models have identical
   design formulas, sample/gene counts, tested-gene counts and `de_counts`
   (DESeq2-apeglm, limma-voom, limma-trend rows/tested/significant/status); no
-  numerical DE summary changed. Model `manifest_sha256` values changed for all
-  13 manifests because provenance/input-mode/optional-step metadata and
-  refreshed nested manifest hashes changed.
-- **New opt-in modules are inert in the reference run:** `advanced_clustering`,
-  `bias_diagnostics`, `enrichment_summary`, `merged_models`, `peaks_de` and
-  `unwanted_variation` are reported as `not_configured` (`step_skipped`
-  warnings increased from 42 to 48); `large_dataset`, `model_overrides`,
-  `correlation` main-test mode and the `GO.custom` gene-to-GO adapter were not
-  configured and did not alter canonical outputs. No new optional step became
-  enabled in the default plan.
-- **Input-mode provenance:** the custom Atlant profile (`species: other`,
-  legacy=false) has feature IDs that are unambiguous non-miRNA; deterministic
-  auto detection resolved `mrna` and recorded two explicit warnings
-  (`input_mode_warning` and `input_mode_unsupported_organism_auto` for custom
-  organism auto-detection). Manifest/report-params provenance now records
-  `input_mode` (`mrna`, source `auto`, gene labels) without changing any
-  expression/DE output.
-- **Output inventory unchanged:** total run-manifest artifacts remain **1,375**
-  and the tracked manifest/summary path set remains **117** paths (no paths
-  added/removed). All 117 manifest/summary SHA-256 entries were refreshed
-  because manifests/plan contain new provenance, optional-step statuses,
-  refreshed nested hashes and report-params metadata.
-- **Other enabled-step summaries unchanged:** `qc` (184 samples, 37,184 genes),
-  `cross_model` (13/13 inferential, `warn_and_retain`), `de_excel` (29,001 genes
-  with valid inferential p-value, 2,327 significant ranked, 13 models),
-  `gene_lookup` (37,176 genes, 29,001 with DE, 13 models), `gene_families`
-  (unavailable, 0 memberships for the custom Atlant profile), `publication`
-  (`ok`, 12 files), `annotation_coverage` (37,184 universe / 37,172 annotated),
-  `summary_report` (13 models), `dashboard` status/model counts unchanged;
-  `overview` remains `partial` with **2,874 vs 2,868** findings (reflecting the
-  new explicit skipped/optional-step and input-mode status entries; no model or
-  DE findings changed).
-- **Run manifest:** status `completed`, artifact count **1,375** (unchanged),
-  warning count **535** vs 527 (+8: +6 explicit `step_skipped` entries for the
-  six new opt-in not-configured modules and +2 input-mode auto-detection
-  warnings), fallback count **1** (unchanged); `resolved_config_sha256`
+  numerical DE summary changed (`models` comparison diff empty). Model
+  `manifest_sha256` values changed as expected because marked workflow code
+  hashes/provenance changed.
+- **Summaries unchanged:** all tracked enabled-step summaries (`qc`,
+  `annotation_coverage`, `cross_model`, `de_excel`, `gene_lookup`,
+  `gene_families`, `dashboard`, `overview`, `publication`, `summary_report`)
+  are identical to the previous baseline; `steps` added/removed enabled steps
+  list is empty.
+- **Output inventory unchanged:** total run-manifest artifacts **1,375** and
+  tracked manifest/summary paths **117** (no paths added/removed); all tracked
+  manifest/summary SHA-256 entries were refreshed because provenance/plan
+  reports include workflow code hashes and validation metadata.
+- **Run manifest:** status `completed`, artifact count **1,375**, warning count
+  **535**, fallback count **1** (all unchanged); `resolved_config_sha256`
   unchanged; `analysis_plan_sha256` and `experiment_fingerprint` updated as
-  expected because new optional-step/input-mode/large-dataset provenance is part
-  of the plan/manifest.
+  expected because workflow code/plan inputs changed.
 - **Checks:** `check_config` rc 0, `check_results` ok/rc 0, `check_run` ok/rc 0;
-  baseline freshness check is `fresh` for commit `8e26000`.
+  baseline freshness check is `fresh` for commit `6fb1640`.
 - **Known limitations unchanged:** survival and time-course remain opt-in/not
   run (the reference sample sheet has no explicit event/censoring/numeric time
   columns); paired primary models remain fixed-subject effects (the
   correlated-block sensitivity path is opt-in in `robustness` only); raw data
-  remains outside git. The new optional modules (UVF, advanced clustering,
-  peaks_de, bias diagnostics, custom GO enrichment summary, correlation mode,
-  large-dataset display policy, model overrides, miRNA mode) are covered by
-  synthetic/offline fixtures and server/CI tests rather than enabled on the
-  Atlant reference dataset.
+  remains outside git. New opt-in modules and CLI/onboarding features (#81–#98)
+  are covered by synthetic/offline fixtures and CI/server tests rather than
+  enabled on the Atlant reference dataset.
 
 ## Refresh policy and remaining limits
 

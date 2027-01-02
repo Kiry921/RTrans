@@ -73,22 +73,20 @@ keep the raw-data note. Structural checks live in
 `tests/test_real_reference_run.py`.
 
 The current baseline was refreshed on the integrated workflow code
-(`8e26000`, 2027-01-02; analytical run started at `f5f4d84`, resumed after a
-`run_manifest` warning-detail fix, a formatting-only `overview.py` follow-up
-(50s), the report-theme commit `e165a78` (17 reporting/publication steps in
-37s) and the report-theme localization/CI fix `8e26000` (locale catalogs are
-runtime report inputs, so the 17 reporting/publication steps were explicitly
-forced in 40s; no analytical changes); 145/145 steps total, initial clean run
-14m15s plus 34/34 remaining steps in 2m32s on `eimb2-internal`; R 4.5.3,
-Python 3.12.16, 588 lockfile packages / edgeR 4.10.7 / limma 3.68.5, lockfile
-SHA-256 `2bf147ac...`). Previous server outputs were archived as
-`results_issue81_archive/` and `logs_issue81_archive/` (earlier archives
-remain as `results_issue79_archive/`, `logs_issue79_archive/`,
+`6fb1640` (2027-01-02; clean full rerun from archived results, 145/145 steps in
+14m29s on `eimb2-internal`; R 4.5.3, Python 3.12.16, 588 lockfile packages /
+edgeR 4.10.7 / limma 3.68.5, lockfile SHA-256 `2bf147ac...`). It covers the
+integrated #81–#98 workflow code; a test-only follow-up for
+`tests/test_modern_de_stages.py` did not change workflow code. Previous server
+outputs were archived as `results_issue93_archive/` and
+`logs_issue93_archive/` (earlier archives remain as
+`results_issue81_archive/`, `logs_issue81_archive/`,
+`results_issue79_archive/`, `logs_issue79_archive/`,
 `results_issue42_archive/` and `logs_issue42_archive/`). The detailed
-comparison with the previous baseline (dataset/design/DE counts unchanged;
-new opt-in steps reported `not_configured`; run-manifest warnings 535 vs
-527; overview findings 2874 vs 2868; same 117 manifest paths and 1,375
-artifacts) is in
+comparison with the previous baseline (dataset/design/DE counts and all tracked
+step summaries unchanged; no enabled-step changes; warnings 535, artifacts
+1,375 and 117 manifest paths unchanged; only provenance/code-hash refreshes) is
+in
 [`docs/validation/real_atlant_baseline_refresh.md`](../../../docs/validation/real_atlant_baseline_refresh.md).
 
 ## Refresh policy and pre-release check
